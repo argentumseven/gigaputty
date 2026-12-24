@@ -280,6 +280,17 @@ func (z *zmodem) header(timeout time.Duration) (header, error) {
 			if crc16(0, raw...) != 0 {
 				continue
 			}
+			// A line end belongs to the header; data may follow it.
+			for _, want := range [2]byte{'\r', '\n'} {
+				b, err := z.readByte(z.ctx, 100*time.Millisecond)
+				if err != nil {
+					break
+				}
+				if b&0x7f != want {
+					z.buf = append([]byte{b}, z.buf...)
+					break
+				}
+			}
 		case zBIN, zBI32:
 			n := 7
 			if c == zBI32 {
