@@ -218,23 +218,33 @@ func TestMacrosInAShell(t *testing.T) {
 }
 
 // The prompt of a command can come after the next command was sent. It must not
-// end the wait for that one.
+// end the wait for that one. This device is slow with its prompts and echoes
+// what was typed ahead after that.
 func TestMacroWithLatePrompts(t *testing.T) {
 	t.Parallel()
 	a, w := open(t)
-	id := connect(t, a, w, shell(t))
+	device := `stty raw -echo
+cat | while sleep .1; do
+	printf 'sw-01# '
+	sleep .2
+	IFS= read -r -d $'\r' l
+	printf '%s\r\n' "$l"
+	case $l in
+	login) printf 'Password: '; IFS= read -r -d $'\r' x; printf '\r\ngot=%s\r\n' "$x" ;;
+	*) printf 'did %s.\r\n' "$l" ;;
+	esac
+done`
+	id := connect(t, a, w, model.Session{Name: "device", Protocol: model.ProtoLocal, Local: model.LocalOptions{Command: "bash", Args: []string{"-c", device}}})
 	w.wait("a prompt", func() bool { return strings.Contains(w.text(id), "sw-01# ") })
-	a.Input(id, "PROMPT_COMMAND='sleep 0.2'\r")
-	w.wait("the next prompt", func() bool { return strings.Count(w.text(id), "sw-01# ") == 2 })
 	start := time.Now()
-	a.RunMacro([]string{id}, "late", `echo one\r{{wait 5:^one}}echo two\r{{wait 5:#}}{{if:^two$}}read -sp "Password: " x\r{{wait 5:Password:}}s3cret\r{{wait 5:#}}echo got=$x\r{{end}}`, "")
+	a.RunMacro([]string{id}, "late", `one\r{{wait 5:^did one}}two\r{{wait 5:#}}{{if:^did two\.$}}login\r{{wait 5:Password:}}s3cret\r{{wait 5:#}}{{if:^got=s3cret$}}end\r{{end}}{{end}}`, "")
 	if j := w.finished("late"); j.State != "done" {
 		t.Fatalf("%s, output %q", j.Error, w.text(id))
 	}
-	if d := time.Since(start); d > 1500*time.Millisecond {
+	if d := time.Since(start); d > 2500*time.Millisecond {
 		t.Errorf("it took %v, so it waited for an echo that never comes", d)
 	}
-	w.wait("the answer", func() bool { return strings.Contains(w.text(id), "\r\ngot=s3cret\r\n") })
+	w.wait("the last command", func() bool { return strings.Contains(w.text(id), "\r\ndid end.\r\n") })
 }
 
 func TestLoginStepsTriggersAndLog(t *testing.T) {
