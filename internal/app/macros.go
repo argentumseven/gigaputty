@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/argentumseven/gigaputty/internal/macro"
 	"github.com/argentumseven/gigaputty/internal/model"
@@ -37,39 +39,74 @@ type macroEnv struct {
 
 	from textstream.Pos // output since the last text sent
 	next textstream.Pos // where the next wait looks
-	cmd  string         // last command sent, whose echo is not output
+	cmd  string         // end of the last command sent, whose echo is not output
+	echo time.Time      // how long to wait for that echo
 }
 
+// Prompts whose answer is not echoed.
+var hiddenPrompt = regexp.MustCompile(`(?i)(pass(word|phrase|code)?|secret|token|pin|otp|code)\b[^#>$]*:\s*$`)
+
 func (e *macroEnv) Send(ctx context.Context, data string) error {
+	hidden := hiddenPrompt.MatchString(e.t.stream.Current())
 	e.from = e.t.stream.Mark()
 	e.next, e.cmd = e.from, ""
 	lines := strings.FieldsFunc(data, func(r rune) bool { return r == '\r' || r == '\n' })
-	if len(lines) > 0 && strings.ContainsAny(data[len(data)-1:], "\r\n") {
-		e.cmd = strings.TrimSpace(lines[len(lines)-1])
+	if len(lines) > 0 && !hidden && strings.ContainsAny(data[len(data)-1:], "\r\n") {
+		// The end is enough: some devices scroll long lines sideways, and Tab
+		// changes what comes before it.
+		c := lines[len(lines)-1]
+		c = strings.TrimSpace(c[strings.LastIndexFunc(c, unicode.IsControl)+1:])
+		if r := []rune(c); len(r) > 24 {
+			c = string(r[len(r)-24:])
+		}
+		e.cmd = c
 	}
-	return e.t.send(ctx, data)
+	err := e.t.send(ctx, data)
+	e.echo = time.Now().Add(time.Second + time.Duration(len(lines))*100*time.Millisecond)
+	return err
 }
 
 func (e *macroEnv) Break() error { return e.t.sendBreak() }
 
-// skipEcho moves past the line that repeats the command. It reports whether
-// line is that echo.
-func (e *macroEnv) skipEcho(line int) bool {
+// skipEcho moves past the line that repeats the command, if it is the given one
+// or, with later set, one after that.
+func (e *macroEnv) skipEcho(line int, later bool) bool {
 	if e.cmd == "" {
 		return false
 	}
-	text, _, _ := strings.Cut(e.t.stream.Since(textstream.Pos{Line: line}), "\n")
-	if !strings.HasSuffix(strings.TrimSpace(text), e.cmd) {
-		return false
+	lines := strings.Split(e.t.stream.Since(textstream.Pos{Line: line}), "\n")
+	if !later {
+		lines = lines[:1]
 	}
-	e.from = textstream.Pos{Line: line + 1}
-	e.next, e.cmd = e.from, ""
-	return true
+	for i, l := range lines {
+		l = strings.TrimSpace(l)
+		if !strings.HasSuffix(l, e.cmd) {
+			continue
+		}
+		e.from = textstream.Pos{Line: line + i + 1}
+		if e.next.Line < e.from.Line {
+			e.next = e.from
+		}
+		// Without a prompt in front it was typed ahead. The shell repeats it
+		// when the prompt comes.
+		if l != e.cmd {
+			e.cmd = ""
+		}
+		return true
+	}
+	return false
 }
 
 func (e *macroEnv) Wait(ctx context.Context, re *rx.Regexp, timeout time.Duration) ([]string, error) {
 	wctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if e.cmd != "" && e.next == e.from {
+		// What comes before the echo belongs to an earlier command, for example
+		// its prompt.
+		ectx, cancel := context.WithDeadline(wctx, e.echo)
+		e.t.stream.WaitIdle(ectx, 0, func(string) bool { return e.skipEcho(e.from.Line, true) })
+		cancel()
+	}
 	for {
 		m, err := e.t.stream.Wait(wctx, e.next, re)
 		if err != nil {
@@ -78,9 +115,8 @@ func (e *macroEnv) Wait(ctx context.Context, re *rx.Regexp, timeout time.Duratio
 			}
 			return nil, err
 		}
-		if m.Next == e.t.stream.Mark() {
-			// The match ends where the output ends so far. Give the rest of
-			// the word a moment to arrive.
+		if m.Next.Line == e.t.stream.Mark().Line {
+			// Give the rest of the line a moment to arrive.
 			sctx, cancel := context.WithTimeout(wctx, time.Second)
 			e.t.stream.WaitIdle(sctx, 60*time.Millisecond, nil)
 			cancel()
@@ -88,7 +124,7 @@ func (e *macroEnv) Wait(ctx context.Context, re *rx.Regexp, timeout time.Duratio
 				m = m2
 			}
 		}
-		if e.skipEcho(m.Next.Line) {
+		if e.skipEcho(m.Next.Line, false) {
 			continue
 		}
 		e.next = m.Next
@@ -97,18 +133,7 @@ func (e *macroEnv) Wait(ctx context.Context, re *rx.Regexp, timeout time.Duratio
 }
 
 func (e *macroEnv) Output() string {
-	if e.cmd != "" {
-		for i, l := range strings.Split(e.t.stream.Since(e.from), "\n") {
-			if strings.HasSuffix(strings.TrimSpace(l), e.cmd) {
-				next := e.next
-				e.skipEcho(e.from.Line + i)
-				if next.Line > e.next.Line || next.Line == e.next.Line && next.Col > e.next.Col {
-					e.next = next
-				}
-				break
-			}
-		}
-	}
+	e.skipEcho(e.from.Line, true)
 	return e.t.stream.Since(e.from)
 }
 

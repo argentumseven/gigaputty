@@ -217,6 +217,26 @@ func TestMacrosInAShell(t *testing.T) {
 	}
 }
 
+// The prompt of a command can come after the next command was sent. It must not
+// end the wait for that one.
+func TestMacroWithLatePrompts(t *testing.T) {
+	t.Parallel()
+	a, w := open(t)
+	id := connect(t, a, w, shell(t))
+	w.wait("a prompt", func() bool { return strings.Contains(w.text(id), "sw-01# ") })
+	a.Input(id, "PROMPT_COMMAND='sleep 0.2'\r")
+	w.wait("the next prompt", func() bool { return strings.Count(w.text(id), "sw-01# ") == 2 })
+	start := time.Now()
+	a.RunMacro([]string{id}, "late", `echo one\r{{wait 5:^one}}echo two\r{{wait 5:#}}{{if:^two$}}read -sp "Password: " x\r{{wait 5:Password:}}s3cret\r{{wait 5:#}}echo got=$x\r{{end}}`, "")
+	if j := w.finished("late"); j.State != "done" {
+		t.Fatalf("%s, output %q", j.Error, w.text(id))
+	}
+	if d := time.Since(start); d > 1500*time.Millisecond {
+		t.Errorf("it took %v, so it waited for an echo that never comes", d)
+	}
+	w.wait("the answer", func() bool { return strings.Contains(w.text(id), "\r\ngot=s3cret\r\n") })
+}
+
 func TestLoginStepsTriggersAndLog(t *testing.T) {
 	t.Parallel()
 	a, w := open(t)
