@@ -1,0 +1,531 @@
+// Package keywords manages the highlight rule sets.
+//
+// Built-in sets are embedded and never modified; user changes to them are kept
+// as overrides, so updates of the defaults do not clobber customised colours.
+package keywords
+
+import (
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+)
+
+//go:embed sets/*.ini
+var builtin embed.FS
+
+// Set is one .ini file.
+type Set struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description,omitempty"`
+	Category     string   `json:"category,omitempty"`
+	Builtin      bool     `json:"builtin"`
+	WordMode     bool     `json:"wordMode,omitempty"` // patterns must match whole blank separated words
+	MatchCase    bool     `json:"matchCase,omitempty"`
+	Include      []string `json:"include,omitempty"`
+	Detect       string   `json:"detect,omitempty"`
+	DetectOutput string   `json:"detectOutput,omitempty"`
+	Rules        []Rule   `json:"rules"`
+	Samples      []string `json:"samples,omitempty"`
+}
+
+// Rule colours the text matched by a regular expression.
+type Rule struct {
+	ID          string `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+	Pattern     string `json:"pattern"`
+	Literal     bool   `json:"literal,omitempty"`
+	MatchCase   bool   `json:"matchCase,omitempty"`
+	WordMode    bool   `json:"wordMode,omitempty"`
+	Group       int    `json:"group,omitempty"` // colour only this capture group
+	Color       string `json:"color,omitempty"` // palette name or #rrggbb
+	Background  string `json:"background,omitempty"`
+	Style       string `json:"style,omitempty"` // bold, underline, reverse; comma separated
+	Disabled    bool   `json:"disabled,omitempty"`
+	Set         string `json:"set,omitempty"`
+	Overridden  bool   `json:"overridden,omitempty"`
+}
+
+// Override is a user change to a single rule. Nil fields are unchanged.
+type Override struct {
+	Color      *string `json:"color,omitempty"`
+	Background *string `json:"background,omitempty"`
+	Style      *string `json:"style,omitempty"`
+	Disabled   *bool   `json:"disabled,omitempty"`
+}
+
+// PaletteColor is a named colour with a value for dark and light terminals.
+type PaletteColor struct {
+	Name    string `json:"name"`
+	Label   string `json:"label"`
+	Dark    string `json:"dark"`
+	Light   string `json:"light"`
+	Changed bool   `json:"changed,omitempty"`
+}
+
+var defaultPalette = []PaletteColor{
+	{Name: "good", Label: "Good, up, allowed", Dark: "#7ee787", Light: "#1a7f37"},
+	{Name: "bad", Label: "Bad, down, denied", Dark: "#ff7b72", Light: "#c0261c"},
+	{Name: "warn", Label: "Warning, transitional", Dark: "#f2cc60", Light: "#8a5a00"},
+	{Name: "info", Label: "Informational", Dark: "#79c0ff", Light: "#0550ae"},
+	{Name: "address", Label: "Addresses, accounts", Dark: "#56d4dd", Light: "#0b6e75"},
+	{Name: "interface", Label: "Interfaces, zones", Dark: "#d2a8ff", Light: "#6639ba"},
+	{Name: "protocol", Label: "Protocols", Dark: "#ffa657", Light: "#a04100"},
+	{Name: "identity", Label: "MACs, serials, IDs", Dark: "#b6a4e8", Light: "#584a99"},
+	{Name: "number", Label: "Numbers, sizes", Dark: "#a5d6ff", Light: "#0a4a8a"},
+	{Name: "keyword", Label: "Keywords, resources", Dark: "#ff9bce", Light: "#a40e6e"},
+	{Name: "string", Label: "Paths, strings", Dark: "#c9d17a", Light: "#5b6300"},
+	{Name: "prompt", Label: "Prompts", Dark: "#58a6ff", Light: "#0969da"},
+	{Name: "muted", Label: "Unimportant", Dark: "#8b949e", Light: "#6e7781"},
+}
+
+type customisation struct {
+	Palette map[string]PaletteColor        `json:"palette,omitempty"`
+	Rules   map[string]map[string]Override `json:"rules,omitempty"`
+}
+
+// Library gives access to all sets.
+type Library struct {
+	dir     string // user .ini files
+	cfg     string // customisation file
+	mu      sync.Mutex
+	builtin map[string]*Set
+}
+
+// NewLibrary opens the library stored below dir.
+func NewLibrary(dir string) (*Library, error) {
+	l := &Library{dir: filepath.Join(dir, "keywords"), cfg: filepath.Join(dir, "highlight.json"), builtin: map[string]*Set{}}
+	files, err := builtin.ReadDir("sets")
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range files {
+		data, err := builtin.ReadFile("sets/" + f.Name())
+		if err != nil {
+			return nil, err
+		}
+		id := strings.TrimSuffix(f.Name(), ".ini")
+		s, err := Parse(id, data)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", f.Name(), err)
+		}
+		s.Builtin = true
+		l.builtin[id] = s
+	}
+	return l, nil
+}
+
+// Dir is where user sets are stored.
+func (l *Library) Dir() string { return l.dir }
+
+func (l *Library) load() customisation {
+	var c customisation
+	if data, err := os.ReadFile(l.cfg); err == nil {
+		json.Unmarshal(data, &c)
+	}
+	if c.Palette == nil {
+		c.Palette = map[string]PaletteColor{}
+	}
+	if c.Rules == nil {
+		c.Rules = map[string]map[string]Override{}
+	}
+	return c
+}
+
+func (l *Library) store(c customisation) error {
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFile(l.cfg, data)
+}
+
+func writeFile(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// get returns a set without overrides.
+func (l *Library) get(id string) (*Set, error) {
+	if s, ok := l.builtin[id]; ok {
+		return s, nil
+	}
+	if !validID(id) {
+		return nil, fmt.Errorf("invalid set name %q", id)
+	}
+	data, err := os.ReadFile(filepath.Join(l.dir, id+".ini"))
+	if err != nil {
+		return nil, err
+	}
+	return Parse(id, data)
+}
+
+func validID(id string) bool {
+	return id != "" && id == slug(id) && !strings.HasPrefix(id, ".")
+}
+
+var notSlug = regexp.MustCompile(`[^a-z0-9._-]+`)
+
+func slug(s string) string {
+	return strings.Trim(notSlug.ReplaceAllString(strings.ToLower(s), "-"), "-.")
+}
+
+// List returns every set with its overrides applied, sorted by name. A user
+// file that cannot be parsed is returned in problems.
+func (l *Library) List() (sets []Set, problems []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c := l.load()
+	for _, s := range l.builtin {
+		sets = append(sets, applyOverrides(s, c.Rules[s.ID]))
+	}
+	files, _ := filepath.Glob(filepath.Join(l.dir, "*.ini"))
+	for _, f := range files {
+		id := strings.TrimSuffix(filepath.Base(f), ".ini")
+		if l.builtin[id] != nil {
+			problems = append(problems, filepath.Base(f)+": a built-in set has the same name")
+			continue
+		}
+		s, err := l.get(id)
+		if err != nil {
+			problems = append(problems, filepath.Base(f)+": "+err.Error())
+			continue
+		}
+		sets = append(sets, applyOverrides(s, c.Rules[id]))
+	}
+	sort.Slice(sets, func(i, j int) bool {
+		if sets[i].Category != sets[j].Category {
+			return sets[i].Category < sets[j].Category
+		}
+		return sets[i].Name < sets[j].Name
+	})
+	return sets, problems
+}
+
+func applyOverrides(s *Set, o map[string]Override) Set {
+	out := *s
+	out.Rules = slices.Clone(s.Rules)
+	for i := range out.Rules {
+		r := &out.Rules[i]
+		v, ok := o[r.ID]
+		if !ok {
+			continue
+		}
+		r.Overridden = true
+		if v.Color != nil {
+			r.Color = *v.Color
+		}
+		if v.Background != nil {
+			r.Background = *v.Background
+		}
+		if v.Style != nil {
+			r.Style = *v.Style
+		}
+		if v.Disabled != nil {
+			r.Disabled = *v.Disabled
+		}
+	}
+	return out
+}
+
+// Resolve flattens sets and their includes into one priority ordered list.
+func (l *Library) Resolve(ids []string) []Rule {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c := l.load()
+	rules := []Rule{}
+	seen := map[string]bool{}
+	var add func(id string)
+	add = func(id string) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		s, err := l.get(id)
+		if err != nil {
+			return
+		}
+		for _, r := range applyOverrides(s, c.Rules[id]).Rules {
+			if !r.Disabled {
+				r.Set = id
+				rules = append(rules, r)
+			}
+		}
+		for _, inc := range s.Include {
+			add(inc)
+		}
+	}
+	for _, id := range ids {
+		add(id)
+	}
+	return rules
+}
+
+// Override changes how a single rule looks. An empty override restores it.
+func (l *Library) Override(set, rule string, o Override) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c := l.load()
+	if o == (Override{}) {
+		delete(c.Rules[set], rule)
+		if len(c.Rules[set]) == 0 {
+			delete(c.Rules, set)
+		}
+		return l.store(c)
+	}
+	if o.Color != nil && !l.validColor(*o.Color) || o.Background != nil && !l.validColor(*o.Background) {
+		return errors.New("invalid colour")
+	}
+	if c.Rules[set] == nil {
+		c.Rules[set] = map[string]Override{}
+	}
+	prev := c.Rules[set][rule]
+	if o.Color != nil {
+		prev.Color = o.Color
+	}
+	if o.Background != nil {
+		prev.Background = o.Background
+	}
+	if o.Style != nil {
+		prev.Style = o.Style
+	}
+	if o.Disabled != nil {
+		prev.Disabled = o.Disabled
+	}
+	c.Rules[set][rule] = prev
+	return l.store(c)
+}
+
+// ResetSet drops all overrides of a set.
+func (l *Library) ResetSet(set string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c := l.load()
+	delete(c.Rules, set)
+	return l.store(c)
+}
+
+var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+func (l *Library) validColor(c string) bool {
+	return c == "" || hexColor.MatchString(c) || slices.ContainsFunc(defaultPalette, func(p PaletteColor) bool { return p.Name == c })
+}
+
+// Palette returns the named colours with user changes applied.
+func (l *Library) Palette() []PaletteColor {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c := l.load()
+	out := slices.Clone(defaultPalette)
+	for i := range out {
+		if v, ok := c.Palette[out[i].Name]; ok {
+			out[i].Dark, out[i].Light, out[i].Changed = v.Dark, v.Light, true
+		}
+	}
+	return out
+}
+
+// SetPalette changes a named colour; empty values restore the default.
+func (l *Library) SetPalette(name, dark, light string) error {
+	i := slices.IndexFunc(defaultPalette, func(p PaletteColor) bool { return p.Name == name })
+	if i < 0 {
+		return fmt.Errorf("unknown colour %q", name)
+	}
+	def := defaultPalette[i]
+	if dark == "" {
+		dark = def.Dark
+	}
+	if light == "" {
+		light = def.Light
+	}
+	if !hexColor.MatchString(dark) || !hexColor.MatchString(light) {
+		return errors.New("colours must look like #rrggbb")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c := l.load()
+	if dark == def.Dark && light == def.Light {
+		delete(c.Palette, name)
+	} else {
+		c.Palette[name] = PaletteColor{Name: name, Dark: dark, Light: light}
+	}
+	return l.store(c)
+}
+
+// Save writes a user set and returns its ID. A set without an ID is new.
+func (l *Library) Save(s Set) (string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if strings.TrimSpace(s.Name) == "" {
+		return "", errors.New("the set needs a name")
+	}
+	if s.ID == "" {
+		s.ID = l.freeID(slug(s.Name))
+	}
+	if l.builtin[s.ID] != nil {
+		return "", errors.New("built-in sets cannot be edited, duplicate it first")
+	}
+	if !validID(s.ID) {
+		return "", fmt.Errorf("invalid set name %q", s.ID)
+	}
+	return s.ID, writeFile(filepath.Join(l.dir, s.ID+".ini"), Format(&s))
+}
+
+func (l *Library) freeID(base string) string {
+	if base == "" {
+		base = "set"
+	}
+	id := base
+	for n := 2; ; n++ {
+		_, err := os.Stat(filepath.Join(l.dir, id+".ini"))
+		if l.builtin[id] == nil && os.IsNotExist(err) {
+			return id
+		}
+		id = fmt.Sprintf("%s-%d", base, n)
+	}
+}
+
+// Duplicate copies a set, overrides included, into an editable user set.
+func (l *Library) Duplicate(id, name string) (string, error) {
+	l.mu.Lock()
+	s, err := l.get(id)
+	if err != nil {
+		l.mu.Unlock()
+		return "", err
+	}
+	c := applyOverrides(s, l.load().Rules[id])
+	l.mu.Unlock()
+	c.ID, c.Name, c.Builtin = "", name, false
+	return l.Save(c)
+}
+
+// Delete removes a user set.
+func (l *Library) Delete(id string) error {
+	if l.builtin[id] != nil {
+		return errors.New("built-in sets cannot be deleted")
+	}
+	if !validID(id) {
+		return fmt.Errorf("invalid set name %q", id)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c := l.load()
+	if c.Rules[id] != nil {
+		delete(c.Rules, id)
+		l.store(c)
+	}
+	return os.Remove(filepath.Join(l.dir, id+".ini"))
+}
+
+// Import adds an .ini file in either supported format.
+func (l *Library) Import(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	s, err := Parse(slug(base), data)
+	if err != nil {
+		return "", err
+	}
+	if s.Name == "" || s.Name == s.ID {
+		s.Name = base
+	}
+	s.ID = ""
+	return l.Save(*s)
+}
+
+// Export writes a set to path. The list format is understood by other
+// terminal emulators but only carries patterns and colours.
+func (l *Library) Export(id, path, format string) error {
+	l.mu.Lock()
+	s, err := l.get(id)
+	if err != nil {
+		l.mu.Unlock()
+		return err
+	}
+	c := applyOverrides(s, l.load().Rules[id])
+	l.mu.Unlock()
+	if format != "list" {
+		return os.WriteFile(path, Format(&c), 0o644)
+	}
+	c.Rules = l.Resolve([]string{id})
+	return os.WriteFile(path, formatList(&c, l.Palette()), 0o644)
+}
+
+// Detect picks the best matching set for a server version string and the first
+// output of a session. It returns "" when nothing matches.
+func (l *Library) Detect(version, output string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var sets []*Set
+	for _, s := range l.builtin {
+		sets = append(sets, s)
+	}
+	files, _ := filepath.Glob(filepath.Join(l.dir, "*.ini"))
+	for _, f := range files {
+		if s, err := l.get(strings.TrimSuffix(filepath.Base(f), ".ini")); err == nil {
+			sets = append(sets, s)
+		}
+	}
+	// More specific sets include the generic ones, so try the longest chain first.
+	depth := func(s *Set) int {
+		n := 0
+		for len(s.Include) > 0 && n < 10 {
+			n++
+			next, err := l.get(s.Include[0])
+			if err != nil {
+				break
+			}
+			s = next
+		}
+		return n
+	}
+	sort.Slice(sets, func(i, j int) bool {
+		if a, b := depth(sets[i]), depth(sets[j]); a != b {
+			return a > b
+		}
+		return sets[i].ID < sets[j].ID
+	})
+	match := func(pattern, text string) bool {
+		if pattern == "" || text == "" {
+			return false
+		}
+		// Go has no look-ahead; the few negative ones used here become a second test.
+		if i := strings.Index(pattern, "(?!.*"); i >= 0 {
+			end := strings.Index(pattern[i:], ")") + i
+			if ex, err := regexp.Compile("(?i)" + pattern[i+5:end]); err != nil || ex.MatchString(text) {
+				return false
+			}
+			pattern = pattern[:i] + pattern[end+1:]
+		}
+		re, err := regexp.Compile("(?i)" + pattern)
+		return err == nil && re.MatchString(text)
+	}
+	for _, s := range sets {
+		if match(s.DetectOutput, output) {
+			return s.ID
+		}
+	}
+	for _, s := range sets {
+		if match(s.Detect, version) {
+			return s.ID
+		}
+	}
+	return ""
+}
