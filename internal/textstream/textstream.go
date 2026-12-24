@@ -1,0 +1,389 @@
+// Package textstream turns terminal output into plain text lines.
+//
+// It applies the control characters that matter for a single line (carriage
+// return, backspace, erase, insert and delete), so a log contains what the
+// user saw rather than what was typed and corrected.
+package textstream
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/argentumseven/gigaputty/internal/rx"
+)
+
+const (
+	maxLines = 20000
+	maxLine  = 16 << 10
+)
+
+type state int
+
+const (
+	sText state = iota
+	sEsc
+	sCSI
+	sString    // OSC, DCS, APC, PM
+	sStringEsc // ESC inside a string
+	sSkip      // one more byte, e.g. charset designation
+)
+
+// Stream collects lines. The zero value is ready to use.
+type Stream struct {
+	mu      sync.Mutex
+	st      state
+	params  []byte
+	line    []rune
+	col     int
+	alt     bool // full screen application
+	saved   int  // column before it started
+	partial []byte
+
+	lines   []string
+	base    int // index of lines[0]
+	changed chan struct{}
+	last    time.Time
+
+	// OnLine is called for every finished line, without locks held by the
+	// caller but from within Write.
+	OnLine func(string)
+}
+
+// Pos is a place in the stream.
+type Pos struct{ Line, Col int }
+
+// Write processes UTF-8 output.
+func (s *Stream) Write(p []byte) {
+	s.mu.Lock()
+	var done []string
+	if len(s.partial) > 0 {
+		p = append(s.partial, p...)
+		s.partial = nil
+	}
+	for len(p) > 0 {
+		r, n := utf8.DecodeRune(p)
+		if r == utf8.RuneError && n == 1 && !utf8.FullRune(p) {
+			s.partial = append([]byte(nil), p...)
+			break
+		}
+		p = p[n:]
+		if l, ok := s.put(r); ok {
+			done = append(done, l)
+		}
+	}
+	s.last = time.Now()
+	if s.changed != nil {
+		close(s.changed)
+		s.changed = nil
+	}
+	fn := s.OnLine
+	s.mu.Unlock()
+	if fn != nil {
+		for _, l := range done {
+			fn(l)
+		}
+	}
+}
+
+func (s *Stream) put(r rune) (string, bool) {
+	switch s.st {
+	case sEsc:
+		s.st = sText
+		switch r {
+		case '[':
+			s.st, s.params = sCSI, s.params[:0]
+		case ']', 'P', '_', '^', 'X':
+			s.st = sString
+		case '(', ')', '*', '+', '#', '%', ' ':
+			s.st = sSkip
+		case 0x1b:
+			s.st = sEsc
+		}
+		return "", false
+	case sSkip:
+		s.st = sText
+		return "", false
+	case sString:
+		if r == 0x07 || r == 0x9c || r == 0x18 {
+			s.st = sText
+		} else if r == 0x1b {
+			s.st = sStringEsc
+		}
+		return "", false
+	case sStringEsc:
+		s.st = sText
+		if r != '\\' {
+			s.st = sEsc
+			return s.put(r)
+		}
+		return "", false
+	case sCSI:
+		if r >= 0x40 && r <= 0x7e {
+			s.st = sText
+			s.csi(byte(r))
+		} else if r == 0x1b {
+			s.st = sEsc
+		} else if r < 0x80 && len(s.params) < 64 {
+			s.params = append(s.params, byte(r))
+		}
+		return "", false
+	}
+	switch {
+	case r == 0x1b:
+		s.st = sEsc
+	case r == '\n':
+		if s.alt {
+			return "", false
+		}
+		return s.finish(), true
+	case r == '\r':
+		s.col = 0
+	case r == '\b':
+		if s.col > 0 {
+			s.col--
+		}
+	case r == '\t':
+		for n := 8 - s.col%8; n > 0; n-- {
+			s.char(' ')
+		}
+	case r < 0x20 || r == 0x7f:
+	default:
+		s.char(r)
+		if len(s.line) >= maxLine {
+			return s.finish(), true
+		}
+	}
+	return "", false
+}
+
+func (s *Stream) char(r rune) {
+	if s.alt {
+		return
+	}
+	for len(s.line) < s.col {
+		s.line = append(s.line, ' ')
+	}
+	if s.col < len(s.line) {
+		s.line[s.col] = r
+	} else {
+		s.line = append(s.line, r)
+	}
+	s.col++
+}
+
+func (s *Stream) finish() string {
+	l := strings.TrimRight(string(s.line), " ")
+	s.line, s.col = s.line[:0], 0
+	s.lines = append(s.lines, l)
+	if len(s.lines) > maxLines+1000 {
+		s.lines = append([]string(nil), s.lines[1000:]...)
+		s.base += 1000
+	}
+	return l
+}
+
+func (s *Stream) csi(final byte) {
+	p := string(s.params)
+	if strings.HasPrefix(p, "?") {
+		if final == 'h' || final == 'l' {
+			for _, m := range strings.Split(p[1:], ";") {
+				if m == "1049" || m == "47" || m == "1047" {
+					if on := final == 'h'; on != s.alt {
+						s.alt = on
+						s.saved, s.col = s.col, s.saved
+					}
+				}
+			}
+		}
+		return
+	}
+	if s.alt {
+		return
+	}
+	first, _, _ := strings.Cut(p, ";")
+	n, _ := strconv.Atoi(first)
+	one := min(max(n, 1), maxLine)
+	switch final {
+	case 'C':
+		s.col = min(s.col+one, maxLine)
+	case 'D':
+		s.col = max(s.col-one, 0)
+	case 'G':
+		s.col = one - 1
+	case 'K':
+		switch n {
+		case 0:
+			if s.col < len(s.line) {
+				s.line = s.line[:s.col]
+			}
+		case 1:
+			for i := 0; i <= s.col && i < len(s.line); i++ {
+				s.line[i] = ' '
+			}
+		case 2:
+			s.line = s.line[:0]
+		}
+	case 'P':
+		if s.col < len(s.line) {
+			s.line = append(s.line[:s.col], s.line[min(s.col+one, len(s.line)):]...)
+		}
+	case '@':
+		if s.col < len(s.line) {
+			tail := append([]rune(nil), s.line[s.col:]...)
+			s.line = append(append(s.line[:s.col], []rune(strings.Repeat(" ", min(one, 1000)))...), tail...)
+		}
+	case 'X':
+		for i := s.col; i < s.col+one && i < len(s.line); i++ {
+			s.line[i] = ' '
+		}
+	case 'H', 'f', 'J':
+		if (final == 'J' && n >= 2) || (final != 'J' && n <= 1) {
+			s.line, s.col = s.line[:0], 0
+		}
+	}
+}
+
+// Flush finishes the current line if it holds text.
+func (s *Stream) Flush() {
+	s.mu.Lock()
+	text := ""
+	ok := len(strings.TrimSpace(string(s.line))) > 0
+	if ok {
+		text = s.finish()
+	}
+	s.st, s.alt = sText, false
+	fn := s.OnLine
+	s.mu.Unlock()
+	if ok && fn != nil {
+		fn(text)
+	}
+}
+
+// Current returns the unfinished line, normally the prompt with any input.
+func (s *Stream) Current() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return string(s.line)
+}
+
+// FullScreen reports whether an application uses the alternate screen.
+func (s *Stream) FullScreen() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.alt
+}
+
+// Mark returns the current end of the stream.
+func (s *Stream) Mark() Pos {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return Pos{s.base + len(s.lines), len(s.line)}
+}
+
+func (s *Stream) from(p Pos) []string {
+	i := max(p.Line-s.base, 0)
+	if i > len(s.lines) {
+		return nil
+	}
+	out := append(append([]string(nil), s.lines[i:]...), string(s.line))
+	if p.Line >= s.base {
+		r := []rune(out[0])
+		out[0] = string(r[min(p.Col, len(r)):])
+	}
+	return out
+}
+
+// Since returns the text after p.
+func (s *Stream) Since(p Pos) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Join(s.from(p), "\n")
+}
+
+// Tail returns the last n lines including the current one.
+func (s *Stream) Tail(n int) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Join(s.from(Pos{Line: s.base + len(s.lines) - max(n-1, 0)}), "\n")
+}
+
+// Match is the result of a wait.
+type Match struct {
+	Index  int      `json:"index"` // which pattern matched
+	Text   string   `json:"text"`
+	Groups []string `json:"groups"`
+	Before string   `json:"before"` // output between the start and the match
+	Next   Pos      `json:"-"`
+}
+
+func (s *Stream) find(p Pos, res []*rx.Regexp) *Match {
+	lines := s.from(p)
+	for i, l := range lines {
+		for k, re := range res {
+			g, end := re.Find(l)
+			if g == nil {
+				continue
+			}
+			before := append(append([]string(nil), lines[:i]...), strings.TrimSuffix(l[:end], g[0]))
+			next := Pos{Line: max(p.Line, s.base) + i, Col: utf8.RuneCountInString(l[:end])}
+			if i == 0 && p.Line >= s.base {
+				next.Col += p.Col
+			}
+			return &Match{Index: k, Text: g[0], Groups: g, Before: strings.Join(before, "\n"), Next: next}
+		}
+	}
+	return nil
+}
+
+func (s *Stream) wait() <-chan struct{} {
+	if s.changed == nil {
+		s.changed = make(chan struct{})
+	}
+	return s.changed
+}
+
+// Wait blocks until a line after p matches one of the patterns. Patterns see
+// one line at a time.
+func (s *Stream) Wait(ctx context.Context, p Pos, res ...*rx.Regexp) (*Match, error) {
+	for {
+		s.mu.Lock()
+		m := s.find(p, res)
+		ch := s.wait()
+		s.mu.Unlock()
+		if m != nil {
+			return m, nil
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// WaitIdle blocks until the unfinished line satisfies ok and no output arrived
+// for the quiet period.
+func (s *Stream) WaitIdle(ctx context.Context, quiet time.Duration, ok func(line string) bool) error {
+	for {
+		s.mu.Lock()
+		line, idle, ch := string(s.line), time.Since(s.last), s.wait()
+		s.mu.Unlock()
+		var timer <-chan time.Time
+		if ok == nil || ok(line) {
+			if idle >= quiet {
+				return nil
+			}
+			timer = time.After(quiet - idle)
+		}
+		select {
+		case <-ch:
+		case <-timer:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
