@@ -1,0 +1,10 @@
+node_modules/
+/frontend/dist/*
+!/frontend/dist/.gitkeep
+/build/bin/
+/dist/
+*.test
+*.exe
+.DS_Store
+/frontend/test-results/
+/frontend/playwright-report/

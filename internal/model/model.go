@@ -1,0 +1,273 @@
+// Package model holds the types that are stored on disk and shared with the UI.
+package model
+
+// Protocols.
+const (
+	ProtoSSH     = "ssh"
+	ProtoSSH1    = "ssh1"
+	ProtoTelnet  = "telnet"
+	ProtoTelnetS = "telnets"
+	ProtoRlogin  = "rlogin"
+	ProtoRaw     = "raw"
+	ProtoSerial  = "serial"
+	ProtoLocal   = "local"
+)
+
+// DefaultPort returns the usual port of a protocol, or 0.
+func DefaultPort(proto string) int {
+	switch proto {
+	case ProtoSSH, ProtoSSH1:
+		return 22
+	case ProtoTelnet:
+		return 23
+	case ProtoTelnetS:
+		return 992
+	case ProtoRlogin:
+		return 513
+	}
+	return 0
+}
+
+// Session is a saved connection profile. Zero values inside Terminal,
+// Highlight and Logging mean "use the global default".
+type Session struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Folder       string   `json:"folder,omitempty"` // slash separated
+	Protocol     string   `json:"protocol"`
+	Host         string   `json:"host,omitempty"`
+	Port         int      `json:"port,omitempty"`
+	Username     string   `json:"username,omitempty"`
+	CredentialID string   `json:"credentialId,omitempty"`
+	Tags         []string `json:"tags,omitempty"`
+	Notes        string   `json:"notes,omitempty"`
+	Color        string   `json:"color,omitempty"`
+	Production   bool     `json:"production,omitempty"` // extra confirmation before pasting or broadcasting
+
+	SSH      SSHOptions      `json:"ssh"`
+	Telnet   TelnetOptions   `json:"telnet"`
+	Serial   SerialOptions   `json:"serial"`
+	Local    LocalOptions    `json:"local"`
+	Proxy    ProxyOptions    `json:"proxy"`
+	Terminal TerminalOptions `json:"terminal"`
+
+	Highlight HighlightOptions `json:"highlight"`
+	Logging   LogOptions       `json:"logging"`
+
+	LoginSteps    []LoginStep `json:"loginSteps,omitempty"`
+	KeepAlive     KeepAlive   `json:"keepAlive"`
+	AutoReconnect bool        `json:"autoReconnect,omitempty"`
+	ButtonBar     string      `json:"buttonBar,omitempty"`
+	Triggers      []string    `json:"triggers,omitempty"` // trigger IDs, empty = all global ones
+}
+
+type SSHOptions struct {
+	Algorithms    string        `json:"algorithms,omitempty"` // "", modern, standard, legacy, custom
+	Custom        AlgorithmSet  `json:"custom"`
+	IdentityFiles []string      `json:"identityFiles,omitempty"`
+	NoAgent       bool          `json:"noAgent,omitempty"`
+	NoPublicKey   bool          `json:"noPublicKey,omitempty"`
+	ForwardAgent  bool          `json:"forwardAgent,omitempty"`
+	ForwardX11    bool          `json:"forwardX11,omitempty"`
+	X11Display    string        `json:"x11Display,omitempty"`
+	Jump          []string      `json:"jump,omitempty"` // session IDs or user@host:port, outermost first
+	Forwards      []PortForward `json:"forwards,omitempty"`
+	Command       string        `json:"command,omitempty"` // run instead of a shell
+	NoPTY         bool          `json:"noPty,omitempty"`
+	Env           []string      `json:"env,omitempty"` // KEY=value
+}
+
+type AlgorithmSet struct {
+	KeyExchanges []string `json:"kex,omitempty"`
+	Ciphers      []string `json:"ciphers,omitempty"`
+	MACs         []string `json:"macs,omitempty"`
+	HostKeys     []string `json:"hostKeys,omitempty"`
+}
+
+type PortForward struct {
+	ID       string `json:"id"`
+	Name     string `json:"name,omitempty"`
+	Kind     string `json:"kind"` // local, remote, dynamic
+	BindHost string `json:"bindHost,omitempty"`
+	BindPort int    `json:"bindPort"`
+	DestHost string `json:"destHost,omitempty"`
+	DestPort int    `json:"destPort,omitempty"`
+	Manual   bool   `json:"manual,omitempty"` // do not start on connect
+}
+
+type TelnetOptions struct {
+	Passive   bool `json:"passive,omitempty"`   // wait for the server to negotiate
+	NoTLSAuth bool `json:"noTlsAuth,omitempty"` // telnets: accept any certificate
+	BreakIAC  bool `json:"breakIac,omitempty"`
+}
+
+type SerialOptions struct {
+	Device   string `json:"device,omitempty"`
+	Baud     int    `json:"baud,omitempty"`
+	DataBits int    `json:"dataBits,omitempty"`
+	Parity   string `json:"parity,omitempty"` // none, odd, even, mark, space
+	StopBits string `json:"stopBits,omitempty"`
+	Flow     string `json:"flow,omitempty"` // none, xonxoff
+	NoDTR    bool   `json:"noDtr,omitempty"`
+	NoRTS    bool   `json:"noRts,omitempty"`
+}
+
+type LocalOptions struct {
+	Command string   `json:"command,omitempty"` // empty = login shell / PowerShell
+	Args    []string `json:"args,omitempty"`
+	Dir     string   `json:"dir,omitempty"`
+}
+
+type ProxyOptions struct {
+	Kind     string `json:"kind,omitempty"` // "", socks5, socks4, http
+	Host     string `json:"host,omitempty"`
+	Port     int    `json:"port,omitempty"`
+	Username string `json:"username,omitempty"`
+}
+
+type TerminalOptions struct {
+	Type          string  `json:"type,omitempty"`
+	Encoding      string  `json:"encoding,omitempty"`
+	Scrollback    int     `json:"scrollback,omitempty"`
+	FontFamily    string  `json:"fontFamily,omitempty"`
+	FontSize      float64 `json:"fontSize,omitempty"`
+	LineHeight    float64 `json:"lineHeight,omitempty"`
+	Theme         string  `json:"theme,omitempty"`
+	CursorStyle   string  `json:"cursorStyle,omitempty"`
+	CursorBlink   string  `json:"cursorBlink,omitempty"` // "", on, off
+	Backspace     string  `json:"backspace,omitempty"`   // "", del, bs
+	EnterSends    string  `json:"enterSends,omitempty"`  // "", cr, lf, crlf
+	LocalEcho     string  `json:"localEcho,omitempty"`   // "", auto, on, off
+	ImplicitCR    string  `json:"implicitCr,omitempty"`  // treat a bare LF as CR LF
+	CharDelayMs   int     `json:"charDelayMs,omitempty"`
+	LineDelayMs   int     `json:"lineDelayMs,omitempty"`
+	PromptPattern string  `json:"promptPattern,omitempty"` // wait for this regex between pasted lines
+	Timestamps    string  `json:"timestamps,omitempty"`    // "", on, off
+}
+
+type HighlightOptions struct {
+	Mode string   `json:"mode,omitempty"` // "" (auto), auto, sets, off
+	Sets []string `json:"sets,omitempty"`
+}
+
+type LogOptions struct {
+	Auto       string `json:"auto,omitempty"` // "", on, off
+	Path       string `json:"path,omitempty"` // template
+	Format     string `json:"format,omitempty"`
+	Timestamps string `json:"timestamps,omitempty"`
+	Overwrite  string `json:"overwrite,omitempty"`
+}
+
+// LoginStep waits for a pattern and then sends a macro.
+type LoginStep struct {
+	Expect     string `json:"expect"`
+	Send       string `json:"send"`
+	TimeoutSec int    `json:"timeoutSec,omitempty"`
+	Optional   bool   `json:"optional,omitempty"`
+}
+
+type KeepAlive struct {
+	Seconds int    `json:"seconds,omitempty"`
+	Send    string `json:"send,omitempty"` // macro; empty = protocol level no-op
+}
+
+// Credential is a reusable login. The secrets live in the vault.
+type Credential struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Username     string `json:"username"`
+	IdentityFile string `json:"identityFile,omitempty"`
+}
+
+// Button is one macro button.
+type Button struct {
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Tooltip string `json:"tooltip,omitempty"`
+	Color   string `json:"color,omitempty"`
+	Action  string `json:"action"` // send, script, session, command
+	Value   string `json:"value"`
+	Target  string `json:"target,omitempty"` // "", all, broadcast
+	Hotkey  string `json:"hotkey,omitempty"`
+	Confirm bool   `json:"confirm,omitempty"`
+}
+
+type ButtonBar struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Builtin bool     `json:"builtin,omitempty"`
+	Buttons []Button `json:"buttons"`
+}
+
+// Snippet is a longer reusable command.
+type Snippet struct {
+	ID     string   `json:"id"`
+	Name   string   `json:"name"`
+	Folder string   `json:"folder,omitempty"`
+	Body   string   `json:"body"`
+	Tags   []string `json:"tags,omitempty"`
+}
+
+// Trigger reacts to a line of output.
+type Trigger struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Pattern     string `json:"pattern"`
+	MatchCase   bool   `json:"matchCase,omitempty"`
+	Action      string `json:"action"` // notify, bell, send, script, mark
+	Value       string `json:"value,omitempty"`
+	CooldownSec int    `json:"cooldownSec,omitempty"`
+	Disabled    bool   `json:"disabled,omitempty"`
+}
+
+// Settings are the global options.
+type Settings struct {
+	Appearance   string            `json:"appearance"` // system, light, dark
+	Accent       string            `json:"accent,omitempty"`
+	Terminal     TerminalOptions   `json:"terminal"`
+	Highlight    HighlightOptions  `json:"highlight"`
+	OverANSI     bool              `json:"overAnsi"` // highlight text the server already coloured
+	Logging      LogOptions        `json:"logging"`
+	Algorithms   string            `json:"algorithms"`
+	KeepAlive    KeepAlive         `json:"keepAlive"`
+	ConnectSec   int               `json:"connectSec"`
+	CopyOnSelect bool              `json:"copyOnSelect"`
+	RightClick   string            `json:"rightClick"` // menu, paste
+	PasteGuard   string            `json:"pasteGuard"` // multiline, always, never
+	BellStyle    string            `json:"bellStyle"`  // visual, sound, none
+	ConfirmClose bool              `json:"confirmClose"`
+	RestoreTabs  bool              `json:"restoreTabs"`
+	ScriptDir    string            `json:"scriptDir,omitempty"`
+	PythonPath   string            `json:"pythonPath,omitempty"`
+	Keymap       map[string]string `json:"keymap,omitempty"`   // command -> chord
+	KeySends     []KeySend         `json:"keySends,omitempty"` // chord -> macro
+	WordChars    string            `json:"wordChars"`
+}
+
+type KeySend struct {
+	Chord string `json:"chord"`
+	Send  string `json:"send"`
+}
+
+// DefaultSettings returns the settings of a fresh install.
+func DefaultSettings() Settings {
+	return Settings{
+		Appearance: "dark",
+		Terminal: TerminalOptions{
+			Type: "xterm-256color", Encoding: "utf-8", Scrollback: 20000,
+			FontFamily: "JetBrains Mono", FontSize: 13, LineHeight: 1.15, Theme: "giga-dark",
+			CursorStyle: "block", CursorBlink: "on", Backspace: "del", EnterSends: "cr",
+			LocalEcho: "auto", ImplicitCR: "off", Timestamps: "off",
+		},
+		Highlight:    HighlightOptions{Mode: "auto"},
+		Logging:      LogOptions{Auto: "off", Path: "%N/%Y-%M-%D_%h%m%s.log", Format: "clean", Timestamps: "off", Overwrite: "off"},
+		Algorithms:   "standard",
+		KeepAlive:    KeepAlive{Seconds: 60},
+		ConnectSec:   20,
+		RightClick:   "menu",
+		PasteGuard:   "multiline",
+		BellStyle:    "visual",
+		ConfirmClose: true,
+		WordChars:    " ()[]{}'\",;|",
+	}
+}

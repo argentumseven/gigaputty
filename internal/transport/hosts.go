@@ -1,0 +1,315 @@
+package transport
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/md5"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	ssh "github.com/argentumseven/gigaputty/internal/xssh"
+	"github.com/argentumseven/gigaputty/internal/xssh/knownhosts"
+)
+
+// HostStore remembers server identities in OpenSSH known_hosts format. The
+// user's own ~/.ssh/known_hosts is consulted but never written.
+type HostStore struct {
+	Path   string
+	System string
+	mu     sync.Mutex
+}
+
+// KnownHost is one stored entry.
+type KnownHost struct {
+	Line    int    `json:"line"`
+	Hosts   string `json:"hosts"`
+	KeyType string `json:"keyType"`
+	SHA256  string `json:"sha256"`
+}
+
+// Fingerprints of a key blob.
+func fingerprintSHA256(blob []byte) string {
+	sum := sha256.Sum256(blob)
+	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
+}
+
+func fingerprintMD5(blob []byte) string {
+	sum := md5.Sum(blob)
+	parts := make([]string, len(sum))
+	for i, b := range sum {
+		parts[i] = hex.EncodeToString([]byte{b})
+	}
+	return strings.Join(parts, ":")
+}
+
+func (h *HostStore) files() (out []string) {
+	for _, f := range []string{h.Path, h.System} {
+		if f == "" {
+			continue
+		}
+		if _, err := os.Stat(f); err == nil {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// lookup returns the trusted keys for addr. It reads line by line so that one
+// malformed or unsupported line does not disable host key checking.
+func (h *HostStore) lookup(addr string, key ssh.PublicKey) (trusted bool, known []ssh.PublicKey, revoked bool) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		host, port = addr, "22"
+	}
+	remote := &net.TCPAddr{IP: net.IPv4zero}
+	fmt.Sscan(port, &remote.Port)
+	probe := key
+	if probe == nil {
+		probe = placeholderKey{}
+	}
+	for _, f := range h.files() {
+		cb, err := h.callback(f)
+		if err != nil {
+			continue
+		}
+		err = cb(net.JoinHostPort(host, port), remote, probe)
+		var ke *knownhosts.KeyError
+		var re *knownhosts.RevokedError
+		switch {
+		case err == nil:
+			trusted = true
+		case errors.As(err, &re):
+			revoked = true
+		case errors.As(err, &ke):
+			for _, w := range ke.Want {
+				known = append(known, w.Key)
+			}
+		}
+	}
+	return trusted, known, revoked
+}
+
+func (h *HostStore) callback(file string) (ssh.HostKeyCallback, error) {
+	if cb, err := knownhosts.New(file); err == nil {
+		return cb, nil
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	tmp, err := os.CreateTemp("", "gp-known-hosts")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		if _, _, _, _, _, err := ssh.ParseKnownHosts(line); err == nil {
+			tmp.Write(append(line, '\n'))
+		}
+	}
+	return knownhosts.New(tmp.Name())
+}
+
+type placeholderKey struct{}
+
+func (placeholderKey) Type() string                        { return "none" }
+func (placeholderKey) Marshal() []byte                     { return []byte("none") }
+func (placeholderKey) Verify([]byte, *ssh.Signature) error { return errors.New("placeholder") }
+
+func (h *HostStore) append(addr string, key ssh.PublicKey) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(h.Path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(h.Path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = fmt.Fprintln(f, knownhosts.Line([]string{addr}, key))
+	return err
+}
+
+// forget drops all plain entries for addr from our own file.
+func (h *HostStore) forget(addr string) error {
+	want := knownhosts.Normalize(addr)
+	return h.rewrite(func(_ int, hosts []string) bool { return !slices.Contains(hosts, want) })
+}
+
+func (h *HostStore) rewrite(keep func(line int, hosts []string) bool) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	data, err := os.ReadFile(h.Path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var out bytes.Buffer
+	for i, line := range strings.SplitAfter(string(data), "\n") {
+		if _, hosts, _, _, _, err := ssh.ParseKnownHosts([]byte(line)); err == nil && !keep(i+1, hosts) {
+			continue
+		}
+		out.WriteString(line)
+	}
+	tmp := h.Path + ".tmp"
+	if err := os.WriteFile(tmp, out.Bytes(), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, h.Path)
+}
+
+// List returns our own entries.
+func (h *HostStore) List() ([]KnownHost, error) {
+	f, err := os.Open(h.Path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []KnownHost{}, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+	out := []KnownHost{}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 1<<20)
+	for n := 1; sc.Scan(); n++ {
+		_, hosts, key, _, _, err := ssh.ParseKnownHosts(sc.Bytes())
+		if err != nil {
+			continue
+		}
+		out = append(out, KnownHost{Line: n, Hosts: strings.Join(hosts, ","), KeyType: key.Type(), SHA256: fingerprintSHA256(key.Marshal())})
+	}
+	return out, sc.Err()
+}
+
+// Remove deletes the entry at line, if it still holds the given fingerprint.
+func (h *HostStore) Remove(line int, sha256 string) error {
+	list, err := h.List()
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(list, func(k KnownHost) bool { return k.Line == line && k.SHA256 == sha256 }) {
+		return errors.New("the entry has changed, reload the list")
+	}
+	return h.rewrite(func(n int, _ []string) bool { return n != line })
+}
+
+func keyBits(key ssh.PublicKey) int {
+	if ck, ok := key.(ssh.CryptoPublicKey); ok {
+		switch k := ck.CryptoPublicKey().(type) {
+		case *rsa.PublicKey:
+			return k.N.BitLen()
+		case *ecdsa.PublicKey:
+			return k.Curve.Params().BitSize
+		}
+	}
+	switch key.Type() {
+	case ssh.KeyAlgoED25519:
+		return 256
+	case ssh.KeyAlgoED448:
+		return 456
+	case ssh.InsecureKeyAlgoDSA:
+		return 1024
+	}
+	return 0
+}
+
+// check verifies key for addr, asking the user when it is not known.
+func (h *HostStore) check(ctx context.Context, o *Options, addr string, key ssh.PublicKey) error {
+	trusted, known, revoked := h.lookup(addr, key)
+	if revoked {
+		return errors.New("the server's host key is marked as revoked")
+	}
+	if trusted {
+		return nil
+	}
+	q := HostKeyQuestion{
+		Host: addr, KeyType: key.Type(), Bits: keyBits(key),
+		SHA256: fingerprintSHA256(key.Marshal()), MD5: fingerprintMD5(key.Marshal()),
+		Changed: len(known) > 0,
+	}
+	for _, k := range known {
+		q.Known = append(q.Known, k.Type()+" "+fingerprintSHA256(k.Marshal()))
+	}
+	if key.Type() == ssh.InsecureKeyAlgoDSA {
+		q.Weak = "DSA keys are obsolete"
+	} else if key.Type() == ssh.KeyAlgoRSA && q.Bits < 2048 {
+		q.Weak = fmt.Sprintf("a %d-bit RSA key can be forged by a determined attacker", q.Bits)
+	}
+	d, err := o.Prompter.HostKey(ctx, q)
+	if err != nil {
+		return err
+	}
+	switch d {
+	case Always:
+		if q.Changed {
+			if err := h.forget(addr); err != nil {
+				return err
+			}
+		}
+		return h.append(addr, key)
+	case Once:
+		return nil
+	}
+	return errors.New("the host key was not accepted")
+}
+
+// preferKnown moves the algorithms of already trusted keys to the front, so a
+// server with several keys presents the one that can be verified.
+func (h *HostStore) preferKnown(addr string, algos []string) []string {
+	_, known, _ := h.lookup(addr, nil)
+	if len(known) == 0 {
+		return algos
+	}
+	match := func(a string) bool {
+		return slices.ContainsFunc(known, func(k ssh.PublicKey) bool {
+			t := k.Type()
+			return a == t || t == ssh.KeyAlgoRSA && (a == ssh.KeyAlgoRSASHA256 || a == ssh.KeyAlgoRSASHA512)
+		})
+	}
+	var first, rest []string
+	for _, a := range algos {
+		if match(a) {
+			first = append(first, a)
+		} else {
+			rest = append(rest, a)
+		}
+	}
+	return append(first, rest...)
+}
+
+func (h *HostStore) checkCertificate(ctx context.Context, o *Options, cs tls.ConnectionState) error {
+	if len(cs.PeerCertificates) == 0 {
+		return errors.New("no certificate")
+	}
+	opts := x509.VerifyOptions{DNSName: o.Session.Host, Intermediates: x509.NewCertPool()}
+	for _, c := range cs.PeerCertificates[1:] {
+		opts.Intermediates.AddCert(c)
+	}
+	leaf := cs.PeerCertificates[0]
+	if _, err := leaf.Verify(opts); err == nil {
+		return nil
+	}
+	key, err := ssh.NewPublicKey(leaf.PublicKey)
+	if err != nil {
+		return err
+	}
+	return h.check(ctx, o, sessionAddr(o.Session), key)
+}
