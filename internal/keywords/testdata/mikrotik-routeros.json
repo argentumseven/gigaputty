@@ -31,5 +31,6 @@
 ["                  version: 7.12.1 (stable)", {"7.12.1 (stable)": "info"}],
 ["                 cpu-load: 85%", {"cpu-load: 85%": "bad"}],
 ["                 cpu-load: 4%", {"cpu-load: 4%": "number"}],
-["               board-name: CCR2004-1G-12S+2XS", {"CCR2004-1G-12S+2XS": "identity"}]
+["               board-name: CCR2004-1G-12S+2XS", {"CCR2004-1G-12S+2XS": "identity"}],
+["Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd", {"Up/Down": "muted"}]
 ]

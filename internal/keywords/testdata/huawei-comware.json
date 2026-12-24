@@ -38,5 +38,6 @@
 ["interface Eth-Trunk1", {"interface": "keyword", "Eth-Trunk1": "interface"}],
 [" rule 5 permit ip source 10.0.0.0 0.0.0.255", {"permit": "good", "0.0.0.255": "netmask", "rule": "command"}],
 [" rule 10 deny ip", {"deny": "bad"}],
-[" port link-type trunk", {"port": "command"}]
+[" port link-type trunk", {"port": "command"}],
+["Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd", {"Up/Down": "muted"}]
 ]

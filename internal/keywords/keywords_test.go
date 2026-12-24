@@ -19,7 +19,7 @@ func newLib(t *testing.T) *Library {
 func TestBuiltinSets(t *testing.T) {
 	l := newLib(t)
 	sets, problems := l.List()
-	if len(sets) != 24 || len(problems) != 0 {
+	if len(sets) != 25 || len(problems) != 0 {
 		t.Fatalf("%d sets, problems %v", len(sets), problems)
 	}
 	for _, s := range sets {

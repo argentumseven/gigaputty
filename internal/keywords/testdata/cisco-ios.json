@@ -158,5 +158,9 @@
 ["  Reason: Kernel Panic", {"Reason: Kernel Panic": "bad"}],
 ["  NXOS: version 10.3(4a)", {"version 10.3(4a)": "info"}],
 ["route-policy EDGE-IN", {"route-policy": "keyword"}],
-["1    54   48x10/25G + 6x40/100G Ethernet Module  N9K-C93180YC-FX  active *", {"N9K-C93180YC-FX": "identity", "active *": "good"}]
+["1    54   48x10/25G + 6x40/100G Ethernet Module  N9K-C93180YC-FX  active *", {"N9K-C93180YC-FX": "identity", "active *": "good"}],
+["Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd", {"Up/Down": "muted"}],
+["       Current Software state = STANDBY HOT", {"STANDBY HOT": "good"}],
+[" no shutdown", {"no shutdown": "good"}],
+["Interface              IP-Address      OK? Method Status                Protocol", {"Interface              IP-Address": null}]
 ]

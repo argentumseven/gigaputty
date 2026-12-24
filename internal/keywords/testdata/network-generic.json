@@ -29,5 +29,6 @@
 ["Uptime 41 days, 2 hours", {"41 days, 2 hours": "time"}],
 ["Memory 97% used, disk 84% used, CPU 97% idle", {"97%": "bad", "84%": "warn", "97% idle": null}],
 ["Rate 412 Mbps, 1.2 GB, 41 °C, \"core uplink\"", {"1.2 GB": "number", "\"core uplink\"": "string", "41 °C": "number"}],
-["Input rate 1842 bps", {"1842 bps": "number"}]
+["Input rate 1842 bps", {"1842 bps": "number"}],
+["Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd", {"Up/Down": "muted"}]
 ]

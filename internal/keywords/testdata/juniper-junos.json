@@ -79,5 +79,6 @@
 ["!   protocols { ... }", {"!   protocols { ... }": "warn"}],
 ["Model: mx240", {"mx240": "identity"}],
 ["Junos: 21.4R3-S5.4", {"Junos: 21.4R3-S5.4": "info"}],
-["0   2026-12-24 09:14:02 UTC by netadmin via cli", {"netadmin": "user"}]
+["0   2026-12-24 09:14:02 UTC by netadmin via cli", {"netadmin": "user"}],
+["Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd", {"Up/Down": "muted"}]
 ]

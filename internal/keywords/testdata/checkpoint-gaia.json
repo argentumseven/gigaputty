@@ -26,5 +26,6 @@
 ["This is Check Point's software version R81.20 - Build 012", {"R81.20 - Build 012": "info"}],
 ["IKE failure: No proposal chosen", {"IKE failure": "bad", "No proposal chosen": "bad"}],
 ["Quick Mode completion", {"Quick Mode completion": "good"}],
-["Platform: Check Point 6600", {"Check Point 6600": "identity"}]
+["Platform: Check Point 6600", {"Check Point 6600": "identity"}],
+["Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd", {"Up/Down": "muted"}]
 ]

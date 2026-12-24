@@ -37,5 +37,6 @@
 ["        set action accept", {"set action accept": "good"}],
 ["        set srcaddr \"all\"", {"set srcaddr \"all\"": "warn"}],
 ["        set allowaccess ping http ssh", {"http": "warn", "allowaccess": "command"}],
-["config firewall policy", {"config": "keyword"}]
+["config firewall policy", {"config": "keyword"}],
+["Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd", {"Up/Down": "muted"}]
 ]

@@ -35,5 +35,6 @@
 ["Maximum Physical Interfaces       : Unlimited      perpetual", {"perpetual": "warn"}],
 [" security-level 100", {"security-level 100": "vlan"}],
 ["object network WEB-SRV", {"object": "keyword", "WEB-SRV": "identity"}],
-[" nameif inside", {"inside": "interface"}]
+[" nameif inside", {"inside": "interface"}],
+["Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd", {"Up/Down": "muted"}]
 ]

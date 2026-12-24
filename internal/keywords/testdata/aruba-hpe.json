@@ -28,5 +28,6 @@
 ["1/1  Absent", {"Absent": "muted"}],
 ["1/2  Output fault", {"Output fault": "bad"}],
 ["Version      : FL.10.13.1000", {"FL.10.13.1000": "info"}],
-["JL658A 6300M", {"JL658A": "identity"}]
+["JL658A 6300M", {"JL658A": "identity"}],
+["Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd", {"Up/Down": "muted"}]
 ]

@@ -32,5 +32,6 @@
 ["set firewall name WAN_IN rule 20 action accept", {"action accept": "good"}],
 ["set system login user vyos authentication plaintext-password hunter22", {"plaintext-password hunter22": "bad"}],
 ["set system login user vyos authentication encrypted-password $6$abc", {"encrypted-password $6$abc": "expected"}],
-["Version:          VyOS 1.4.0", {"VyOS 1.4.0": "info"}]
+["Version:          VyOS 1.4.0", {"VyOS 1.4.0": "info"}],
+["Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd", {"Up/Down": "muted"}]
 ]

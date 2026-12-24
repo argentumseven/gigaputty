@@ -67,5 +67,6 @@
 ["0 errors, no failures", {"0 errors": "good"}],
 ["warning: package is deprecated", {"warning": "warn", "deprecated": "warn"}],
 ["process exited with code 137", {"exited with code 137": "bad"}],
-["sshd[4821]: received SIGTERM", {"4821": "number", "SIGTERM": "warn"}]
+["sshd[4821]: received SIGTERM", {"4821": "number", "SIGTERM": "warn"}],
+["docker0          DOWN           172.17.0.1/16", {"DOWN": "muted"}]
 ]

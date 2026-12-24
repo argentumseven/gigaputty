@@ -22,5 +22,6 @@
 ["i-sid 100120 elan", {"i-sid": "protocol", "100120": "vlan", "elan": "protocol"}],
 ["Power Supply 1 State: Powered On", {"Powered On": "good"}],
 ["ExtremeXOS version 31.7.1.4", {"ExtremeXOS version 31.7.1.4": "info"}],
-["System Type:      X460G2-48t-10G4", {"X460G2-48t-10G4": "identity"}]
+["System Type:      X460G2-48t-10G4", {"X460G2-48t-10G4": "identity"}],
+["Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd", {"Up/Down": "muted"}]
 ]

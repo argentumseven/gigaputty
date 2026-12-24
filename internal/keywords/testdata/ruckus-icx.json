@@ -22,5 +22,6 @@
 ["vlan 10 name USERS by port", {"vlan": "keyword"}],
 [" tagged ethe 1/1/1 ethe 1/2/1", {"tagged": "vlan", "ethe 1/1/1": "interface"}],
 ["snmp-server community public ro", {"snmp-server": "keyword"}],
-[" password hunter22", {"password hunter22": "warn"}]
+[" password hunter22", {"password hunter22": "warn"}],
+["Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd", {"Up/Down": "muted"}]
 ]

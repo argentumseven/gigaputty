@@ -40,5 +40,6 @@
 ["1    to-dr    203.0.113.8   inactive", {"inactive": "bad"}],
 ["hostname: fw1", {"hostname": "keyword"}],
 ["model: PA-3220", {"model": "keyword", "PA-3220": "identity"}],
-["set rulebase security rules temp source any destination any application any service any action allow", {"rulebase": "keyword", "source any": "warn", "action": "command"}]
+["set rulebase security rules temp source any destination any application any service any action allow", {"rulebase": "keyword", "source any": "warn", "action": "command"}],
+["Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd", {"Up/Down": "muted"}]
 ]
