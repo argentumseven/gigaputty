@@ -10,21 +10,38 @@
 //	{{username}}        and password, enable, host, port, name, date, time,
 //	                    clipboard, selection
 //	{{?Label}}          ask before sending; {{?Label|default|choice|choice}}
+//	{{?Label /regex/}}  accept only answers that match
 //	{{?!Label}}         ask without showing the input
-//	{{wait:regex}}      wait for output, up to 30 seconds
 //	{{sleep:500}}       pause in milliseconds
 //	{{break}}           send a break
 //	{{snippet:Name}}    insert a snippet
+//
+// Output of the session can steer a macro:
+//
+//	{{wait:regex}}      wait for output, up to 30 seconds, then stop
+//	{{wait 90:regex}}   another time limit in seconds
+//	{{wait 5 or continue:regex}}   carry on when nothing matches
+//	{{$name}} {{$1}}    text matched by (?<name>…) or the first group of the
+//	                    latest wait or if; {{$0}} is the whole match
+//	{{if:regex}}…{{else}}…{{end}}  test the output that the last wait looked at,
+//	                    from the text sent before it
+//	{{if $name:regex}}  test a captured value
+//	{{if ?Label:regex}} test an answer
+//	{{for port:1-24}}…{{end}}      repeat for a list such as 1-8,12 or
+//	                    Gi1/0/1-4 Te1/1/1; the value is {{$port}}. The list may
+//	                    contain tags, for example {{for port:{{?Ports|1-4}}}}
 package macro
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/argentumseven/gigaputty/internal/rx"
 )
@@ -35,66 +52,153 @@ type Question struct {
 	Default string   `json:"default,omitempty"`
 	Choices []string `json:"choices,omitempty"`
 	Secret  bool     `json:"secret,omitempty"`
+	Pattern string   `json:"pattern,omitempty"` // the whole answer has to match
+
+	re *rx.Regexp
+}
+
+// Check reports why an answer is not acceptable.
+func (q *Question) Check(answer string) error {
+	if q.re != nil && !q.re.Match(answer) {
+		if q.Secret {
+			answer = "the answer"
+		} else {
+			answer = strconv.Quote(answer)
+		}
+		return fmt.Errorf("%s: %s does not match %s", q.Label, answer, q.Pattern)
+	}
+	return nil
 }
 
 type kind int
 
 const (
-	kText kind = iota
-	kVar
-	kAsk
+	kText     kind = iota
+	kVar           // username, date …
+	kAsk           // answer to a question
+	kCaptured      // {{$name}}
 	kWait
 	kSleep
 	kBreak
+	kIf
+	kFor
 )
 
 type step struct {
 	kind kind
-	text string
+	text string // text, name, label or pattern
 	re   *rx.Regexp
 	d    time.Duration
+	soft bool // wait: carry on when the time runs out
+
+	of    []*step // if: the tested value, nil for output; for: the list
+	body  []*step
+	other []*step // after {{else}}
 }
 
 // Macro is a parsed macro.
 type Macro struct {
-	steps     []step
+	steps     []*step
 	Questions []Question
 }
+
+// ErrTimeout is returned by Env.Wait when nothing matched in time.
+var ErrTimeout = errors.New("no matching output in time")
 
 // Env runs the effects of a macro.
 type Env interface {
 	Send(ctx context.Context, data string) error
 	Break() error
-	Wait(ctx context.Context, re *rx.Regexp, timeout time.Duration) error
+	// Wait returns the groups of the first match after the previous one. It
+	// starts looking at the output that followed the last Send.
+	Wait(ctx context.Context, re *rx.Regexp, timeout time.Duration) ([]string, error)
+	// Output returns what arrived since the last Send.
+	Output() string
 	// Var returns username, password, enable, host, port, name, clipboard
 	// or selection.
 	Var(ctx context.Context, name string) (string, error)
 	Ask(ctx context.Context, q []Question) (map[string]string, error)
 }
 
-// WaitTimeout limits {{wait:…}}.
-const WaitTimeout = 30 * time.Second
+const (
+	// WaitTimeout limits {{wait:…}} without a time of its own.
+	WaitTimeout = 30 * time.Second
+	// maxRounds limits all loops of one run together.
+	maxRounds = 10000
+)
 
-var variables = []string{"username", "password", "enable", "host", "port", "name", "date", "time", "clipboard", "selection"}
+var (
+	variables = []string{"username", "password", "enable", "host", "port", "name", "date", "time", "clipboard", "selection"}
+
+	reWait     = regexp.MustCompile(`^wait(?:\s+(\d+)\s*s?)?(?:\s+or\s+(continue|stop))?$`)
+	reIf       = regexp.MustCompile(`^if(?:\s+\$(\w+)|\s+\?(.+))?$`)
+	reFor      = regexp.MustCompile(`^for\s+(\w+)$`)
+	reCaptured = regexp.MustCompile(`^\$(\w+)$`)
+	reTemplate = regexp.MustCompile(`^-?\s*(?:if|range|with|define|block)\s`)
+	reRange    = regexp.MustCompile(`^(.*?)(\d+)-(\d+)$`)
+)
+
+// block is an open {{if}} or {{for}}.
+type block struct {
+	list *[]*step
+	step *step
+	tag  string
+	// templates counts unfinished {{range …}} and similar tags of other tools,
+	// whose {{end}} is not ours.
+	templates int
+}
+
+type parser struct {
+	m       *Macro
+	snippet func(string) (string, bool)
+	depth   int
+	open    []*block
+	set     map[string]bool // names that something captures
+	waited  bool
+	used    []string
+}
 
 // Parse compiles a macro. snippet resolves {{snippet:Name}} and may be nil.
 func Parse(text string, snippet func(name string) (string, bool)) (*Macro, error) {
 	m := &Macro{}
-	return m, m.parse(text, snippet, 0)
+	p := &parser{m: m, snippet: snippet, set: map[string]bool{}}
+	if err := p.parse(text, &m.steps); err != nil {
+		return m, err
+	}
+	for _, name := range p.used {
+		if !p.set[name] {
+			return m, fmt.Errorf("nothing captures {{$%s}}", name)
+		}
+	}
+	return m, nil
 }
 
-func (m *Macro) add(s step) {
-	if n := len(m.steps); s.kind == kText && n > 0 && m.steps[n-1].kind == kText {
-		m.steps[n-1].text += s.text
+func (p *parser) top() *block { return p.open[len(p.open)-1] }
+
+func (p *parser) add(s step) {
+	list := p.top().list
+	if n := len(*list); s.kind == kText && n > 0 && (*list)[n-1].kind == kText {
+		(*list)[n-1].text += s.text
 		return
 	}
-	m.steps = append(m.steps, s)
+	*list = append(*list, &s)
 }
 
-func (m *Macro) parse(text string, snippet func(string) (string, bool), depth int) error {
-	if depth > 8 {
-		return errors.New("snippets include each other")
+// parse appends the steps of text to list. Blocks have to end inside text.
+func (p *parser) parse(text string, list *[]*step) error {
+	base := len(p.open)
+	p.open = append(p.open, &block{list: list})
+	if err := p.scan(text, base); err != nil {
+		return err
 	}
+	if b := p.top(); len(p.open) > base+1 {
+		return fmt.Errorf("{{%s}} has no {{end}}", b.tag)
+	}
+	p.open = p.open[:base]
+	return nil
+}
+
+func (p *parser) scan(text string, base int) error {
 	for i := 0; i < len(text); {
 		switch {
 		case text[i] == '\\' && i+1 < len(text):
@@ -102,44 +206,44 @@ func (m *Macro) parse(text string, snippet func(string) (string, bool), depth in
 			c := text[i]
 			i++
 			if j := strings.IndexByte(`rntbe\`, c); j >= 0 {
-				m.add(step{text: "\r\n\t\b\x1b\\"[j : j+1]})
+				p.add(step{text: "\r\n\t\b\x1b\\"[j : j+1]})
 				continue
 			}
 			switch {
 			case c == 'p':
-				m.add(step{kind: kSleep, d: time.Second})
+				p.add(step{kind: kSleep, d: time.Second})
 			case c == 'v':
-				m.add(step{kind: kVar, text: "clipboard"})
+				p.add(step{kind: kVar, text: "clipboard"})
 			case c == 'x' && i+2 <= len(text):
 				n, err := strconv.ParseUint(text[i:i+2], 16, 8)
 				if err != nil {
-					m.add(step{text: `\x`})
+					p.add(step{text: `\x`})
 					continue
 				}
-				m.add(step{text: string([]byte{byte(n)})})
+				p.add(step{text: string([]byte{byte(n)})})
 				i += 2
 			case c >= '0' && c <= '3' && i+2 <= len(text):
 				n, err := strconv.ParseUint(text[i-1:i+2], 8, 8)
 				if err != nil {
-					m.add(step{text: `\` + string(c)})
+					p.add(step{text: `\` + string(c)})
 					continue
 				}
-				m.add(step{text: string([]byte{byte(n)})})
+				p.add(step{text: string([]byte{byte(n)})})
 				i += 2
 			default:
-				m.add(step{text: `\` + string(c)}) // unknown escapes such as \. stay as typed
+				p.add(step{text: `\` + string(c)}) // unknown escapes such as \. stay as typed
 			}
 		case strings.HasPrefix(text[i:], "{{"):
 			end := strings.Index(text[i:], "}}")
 			if end < 0 {
-				m.add(step{text: text[i:]})
+				p.add(step{text: text[i:]})
 				return nil
 			}
 			// Let a pattern end in a brace: {{wait:a{2}}}
 			for i+end+2 < len(text) && text[i+end+2] == '}' {
 				end++
 			}
-			if err := m.tag(text[i+2:i+end], snippet, depth); err != nil {
+			if err := p.tag(text[i+2:i+end], base); err != nil {
 				return err
 			}
 			i += end + 2
@@ -150,128 +254,515 @@ func (m *Macro) parse(text string, snippet func(string) (string, bool), depth in
 			} else {
 				j += i + 1
 			}
-			m.add(step{text: text[i:j]})
+			p.add(step{text: text[i:j]})
 			i = j
 		}
 	}
 	return nil
 }
 
-func (m *Macro) tag(tag string, snippet func(string) (string, bool), depth int) error {
+func (p *parser) question(q string) error {
+	q, secret := strings.CutPrefix(q, "!")
+	question := Question{Secret: secret}
+	// The pattern may contain "|", so it is taken out before splitting.
+	bar := strings.IndexByte(q, '|')
+	if start := strings.Index(q, " /"); start >= 0 && (bar < 0 || start < bar) {
+		for i := start + 2; i < len(q); i++ {
+			if q[i] == '\\' {
+				i++
+			} else if q[i] == '/' && (i+1 == len(q) || q[i+1] == '|') {
+				question.Pattern = strings.ReplaceAll(q[start+2:i], `\/`, "/")
+				q = q[:start] + q[i+1:]
+				break
+			}
+		}
+	}
+	parts := strings.Split(q, "|")
+	if question.Label = strings.TrimSpace(parts[0]); question.Label == "" {
+		question.Label = "Value"
+	}
+	if len(parts) > 1 {
+		question.Default = parts[1]
+	}
+	if len(parts) > 2 {
+		question.Choices = parts[1:]
+	}
+	if question.Pattern != "" {
+		re, err := rx.Compile(`\A(?:`+question.Pattern+`)\z`, false)
+		if err != nil {
+			return fmt.Errorf("{{?%s}}: %w", question.Label, err)
+		}
+		question.re = re
+	}
+	if !slices.ContainsFunc(p.m.Questions, func(x Question) bool { return x.Label == question.Label }) {
+		p.m.Questions = append(p.m.Questions, question)
+	}
+	p.add(step{kind: kAsk, text: question.Label})
+	return nil
+}
+
+// captures notes the names that a pattern sets.
+func (p *parser) captures(re *rx.Regexp) {
+	for i, name := range re.Names() {
+		p.set[strconv.Itoa(i)] = true
+		if name != "" {
+			p.set[name] = true
+		}
+	}
+}
+
+func (p *parser) push(s step, tag string) {
+	s2 := &s
+	list := p.top().list
+	*list = append(*list, s2)
+	p.open = append(p.open, &block{list: &s2.body, step: s2, tag: tag})
+}
+
+func (p *parser) tag(tag string, base int) error {
 	if q, ok := strings.CutPrefix(tag, "?"); ok {
-		q, secret := strings.CutPrefix(q, "!")
-		p := strings.Split(q, "|")
-		question := Question{Label: strings.TrimSpace(p[0]), Secret: secret}
-		if question.Label == "" {
-			question.Label = "Value"
-		}
-		if len(p) > 1 {
-			question.Default = p[1]
-		}
-		if len(p) > 2 {
-			question.Choices = p[1:]
-		}
-		if !slices.ContainsFunc(m.Questions, func(x Question) bool { return x.Label == question.Label }) {
-			m.Questions = append(m.Questions, question)
-		}
-		m.add(step{kind: kAsk, text: question.Label})
+		return p.question(q)
+	}
+	if m := reCaptured.FindStringSubmatch(tag); m != nil && p.top().templates == 0 {
+		p.used = append(p.used, m[1])
+		p.add(step{kind: kCaptured, text: m[1]})
 		return nil
 	}
-	name, arg, _ := strings.Cut(tag, ":")
-	switch name = strings.ToLower(strings.TrimSpace(name)); {
-	case name == "wait":
+	head, arg, colon := strings.Cut(tag, ":")
+	name := strings.ToLower(strings.TrimSpace(head))
+	compile := func() (*rx.Regexp, error) {
 		re, err := rx.Compile(arg, false)
 		if err != nil {
-			return fmt.Errorf("{{%s}}: %w", tag, err)
+			return nil, fmt.Errorf("{{%s}}: %w", tag, err)
 		}
-		m.add(step{kind: kWait, re: re, text: arg})
-	case name == "sleep":
+		p.captures(re)
+		return re, nil
+	}
+	if colon {
+		if m := reWait.FindStringSubmatch(name); m != nil {
+			re, err := compile()
+			if err != nil {
+				return err
+			}
+			s := step{kind: kWait, re: re, text: arg, d: WaitTimeout, soft: m[2] == "continue"}
+			if m[1] != "" {
+				n, err := strconv.Atoi(m[1])
+				if err != nil || n < 1 || n > 24*3600 {
+					return fmt.Errorf("{{%s}}: expected 1 to 86400 seconds", tag)
+				}
+				s.d = time.Duration(n) * time.Second
+			}
+			p.waited = true
+			p.add(s)
+			return nil
+		}
+		// Names and labels keep their case.
+		if m := reIf.FindStringSubmatch(strings.TrimSpace(head)); m != nil {
+			s := step{kind: kIf, text: arg}
+			switch {
+			case m[1] != "":
+				p.used = append(p.used, m[1])
+				s.of = []*step{{kind: kCaptured, text: m[1]}}
+			case m[2] != "":
+				label := strings.TrimSpace(m[2])
+				if !slices.ContainsFunc(p.m.Questions, func(q Question) bool { return q.Label == label }) {
+					p.m.Questions = append(p.m.Questions, Question{Label: label})
+				}
+				s.of = []*step{{kind: kAsk, text: label}}
+			case !p.waited:
+				return fmt.Errorf("{{%s}} needs a {{wait:…}} before it", tag)
+			}
+			re, err := compile()
+			if err != nil {
+				return err
+			}
+			s.re = re
+			p.push(s, tag)
+			return nil
+		}
+		if m := reFor.FindStringSubmatch(strings.TrimSpace(head)); m != nil {
+			s := step{kind: kFor, text: m[1]}
+			if err := p.parse(arg, &s.of); err != nil {
+				return err
+			}
+			for _, x := range s.of {
+				if x.kind > kCaptured {
+					return fmt.Errorf("{{%s}}: the list can only contain text, questions and values", tag)
+				}
+			}
+			p.set[m[1]] = true
+			p.push(s, tag)
+			return nil
+		}
+	}
+	b := p.top()
+	switch {
+	case b.templates == 0 && len(p.open) > base+1 && name == "end" && !colon:
+		p.open = p.open[:len(p.open)-1]
+	case b.templates == 0 && len(p.open) > base+1 && name == "else" && !colon && b.step.kind == kIf && b.list == &b.step.body:
+		b.list = &b.step.other
+	case name == "sleep" && colon:
 		ms, err := strconv.Atoi(strings.TrimSpace(arg))
 		if err != nil || ms < 0 {
 			return fmt.Errorf("{{%s}}: expected milliseconds", tag)
 		}
-		m.add(step{kind: kSleep, d: time.Duration(ms) * time.Millisecond})
-	case name == "break":
-		m.add(step{kind: kBreak})
-	case name == "snippet":
+		p.add(step{kind: kSleep, d: time.Duration(ms) * time.Millisecond})
+	case name == "break" && !colon:
+		p.add(step{kind: kBreak})
+	case name == "snippet" && colon:
 		body, ok := "", false
-		if snippet != nil {
-			body, ok = snippet(strings.TrimSpace(arg))
+		if p.snippet != nil {
+			body, ok = p.snippet(strings.TrimSpace(arg))
 		}
 		if !ok {
 			return fmt.Errorf("there is no snippet named %q", strings.TrimSpace(arg))
 		}
-		return m.parse(body, snippet, depth+1)
-	case slices.Contains(variables, name):
-		m.add(step{kind: kVar, text: name})
+		if p.depth++; p.depth > 8 {
+			return errors.New("snippets include each other")
+		}
+		err := p.parse(body, b.list)
+		p.depth--
+		return err
+	case slices.Contains(variables, name) && !colon:
+		p.add(step{kind: kVar, text: name})
 	default:
-		m.add(step{text: "{{" + tag + "}}"}) // templates of other tools, e.g. docker --format
+		// Templates of other tools, e.g. docker --format, are sent as typed.
+		if reTemplate.MatchString(tag) {
+			b.templates++
+		} else if b.templates > 0 && strings.Trim(name, "- ") == "end" {
+			b.templates--
+		}
+		p.add(step{text: "{{" + tag + "}}"})
 	}
 	return nil
 }
 
+type runner struct {
+	env     Env
+	answers map[string]string
+	vars    map[string]string
+	buf     strings.Builder
+	screen  string // output seen by the last wait
+	rounds  int
+}
+
 // Run executes the macro.
 func (m *Macro) Run(ctx context.Context, env Env) error {
-	var answers map[string]string
+	r := &runner{env: env, vars: map[string]string{}}
 	if len(m.Questions) > 0 {
 		var err error
-		if answers, err = env.Ask(ctx, m.Questions); err != nil {
+		if r.answers, err = env.Ask(ctx, m.Questions); err != nil {
 			return err
 		}
-	}
-	// Join text into as few writes as possible, so a macro without pauses
-	// reaches the connection in one piece.
-	var buf strings.Builder
-	flush := func() error {
-		if buf.Len() == 0 {
-			return nil
-		}
-		s := buf.String()
-		buf.Reset()
-		return env.Send(ctx, s)
-	}
-	for _, s := range m.steps {
-		switch s.kind {
-		case kText:
-			buf.WriteString(s.text)
-		case kAsk:
-			buf.WriteString(answers[s.text])
-		case kVar:
-			switch s.text {
-			case "date":
-				buf.WriteString(time.Now().Format("2006-01-02"))
-			case "time":
-				buf.WriteString(time.Now().Format("15:04:05"))
-			default:
-				v, err := env.Var(ctx, s.text)
-				if err != nil {
-					return err
-				}
-				buf.WriteString(v)
-			}
-		default:
-			if err := flush(); err != nil {
+		for i := range m.Questions {
+			q := &m.Questions[i]
+			if err := q.Check(r.answers[q.Label]); err != nil {
 				return err
 			}
-			switch s.kind {
-			case kWait:
-				if err := env.Wait(ctx, s.re, WaitTimeout); err != nil {
-					return fmt.Errorf("waiting for %q: %w", s.text, err)
+		}
+	}
+	if err := r.run(ctx, m.steps); err != nil {
+		return err
+	}
+	return r.flush(ctx)
+}
+
+// flush sends the collected text, so that a macro without pauses reaches the
+// connection in one piece.
+func (r *runner) flush(ctx context.Context) error {
+	if r.buf.Len() == 0 {
+		return nil
+	}
+	s := r.buf.String()
+	r.buf.Reset()
+	return r.env.Send(ctx, s)
+}
+
+func (r *runner) value(ctx context.Context, s *step) (string, error) {
+	switch s.kind {
+	case kAsk:
+		return r.answers[s.text], nil
+	case kCaptured:
+		return r.vars[s.text], nil
+	case kVar:
+		switch s.text {
+		case "date":
+			return time.Now().Format("2006-01-02"), nil
+		case "time":
+			return time.Now().Format("15:04:05"), nil
+		}
+		return r.env.Var(ctx, s.text)
+	}
+	return s.text, nil
+}
+
+func (r *runner) values(ctx context.Context, list []*step) (string, error) {
+	var b strings.Builder
+	for _, s := range list {
+		v, err := r.value(ctx, s)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(v)
+	}
+	return b.String(), nil
+}
+
+// capture stores the groups of a match; nil clears them.
+func (r *runner) capture(re *rx.Regexp, groups []string) {
+	for i, name := range re.Names() {
+		v := ""
+		if i < len(groups) {
+			// What a device prints must not be able to press Enter.
+			v = strings.Map(func(c rune) rune {
+				if unicode.IsControl(c) {
+					return -1
 				}
-			case kBreak:
-				if err := env.Break(); err != nil {
+				return c
+			}, groups[i])
+		}
+		r.vars[strconv.Itoa(i)] = v
+		if name != "" {
+			r.vars[name] = v
+		}
+	}
+}
+
+func (r *runner) run(ctx context.Context, steps []*step) error {
+	for _, s := range steps {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		switch s.kind {
+		case kText, kVar, kAsk, kCaptured:
+			v, err := r.value(ctx, s)
+			if err != nil {
+				return err
+			}
+			r.buf.WriteString(v)
+		case kWait:
+			if err := r.flush(ctx); err != nil {
+				return err
+			}
+			groups, err := r.env.Wait(ctx, s.re, s.d)
+			if err != nil && (!s.soft || !errors.Is(err, ErrTimeout)) {
+				return fmt.Errorf("waiting for %q: %w", s.text, err)
+			}
+			r.screen = r.env.Output()
+			r.capture(s.re, groups)
+		case kBreak:
+			if err := r.flush(ctx); err != nil {
+				return err
+			}
+			if err := r.env.Break(); err != nil {
+				return err
+			}
+		case kSleep:
+			if err := r.flush(ctx); err != nil {
+				return err
+			}
+			select {
+			case <-time.After(s.d):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		case kIf:
+			subject := r.screen
+			if s.of != nil {
+				var err error
+				if subject, err = r.values(ctx, s.of); err != nil {
 					return err
 				}
-			case kSleep:
-				select {
-				case <-time.After(s.d):
-				case <-ctx.Done():
-					return ctx.Err()
+			}
+			branch := s.other
+			if groups, _ := s.re.Find(subject); groups != nil {
+				r.capture(s.re, groups)
+				branch = s.body
+			}
+			if err := r.run(ctx, branch); err != nil {
+				return err
+			}
+		case kFor:
+			list, err := r.values(ctx, s.of)
+			if err != nil {
+				return err
+			}
+			items, err := Expand(list)
+			if err != nil {
+				return err
+			}
+			for _, v := range items {
+				if r.rounds++; r.rounds > maxRounds {
+					return fmt.Errorf("stopped after %d repetitions", maxRounds)
+				}
+				r.vars[s.text] = v
+				if err := r.run(ctx, s.body); err != nil {
+					return err
 				}
 			}
 		}
 	}
-	return flush()
+	return nil
+}
+
+// Expand splits a list at commas and blanks and fills in ranges: "1-3,7" is
+// 1 2 3 7 and "Gi1/0/08-10" is Gi1/0/08 Gi1/0/09 Gi1/0/10.
+func Expand(list string) ([]string, error) {
+	var out []string
+	for _, item := range strings.FieldsFunc(list, func(c rune) bool { return c == ',' || unicode.IsSpace(c) }) {
+		m := reRange.FindStringSubmatch(item)
+		if m == nil {
+			out = append(out, item)
+			continue
+		}
+		from, err1 := strconv.Atoi(m[2])
+		to, err2 := strconv.Atoi(m[3])
+		if err1 != nil || err2 != nil || to < from {
+			out = append(out, item)
+			continue
+		}
+		if len(out)+to-from >= maxRounds {
+			return nil, fmt.Errorf("%q is more than %d entries", item, maxRounds)
+		}
+		width := 0
+		if m[2][0] == '0' {
+			width = len(m[2])
+		}
+		for n := from; n <= to; n++ {
+			out = append(out, fmt.Sprintf("%s%0*d", m[1], width, n))
+		}
+	}
+	return out, nil
+}
+
+// Item is one line of a preview.
+type Item struct {
+	Kind  string `json:"kind"` // send, wait, sleep, break, if, else, for, end
+	Text  string `json:"text,omitempty"`
+	Ms    int64  `json:"ms,omitempty"`
+	Soft  bool   `json:"soft,omitempty"`
+	Depth int    `json:"depth"`
+}
+
+// Preview describes what the macro does with the given answers. Loops are
+// unrolled when their list is known in advance. Values that only exist while
+// the macro runs appear as ‹name›.
+func (m *Macro) Preview(answers map[string]string) []Item {
+	p := &preview{answers: map[string]string{}, vars: map[string]string{}}
+	for _, q := range m.Questions {
+		v, ok := answers[q.Label]
+		if !ok {
+			v = q.Default
+		}
+		if q.Secret {
+			v = "‹" + q.Label + "›"
+		}
+		p.answers[q.Label] = v
+	}
+	p.walk(m.steps, 0)
+	p.flush(0)
+	return p.out
+}
+
+const maxPreview = 400
+
+type preview struct {
+	answers, vars map[string]string
+	buf           strings.Builder
+	out           []Item
+}
+
+func (p *preview) add(i Item) {
+	if len(p.out) < maxPreview {
+		p.out = append(p.out, i)
+	}
+}
+
+func (p *preview) flush(depth int) {
+	if p.buf.Len() > 0 {
+		p.add(Item{Kind: "send", Text: p.buf.String(), Depth: depth})
+		p.buf.Reset()
+	}
+}
+
+func (p *preview) text(list []*step) (s string, known bool) {
+	known = true
+	for _, x := range list {
+		switch x.kind {
+		case kText:
+			s += x.text
+		case kAsk:
+			s += p.answers[x.text]
+		case kCaptured:
+			if v, ok := p.vars[x.text]; ok {
+				s += v
+				continue
+			}
+			fallthrough
+		default:
+			s, known = s+"‹"+x.text+"›", false
+		}
+	}
+	return s, known
+}
+
+func (p *preview) walk(steps []*step, depth int) {
+	for _, s := range steps {
+		switch s.kind {
+		case kWait:
+			p.flush(depth)
+			p.add(Item{Kind: "wait", Text: s.text, Ms: s.d.Milliseconds(), Soft: s.soft, Depth: depth})
+		case kSleep:
+			p.flush(depth)
+			p.add(Item{Kind: "sleep", Ms: s.d.Milliseconds(), Depth: depth})
+		case kBreak:
+			p.flush(depth)
+			p.add(Item{Kind: "break", Depth: depth})
+		case kIf:
+			p.flush(depth)
+			subject, known := "", false
+			if s.of != nil {
+				subject, known = p.text(s.of)
+			}
+			if known { // an answer decides, so only one branch can run
+				if s.re.Match(subject) {
+					p.walk(s.body, depth)
+				} else {
+					p.walk(s.other, depth)
+				}
+				continue
+			}
+			p.add(Item{Kind: "if", Text: strings.TrimSpace(subject + " " + s.text), Depth: depth})
+			p.walk(s.body, depth+1)
+			p.flush(depth + 1)
+			if len(s.other) > 0 {
+				p.add(Item{Kind: "else", Depth: depth})
+				p.walk(s.other, depth+1)
+				p.flush(depth + 1)
+			}
+			p.add(Item{Kind: "end", Depth: depth})
+		case kFor:
+			list, known := p.text(s.of)
+			if items, err := Expand(list); known && err == nil {
+				for _, v := range items {
+					if len(p.out) >= maxPreview {
+						return
+					}
+					p.vars[s.text] = v
+					p.walk(s.body, depth)
+				}
+				delete(p.vars, s.text)
+				continue
+			}
+			p.flush(depth)
+			p.add(Item{Kind: "for", Text: s.text + ": " + list, Depth: depth})
+			p.walk(s.body, depth+1)
+			p.flush(depth + 1)
+			p.add(Item{Kind: "end", Depth: depth})
+		default:
+			v, _ := p.text([]*step{s})
+			p.buf.WriteString(v)
+		}
+	}
 }
 
 // Escape turns literal text into macro source.

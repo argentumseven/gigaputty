@@ -70,3 +70,18 @@ func (r *Regexp) Find(s string) (groups []string, end int) {
 
 // Match reports whether s contains a match.
 func (r *Regexp) Match(s string) bool { g, _ := r.Find(s); return g != nil }
+
+// Names returns the name of each group, "" for those without one. Index 0 is
+// the whole match.
+func (r *Regexp) Names() []string {
+	if r.std != nil {
+		return r.std.SubexpNames()
+	}
+	names := r.bt.GetGroupNames()
+	for i, n := range names {
+		if n != "" && n[0] >= '0' && n[0] <= '9' {
+			names[i] = ""
+		}
+	}
+	return names
+}
