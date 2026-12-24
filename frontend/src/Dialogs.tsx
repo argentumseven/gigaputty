@@ -1,3 +1,4 @@
+import { Automation } from './automation/Automation';
 import { useEffect, useState } from 'react';
 import { api, type AlgorithmCatalog, type Question, type Session } from './api';
 import type { Ask } from './bridge';
@@ -27,6 +28,7 @@ export function Dialogs() {
       {d?.kind === 'settings' && <SettingsDialog first={d.page} />}
       {d?.kind === 'import' && <ImportDialog />}
       {d?.kind === 'appearance' && <Appearance />}
+      {d?.kind === 'automation' && <Automation first={d.at} />}
       {d?.kind === 'scripts' && <Scripts first={d.path} />}
       {d?.kind === 'play' && <Player path={d.path} />}
       {q?.kind === 'confirm' && (
@@ -146,7 +148,12 @@ function AskDialog({ a }: { a: Ask }) {
       );
     }
     case 'confirm':
-      return <Modal title={name} onClose={() => answer(false)} onSubmit={() => answer(true)} foot={<><Btn onClick={() => answer(false)}>No</Btn><Btn pri type="submit">Yes</Btn></>}><span>{q.text}</span></Modal>;
+      return (
+        <Modal width={q.code ? 560 : undefined} title={q.title || name} onClose={() => answer(false)} onSubmit={() => answer(true)} foot={<><Btn onClick={() => answer(false)}>No</Btn><Btn pri type="submit" style={q.danger ? { background: 'var(--prod)', color: '#fff' } : undefined}>{q.ok || 'Yes'}</Btn></>}>
+          <span style={{ overflowWrap: 'anywhere' }}>{q.text}</span>
+          {q.code && <pre className="scr m" style={{ margin: 0, padding: '9px 13px', maxHeight: 260, overflow: 'auto', fontSize: 12.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', borderRadius: 'min(var(--r),7px)' }}>{q.code}</pre>}
+        </Modal>
+      );
     case 'receive':
       return <Modal title={`${name} sends files`} onClose={no} onSubmit={() => answer(text || q.dir)} foot={<><Btn onClick={no}>Refuse</Btn><Btn onClick={() => void attempt(api.PickDir('Save files in')).then((d) => d && setText(d))}>Choose folder</Btn><Btn pri type="submit">Receive</Btn></>}><Field label="Save in"><Text mono value={text || q.dir} onChange={setText} /></Field></Modal>;
     case 'send':
@@ -170,6 +177,7 @@ const presets: [string, string, string][] = [
 function SessionDialog({ first }: { first: Session }) {
   const cfg = useApp((s) => s.cfg);
   const sets = useApp((s) => s.rules.sets) ?? [];
+  const from = useApp((s) => s.automation?.connections?.find((c) => c.id === first.source));
   const [x, setX] = useState<Session>(() => structuredClone(first));
   const [pass, setPass] = useState<string | null>(null);
   const [has, setHas] = useState(false);
@@ -201,12 +209,13 @@ function SessionDialog({ first }: { first: Session }) {
   return (
     <Modal width={page === 'crypto' ? 940 : 640} title={first.id ? first.name : 'New session'} onClose={close} onSubmit={() => void save(true)}
       foot={<>
-        {first.id && <Btn onClick={() => set({ popup: { kind: 'confirm', title: `Delete ${first.name}?`, text: 'Its saved password is removed too.', ok: 'Delete', danger: true, run: () => (close(), void attempt(api.DeleteSessions([first.id]))) } })}>Delete</Btn>}
+        {first.id && !first.source && <Btn onClick={() => set({ popup: { kind: 'confirm', title: `Delete ${first.name}?`, text: 'Its saved password is removed too.', ok: 'Delete', danger: true, run: () => (close(), void attempt(api.DeleteSessions([first.id]))) } })}>Delete</Btn>}
         <span style={{ flex: 1 }} /><Btn onClick={close}>Cancel</Btn>
         {!first.id && <Btn onClick={() => (close(), void openSession(ready))}>Connect without saving</Btn>}
         <Btn onClick={() => void save(false)}>Save</Btn><Btn pri type="submit">Save and connect</Btn>
       </>}>
       <Seg label="Page" value={page} onChange={setPage} options={[['main', 'Connection'], ...(ssh ? [['crypto', 'Encryption'] as ['crypto', string]] : []), ['terminal', 'Terminal'], ['steps', 'After login']]} />
+      {from && <span className="g">{from.name} keeps this session up to date. What you change here stays.</span>}
       {page === 'main' && <>
         <div style={row}>
           <Field label="Protocol" style={{ flex: '0 0 170px' }}><Select value={x.protocol} options={protocols} onChange={(protocol) => up({ protocol, port: undefined })} /></Field>

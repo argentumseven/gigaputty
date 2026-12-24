@@ -46,6 +46,7 @@ export function App() {
         <nav className="tile hide" aria-label="Tools" style={{ width: 40, flex: 'none', alignItems: 'center', padding: '6px 0', gap: 4 }}>
           {panes.map(([k, icon, label]) => <IconBtn key={k} icon={icon} size={31} label={label} on={s.panels.pane === k} onClick={() => panel({ pane: s.panels.pane === k ? null : k })} />)}
           <IconBtn icon="script" size={31} label="Scripts" onClick={() => set({ dialog: { kind: 'scripts' } })} />
+          <IconBtn icon="link" size={31} label="Automation" onClick={() => set({ dialog: { kind: 'automation' } })} />
           <IconBtn icon="edit" size={31} label="Buttons and macros" onClick={() => set({ dialog: { kind: 'buttons', bar: barFor(get(), focused(get()))?.id ?? 'general' } })} />
           <span style={{ flex: 1 }} />
           <IconBtn icon="gear" size={31} label="Settings" onClick={() => set({ dialog: { kind: 'settings', page: 'terminal' } })} />

@@ -30,7 +30,7 @@ func Help() []HelpSection {
 		}},
 		{"Values", []HelpEntry{
 			{`{{username}} {{password}} {{enable}}`, "Sign-in details of the session.", `enable\r{{wait:assword}}{{enable}}\r`, "Enters privileged mode"},
-			{`{{host}} {{port}} {{name}}`, "Address, port and name of the session.", `ping {{host}}\r`, "Pings the device of this session"},
+			{`{{host}} {{port}} {{name}}`, "Address, port and name of the session. {{session}} is the name as well.", `ping {{host}}\r`, "Pings the device of this session"},
 			{`{{date}} {{time}}`, "Today's date and the time now.", `copy run flash:backup-{{date}}.cfg\r`, "Names the file after today"},
 			{`{{clipboard}} {{selection}}`, "What you copied, or what is selected in the terminal.", `show interfaces {{selection}}\r`, "Shows the interface you selected"},
 			{`{{snippet:Name}}`, "Insert a saved snippet.", "", ""},

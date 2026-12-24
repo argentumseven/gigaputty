@@ -1,21 +1,15 @@
 // The rule editor: what "Advanced" opens. Built-in sets can be changed too,
 // the changes are kept apart from them.
-import { Fragment, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { api, type Rule, type Set as RuleSet } from './api';
-import type { RuleList } from './highlight/client';
 import { steps } from './Highlighting';
+import { lookOf, Painted, usePainted } from './Painted';
 import { PatternEditor } from './regex/PatternEditor';
 import { fromExample, print } from './regex/pieces';
 import { attempt, focused, modeOf, saveSettings, set, toast, useApp } from './state';
-import { engine, termOf } from './term';
+import { termOf } from './term';
 import { Btn, Field, Ic, IconBtn, Moon, Range, Seg, Select, Sun, Switch, Text, useFocus } from './ui';
 
-const css = (c?: string) => (!c ? undefined : c[0] === '#' ? c : `var(--${c})`);
-const lookOf = (r?: Rule): CSSProperties => {
-  const st = r?.style ?? '';
-  const [fg, bg] = st.includes('reverse') ? [css(r?.background) ?? 'var(--term)', css(r?.color) ?? 'var(--t)'] : [css(r?.color), css(r?.background)];
-  return { color: fg, background: bg, fontWeight: st.includes('bold') ? 700 : undefined, textDecoration: st.includes('underline') ? 'underline' : undefined };
-};
 const stepOf = (r: Rule, from = 1) => Math.max(r.level || 1, from, 1);
 const isCollection = (s: RuleSet) => !s.builtin && !s.rules?.length && !!s.include;
 
@@ -25,54 +19,6 @@ function countRules(sets: RuleSet[], id: string, step: number, from = 1, seen = 
   if (!s || seen.has(id)) return 0;
   seen.add(id);
   return (s.rules ?? []).filter((r) => !r.disabled && stepOf(r, from) <= step).length + (s.include ?? []).reduce((n, i) => n + countRules(sets, i.id, step, Math.max(from, i.from ?? 1), seen), 0);
-}
-
-/** Sample text painted with a set. */
-function usePainted(id: string, step: number, lines: string[], version: number) {
-  const [, draw] = useReducer((n: number) => n + 1, 0);
-  const list = useRef<RuleList | null>(null);
-  useEffect(() => {
-    let current = true;
-    void api.Rules([{ id, level: step }]).then((rules) => {
-      if (!current) return;
-      const next = engine.add((rules ?? []) as Rule[]);
-      engine.paint(next, lines, () => {
-        if (!current) return engine.remove(next);
-        if (list.current) engine.remove(list.current);
-        list.current = next;
-        draw();
-      });
-    });
-    return () => void (current = false);
-  }, [id, step, lines, version]);
-  useEffect(() => () => (list.current ? engine.remove(list.current) : undefined), []);
-  return list.current;
-}
-
-function Painted({ list, lines, selected, onRule, onWord }: { list: RuleList | null; lines: string[]; selected?: string; onRule: (set: string, id: string) => void; onWord?: (w: string) => void }) {
-  return (
-    <div className="scr t" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '9px 13px', fontSize: 12.5, lineHeight: 1.5 }}>
-      {lines.map((line, y) => {
-        const spans = list?.get(line) ?? [];
-        const out = [];
-        let at = 0;
-        const plain = (to: number) => {
-          for (const m of line.slice(at, to).matchAll(/\s+|\S+/g)) out.push(<span key={at + m.index} onClick={onWord && m[0].trim() ? () => onWord(m[0]) : undefined} style={{ cursor: onWord && m[0].trim() ? 'pointer' : undefined }}>{m[0]}</span>);
-          at = to;
-        };
-        for (const [a, b, i] of spans) {
-          const r = list!.rules[i] as Rule;
-          plain(a);
-          const text = line.slice(a, b);
-          const on = selected === `${r.set}/${r.id}`;
-          out.push(<span key={a} title={r.description || r.name || r.id} onClick={() => (onWord ? onWord(text) : onRule(r.set!, r.id))} style={{ ...lookOf(r), cursor: 'pointer', borderRadius: 2, ...(on && { outline: '1.5px solid var(--acc)', outlineOffset: 1 }) }}>{text}</span>);
-          at = b;
-        }
-        plain(line.length);
-        return <div key={y} style={{ minHeight: '1.5em' }}>{out}</div>;
-      })}
-    </div>
-  );
 }
 
 export function RuleEditor({ first }: { first: string }) {
@@ -107,8 +53,8 @@ export function RuleEditor({ first }: { first: string }) {
   groups.sort((a, b) => ['Yours', 'Network', 'Systems and tools'].indexOf(a[0]) - ['Yours', 'Network', 'Systems and tools'].indexOf(b[0]));
   const samples = (y: RuleSet, seen = new Set<string>()): string[] => (seen.has(y.id) ? [] : (seen.add(y.id), y.samples?.length ? y.samples : (y.include ?? []).flatMap((i) => { const z = sets.find((k) => k.id === i.id); return z ? samples(z, seen) : []; }).slice(0, 60)));
   const lines = useMemo(() => own ?? samples(x), [own, x]);
-  const painted = usePainted(x.id, step, lines, s.rulesVersion);
-  const full = usePainted(x.id, 5, lines, s.rulesVersion);
+  const painted = usePainted([[x.id, step]], lines, s.rulesVersion);
+  const full = usePainted([[x.id, 5]], lines, s.rulesVersion);
   const examples = useMemo(() => {
     const m = new Map<string, string>();
     for (const l of lines) for (const [a, b, i] of full?.get(l) ?? []) {

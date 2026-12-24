@@ -25,6 +25,8 @@ const (
 	fileSnippets    = "snippets.json"
 	fileTriggers    = "triggers.json"
 	fileState       = "state.json"
+	fileAutomation  = "automation.json"
+	fileFound       = "found.json"
 )
 
 // Store is the configuration directory.
@@ -96,7 +98,7 @@ func update[T any](s *Store, name string, v *T, fn func() error) error {
 // Versions returns modification stamps so other windows can detect changes.
 func (s *Store) Versions() map[string]int64 {
 	out := map[string]int64{}
-	for _, f := range []string{fileSettings, fileSessions, fileCredentials, fileButtons, fileSnippets, fileTriggers, "highlight.json", "vault.json"} {
+	for _, f := range []string{fileSettings, fileSessions, fileCredentials, fileButtons, fileSnippets, fileTriggers, fileAutomation, fileFound, "highlight.json", "vault.json"} {
 		if st, err := os.Stat(filepath.Join(s.Dir, f)); err == nil {
 			out[strings.TrimSuffix(f, ".json")] = st.ModTime().UnixNano()
 		}
@@ -147,10 +149,18 @@ func (t *Tree) addFolder(f string) {
 	slices.SortFunc(t.Folders, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 }
 
-// Sessions returns all saved sessions.
+// Sessions returns all sessions: the saved ones and those that connections to
+// other tools have found.
 func (s *Store) Sessions() (Tree, error) {
 	t := Tree{Folders: []string{}, Sessions: []model.Session{}}
-	err := read(s, fileSessions, &t)
+	if err := read(s, fileSessions, &t); err != nil {
+		return t, err
+	}
+	list, err := s.found()
+	for _, x := range list {
+		t.addFolder(x.Folder)
+	}
+	t.Sessions = append(t.Sessions, list...)
 	return t, err
 }
 
@@ -161,9 +171,26 @@ func (s *Store) tree(fn func(t *Tree) error) error {
 
 // SaveSessions adds or replaces sessions and returns them with their IDs.
 func (s *Store) SaveSessions(in ...model.Session) ([]model.Session, error) {
+	own := false
+	for _, v := range in {
+		if v.Source != "" && v.ID != "" {
+			if err := s.override(v); err != nil {
+				return in, err
+			}
+		} else {
+			own = true
+		}
+	}
+	if !own {
+		return in, nil
+	}
 	err := s.tree(func(t *Tree) error {
 		for i := range in {
 			v := &in[i]
+			if v.Source != "" && v.ID != "" {
+				continue
+			}
+			v.Source = "" // a copy of a session that was found is an ordinary one
 			v.Folder = cleanFolder(v.Folder)
 			v.Name = strings.TrimSpace(v.Name)
 			if v.Name == "" {
@@ -188,6 +215,18 @@ func (s *Store) SaveSessions(in ...model.Session) ([]model.Session, error) {
 
 // EditSessions applies fn to the sessions with the given IDs.
 func (s *Store) EditSessions(ids []string, fn func(*model.Session)) error {
+	list, err := s.found()
+	if err != nil {
+		return err
+	}
+	for _, x := range list {
+		if slices.Contains(ids, x.ID) {
+			fn(&x)
+			if err := s.override(x); err != nil {
+				return err
+			}
+		}
+	}
 	return s.tree(func(t *Tree) error {
 		for i := range t.Sessions {
 			if slices.Contains(ids, t.Sessions[i].ID) {
@@ -202,6 +241,9 @@ func (s *Store) EditSessions(ids []string, fn func(*model.Session)) error {
 
 // DeleteSessions removes sessions.
 func (s *Store) DeleteSessions(ids []string) error {
+	if list, _ := s.found(); slices.ContainsFunc(list, func(x model.Session) bool { return slices.Contains(ids, x.ID) }) {
+		return errFound
+	}
 	return s.tree(func(t *Tree) error {
 		t.Sessions = slices.DeleteFunc(t.Sessions, func(x model.Session) bool { return slices.Contains(ids, x.ID) })
 		return nil
@@ -228,6 +270,9 @@ func (s *Store) RenameFolder(from, to string) error {
 	}
 	if strings.HasPrefix(to, from+"/") {
 		return errors.New("a folder cannot be moved into itself")
+	}
+	if s.holdsFound(from) {
+		return errFound
 	}
 	return s.tree(func(t *Tree) error {
 		move := func(f string) string {
@@ -256,6 +301,9 @@ func (s *Store) DeleteFolder(path string) error {
 		return errors.New("the folder needs a name")
 	}
 	in := func(f string) bool { return f == path || strings.HasPrefix(f, path+"/") }
+	if s.holdsFound(path) {
+		return errFound
+	}
 	return s.tree(func(t *Tree) error {
 		t.Folders = slices.DeleteFunc(t.Folders, in)
 		t.Sessions = slices.DeleteFunc(t.Sessions, func(x model.Session) bool { return in(x.Folder) })

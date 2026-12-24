@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
@@ -13,11 +14,17 @@ type secrets struct {
 	*vault.Vault
 	a   *App
 	tab string
+	got *sync.Map // passwords that are not kept, by key
 }
 
 func (s secrets) Set(key, value string) error { return s.a.keep(s.a.ctx, s.tab, key, value) }
 
 func (s secrets) Get(key string) (string, bool) {
+	if s.got != nil {
+		if v, ok := s.got.Load(key); ok {
+			return v.(string), true
+		}
+	}
 	v, ok := s.Vault.Get(key)
 	if ok || s.a.noUnlock.Load() {
 		return v, ok

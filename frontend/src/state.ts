@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
-import { api, type ButtonBar, type RuleSets, type Session, type Settings, type State, type TabInfo, type TerminalOptions } from './api';
-import { connect, on, type Ask, type Job } from './bridge';
+import { api, type AutomationView, type ButtonBar, type RuleSets, type Session, type Settings, type State, type TabInfo, type TerminalOptions } from './api';
+import { connect, on, type Answered, type Ask, type Job, type Run } from './bridge';
 import * as L from './layout';
 import type { CustomTheme, Mode } from './themes';
 
@@ -23,6 +23,7 @@ export type Dialog =
   | { kind: 'import' }
   | { kind: 'appearance' }
   | { kind: 'scripts'; path?: string }
+  | { kind: 'automation'; at?: string }
   | { kind: 'play'; path: string }
   | { kind: 'settings'; page: string };
 /** Small questions of the window itself. They lie on top of an open editor. */
@@ -61,6 +62,11 @@ export interface AppState {
   broadcast: string[];
   /** What scripts printed. */
   prints: string[];
+  automation: AutomationView | null;
+  /** What other tools did for us, the latest first, with their output in add. */
+  runs: Run[];
+  /** The last answer to each web request. */
+  answers: Record<string, Answered>;
 }
 
 const space = (n: number): Workspace => ({ id: L.newId(), name: `Workspace ${n}`, root: null, focus: null, full: false });
@@ -71,7 +77,7 @@ let state: AppState = {
   tabs: {}, spaces: [first], space: first.id, jobs: [], history: [], asks: [], toasts: [],
   look: { theme: 'faceplate', term: 'follow', custom: [] },
   panels: { side: true, bar: true, pane: null, sideWidth: 214, paneWidth: 300, locked: true },
-  barOf: {}, alert: {}, dialog: null, popup: null, drag: null, find: null, broadcast: [], prints: [],
+  barOf: {}, alert: {}, dialog: null, popup: null, drag: null, find: null, broadcast: [], prints: [], automation: null, runs: [], answers: {},
 };
 const subs = new Set<() => void>();
 
@@ -104,7 +110,8 @@ export async function attempt<T>(p: Promise<T>): Promise<T | undefined> {
   try {
     return await p;
   } catch (e) {
-    toast((e as Error).message, true);
+    // Whoever says no to a question knows it.
+    if ((e as Error).message !== 'cancelled') toast((e as Error).message, true);
     return undefined;
   }
 }
@@ -230,12 +237,20 @@ export function parseAddress(text: string): Session | null {
 
 // ---- start
 
+const asked: Record<string, number> = {};
+/** Loads something again. An answer that a later question has overtaken is dropped. */
+async function reload<T>(what: string, load: () => Promise<T>, use: (v: T) => void) {
+  const n = (asked[what] = (asked[what] ?? 0) + 1);
+  const v = await load().catch(() => undefined);
+  if (v !== undefined && n === asked[what]) use(v);
+}
 const refreshers: Record<string, () => void> = {
-  rules: () => void api.RuleSets().then((rules) => set((s) => ({ rules, rulesVersion: s.rulesVersion + 1 }))),
+  automation: () => void reload('automation', api.Automation, (automation) => set({ automation })),
+  rules: () => void reload('rules', api.RuleSets, (rules) => set((s) => ({ rules, rulesVersion: s.rulesVersion + 1 }))),
 };
 function refresh(what: string) {
   if (refreshers[what]) refreshers[what]();
-  else if (!['servers', 'scripts', 'hosts'].includes(what)) later('state', () => api.State().then((cfg) => set({ cfg })), 30);
+  else if (!['servers', 'scripts', 'hosts'].includes(what)) later('state', () => reload('state', api.State, (cfg) => set({ cfg })), 30);
 }
 
 export async function boot() {
@@ -250,6 +265,12 @@ export async function boot() {
     on('answered', (id) => set((s) => ({ asks: s.asks.filter((a) => a.id !== id) })));
     on('changed', refresh);
     on('notice', (n) => toast(n.text));
+    on('run', (r) => set((s) => {
+      const old = s.runs.find((x) => x.id === r.id);
+      if (!old) return { runs: [r, ...s.runs].slice(0, 40) };
+      return { runs: s.runs.map((x) => (x === old ? { ...r, add: (old.add + r.add).slice(-4e6) } : x)) };
+    }));
+    on('answer', (a) => set((s) => ({ answers: { ...s.answers, [a.request]: a } })));
     on('print', (x) => printed(x.script, x.text));
     on('trigger', (t) => {
       if (focused(state)?.id !== t.tab) set((s) => ({ alert: { ...s.alert, [t.tab]: true } }));
@@ -262,6 +283,7 @@ export async function boot() {
       if (j.state === 'done' && j.kind === 'transfer') toast(`${j.name}: done`);
     });
     set((s) => ({ ready: true, cfg, rules, look: { ...s.look, ...w.look }, panels: { ...s.panels, ...w.panels, locked: true } }));
+    refresh('automation');
     for (const t of cfg.tabs ?? []) place(t);
     for (const p of cfg.problems ?? []) toast(p, true);
     matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => set({}));

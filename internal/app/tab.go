@@ -58,6 +58,7 @@ type Tab struct {
 	closed   bool
 	port     *xfer.Port
 	recorder *recorder
+	got      sync.Map // user name and passwords from a vault server
 
 	sendMu sync.Mutex // one writer at a time
 	stream textstream.Stream
@@ -244,30 +245,46 @@ func (a *App) Start(tab string, cols, rows int) error {
 
 func (t *Tab) options(ctx context.Context) *transport.Options {
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	s, g := t.session, t.settings
-	a := t.app
-	if s.CredentialID != "" {
-		if cs, err := a.store.Credentials(); err == nil {
-			for _, c := range cs {
-				if c.ID != s.CredentialID {
-					continue
-				}
-				s.Username = or(c.Username, s.Username)
-				if c.IdentityFile != "" {
-					s.SSH.IdentityFiles = append([]string{c.IdentityFile}, s.SSH.IdentityFiles...)
-				}
+	s, g, cols, rows := t.session, t.settings, t.cols, t.rows
+	t.mu.Unlock()
+	o := t.app.options(&s, &g, t.prompter(), &t.got)
+	o.Cols, o.Rows = cols, rows
+	return o
+}
+
+// options is what a connection of a session needs. got receives the passwords
+// that a vault server provides.
+func (a *App) options(s *model.Session, g *model.Settings, p *prompter, got *sync.Map) *transport.Options {
+	a.credential(s)
+	return &transport.Options{
+		Session: s, Settings: g, Cols: 80, Rows: 24, Prompter: p, Secrets: secrets{a.vault, a, p.tab, got}, Hosts: a.hosts,
+		Lookup: func(ref string) *model.Session {
+			hop, err := a.session(ref)
+			if err != nil {
+				return nil
+			}
+			a.credential(hop)
+			return hop
+		},
+		Prepare: func(ctx context.Context, o *transport.Options) error {
+			return a.fetchLogin(ctx, o, got, o.Session == s)
+		},
+	}
+}
+
+// credential fills in the login that a session shares with others.
+func (a *App) credential(s *model.Session) {
+	if s.CredentialID == "" {
+		return
+	}
+	cs, _ := a.store.Credentials()
+	for _, c := range cs {
+		if c.ID == s.CredentialID {
+			s.Username = or(c.Username, s.Username)
+			if c.IdentityFile != "" {
+				s.SSH.IdentityFiles = append([]string{c.IdentityFile}, s.SSH.IdentityFiles...)
 			}
 		}
-	}
-	return &transport.Options{
-		Session: &s, Settings: &g, Cols: t.cols, Rows: t.rows, Prompter: &prompter{t}, Secrets: secrets{a.vault, a, t.ID}, Hosts: a.hosts,
-		Lookup: func(ref string) *model.Session {
-			if s, err := a.session(ref); err == nil {
-				return s
-			}
-			return nil
-		},
 	}
 }
 
@@ -287,8 +304,10 @@ func (t *Tab) connect(tries int) {
 	t.emit()
 
 	var conn transport.Conn
-	var err error
-	if o := t.options(ctx); model.FilesOnly(o.Session.Protocol) {
+	o := t.options(ctx)
+	err := o.Prepare(ctx, o)
+	if err != nil {
+	} else if model.FilesOnly(o.Session.Protocol) {
 		conn, err = openFiles(ctx, o)
 	} else {
 		conn, err = transport.Open(ctx, o)
@@ -890,15 +909,30 @@ func (a *App) ReadRecording(path string) (*termlog.Recording, error) {
 	return termlog.ReadCast(f)
 }
 
-type prompter struct{ t *Tab }
+// prompter asks the questions of a connection. Without a tab they belong to
+// the window.
+type prompter struct {
+	a      *App
+	tab    string
+	status func(string)
+}
+
+func (t *Tab) prompter() *prompter {
+	return &prompter{t.app, t.ID, func(msg string) {
+		t.mu.Lock()
+		t.status = msg
+		t.mu.Unlock()
+		t.emit()
+	}}
+}
 
 func (p *prompter) HostKey(ctx context.Context, q transport.HostKeyQuestion) (d transport.Decision, err error) {
-	err = p.t.app.ask(ctx, p.t.ID, "hostkey", q, &d)
+	err = p.a.ask(ctx, p.tab, "hostkey", q, &d)
 	return d, err
 }
 
 func (p *prompter) Weak(ctx context.Context, q transport.WeakQuestion) (d transport.Decision, err error) {
-	err = p.t.app.ask(ctx, p.t.ID, "weak", q, &d)
+	err = p.a.ask(ctx, p.tab, "weak", q, &d)
 	return d, err
 }
 
@@ -907,18 +941,17 @@ func (p *prompter) Secret(ctx context.Context, q transport.SecretQuestion) (stri
 		Value string `json:"value"`
 		Save  bool   `json:"save"`
 	}
-	err := p.t.app.ask(ctx, p.t.ID, "secret", q, &x)
+	err := p.a.ask(ctx, p.tab, "secret", q, &x)
 	return x.Value, x.Save, err
 }
 
 func (p *prompter) Challenge(ctx context.Context, q transport.ChallengeQuestion) (answers []string, err error) {
-	err = p.t.app.ask(ctx, p.t.ID, "challenge", q, &answers)
+	err = p.a.ask(ctx, p.tab, "challenge", q, &answers)
 	return answers, err
 }
 
 func (p *prompter) Status(msg string) {
-	p.t.mu.Lock()
-	p.t.status = msg
-	p.t.mu.Unlock()
-	p.t.emit()
+	if p.status != nil {
+		p.status(msg)
+	}
 }

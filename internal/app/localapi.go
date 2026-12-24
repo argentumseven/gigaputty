@@ -1,0 +1,530 @@
+package app
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/textstream"
+)
+
+// The local interface lets programs on this computer, such as playbooks and
+// scripts, use the terminals. It is off until the user switches it on, listens
+// on the loopback address only and wants a token. Web pages cannot use it.
+
+const defaultAPIPort = 47822
+
+type localAPI struct {
+	mu      sync.Mutex
+	server  *http.Server
+	address string
+	problem string
+
+	saving sync.Mutex
+	asking sync.Mutex
+	reads  sync.Map // tabs in production whose output may be read
+}
+
+// APIView is the state of the local interface.
+type APIView struct {
+	model.LocalAPI
+	Token   bool   `json:"token"` // whether there is one
+	Address string `json:"address"`
+	Problem string `json:"problem,omitempty"`
+}
+
+func (a *App) apiView(v model.LocalAPI) APIView {
+	l := &a.links.api
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := APIView{LocalAPI: v, Token: v.Hash != "", Address: l.address, Problem: l.problem}
+	out.Hash, out.Port = "", orN(v.Port, defaultAPIPort)
+	return out
+}
+
+// APIChange switches parts of the local interface. What is missing stays.
+type APIChange struct {
+	On    *bool `json:"on,omitempty"`
+	Port  *int  `json:"port,omitempty"`
+	Open  *bool `json:"open,omitempty"`
+	Read  *bool `json:"read,omitempty"`
+	Send  *bool `json:"send,omitempty"`
+	Files *bool `json:"files,omitempty"`
+}
+
+// SetLocalAPI changes what programs on this computer may do.
+func (a *App) SetLocalAPI(c APIChange) error {
+	return a.changeAPI(func(v *model.LocalAPI) error {
+		for _, x := range []struct{ to, from *bool }{{&v.On, c.On}, {&v.Open, c.Open}, {&v.Read, c.Read}, {&v.Send, c.Send}, {&v.Files, c.Files}} {
+			if x.from != nil {
+				*x.to = *x.from
+			}
+		}
+		if c.Port != nil {
+			if v.Port = *c.Port; v.Port < 1024 || v.Port > 65535 {
+				return errors.New("the port has to be between 1024 and 65535")
+			}
+		}
+		if v.On && v.Hash == "" {
+			return errors.New("make a token first")
+		}
+		return nil
+	})
+}
+
+// changeAPI makes one change after the other and starts the server anew.
+func (a *App) changeAPI(change func(v *model.LocalAPI) error) error {
+	a.links.api.saving.Lock()
+	defer a.links.api.saving.Unlock()
+	v, err := a.store.Automation()
+	if err != nil {
+		return err
+	}
+	was := v.API.On
+	if err := change(&v.API); err != nil {
+		return err
+	}
+	if err := a.store.SaveLocalAPI(v.API); err != nil {
+		return err
+	}
+	if v.API.On != was {
+		a.note(Activity{Source: "Local API", What: map[bool]string{true: "Switched on", false: "Switched off"}[v.API.On]})
+	}
+	a.startAPI()
+	return a.changed("automation", nil)
+}
+
+// NewAPIToken makes a token, which is shown only once. The one before it is
+// not valid any more.
+func (a *App) NewAPIToken() (string, error) {
+	b := make([]byte, 32)
+	rand.Read(b)
+	token := "gp_" + hex.EncodeToString(b)
+	h := sha256.Sum256([]byte(token))
+	err := a.changeAPI(func(v *model.LocalAPI) error { v.Hash = hex.EncodeToString(h[:]); return nil })
+	if err != nil {
+		return "", err
+	}
+	a.note(Activity{Source: "Local API", What: "New token"})
+	return token, nil
+}
+
+func (a *App) stopAPI() {
+	l := &a.links.api
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.server != nil {
+		l.server.Close()
+	}
+	l.server, l.address, l.problem = nil, "", ""
+}
+
+func (a *App) startAPI() {
+	a.stopAPI()
+	v, err := a.store.Automation()
+	if err != nil || !v.API.On || v.API.Hash == "" {
+		return
+	}
+	l := &a.links.api
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	port := orN(v.API.Port, defaultAPIPort)
+	ln, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		l.problem = fmt.Sprintf("port %d is used by another program", port)
+		return
+	}
+	s := &http.Server{Handler: a.apiHandler(v.API, port), ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 1 << 16}
+	l.server, l.address = s, "http://"+ln.Addr().String()+"/v1"
+	go s.Serve(ln)
+}
+
+type apiError struct {
+	status int
+	text   string
+}
+
+func (e *apiError) Error() string { return e.text }
+
+var errRefused = refuse(http.StatusForbidden, "the user did not allow it")
+
+func refuse(status int, text string) error { return &apiError{status, text} }
+
+type apiCall struct {
+	a   *App
+	r   *http.Request
+	may model.LocalAPI
+	log Activity
+}
+
+func (a *App) apiHandler(may model.LocalAPI, port int) http.Handler {
+	hosts := []string{"127.0.0.1:" + strconv.Itoa(port), "localhost:" + strconv.Itoa(port)}
+	want, _ := hex.DecodeString(may.Hash)
+	mux := http.NewServeMux()
+	handle := func(pattern string, allowed bool, what string, fn func(c *apiCall) (any, error)) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			c := &apiCall{a: a, r: r, may: may, log: Activity{Source: "Local API", What: what}}
+			var out any
+			err := refuse(http.StatusForbidden, "this is switched off: "+what)
+			if allowed {
+				out, err = fn(c)
+			}
+			if what != "" {
+				if err != nil {
+					c.log.Failed = !errors.Is(err, errRefused)
+					c.log.Result = strings.TrimPrefix(c.log.Result+": "+err.Error(), ": ")
+				}
+				a.note(c.log)
+			}
+			status := http.StatusOK
+			if err != nil {
+				var e *apiError
+				status = http.StatusBadRequest
+				if errors.As(err, &e) {
+					status = e.status
+				}
+				out = map[string]string{"error": err.Error()}
+			}
+			w.WriteHeader(status)
+			json.NewEncoder(w).Encode(out)
+		})
+	}
+	handle("GET /v1/{$}", true, "", func(*apiCall) (any, error) {
+		return map[string]any{"program": "GigaPuTTY", "version": Version, "open": may.Open, "read": may.Read, "send": may.Send, "files": may.Files}, nil
+	})
+	handle("GET /v1/sessions", may.Open, "", (*apiCall).sessions)
+	handle("GET /v1/tabs", may.Open || may.Read || may.Send, "", (*apiCall).tabs)
+	handle("POST /v1/tabs", may.Open, "Open a session", (*apiCall).open)
+	handle("DELETE /v1/tabs/{tab}", may.Open, "Close a session", (*apiCall).close)
+	handle("GET /v1/tabs/{tab}/output", may.Read, "", (*apiCall).output)
+	handle("POST /v1/tabs/{tab}/send", may.Send, "Send text", (*apiCall).send)
+	handle("POST /v1/tabs/{tab}/run", may.Send && may.Read, "Run a command", (*apiCall).run)
+	handle("POST /v1/tabs/{tab}/upload", may.Files, "Upload files", func(c *apiCall) (any, error) { return c.copy(true) })
+	handle("POST /v1/tabs/{tab}/download", may.Files, "Download files", func(c *apiCall) (any, error) { return c.copy(false) })
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `{"error":"there is nothing here"}`)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		// A web page could reach this address, by its number or by a name of its own.
+		if r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" || r.Host != hosts[0] && r.Host != hosts[1] {
+			http.Error(w, `{"error":"not for web pages"}`, http.StatusForbidden)
+			return
+		}
+		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if h := sha256.Sum256([]byte(strings.TrimSpace(token))); subtle.ConstantTimeCompare(h[:], want) != 1 {
+			time.Sleep(200 * time.Millisecond)
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, `{"error":"the token is missing or wrong"}`, http.StatusUnauthorized)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (c *apiCall) body(v any) error {
+	d := json.NewDecoder(c.r.Body)
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil && !errors.Is(err, io.EOF) {
+		return refuse(http.StatusBadRequest, "the body cannot be read: "+err.Error())
+	}
+	return nil
+}
+
+func (c *apiCall) tab() (*Tab, *model.Session, error) {
+	t, err := c.a.tab(c.r.PathValue("tab"))
+	if err != nil {
+		return nil, nil, refuse(http.StatusNotFound, "there is no such tab")
+	}
+	s := t.info().Session
+	c.log.Target = or(s.Name, s.Host)
+	return t, &s, nil
+}
+
+// production also knows a device that was opened by its address.
+func (a *App) production(s *model.Session) bool {
+	if s.Production {
+		return true
+	}
+	tree, err := a.store.Sessions()
+	if err != nil {
+		return true
+	}
+	for _, x := range tree.Sessions {
+		if x.Production && (x.ID == s.ID && x.ID != "" || x.Host != "" && strings.EqualFold(x.Host, s.Host)) {
+			return true
+		}
+	}
+	return false
+}
+
+// allow asks the user before something is done with a production session.
+func (c *apiCall) allow(tab string, s *model.Session, what, code string) error {
+	if !c.a.production(s) {
+		return nil
+	}
+	c.a.links.api.asking.Lock()
+	defer c.a.links.api.asking.Unlock()
+	ok := false
+	err := c.a.ask(c.r.Context(), tab, "confirm", map[string]any{
+		"title": "Let a program " + what + "?", "text": or(s.Name, s.Host) + " is a production session. A program on this computer asks for this with the token of the local API.", "code": code, "ok": "Allow", "danger": true,
+	}, &ok)
+	if err != nil || !ok {
+		return errRefused
+	}
+	return nil
+}
+
+func (c *apiCall) sessions() (any, error) {
+	tree, err := c.a.store.Sessions()
+	out := []map[string]any{}
+	for _, x := range tree.Sessions {
+		out = append(out, map[string]any{"id": x.ID, "name": x.Name, "folder": x.Folder, "host": x.Host, "port": x.Port, "protocol": x.Protocol, "tags": x.Tags, "production": x.Production})
+	}
+	return out, err
+}
+
+func describe(t *Tab) map[string]any {
+	i := t.info()
+	return map[string]any{"id": t.ID, "name": i.Session.Name, "session": i.Session.ID, "host": i.Session.Host, "protocol": i.Session.Protocol, "state": i.State, "error": i.Error, "production": i.Session.Production}
+}
+
+func (c *apiCall) tabs() (any, error) {
+	c.a.mu.Lock()
+	list := make([]*Tab, 0, len(c.a.tabs))
+	for _, t := range c.a.tabs {
+		list = append(list, t)
+	}
+	c.a.mu.Unlock()
+	out := []map[string]any{}
+	for _, t := range list {
+		out = append(out, describe(t))
+	}
+	return out, nil
+}
+
+// parseAddress reads ssh://user@host:port. Only protocols of the network are
+// possible, nothing that runs a program here.
+func parseAddress(text string) (*model.Session, error) {
+	if !strings.Contains(text, "://") {
+		text = "ssh://" + text
+	}
+	u, err := url.Parse(text)
+	if err != nil || u.Hostname() == "" || strings.Trim(u.Path, "/") != "" {
+		return nil, fmt.Errorf("%q is no address like ssh://user@host:22", text)
+	}
+	switch u.Scheme {
+	case model.ProtoSSH, model.ProtoTelnet, model.ProtoTelnetS, model.ProtoRaw, model.ProtoRlogin, model.ProtoSFTP:
+	default:
+		return nil, errors.New("the protocol " + u.Scheme + " is not possible here")
+	}
+	port, _ := strconv.Atoi(u.Port())
+	return &model.Session{Name: u.Hostname(), Protocol: u.Scheme, Host: u.Hostname(), Port: port, Username: u.User.Username()}, nil
+}
+
+func (c *apiCall) open() (any, error) {
+	var in struct {
+		Session string  `json:"session"`
+		Address string  `json:"address"`
+		Timeout float64 `json:"timeout"`
+	}
+	if err := c.body(&in); err != nil {
+		return nil, err
+	}
+	var s *model.Session
+	var err error
+	if in.Session != "" {
+		if s, err = c.a.sessionByName(in.Session); err != nil {
+			return nil, refuse(http.StatusNotFound, err.Error())
+		}
+	} else if s, err = parseAddress(in.Address); err != nil {
+		return nil, err
+	}
+	c.log.Target = or(s.Name, s.Host)
+	if err := c.allow("", s, "open "+c.log.Target, ""); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(c.r.Context(), msOr(in.Timeout, time.Minute))
+	defer cancel()
+	t, err := c.a.openTab(ctx, s)
+	if t == nil {
+		return nil, err
+	}
+	return describe(t), err
+}
+
+func (c *apiCall) close() (any, error) {
+	t, _, err := c.tab()
+	if err != nil {
+		return nil, err
+	}
+	c.a.CloseTab(t.ID)
+	c.a.shell.Emit("closed", t.ID)
+	return map[string]bool{"ok": true}, nil
+}
+
+func (c *apiCall) output() (any, error) {
+	t, s, err := c.tab()
+	if err != nil {
+		return nil, err
+	}
+	if _, asked := c.a.links.api.reads.Load(t.ID); !asked {
+		if err := c.allow(t.ID, s, "read the output of "+c.log.Target, ""); err != nil {
+			return nil, err
+		}
+		c.a.links.api.reads.Store(t.ID, true)
+		c.log.What = "Read the output"
+		c.a.note(c.log)
+	}
+	q := c.r.URL.Query()
+	mark := t.stream.Mark()
+	var pos textstream.Pos
+	text := ""
+	if _, err := fmt.Sscanf(q.Get("since"), "%d:%d", &pos.Line, &pos.Col); err == nil {
+		text = t.stream.Since(pos)
+	} else {
+		n, _ := strconv.Atoi(q.Get("lines"))
+		text = t.stream.Tail(orN(max(n, 0), 200))
+	}
+	return map[string]any{"text": text, "next": fmt.Sprintf("%d:%d", mark.Line, mark.Col), "state": t.info().State}, nil
+}
+
+func (c *apiCall) send() (any, error) {
+	t, s, err := c.tab()
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Text  string `json:"text"`
+		Enter *bool  `json:"enter"`
+	}
+	if err := c.body(&in); err != nil {
+		return nil, err
+	}
+	if t.info().State != "open" {
+		return nil, refuse(http.StatusConflict, "this session is not connected")
+	}
+	c.log.Result = t.typed(in.Text)
+	if err := c.allow(t.ID, s, "send this to "+c.log.Target, in.Text); err != nil {
+		return nil, err
+	}
+	text := strings.NewReplacer("\r\n", "\r", "\n", "\r").Replace(in.Text)
+	if in.Enter == nil || *in.Enter {
+		text = strings.TrimSuffix(text, "\r") + "\r"
+	}
+	return map[string]bool{"ok": true}, t.send(c.r.Context(), text)
+}
+
+var asksSecret = regexp.MustCompile(`(?i)(passwor[dt]|passphrase|passcode|secret|kennwort|contrase|\bpin|token|\bkey)[^:]{0,60}[:?>]?\s*$`)
+
+// typed is what the log says about text for a terminal: its beginning, but
+// not what answers a question for a password.
+func (t *Tab) typed(text string) string {
+	if asksSecret.MatchString(t.stream.Current()) {
+		return "something hidden"
+	}
+	return short(text)
+}
+
+func short(s string) string {
+	line, more, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	if r := []rune(line); len(r) > 80 {
+		line, more = string(r[:80]), "x"
+	}
+	if more != "" {
+		line += "…"
+	}
+	return line
+}
+
+func (c *apiCall) run() (any, error) {
+	t, s, err := c.tab()
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Command string  `json:"command"`
+		Prompt  string  `json:"prompt"` // pattern of the prompt that ends it
+		Timeout float64 `json:"timeout"`
+	}
+	if err := c.body(&in); err != nil {
+		return nil, err
+	}
+	if t.info().State != "open" {
+		return nil, refuse(http.StatusConflict, "this session is not connected")
+	}
+	c.log.Result = t.typed(in.Command)
+	if err := c.allow(t.ID, s, "run this on "+c.log.Target, in.Command); err != nil {
+		return nil, err
+	}
+	pats := []pattern{}
+	if in.Prompt != "" {
+		pats = append(pats, pattern{Text: in.Prompt})
+	}
+	var raw []json.RawMessage
+	for _, v := range []any{in.Command, pats, in.Timeout} {
+		b, _ := json.Marshal(v)
+		raw = append(raw, b)
+	}
+	out, err := (&scriptAPI{a: c.a, t: t}).call(c.r.Context(), "term.run", raw)
+	return map[string]any{"output": out}, err
+}
+
+func (c *apiCall) copy(up bool) (any, error) {
+	t, s, err := c.tab()
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Files  []string `json:"files"`
+		Folder string   `json:"folder"`
+		Exists string   `json:"exists"` // rename, overwrite, skip
+	}
+	if err := c.body(&in); err != nil {
+		return nil, err
+	}
+	if len(in.Files) == 0 || in.Folder == "" {
+		return nil, refuse(http.StatusBadRequest, `files and folder are needed, like {"files": ["/tmp/a"], "folder": "/home/ops"}`)
+	}
+	what := "download files from "
+	if up {
+		what = "upload files to "
+	}
+	c.log.Result = strings.Join(in.Files, ", ") + " to " + in.Folder
+	if err := c.allow(t.ID, s, what+c.log.Target, strings.Join(in.Files, "\n")+"\n→ "+in.Folder); err != nil {
+		return nil, err
+	}
+	j, err := c.a.copyFiles(t.ID, up, in.Files, in.Folder, in.Exists)
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case <-j.ended:
+	case <-c.r.Context().Done():
+		j.cancel()
+		<-j.ended
+	}
+	if j.State != "done" {
+		return nil, errors.New(or(j.Error, "stopped"))
+	}
+	return map[string]bool{"ok": true}, nil
+}

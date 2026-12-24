@@ -219,10 +219,13 @@ func (a *authenticator) methods() []ssh.AuthMethod {
 		ssh.RetryableAuthMethod(ssh.KeyboardInteractive(a.challenge), 3),
 		ssh.RetryableAuthMethod(ssh.PasswordCallback(a.nextPassword), 3),
 	}
+	keys := ssh.PublicKeysCallback(a.signers)
+	if len(a.o.Signers) > 0 {
+		return append([]ssh.AuthMethod{keys}, pw...)
+	}
 	if s.SSH.NoPublicKey {
 		return pw
 	}
-	keys := ssh.PublicKeysCallback(a.signers)
 	// Many network devices drop the connection after three failures, so do not
 	// waste them on agent keys when a password is stored.
 	if _, stored := a.o.Secrets.Get(PasswordKey(s)); stored && len(s.SSH.IdentityFiles) == 0 {
@@ -232,8 +235,11 @@ func (a *authenticator) methods() []ssh.AuthMethod {
 }
 
 func (a *authenticator) signers() ([]ssh.Signer, error) {
-	var out []ssh.Signer
+	out := slices.Clone(a.o.Signers)
 	s := a.o.Session
+	if s.SSH.NoPublicKey {
+		return out, nil
+	}
 	files := s.SSH.IdentityFiles
 	if len(files) == 0 {
 		if !s.SSH.NoAgent {

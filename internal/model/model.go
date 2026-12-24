@@ -70,6 +70,10 @@ type Session struct {
 	AutoReconnect bool        `json:"autoReconnect,omitempty"`
 	ButtonBar     string      `json:"buttonBar,omitempty"`
 	Triggers      []string    `json:"triggers,omitempty"` // trigger IDs, empty = all global ones
+
+	// Source is the connection that a session comes from. Such sessions are
+	// not in the session file and follow what the connection finds.
+	Source string `json:"source,omitempty"`
 }
 
 type SSHOptions struct {
@@ -207,7 +211,7 @@ type Button struct {
 	Label   string `json:"label"`
 	Tooltip string `json:"tooltip,omitempty"`
 	Color   string `json:"color,omitempty"`
-	Action  string `json:"action"` // send, script, session, command
+	Action  string `json:"action"` // send, script, session, command, request
 	Value   string `json:"value"`
 	Target  string `json:"target,omitempty"` // "", all, broadcast
 	Hotkey  string `json:"hotkey,omitempty"`

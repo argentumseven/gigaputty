@@ -102,3 +102,68 @@ func TestDefaultsAndItems(t *testing.T) {
 		t.Errorf("%s", v)
 	}
 }
+
+func TestFoundSessions(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := s.SaveSessions(model.Session{Name: "own", Protocol: "ssh", Host: "o", Folder: "Mine"})
+	look := func(host string) {
+		t.Helper()
+		if err := s.SetFound("nb", []model.Session{{ID: "nb-1", Name: "sw1", Protocol: "ssh", Host: host, Folder: "Net/Core", Notes: "rack 4"}, {ID: "nb-2", Name: "sw2", Protocol: "ssh", Host: "10.0.0.2", Folder: "Net/Core"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(id string) model.Session {
+		t.Helper()
+		tree, err := s.Sessions()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range tree.Sessions {
+			if x.ID == id {
+				return x
+			}
+		}
+		t.Fatalf("no %s in %+v", id, tree)
+		return model.Session{}
+	}
+	look("10.0.0.1")
+	x := get("nb-1")
+	if x.Source != "nb" {
+		t.Errorf("%+v", x)
+	}
+	x.Notes, x.SSH.Algorithms, x.Terminal.FontSize = "", "legacy", 15
+	if _, err := s.SaveSessions(x); err != nil {
+		t.Fatal(err)
+	}
+	s.EditSessions([]string{"nb-1", "nb-2", saved[0].ID}, func(x *model.Session) { x.Production = true })
+	look("10.9.9.9") // the device has moved
+	x = get("nb-1")
+	if x.Host != "10.9.9.9" || x.Notes != "" || x.SSH.Algorithms != "legacy" || x.Terminal.FontSize != 15 || !x.Production || !get("nb-2").Production || !get(saved[0].ID).Production {
+		t.Errorf("%+v", x)
+	}
+	tree, _ := s.Sessions()
+	if len(tree.Sessions) != 3 || len(tree.Folders) != 3 {
+		t.Errorf("%+v", tree)
+	}
+	for _, err := range []error{s.DeleteSessions([]string{"nb-1"}), s.DeleteFolder("Net"), s.RenameFolder("Net/Core", "X")} {
+		if err == nil {
+			t.Error("a session that was found can be removed")
+		}
+	}
+	// A copy belongs to the user.
+	x.ID, x.Name = "", "copy"
+	own, err := s.SaveSessions(x)
+	if err != nil || own[0].Source != "" {
+		t.Errorf("%v %+v", err, own)
+	}
+	s.SaveConnection(model.Connection{ID: "nb", Kind: "netbox"})
+	if err := s.DeleteConnection("nb"); err != nil {
+		t.Fatal(err)
+	}
+	if tree, _ = s.Sessions(); len(tree.Sessions) != 2 {
+		t.Errorf("%+v", tree)
+	}
+}

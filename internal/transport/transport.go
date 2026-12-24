@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/argentumseven/gigaputty/internal/model"
+	ssh "github.com/argentumseven/gigaputty/internal/xssh"
 )
 
 // Conn is an interactive byte stream.
@@ -56,6 +57,10 @@ type Options struct {
 	Hosts    *HostStore
 	// Lookup resolves a jump host reference to a session, or nil.
 	Lookup func(ref string) *model.Session
+	// Signers come before the keys of the session.
+	Signers []ssh.Signer
+	// Prepare completes the options of a jump host.
+	Prepare func(ctx context.Context, o *Options) error
 }
 
 func (o *Options) timeout() time.Duration {
@@ -254,7 +259,18 @@ func (c *rloginConn) Info() Info {
 
 // tlsClient wraps nc, trusting unknown certificates the way SSH trusts host keys.
 func tlsClient(ctx context.Context, o *Options, nc net.Conn) (*tls.Conn, error) {
+	return handshake(ctx, nc, TLSConfig(ctx, o))
+}
+
+// TLSClient is for web interfaces. The trust is the same, but obsolete
+// versions are not used.
+func TLSClient(ctx context.Context, o *Options, nc net.Conn) (*tls.Conn, error) {
 	cfg := TLSConfig(ctx, o)
+	cfg.MinVersion, cfg.CipherSuites, cfg.NextProtos = tls.VersionTLS12, nil, []string{"http/1.1"}
+	return handshake(ctx, nc, cfg)
+}
+
+func handshake(ctx context.Context, nc net.Conn, cfg *tls.Config) (*tls.Conn, error) {
 	c := tls.Client(nc, cfg)
 	hctx, cancel := context.WithTimeout(ctx, 2*time.Minute) // includes the trust prompt
 	defer cancel()

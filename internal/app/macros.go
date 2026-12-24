@@ -144,6 +144,9 @@ func (e *macroEnv) Var(ctx context.Context, name string) (string, error) {
 	t.mu.Unlock()
 	switch name {
 	case "username":
+		if v, ok := t.got.Load("username"); ok {
+			return v.(string), nil
+		}
 		if s.CredentialID != "" {
 			return t.options(ctx).Session.Username, nil
 		}
@@ -153,10 +156,10 @@ func (e *macroEnv) Var(ctx context.Context, name string) (string, error) {
 		if name == "enable" {
 			key, title = transport.EnableKey(&s), "Enable password"
 		}
-		if v, ok := (secrets{t.app.vault, t.app, t.ID}).Get(key); ok {
+		if v, ok := (secrets{t.app.vault, t.app, t.ID, &t.got}).Get(key); ok {
 			return v, nil
 		}
-		v, save, err := (&prompter{t}).Secret(ctx, transport.SecretQuestion{Title: s.Name, Prompt: title, CanSave: s.ID != "" || s.CredentialID != ""})
+		v, save, err := t.prompter().Secret(ctx, transport.SecretQuestion{Title: s.Name, Prompt: title, CanSave: s.ID != "" || s.CredentialID != ""})
 		if err != nil {
 			return "", err
 		}
@@ -173,7 +176,7 @@ func (e *macroEnv) Var(ctx context.Context, name string) (string, error) {
 			s.Port = model.DefaultPort(s.Protocol)
 		}
 		return fmt.Sprint(s.Port), nil
-	case "name":
+	case "name", "session":
 		return s.Name, nil
 	case "selection":
 		return e.selection, nil

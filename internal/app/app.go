@@ -59,6 +59,8 @@ type App struct {
 	servers     map[string]*serve.Server
 	serverStart map[string]time.Time
 	serverLog   []serve.Event
+
+	links links
 }
 
 // Options configure New.
@@ -89,6 +91,7 @@ func New(shell Shell, o Options) (*App, error) {
 	}
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	a.loadTriggers()
+	a.startLinks()
 	return a, nil
 }
 
@@ -111,6 +114,7 @@ func (a *App) Shutdown() {
 	for _, s := range servers {
 		s.Close()
 	}
+	a.stopLinks()
 }
 
 // State is everything the user interface needs to start.
@@ -224,7 +228,7 @@ type job struct {
 	ID    string    `json:"id"`
 	Tab   string    `json:"tab"`
 	Name  string    `json:"name"`
-	Kind  string    `json:"kind"`  // macro, login, paste, script, transfer
+	Kind  string    `json:"kind"`  // macro, login, paste, script, transfer, run
 	State string    `json:"state"` // running, done, failed, stopped
 	Error string    `json:"error,omitempty"`
 	Name2 string    `json:"file,omitempty"`
@@ -234,12 +238,13 @@ type job struct {
 
 	cancel context.CancelFunc
 	last   time.Time
+	ended  chan struct{}
 }
 
 // start runs fn in the background and reports its progress as "job" events.
-func (a *App) start(ctx context.Context, tab, kind, name string, fn func(ctx context.Context, j *job) error) string {
+func (a *App) start(ctx context.Context, tab, kind, name string, fn func(ctx context.Context, j *job) error) *job {
 	ctx, cancel := context.WithCancel(ctx)
-	j := &job{ID: store.NewID(), Tab: tab, Name: name, Kind: kind, State: "running", Start: time.Now(), cancel: cancel}
+	j := &job{ID: store.NewID(), Tab: tab, Name: name, Kind: kind, State: "running", Start: time.Now(), cancel: cancel, ended: make(chan struct{})}
 	a.mu.Lock()
 	a.jobs[j.ID] = j
 	a.mu.Unlock()
@@ -259,9 +264,10 @@ func (a *App) start(ctx context.Context, tab, kind, name string, fn func(ctx con
 		}
 		end := *j
 		a.mu.Unlock()
+		close(j.ended)
 		a.shell.Emit("job", end)
 	}()
-	return j.ID
+	return j
 }
 
 // progress updates a transfer, at most ten times a second.

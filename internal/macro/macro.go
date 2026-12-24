@@ -7,7 +7,7 @@
 //	\xNN \NNN           any byte, hexadecimal or octal
 //	\p                  pause for one second
 //	\v                  the clipboard
-//	{{username}}        and password, enable, host, port, name, date, time,
+//	{{username}}        and password, enable, host, port, name or session, date, time,
 //	                    clipboard, selection
 //	{{?Label}}          ask before sending; {{?Label|default|choice|choice}}
 //	{{?Label /regex/}}  accept only answers that match
@@ -128,7 +128,7 @@ const (
 )
 
 var (
-	variables = []string{"username", "password", "enable", "host", "port", "name", "date", "time", "clipboard", "selection"}
+	variables = []string{"username", "password", "enable", "host", "port", "name", "session", "date", "time", "clipboard", "selection"}
 
 	reWait     = regexp.MustCompile(`^wait(?:\s+(\d+)\s*s?)?(?:\s+or\s+(continue|stop))?$`)
 	reIf       = regexp.MustCompile(`^if(?:\s+\$(\w+)|\s+\?(.+))?$`)
@@ -149,6 +149,7 @@ type block struct {
 }
 
 type parser struct {
+	plain   bool // no escapes with a backslash
 	m       *Macro
 	snippet func(string) (string, bool)
 	depth   int
@@ -201,7 +202,7 @@ func (p *parser) parse(text string, list *[]*step) error {
 func (p *parser) scan(text string, base int) error {
 	for i := 0; i < len(text); {
 		switch {
-		case text[i] == '\\' && i+1 < len(text):
+		case text[i] == '\\' && i+1 < len(text) && !p.plain:
 			i++
 			c := text[i]
 			i++
@@ -240,7 +241,7 @@ func (p *parser) scan(text string, base int) error {
 				return nil
 			}
 			// Let a pattern end in a brace: {{wait:a{2}}}
-			for i+end+2 < len(text) && text[i+end+2] == '}' {
+			for i+end+2 < len(text) && text[i+end+2] == '}' && (!p.plain || strings.HasPrefix(text[i:], "{{for ")) {
 				end++
 			}
 			if err := p.tag(text[i+2:i+end], base); err != nil {
@@ -442,6 +443,7 @@ type runner struct {
 	vars    map[string]string
 	buf     strings.Builder
 	screen  string // output seen by the last wait
+	escape  func(string) string
 	rounds  int
 }
 
@@ -537,6 +539,9 @@ func (r *runner) run(ctx context.Context, steps []*step) error {
 			v, err := r.value(ctx, s)
 			if err != nil {
 				return err
+			}
+			if r.escape != nil && s.kind != kText {
+				v = r.escape(v)
 			}
 			r.buf.WriteString(v)
 		case kWait:

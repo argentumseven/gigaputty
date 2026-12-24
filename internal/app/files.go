@@ -559,14 +559,14 @@ type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(b []byte) (int, error) { return f(b) }
 
-func (a *App) copyFiles(tab string, up bool, paths []string, dir, policy string) error {
+func (a *App) copyFiles(tab string, up bool, paths []string, dir, policy string) (*job, error) {
 	t, err := a.tab(tab)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	f, err := a.remote(tab)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	c := &copier{from: f, to: localSet{}, policy: or(policy, keepBoth)}
 	title := "Download"
@@ -578,7 +578,7 @@ func (a *App) copyFiles(tab string, up bool, paths []string, dir, policy string)
 	} else {
 		title += fmt.Sprintf(" %d items", len(paths))
 	}
-	a.start(a.ctx, t.ID, "transfer", title, func(ctx context.Context, j *job) error {
+	return a.start(a.ctx, t.ID, "transfer", title, func(ctx context.Context, j *job) error {
 		fs, release, err := f.fork(ctx)
 		if err != nil {
 			return err
@@ -604,17 +604,18 @@ func (a *App) copyFiles(tab string, up bool, paths []string, dir, policy string)
 			return fmt.Errorf("nothing copied, %d skipped", c.skipped)
 		}
 		return nil
-	})
-	return nil
+	}), nil
 }
 
 // Upload and Download copy files and folders over SFTP. policy says what to do
 // with files that exist: rename, overwrite or skip.
 func (a *App) Upload(tab string, paths []string, dir, policy string) error {
-	return a.copyFiles(tab, true, paths, dir, policy)
+	_, err := a.copyFiles(tab, true, paths, dir, policy)
+	return err
 }
 func (a *App) Download(tab string, paths []string, dir, policy string) error {
-	return a.copyFiles(tab, false, paths, dir, policy)
+	_, err := a.copyFiles(tab, false, paths, dir, policy)
+	return err
 }
 
 // ScpUpload and ScpDownload copy a single file with the older SCP protocol,

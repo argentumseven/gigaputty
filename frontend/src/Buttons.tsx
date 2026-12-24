@@ -20,10 +20,22 @@ export function barFor(s: AppState, t: TabInfo | null): ButtonBar | undefined {
   return bars.find((b) => b.id === id) ?? bars[0];
 }
 
+/** Sends a web request with the values of a session and tells how it went. */
+export async function request(id: string, tab: string, ask = '') {
+  const go = async () => {
+    const a = await attempt(api.SendRequest(id, tab));
+    if (a) toast(`${get().automation?.requests?.find((r) => r.id === id)?.name ?? 'Web request'}: ${a.text}, ${a.ms} ms`, a.status >= 400);
+    if (tab) termOf(tab)?.term.focus();
+  };
+  if (ask) set({ popup: { kind: 'confirm', title: `${ask.replace(/…$/, '')}?`, text: 'Sends a web request.', ok: 'Send', run: () => void go() } });
+  else await go();
+}
+
 export async function press(b: Button) {
   const s = get();
   const t = focused(s);
   if (b.action === 'session') return void openSession(b.value);
+  if (b.action === 'request') return void request(b.value, t?.id ?? '', b.confirm && !s.automation?.requests?.find((r) => r.id === b.value)?.confirm ? b.label : '');
   if (!t) return toast('Open a session first.');
   const tabs = b.target === 'all' ? Object.values(s.tabs).filter((x) => x.state === 'open').map((x) => x.id) : targets(t.id);
   const run = () => {
@@ -156,6 +168,27 @@ samples.general = samples.linux;
 
 const stepColour: Record<string, string> = { ask: 'info', wait: 'warn', if: 'keyword', else: 'keyword', for: 'route', sleep: 'muted', break: 'muted' };
 
+/** What a button does, and with what. */
+function Does({ b, edit }: { b: Button; edit: (p: Partial<Button>) => void }) {
+  const s = useApp((x) => x);
+  const [scripts, setScripts] = useState<[string, string][]>([]);
+  useEffect(() => {
+    if (b.action === 'script') void api.Scripts().then((l) => setScripts((l?.files ?? []).map((f) => [f.path, f.name])));
+  }, [b.action]);
+  const what: Record<string, [label: string, options: [string, string][], none: string]> = {
+    session: ['Session', (s.cfg.sessions ?? []).map((x) => [x.id, [x.folder, x.name].filter(Boolean).join('/')]), 'Save a session first.'],
+    script: ['Script', scripts, 'Write a script first.'],
+    request: ['Web request', (s.automation?.requests ?? []).map((r) => [r.id, r.name]), 'Make one under Automation, Web requests.'],
+  };
+  const x = what[b.action];
+  return (
+    <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+      <Field label="What it does" style={{ flex: '0 0 210px' }}><Select value={b.action || 'send'} options={[['send', 'Sends text or a macro'], ['session', 'Opens a session'], ['script', 'Runs a script'], ['request', 'Sends a web request']]} onChange={(action) => edit({ action, value: action === 'send' ? '\\r' : '' })} /></Field>
+      {x && (x[1].length ? <Field label={x[0]} style={{ flex: '1 1 220px' }}><Select value={b.value} options={[...(x[1].some(([id]) => id === b.value) ? [] : [[b.value, b.value ? 'Does not exist any more' : 'Choose one'] as [string, string]]), ...x[1]]} onChange={(value) => edit({ value })} /></Field> : <span className="g" style={{ lineHeight: '31px' }}>{x[2]}</span>)}
+    </div>
+  );
+}
+
 export function ButtonEditor({ bar: barId, button }: { bar: string; button?: string }) {
   const bars = useApp((s) => s.cfg.bars) ?? [];
   const tab = useApp((s) => focused(s)?.id);
@@ -262,7 +295,8 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
                   <Field label="Hotkey" style={{ flex: '0 1 130px' }}><Hotkey value={b.hotkey ?? ''} onChange={(hotkey) => edit({ hotkey })} /></Field>
                   <Field label="Marker" style={{ flex: '0 1 116px' }}><Select value={b.color ?? ''} options={[['', 'None'], ['info', 'Blue'], ['good', 'Green'], ['warn', 'Yellow'], ['bad', 'Red'], ['keyword', 'Pink']]} onChange={(color) => edit({ color })} /></Field>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                <Does b={b} edit={(p) => (edit(p), setToken(null))} />
+                {b.action === 'send' && <><div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
                     <span className="g" style={{ flex: 1 }}>Text to send. Click a bubble to change it.</span>
                     {cur && cur.kind !== 'text' && <Btn icon="plus" onClick={() => setToken(null)}>Insert</Btn>}
@@ -284,13 +318,13 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
                       ))}
                     </div>
                   )}
-                </div>
+                </div></>}
                 <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap' }}>
                   <Switch on={!!b.confirm} onChange={(confirm) => edit({ confirm })}>Ask before sending</Switch>
-                  <Switch on={b.target === 'all'} onChange={(on) => edit({ target: on ? 'all' : '' })}>Send to all connected sessions</Switch>
+                  {b.action === 'send' && <Switch on={b.target === 'all'} onChange={(on) => edit({ target: on ? 'all' : '' })}>Send to all connected sessions</Switch>}
                 </div>
               </main>
-              <aside style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 'var(--gap)' }}>
+              {b.action === 'send' && <aside style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 'var(--gap)' }}>
                 {help ? (
                   <Help onClose={() => setHelp(false)} onInsert={insert} />
                 ) : (
@@ -322,7 +356,7 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
                     </section>
                   </>
                 )}
-              </aside>
+              </aside>}
             </div>
           )}
         </div>

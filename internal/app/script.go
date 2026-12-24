@@ -32,6 +32,7 @@ var pythonModule string
 //go:embed prelude.js
 var jsPrelude string
 
+// scriptAPI is what a script can do.
 type scriptAPI struct {
 	a    *App
 	t    *Tab // the tab the script talks to; changes with session.open
@@ -256,39 +257,59 @@ func (s *scriptAPI) path(p string) string {
 
 // open connects a saved session in a new tab and switches the script to it.
 func (s *scriptAPI) open(ctx context.Context, name string) error {
-	tree, err := s.a.store.Sessions()
+	x, err := s.a.sessionByName(name)
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(tree.Sessions, func(x model.Session) bool {
-		return strings.EqualFold(strings.Trim(x.Folder+"/"+x.Name, "/"), name) || strings.EqualFold(x.Name, name)
-	})
-	if i < 0 {
-		return fmt.Errorf("there is no session named %q", name)
+	t, err := s.a.openTab(ctx, x)
+	if err == nil {
+		s.t, s.own = t, append(s.own, t.ID)
+		s.pos = textstream.Pos{}
 	}
-	info, err := s.a.NewTab(tree.Sessions[i].ID, nil)
+	return err
+}
+
+// sessionByName finds a session by its name, its path or its ID.
+func (a *App) sessionByName(name string) (*model.Session, error) {
+	tree, err := a.store.Sessions()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	t, err := s.a.tab(info.ID)
+	for _, fits := range []func(*model.Session) bool{
+		func(x *model.Session) bool { return x.ID == name },
+		func(x *model.Session) bool { return strings.EqualFold(strings.Trim(x.Folder+"/"+x.Name, "/"), name) },
+		func(x *model.Session) bool { return strings.EqualFold(x.Name, name) },
+	} {
+		if i := slices.IndexFunc(tree.Sessions, func(x model.Session) bool { return fits(&x) }); i >= 0 {
+			return &tree.Sessions[i], nil
+		}
+	}
+	return nil, fmt.Errorf("there is no session named %q", name)
+}
+
+// openTab opens a terminal in the window and waits until it is connected.
+func (a *App) openTab(ctx context.Context, x *model.Session) (*Tab, error) {
+	info, err := a.NewTab(x.ID, x)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	s.a.shell.Emit("opened", info) // the window adds a terminal
-	s.a.Start(info.ID, 0, 0)
+	t, err := a.tab(info.ID)
+	if err != nil {
+		return nil, err
+	}
+	a.shell.Emit("opened", info) // the window adds a terminal
+	a.Start(info.ID, 0, 0)
 	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return t, ctx.Err()
 		case <-time.After(50 * time.Millisecond):
 		}
 		switch i := t.info(); i.State {
 		case "open":
-			s.t, s.own = t, append(s.own, t.ID)
-			s.pos = textstream.Pos{}
-			return nil
+			return t, nil
 		case "closed":
-			return fmt.Errorf("%s: %s", name, or(i.Error, "could not connect"))
+			return t, fmt.Errorf("%s: %s", or(x.Name, x.Host), or(i.Error, "could not connect"))
 		}
 	}
 }

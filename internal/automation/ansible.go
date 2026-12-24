@@ -1,0 +1,786 @@
+package automation
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Ansible runs playbooks: with a controller, or with the programs.
+type Ansible interface {
+	Inventory
+	Templates(ctx context.Context) ([]Template, error)
+	Template(ctx context.Context, id string) (*TemplateDetail, error)
+	// Launch runs a template and passes on its output until it ends. When ctx
+	// ends, the job is cancelled.
+	Launch(ctx context.Context, l Launch, w Watch) (Result, error)
+}
+
+// Watch receives what a run does.
+type Watch struct {
+	Text func(string) // output
+	Note func(string) // what it is doing, like the number of the job
+}
+
+// Template is something that can be started.
+type Template struct {
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	About    string    `json:"about,omitempty"`
+	Playbook string    `json:"playbook,omitempty"`
+	State    string    `json:"state,omitempty"` // of the last run: ok, changed, failed, running, stopped
+	Text     string    `json:"text,omitempty"`
+	At       time.Time `json:"at,omitzero"`
+	URL      string    `json:"url,omitempty"`
+
+	// What may be chosen at the start. A controller ignores a choice that it
+	// does not offer, and changes devices although a dry run was asked for.
+	DryRun bool   `json:"dryRun"`
+	Limit  bool   `json:"limit"`
+	Diff   bool   `json:"diff"`
+	Always string `json:"always,omitempty"` // where it runs without Limit
+	Checks bool   `json:"checks,omitempty"` // it is a dry run in any case
+}
+
+// TemplateDetail is what the start needs.
+type TemplateDetail struct {
+	Template
+	Questions []Question `json:"questions"`
+	Hosts     []Known    `json:"hosts"`
+}
+
+// Known is a host of the inventory of a template.
+type Known struct {
+	Name string `json:"name"`
+	Addr string `json:"addr,omitempty"`
+}
+
+// Question is asked before a start.
+type Question struct {
+	Variable string   `json:"variable"`
+	Label    string   `json:"label"`
+	About    string   `json:"about,omitempty"`
+	Kind     string   `json:"kind"` // text, area, password, number, choice, choices
+	Choices  []string `json:"choices,omitempty"`
+	Default  string   `json:"default,omitempty"`
+	Required bool     `json:"required,omitempty"`
+	Password bool     `json:"password,omitempty"` // for the sign-in, no variable
+}
+
+// Launch says how to start a template.
+type Launch struct {
+	Template string            `json:"template"`
+	Hosts    []string          `json:"hosts"`
+	All      bool              `json:"all"` // everywhere where the template runs
+	DryRun   bool              `json:"dryRun"`
+	Diff     bool              `json:"diff"`
+	Answers  map[string]string `json:"answers"`
+}
+
+// Result is how a run ended.
+type Result struct {
+	State string `json:"state"` // ok, changed, failed, stopped, running, waiting
+	Text  string `json:"text"`
+}
+
+var hostName = regexp.MustCompile(`^[\p{L}\p{N}_][\p{L}\p{N}_ .:/@+-]*$`)
+
+// limit makes a pattern of host names. A name that Ansible would read as a
+// pattern could stand for more than one host.
+func (l *Launch) limit() (string, error) {
+	if len(l.Hosts) == 0 {
+		if l.All {
+			return "", nil
+		}
+		return "", errors.New("choose at least one session to run on")
+	}
+	for _, h := range l.Hosts {
+		if !hostName.MatchString(h) || strings.Contains(h, ",") {
+			return "", fmt.Errorf("the host name %q cannot be used to limit a run", h)
+		}
+	}
+	s := strings.Join(l.Hosts, ",")
+	if len(l.Hosts) == 1 && strings.Contains(s, ":") {
+		s += "," // otherwise it would be split
+	}
+	return s, nil
+}
+
+var (
+	ansi  = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\r`)
+	recap = regexp.MustCompile(`^(\S.*?)\s*:\s+ok=(\d+)\s+changed=(\d+)\s+unreachable=(\d+)\s+failed=(\d+)`)
+)
+
+// tally reads the recap at the end of the output.
+type tally struct {
+	line                            string
+	in                              bool
+	hosts, changed, failed, missing int
+}
+
+func (t *tally) add(text string) {
+	t.line += text
+	for {
+		l, rest, ok := strings.Cut(t.line, "\n")
+		if !ok {
+			return
+		}
+		t.line = rest
+		if strings.HasPrefix(l, "PLAY RECAP") {
+			*t = tally{line: rest, in: true}
+		} else if m := recap.FindStringSubmatch(l); t.in && m != nil {
+			t.hosts++
+			for i, n := range []*int{&t.changed, &t.missing, &t.failed} {
+				if m[i+3] != "0" {
+					*n++
+				}
+			}
+		}
+	}
+}
+
+func (t *tally) result(failed bool) Result {
+	t.add("\n")
+	switch {
+	case t.missing > 0 && t.failed == 0:
+		return Result{"failed", plural(t.missing, "host not reached", "hosts not reached")}
+	case t.failed+t.missing > 0:
+		return Result{"failed", "Failed on " + strconv.Itoa(t.failed+t.missing)}
+	case failed:
+		return Result{"failed", "Failed"}
+	case t.hosts == 0:
+		return Result{"failed", "No host matched"}
+	case t.changed > 0:
+		return Result{"changed", "Changed " + strconv.Itoa(t.changed)}
+	}
+	return Result{"ok", "OK"}
+}
+
+// ---- controller
+
+// AWX is the web interface of a controller.
+type AWX struct {
+	c     *Client
+	every time.Duration
+	api   string // for example /api/v2/
+	next  bool   // the newer window, with other addresses
+}
+
+func NewAWX(c *Client, user, secret string) *AWX {
+	if i := strings.Index(c.Base.Path, "/api"); i >= 0 {
+		c.Base.Path = c.Base.Path[:i]
+	}
+	if user != "" {
+		c.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(user+":"+secret)))
+	} else if secret != "" {
+		c.Header.Set("Authorization", "Bearer "+strings.TrimSpace(secret))
+	}
+	return &AWX{c: c, every: time.Second}
+}
+
+func (a *AWX) root(ctx context.Context) (string, error) {
+	if a.api != "" {
+		return a.api, nil
+	}
+	p := a.c.Base.Path + "/api/"
+	for range 2 {
+		var v struct {
+			Current string            `json:"current_version"`
+			APIs    map[string]string `json:"apis"`
+		}
+		if err := a.c.Do(ctx, http.MethodGet, p, nil, nil, &v); err != nil {
+			return "", err
+		}
+		if v.Current != "" {
+			a.api = v.Current
+			return a.api, nil
+		}
+		if p = v.APIs["controller"]; p == "" {
+			break
+		}
+		a.next = true
+	}
+	return "", errors.New("this address has no Ansible controller")
+}
+
+func (a *AWX) do(ctx context.Context, method, p string, q url.Values, in, out any) error {
+	root, err := a.root(ctx)
+	if err != nil {
+		return err
+	}
+	return a.c.Do(ctx, method, root+p, q, in, out)
+}
+
+// pages reads every page of a list.
+func pages[T any](ctx context.Context, a *AWX, p string, q url.Values) ([]T, error) {
+	root, err := a.root(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []T
+	q.Set("page_size", "200")
+	for p = root + p; p != ""; q = nil {
+		var v struct {
+			Next    string `json:"next"`
+			Results []T    `json:"results"`
+		}
+		if err := a.c.Do(ctx, http.MethodGet, p, q, nil, &v); err != nil {
+			return nil, err
+		}
+		out = append(out, v.Results...)
+		p = v.Next
+	}
+	return out, nil
+}
+
+func (a *AWX) Check(ctx context.Context) (string, error) {
+	var ping struct {
+		Version string `json:"version"`
+	}
+	if err := a.do(ctx, http.MethodGet, "ping/", nil, nil, &ping); err != nil {
+		return "", err
+	}
+	var me struct {
+		Results []struct {
+			Username string `json:"username"`
+		} `json:"results"`
+	}
+	if err := a.do(ctx, http.MethodGet, "me/", nil, nil, &me); err != nil {
+		return "", err
+	}
+	s := "Controller " + ping.Version
+	if len(me.Results) > 0 {
+		s += ", signed in as " + me.Results[0].Username
+	}
+	return s, nil
+}
+
+type awxTemplate struct {
+	ID        int    `json:"id"`
+	Name      string `json:"name"`
+	About     string `json:"description"`
+	Playbook  string `json:"playbook"`
+	JobType   string `json:"job_type"`
+	Limit     string `json:"limit"`
+	Inventory int    `json:"inventory"`
+	AskLimit  bool   `json:"ask_limit_on_launch"`
+	AskType   bool   `json:"ask_job_type_on_launch"`
+	AskDiff   bool   `json:"ask_diff_mode_on_launch"`
+	Survey    bool   `json:"survey_enabled"`
+	Summary   struct {
+		Inventory struct {
+			Name string `json:"name"`
+		} `json:"inventory"`
+		Last struct {
+			Status   string    `json:"status"`
+			Finished time.Time `json:"finished"`
+		} `json:"last_job"`
+		Can struct {
+			Start *bool `json:"start"`
+		} `json:"user_capabilities"`
+	} `json:"summary_fields"`
+}
+
+var awxStates = map[string]Result{
+	"new": {"running", "Waiting"}, "pending": {"running", "Waiting"}, "waiting": {"running", "Waiting"}, "running": {"running", "Running"},
+	"successful": {"ok", "OK"}, "failed": {"failed", "Failed"}, "error": {"failed", "Failed"}, "canceled": {"stopped", "Cancelled"},
+}
+
+func (a *AWX) page(kind string, id string) string {
+	base := strings.TrimSuffix(a.c.Base.String(), "/")
+	switch {
+	case kind == "job" && a.next:
+		return base + "/execution/jobs/playbook/" + id + "/output"
+	case kind == "job":
+		return base + "/#/jobs/playbook/" + id + "/output"
+	case a.next:
+		return base + "/execution/templates/job-template/" + id + "/details"
+	}
+	return base + "/#/templates/job_template/" + id + "/details"
+}
+
+func (a *AWX) template(t *awxTemplate) Template {
+	id := strconv.Itoa(t.ID)
+	last := awxStates[t.Summary.Last.Status]
+	v := Template{
+		ID: id, Name: t.Name, About: t.About, Playbook: t.Playbook, State: last.State, Text: last.Text, At: t.Summary.Last.Finished, URL: a.page("template", id),
+		DryRun: t.AskType || t.JobType == "check", Checks: t.JobType == "check" && !t.AskType, Limit: t.AskLimit, Diff: t.AskDiff,
+	}
+	if !t.AskLimit {
+		v.Always = or(t.Limit, "all hosts of "+or(t.Summary.Inventory.Name, "its inventory"))
+	}
+	return v
+}
+
+func (a *AWX) Templates(ctx context.Context) ([]Template, error) {
+	list, err := pages[awxTemplate](ctx, a, "job_templates/", url.Values{"order_by": {"name"}})
+	if err != nil {
+		return nil, err
+	}
+	out := []Template{}
+	for i := range list {
+		if can := list[i].Summary.Can.Start; can == nil || *can {
+			out = append(out, a.template(&list[i]))
+		}
+	}
+	return out, nil
+}
+
+type awxHost struct {
+	ID        int    `json:"id"`
+	Name      string `json:"name"`
+	About     string `json:"description"`
+	Enabled   bool   `json:"enabled"`
+	Variables string `json:"variables"`
+	Summary   struct {
+		Inventory struct {
+			Name string `json:"name"`
+		} `json:"inventory"`
+		Groups struct {
+			Results []struct {
+				Name string `json:"name"`
+			} `json:"results"`
+		} `json:"groups"`
+	} `json:"summary_fields"`
+}
+
+// variable finds a value in variables that are written as YAML or JSON.
+func variable(text, name string) string {
+	m := regexp.MustCompile(`(?m)(?:^|[{,])\s*"?` + regexp.QuoteMeta(name) + `"?\s*:\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s,}#]+))`).FindStringSubmatch(text)
+	if m == nil {
+		return ""
+	}
+	if v := m[1] + m[2] + m[3]; !strings.Contains(v, "{{") {
+		return v
+	}
+	return ""
+}
+
+func (a *AWX) Template(ctx context.Context, id string) (*TemplateDetail, error) {
+	var t awxTemplate
+	p := "job_templates/" + path(id) + "/"
+	if err := a.do(ctx, http.MethodGet, p, nil, nil, &t); err != nil {
+		return nil, err
+	}
+	d := &TemplateDetail{Template: a.template(&t), Questions: []Question{}, Hosts: []Known{}}
+	var l struct {
+		Passwords []string `json:"passwords_needed_to_start"`
+		Variables []string `json:"variables_needed_to_start"`
+		Inventory bool     `json:"inventory_needed_to_start"`
+	}
+	if err := a.do(ctx, http.MethodGet, p+"launch/", nil, nil, &l); err != nil {
+		return nil, err
+	}
+	if l.Inventory {
+		return nil, errors.New("this template has no inventory of its own. Start it in the browser")
+	}
+	for _, n := range l.Passwords {
+		d.Questions = append(d.Questions, Question{Variable: n, Label: strings.ToUpper(n[:1]) + strings.ReplaceAll(n[1:], "_", " "), Kind: "password", Required: true, Password: true})
+	}
+	if t.Survey {
+		var s struct {
+			Spec []struct {
+				Name     string `json:"question_name"`
+				About    string `json:"question_description"`
+				Required bool   `json:"required"`
+				Type     string `json:"type"`
+				Variable string `json:"variable"`
+				Choices  any    `json:"choices"`
+				Default  any    `json:"default"`
+			} `json:"spec"`
+		}
+		if err := a.do(ctx, http.MethodGet, p+"survey_spec/", nil, nil, &s); err != nil {
+			return nil, err
+		}
+		for _, x := range s.Spec {
+			q := Question{Variable: x.Variable, Label: x.Name, About: x.About, Required: x.Required}
+			q.Kind = map[string]string{"textarea": "area", "password": "password", "integer": "number", "float": "number", "multiplechoice": "choice", "multiselect": "choices"}[x.Type]
+			q.Kind = or(q.Kind, "text")
+			switch c := x.Choices.(type) {
+			case string:
+				q.Choices = strings.FieldsFunc(c, func(r rune) bool { return r == '\n' })
+			case []any:
+				for _, v := range c {
+					q.Choices = append(q.Choices, fmt.Sprint(v))
+				}
+			}
+			switch v := x.Default.(type) {
+			case nil:
+			case float64:
+				q.Default = strconv.FormatFloat(v, 'f', -1, 64)
+			default:
+				q.Default = fmt.Sprint(v)
+			}
+			if q.Default == "$encrypted$" { // the controller fills it in
+				q.Default, q.Required = "", false
+			}
+			d.Questions = append(d.Questions, q)
+		}
+	}
+	if t.Inventory != 0 {
+		hosts, err := pages[awxHost](ctx, a, "inventories/"+strconv.Itoa(t.Inventory)+"/hosts/", url.Values{"order_by": {"name"}})
+		if err != nil && !isStatus(err, 403) {
+			return nil, err
+		}
+		for _, h := range hosts {
+			if h.Enabled {
+				d.Hosts = append(d.Hosts, Known{h.Name, variable(h.Variables, "ansible_host")})
+			}
+		}
+	}
+	return d, nil
+}
+
+func (a *AWX) Hosts(ctx context.Context, want func(*Host) bool) ([]Host, error) {
+	list, err := pages[awxHost](ctx, a, "hosts/", url.Values{"order_by": {"name"}})
+	if err != nil {
+		return nil, err
+	}
+	var out []Host
+	for _, x := range list {
+		h := ansibleHost(x.Name, func(n string) string { return variable(x.Variables, n) })
+		h.ID = strconv.Itoa(x.ID)
+		h.Notes = x.About
+		h.attr("inventory", x.Summary.Inventory.Name)
+		h.attr("enabled", strconv.FormatBool(x.Enabled))
+		for _, g := range x.Summary.Groups.Results {
+			h.attr("group", g.Name)
+			h.Tags = append(h.Tags, g.Name)
+		}
+		if want(&h) {
+			out = append(out, h)
+		}
+	}
+	return out, nil
+}
+
+func ansibleHost(name string, v func(string) string) Host {
+	h := Host{ID: name, Name: name, Attrs: map[string][]string{}, Addr: map[string]string{"": or(v("ansible_host"), name), "name": name}}
+	for key, n := range map[string]string{"user": "ansible_user", "port": "ansible_port"} {
+		h.Addr[key] = or(v(n), v(strings.Replace(n, "ansible_", "ansible_ssh_", 1)))
+	}
+	h.attr("name", name)
+	h.attr("address", h.Addr[""])
+	h.attr("system", v("ansible_network_os"))
+	return h
+}
+
+func (a *AWX) Launch(ctx context.Context, l Launch, w Watch) (Result, error) {
+	d, err := a.Template(ctx, l.Template) // as it is now, not as the window has it
+	if err != nil {
+		return Result{}, err
+	}
+	limit, err := l.limit()
+	if err != nil {
+		return Result{}, err
+	}
+	switch {
+	case l.DryRun && !d.DryRun:
+		return Result{}, errors.New("this template would not make a dry run. In the controller, switch on “Prompt on launch” at its job type")
+	case limit != "" && !d.Limit:
+		return Result{}, fmt.Errorf("this template always runs on %s. In the controller, switch on “Prompt on launch” at its limit", d.Always)
+	}
+	in := map[string]any{}
+	if limit != "" {
+		in["limit"] = limit
+	}
+	kind := "run"
+	if l.DryRun {
+		kind = "check"
+	}
+	if !d.Checks && d.DryRun {
+		in["job_type"] = kind
+	}
+	if d.Diff {
+		in["diff_mode"] = l.Diff
+	}
+	vars, passwords := map[string]any{}, map[string]string{}
+	for _, q := range d.Questions {
+		v := l.Answers[q.Variable]
+		if v == "" {
+			if q.Required {
+				return Result{}, fmt.Errorf("%s: a value is needed", q.Label)
+			}
+			continue
+		}
+		switch {
+		case q.Password:
+			passwords[q.Variable] = v
+		case q.Kind == "number":
+			if _, err := strconv.ParseFloat(v, 64); err != nil {
+				return Result{}, fmt.Errorf("%s: %q is no number", q.Label, v)
+			}
+			vars[q.Variable] = json.Number(v)
+		case q.Kind == "choices":
+			vars[q.Variable] = strings.Split(v, "\n")
+		default:
+			vars[q.Variable] = v
+		}
+	}
+	if len(vars) > 0 {
+		in["extra_vars"] = vars
+	}
+	if len(passwords) > 0 {
+		in["credential_passwords"] = passwords
+	}
+	var job struct {
+		Job     int            `json:"job"`
+		ID      int            `json:"id"`
+		Type    string         `json:"type"`
+		JobType string         `json:"job_type"`
+		Limit   string         `json:"limit"`
+		Ignored map[string]any `json:"ignored_fields"`
+	}
+	if err := a.do(ctx, http.MethodPost, "job_templates/"+path(l.Template)+"/launch/", nil, in, &job); err != nil {
+		return Result{}, err
+	}
+	kinds := "jobs"
+	if job.Type == "workflow_job" { // it is cut into slices
+		kinds = "workflow_jobs"
+	}
+	id := strconv.Itoa(max(job.Job, job.ID))
+	cancel := func() {
+		ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer stop()
+		a.do(ctx, http.MethodPost, kinds+"/"+id+"/cancel/", nil, map[string]any{}, nil)
+	}
+	_, a1 := job.Ignored["limit"]
+	_, a2 := job.Ignored["job_type"]
+	if a1 || a2 || l.DryRun && job.JobType != "" && job.JobType != "check" || limit != "" && job.Limit != "" && job.Limit != limit {
+		cancel()
+		return Result{}, fmt.Errorf("the controller did not take over the dry run or the choice of hosts. Job %s was cancelled right away, look at it in the controller", id)
+	}
+	w.Note("Job " + id)
+	if kinds == "workflow_jobs" {
+		return Result{"running", "Job " + id + " runs in slices. Follow it in the browser"}, nil
+	}
+	return a.follow(ctx, id, cancel, w)
+}
+
+func (a *AWX) follow(ctx context.Context, id string, cancel func(), w Watch) (Result, error) {
+	var t tally
+	line, patience := 0, 30
+	for {
+		var j struct {
+			Status      string `json:"status"`
+			Explanation string `json:"job_explanation"`
+			Complete    *bool  `json:"event_processing_finished"`
+		}
+		var out struct {
+			Range struct {
+				End int `json:"end"`
+			} `json:"range"`
+			Content string `json:"content"`
+		}
+		err := a.do(ctx, http.MethodGet, "jobs/"+id+"/", nil, nil, &j)
+		if err == nil {
+			err = a.do(ctx, http.MethodGet, "jobs/"+id+"/stdout/", url.Values{"format": {"json"}, "start_line": {strconv.Itoa(line)}}, nil, &out)
+		}
+		if ctx.Err() != nil {
+			cancel()
+			return Result{"stopped", "Cancelled"}, ctx.Err()
+		}
+		if err != nil {
+			if patience--; patience < 0 || isStatus(err, 401, 403, 404) {
+				return Result{}, fmt.Errorf("job %s was started, but cannot be watched: %w", id, err)
+			}
+		} else {
+			if text := ansi.ReplaceAllString(out.Content, ""); text != "" && out.Range.End > line {
+				if !strings.HasSuffix(text, "\n") {
+					text += "\n"
+				}
+				line = out.Range.End
+				t.add(text)
+				w.Text(text)
+				patience = 30
+			}
+			s := awxStates[j.Status]
+			if s.State != "running" && s.State != "" {
+				if (j.Complete == nil || *j.Complete) || patience <= 0 {
+					if j.Explanation != "" {
+						w.Text(j.Explanation + "\n")
+					}
+					if s.State == "stopped" {
+						return s, nil
+					}
+					return t.result(s.State == "failed"), nil
+				}
+				patience--
+			}
+		}
+		select {
+		case <-time.After(a.every):
+		case <-ctx.Done():
+		}
+	}
+}
+
+// ---- programs
+
+// Playbooks runs the playbooks of a folder with the programs of Ansible.
+type Playbooks struct {
+	Run       Runner
+	Dir       string
+	Inventory string
+	Tool      string // folder of the programs, or ansible-playbook with its folder
+}
+
+func (p *Playbooks) tool(name string) string {
+	dir := strings.TrimRight(strings.TrimSuffix(p.Tool, "ansible-playbook"), "/")
+	if dir == "" {
+		return name
+	}
+	return dir + "/" + name
+}
+
+func (p *Playbooks) inventory(args ...string) []string {
+	if p.Inventory != "" {
+		args = append(args, "-i", p.Inventory)
+	}
+	return args
+}
+
+func (p *Playbooks) Check(ctx context.Context) (string, error) {
+	b, err := output(ctx, p.Run, p.Dir, p.tool("ansible-playbook"), "--version")
+	if err != nil {
+		return "", err
+	}
+	first, _, _ := strings.Cut(string(b), "\n")
+	return strings.TrimSpace(first) + " on " + p.Run.Where(), nil
+}
+
+var (
+	isPlay   = regexp.MustCompile(`(?m)^(?:- |  )(?:hosts|(?:ansible\.builtin\.)?import_playbook)\s*:`)
+	playName = regexp.MustCompile(`(?m)^- name:\s*(.+?)\s*$`)
+	noPlays  = regexp.MustCompile(`(?:^|/)(?:roles|tasks|handlers|vars|defaults|meta|templates|group_vars|host_vars|collections|molecule|\.\w+)/`)
+)
+
+func (p *Playbooks) Templates(ctx context.Context) ([]Template, error) {
+	files, err := p.Run.Files(ctx, p.Dir, ".yml", ".yaml")
+	if err != nil {
+		return nil, err
+	}
+	out := []Template{}
+	for _, f := range files {
+		if noPlays.MatchString(f.Name) || !isPlay.MatchString(f.Head) {
+			continue
+		}
+		t := Template{ID: f.Name, Name: f.Name, Playbook: f.Name, DryRun: true, Limit: true, Diff: true}
+		if m := playName.FindStringSubmatch(f.Head); m != nil {
+			t.Name = strings.Trim(m[1], `"'`)
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+func (p *Playbooks) list(ctx context.Context) ([]Host, error) {
+	b, err := output(ctx, p.Run, p.Dir, p.inventory(p.tool("ansible-inventory"), "--list")...)
+	if err != nil {
+		return nil, err
+	}
+	// Warnings may come before the JSON.
+	if i := strings.IndexByte(string(b), '{'); i > 0 {
+		b = b[i:]
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return nil, errors.New("ansible-inventory sent an answer that cannot be read")
+	}
+	var meta struct {
+		Vars map[string]map[string]any `json:"hostvars"`
+	}
+	json.Unmarshal(raw["_meta"], &meta)
+	groups := map[string][]string{}
+	for name, r := range raw {
+		var g struct {
+			Hosts []string `json:"hosts"`
+		}
+		if name != "_meta" && json.Unmarshal(r, &g) == nil {
+			for _, h := range g.Hosts {
+				groups[h] = append(groups[h], name)
+			}
+		}
+	}
+	out := []Host{}
+	for name, g := range groups {
+		h := ansibleHost(name, func(n string) string {
+			if v := meta.Vars[name][n]; v != nil && !strings.Contains(fmt.Sprint(v), "{{") {
+				return fmt.Sprint(v)
+			}
+			return ""
+		})
+		slices.Sort(g)
+		h.attr("group", g...)
+		h.Tags = slices.DeleteFunc(slices.Clone(g), func(s string) bool { return s == "ungrouped" || s == "all" })
+		out = append(out, h)
+	}
+	slices.SortFunc(out, func(a, b Host) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+func (p *Playbooks) Hosts(ctx context.Context, want func(*Host) bool) ([]Host, error) {
+	list, err := p.list(ctx)
+	return slices.DeleteFunc(list, func(h Host) bool { return !want(&h) }), err
+}
+
+func (p *Playbooks) Template(ctx context.Context, id string) (*TemplateDetail, error) {
+	list, err := p.Templates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range list {
+		if t.ID != id {
+			continue
+		}
+		hosts, err := p.list(ctx)
+		if err != nil {
+			return nil, err
+		}
+		d := &TemplateDetail{Template: t, Questions: []Question{}, Hosts: []Known{}}
+		for _, h := range hosts {
+			d.Hosts = append(d.Hosts, Known{h.Name, h.Addr[""]})
+		}
+		return d, nil
+	}
+	return nil, errors.New("this playbook does not exist any more")
+}
+
+func (p *Playbooks) Launch(ctx context.Context, l Launch, w Watch) (Result, error) {
+	limit, err := l.limit()
+	if err != nil {
+		return Result{}, err
+	}
+	args := p.inventory(p.tool("ansible-playbook"))
+	if limit != "" {
+		args = append(args, "--limit", limit)
+	}
+	if l.DryRun {
+		args = append(args, "--check")
+	}
+	if l.Diff {
+		args = append(args, "--diff")
+	}
+	args = append(args, "--", l.Template)
+	w.Note("On " + p.Run.Where())
+	var t tally
+	o := &lines{func(s string) { t.add(s); w.Text(s) }, ""}
+	err = p.Run.Run(ctx, p.Dir, quietEnv, args, o, o)
+	o.flush()
+	if ctx.Err() != nil {
+		return Result{"stopped", "Stopped"}, ctx.Err()
+	}
+	if err != nil && (ExitCode(err) < 0 || ExitCode(err) == 127) {
+		return Result{}, err
+	}
+	return t.result(err != nil), nil
+}

@@ -28,6 +28,7 @@ type window struct {
 	tabs   map[string]TabInfo
 	jobs   []job
 	prints []string
+	runs   map[string]Run // with all of their output
 	asked  []string
 	reply  map[string]any // kind -> answer
 }
@@ -50,6 +51,10 @@ func (w *window) Emit(event string, data any) {
 		w.tabs[i.ID] = i
 	case "job":
 		w.jobs = append(w.jobs, data.(job))
+	case "run":
+		r := data.(Run)
+		r.Add = w.runs[r.ID].Add + r.Add
+		w.runs[r.ID] = r
 	case "print":
 		w.prints = append(w.prints, data.(map[string]any)["text"].(string))
 	case "ask":
@@ -112,7 +117,7 @@ func (noKeyring) Delete(string, string) error        { return os.ErrNotExist }
 
 func open(t *testing.T) (*App, *window) {
 	t.Helper()
-	w := &window{t: t, out: map[string]*strings.Builder{}, tabs: map[string]TabInfo{}, reply: map[string]any{"hostkey": "always"}}
+	w := &window{t: t, out: map[string]*strings.Builder{}, tabs: map[string]TabInfo{}, runs: map[string]Run{}, reply: map[string]any{"hostkey": "always"}}
 	a, err := New(w, Options{Dir: t.TempDir(), Keyring: noKeyring{}})
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +161,7 @@ func shell(t *testing.T) model.Session {
 	return model.Session{Name: "local", Protocol: model.ProtoLocal, Local: model.LocalOptions{Command: "bash", Args: []string{"--noprofile", "--rcfile", rc, "-i"}}}
 }
 
-func sshd(t *testing.T) model.Session {
+func sshd(t *testing.T, options ...string) model.Session {
 	t.Helper()
 	bin, err := exec.LookPath("sshd")
 	if err != nil {
@@ -173,7 +178,7 @@ func sshd(t *testing.T) model.Session {
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
 	conf := filepath.Join(dir, "conf")
-	os.WriteFile(conf, fmt.Appendf(nil, "HostKey %s\nAuthorizedKeysFile %s.pub\nStrictModes no\nUsePAM no\nPidFile none\nListenAddress 127.0.0.1\nSubsystem sftp internal-sftp\n", host, id), 0o600)
+	os.WriteFile(conf, fmt.Appendf(nil, "HostKey %s\nAuthorizedKeysFile %s.pub\nStrictModes no\nUsePAM no\nPidFile none\nListenAddress 127.0.0.1\nSubsystem sftp internal-sftp\n%s\n", host, id, strings.Join(options, "\n")), 0o600)
 	cmd := exec.Command(bin, "-D", "-f", conf, "-p", fmt.Sprint(port))
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -530,7 +535,7 @@ func TestVaultAsks(t *testing.T) {
 		t.Fatalf("%v, asked %v", err, w.asked)
 	}
 	get := func(key string) string {
-		v, _ := secrets{a.vault, a, ""}.Get(key)
+		v, _ := secrets{a.vault, a, "", nil}.Get(key)
 		return v
 	}
 	a.VaultLock()

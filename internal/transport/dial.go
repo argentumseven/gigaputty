@@ -66,7 +66,13 @@ func buildDialer(ctx context.Context, o *Options) (dialFunc, error) {
 		h.SSH.Jump = nil // hops are listed explicitly
 		h.Proxy = model.ProxyOptions{}
 		ho := *o
-		ho.Session = &h
+		ho.Session, ho.Signers = &h, nil
+		if o.Prepare != nil {
+			if err := o.Prepare(ctx, &ho); err != nil {
+				closeAll(opened)
+				return nil, err
+			}
+		}
 		client, err := dialSSH(ctx, &ho, d)
 		if err != nil {
 			closeAll(opened)

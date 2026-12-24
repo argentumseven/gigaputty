@@ -108,7 +108,11 @@ func checkEcho(t *testing.T, addr string, cfg *ClientConfig, size int, want func
 		t.Errorf("%s: %v", name, err)
 		return
 	}
-	nc.SetDeadline(time.Now().Add(20 * time.Second))
+	limit := 20 * time.Second
+	if len(cfg.KeyExchanges) == 1 && strings.Contains(cfg.KeyExchanges[0], "group-exchange") {
+		limit = time.Minute // the PuTTY server looks for a new prime each time
+	}
+	nc.SetDeadline(time.Now().Add(limit))
 	conn, chans, reqs, err := NewClientConn(nc, addr, cfg)
 	if err != nil {
 		t.Errorf("%s: %v", name, err)
