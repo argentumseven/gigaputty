@@ -1,0 +1,301 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/pin/tftp/v3"
+
+	"github.com/argentumseven/gigaputty/internal/serve"
+	"github.com/argentumseven/gigaputty/internal/store"
+)
+
+const maxServerLog = 1000
+
+// ServerStatus is a file server running on this computer.
+type ServerStatus struct {
+	serve.Options
+	Listening string `json:"listening"`
+	Ends      int64  `json:"ends,omitempty"` // ms, when it stops by itself
+}
+
+// ServerView is the content of the servers panel.
+type ServerView struct {
+	Running   []ServerStatus `json:"running"`
+	Log       []serve.Event  `json:"log"`
+	Addresses []string       `json:"addresses"`
+	Dir       string         `json:"dir"` // suggested folder
+}
+
+// Servers describes the file servers.
+func (a *App) Servers() ServerView {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	v := ServerView{Running: []ServerStatus{}, Log: append([]serve.Event{}, a.serverLog...), Addresses: serve.Addresses(), Dir: filepath.Join(a.store.Dir, "shared")}
+	for _, k := range []string{serve.TFTP, serve.FTP, serve.SCP, serve.HTTP, serve.Syslog} {
+		if s := a.servers[k]; s != nil {
+			st := ServerStatus{Options: s.Options, Listening: s.Listening}
+			if s.Minutes > 0 {
+				st.Ends = a.serverStart[k].Add(time.Duration(s.Minutes) * time.Minute).UnixMilli()
+			}
+			v.Running = append(v.Running, st)
+		}
+	}
+	return v
+}
+
+// StartServer runs a file server until StopServer, its time limit or the end
+// of the program.
+func (a *App) StartServer(o serve.Options) error {
+	a.mu.Lock()
+	busy := a.servers[o.Kind] != nil
+	a.mu.Unlock()
+	if busy {
+		return errors.New("this server is already running")
+	}
+	o.KeyDir = a.store.Dir
+	if o.Dir == filepath.Join(a.store.Dir, "shared") {
+		if err := os.MkdirAll(o.Dir, 0o755); err != nil {
+			return err
+		}
+	}
+	var s *serve.Server
+	ready := make(chan struct{})
+	log := func(e serve.Event) {
+		a.mu.Lock()
+		a.serverLog = append(a.serverLog, e)
+		if n := len(a.serverLog); n > maxServerLog {
+			a.serverLog = append([]serve.Event(nil), a.serverLog[n-maxServerLog:]...)
+		}
+		a.mu.Unlock()
+		a.shell.Emit("server", e)
+		if e.Action == "stopped" {
+			go func() {
+				<-ready
+				a.mu.Lock()
+				if a.servers[o.Kind] == s {
+					delete(a.servers, o.Kind)
+				}
+				a.mu.Unlock()
+				a.changed("servers", nil)
+			}()
+		}
+	}
+	s, err := serve.Start(o, log)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.servers[o.Kind], a.serverStart[o.Kind] = s, time.Now()
+	a.mu.Unlock()
+	close(ready)
+	return a.changed("servers", nil)
+}
+
+func (a *App) StopServer(kind string) {
+	a.mu.Lock()
+	s := a.servers[kind]
+	a.mu.Unlock()
+	if s != nil {
+		s.Close()
+	}
+}
+
+// NewPassword suggests a password for a server. It has no characters that
+// need quoting on a device.
+func (a *App) NewPassword() string { return store.NewID()[:12] }
+
+// DeviceCommand is a line to type on a device to reach a server here.
+type DeviceCommand struct {
+	Title string `json:"title"`
+	Text  string `json:"text"`
+}
+
+// DeviceCommands writes the commands that make a device use a server. host is
+// the address of this computer; empty picks the one the tab is connected from.
+func (a *App) DeviceCommands(kind, tab, host, file string) ([]DeviceCommand, error) {
+	a.mu.Lock()
+	s := a.servers[kind]
+	a.mu.Unlock()
+	if s == nil {
+		return nil, errors.New("the server is not running")
+	}
+	set, name := "", "device"
+	if t, err := a.tab(tab); err == nil {
+		i := t.info()
+		set, name = i.Detected, i.Session.Name
+		if h, _, err := net.SplitHostPort(i.Info.Local); err == nil && host == "" {
+			host = h
+		}
+	}
+	if host == "" {
+		if list := serve.Addresses(); len(list) > 0 {
+			host = list[0]
+		} else {
+			host = "127.0.0.1"
+		}
+	}
+	return deviceCommands(s.Options, set, name, host, file), nil
+}
+
+func deviceCommands(o serve.Options, set, name, host, file string) []DeviceCommand {
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	port := ""
+	if o.Port != 0 && o.Port != serve.DefaultPort(o.Kind) {
+		port = ":" + strconv.Itoa(o.Port)
+	}
+	auth := ""
+	if o.User != "" && o.Kind != serve.TFTP {
+		auth = o.User + ":" + o.Password + "@"
+	}
+	url := func(f string) string { return o.Kind + "://" + auth + host + port + "/" + f }
+	file = or(file, "image.bin")
+	back := strings.Map(func(r rune) rune {
+		if r == ' ' || r == '/' || r == '\\' || r == ':' {
+			return '-'
+		}
+		return r
+	}, name) + ".cfg"
+	bare := strings.Trim(host, "[]")
+	fetch, push := DeviceCommand{Title: "Fetch " + file}, DeviceCommand{Title: "Save the configuration here"}
+	switch {
+	case o.Kind == serve.Syslog:
+		text := "logging host " + bare
+		if o.Port != 514 {
+			text += " transport udp port " + strconv.Itoa(o.Port)
+		}
+		switch {
+		case strings.HasPrefix(set, "juniper"):
+			text = "set system syslog host " + bare + " any any"
+		case strings.HasPrefix(set, "linux"):
+			text = fmt.Sprintf("echo '*.* @%s:%d' | sudo tee /etc/rsyslog.d/90-remote.conf && sudo systemctl restart rsyslog", bare, o.Port)
+		}
+		return []DeviceCommand{{Title: "Send log messages here", Text: text}}
+	case strings.HasPrefix(set, "juniper"):
+		fetch.Text = "file copy " + url(file) + " /var/tmp/" + file
+		push.Text = "show configuration | save " + url(back)
+	case strings.HasPrefix(set, "linux"), set == "containers":
+		fetch.Text = "curl -O " + url(file)
+		push = DeviceCommand{Title: "Send a file here", Text: "curl -T FILE " + url("")}
+		if o.Kind == serve.SCP {
+			p := ""
+			if port != "" {
+				p = " -P " + port[1:]
+			}
+			fetch.Text, push.Text = "scp"+p+" "+o.User+"@"+bare+":"+file+" .", "scp"+p+" FILE "+o.User+"@"+bare+":"
+		}
+	case strings.HasPrefix(set, "windows"):
+		fetch.Text = "curl.exe -O " + url(file)
+		push = DeviceCommand{Title: "Send a file here", Text: "curl.exe -T FILE " + url("")}
+	default: // the form most network systems share
+		fetch.Text = "copy " + url(file) + " flash:" + file
+		push.Text = "copy running-config " + url(back)
+	}
+	if !o.Write {
+		return []DeviceCommand{fetch}
+	}
+	return []DeviceCommand{fetch, push}
+}
+
+// TFTPGet and TFTPPut copy a file from or to a device that runs a TFTP server.
+func (a *App) TFTPGet(host, remote, local string) error {
+	c, err := tftpClient(host)
+	if err != nil {
+		return err
+	}
+	a.start(a.ctx, "", "transfer", "TFTP get "+path.Base(remote), func(ctx context.Context, j *job) error {
+		wt, err := c.Receive(remote, "octet")
+		if err != nil {
+			return err
+		}
+		size := int64(-1)
+		if n, ok := wt.(tftp.IncomingTransfer).Size(); ok {
+			size = n
+		}
+		f, err := createNew(local)
+		if err != nil {
+			return err
+		}
+		var done int64
+		_, err = wt.WriteTo(writerFunc(func(b []byte) (int, error) {
+			if err := ctx.Err(); err != nil {
+				return 0, err
+			}
+			n, err := f.Write(b)
+			done += int64(n)
+			a.progress(j, path.Base(remote), done, size)
+			return n, err
+		}))
+		if err := errors.Join(err, f.Close()); err != nil {
+			os.Remove(f.Name()) // ours, and incomplete
+			return err
+		}
+		return nil
+	})
+	return nil
+}
+
+func (a *App) TFTPPut(host, local, remote string) error {
+	c, err := tftpClient(host)
+	if err != nil {
+		return err
+	}
+	a.start(a.ctx, "", "transfer", "TFTP put "+filepath.Base(local), func(ctx context.Context, j *job) error {
+		f, err := os.Open(local)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		rf, err := c.Send(or(remote, st.Name()), "octet")
+		if err != nil {
+			return err
+		}
+		if t, ok := rf.(tftp.OutgoingTransfer); ok {
+			t.SetSize(st.Size())
+		}
+		var done int64
+		_, err = rf.ReadFrom(readerFunc(func(b []byte) (int, error) {
+			if err := ctx.Err(); err != nil {
+				return 0, err
+			}
+			n, err := f.Read(b)
+			done += int64(n)
+			a.progress(j, st.Name(), done, st.Size())
+			return n, err
+		}))
+		return err
+	})
+	return nil
+}
+
+func tftpClient(host string) (*tftp.Client, error) {
+	if _, _, err := net.SplitHostPort(host); err != nil {
+		host = net.JoinHostPort(strings.Trim(host, "[]"), "69")
+	}
+	c, err := tftp.NewClient(host)
+	if err != nil {
+		return nil, err
+	}
+	c.SetTimeout(5 * time.Second)
+	c.SetRetries(5)
+	c.RequestTSize(true)
+	return c, nil
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(b []byte) (int, error) { return f(b) }

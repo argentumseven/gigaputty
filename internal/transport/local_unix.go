@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/creack/pty"
@@ -18,6 +19,7 @@ type localConn struct {
 	*os.File
 	cmd  *exec.Cmd
 	name string
+	once sync.Once
 }
 
 func defaultShell() string {
@@ -70,13 +72,16 @@ func (c *localConn) Resize(cols, rows int) error {
 	return pty.Setsize(c.File, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)})
 }
 
-func (c *localConn) Close() error {
-	// Hang up the whole process group, like closing a terminal window does.
-	if c.cmd.Process != nil {
-		syscall.Kill(-c.cmd.Process.Pid, syscall.SIGHUP)
-	}
-	err := c.File.Close()
-	go c.cmd.Wait()
+func (c *localConn) Close() (err error) {
+	// Once only: afterwards the process ID can belong to someone else.
+	c.once.Do(func() {
+		// Hang up the whole process group, like closing a terminal window does.
+		if c.cmd.Process != nil {
+			syscall.Kill(-c.cmd.Process.Pid, syscall.SIGHUP)
+		}
+		err = c.File.Close()
+		go c.cmd.Wait()
+	})
 	return err
 }
 

@@ -1,0 +1,306 @@
+// Package app is the program behind the window. Every exported method of App
+// can be called by the user interface; events flow back through Shell.
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/pkg/sftp"
+
+	"github.com/argentumseven/gigaputty/internal/keywords"
+	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/serve"
+	"github.com/argentumseven/gigaputty/internal/store"
+	"github.com/argentumseven/gigaputty/internal/transport"
+	"github.com/argentumseven/gigaputty/internal/vault"
+)
+
+// Version is set at build time.
+var Version = "dev"
+
+// Shell is the window around the application.
+type Shell interface {
+	Emit(event string, data any)
+	OpenFiles(title string, multiple bool) ([]string, error)
+	OpenDir(title string) (string, error)
+	SaveFile(title, name string) (string, error)
+	OpenURL(url string)
+	Clipboard() (string, error)
+}
+
+// App holds the state shared by all tabs.
+type App struct {
+	ctx   context.Context
+	stop  context.CancelFunc
+	shell Shell
+
+	store *store.Store
+	vault *vault.Vault
+	rules *keywords.Library
+	hosts *transport.HostStore
+
+	mu       sync.Mutex
+	tabs     map[string]*Tab
+	asks     map[string]chan json.RawMessage
+	jobs     map[string]*job
+	triggers []*trigger
+	sftps    map[*transport.SSHClient]*sftp.Client
+
+	servers     map[string]*serve.Server
+	serverStart map[string]time.Time
+	serverLog   []serve.Event
+}
+
+// Options configure New.
+type Options struct {
+	Dir     string        // configuration directory
+	Keyring vault.Keyring // nil = the system's
+}
+
+// New opens the configuration.
+func New(shell Shell, o Options) (*App, error) {
+	st, err := store.Open(o.Dir)
+	if err != nil {
+		return nil, err
+	}
+	rules, err := keywords.NewLibrary(filepath.Join(o.Dir, "highlight"))
+	if err != nil {
+		return nil, err
+	}
+	a := &App{
+		shell: shell, store: st, rules: rules,
+		vault: vault.Open(filepath.Join(o.Dir, "vault.json"), o.Keyring),
+		hosts: &transport.HostStore{Path: filepath.Join(o.Dir, "known_hosts")},
+		tabs:  map[string]*Tab{}, asks: map[string]chan json.RawMessage{}, jobs: map[string]*job{},
+		sftps: map[*transport.SSHClient]*sftp.Client{}, servers: map[string]*serve.Server{}, serverStart: map[string]time.Time{},
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		a.hosts.System = filepath.Join(home, ".ssh", "known_hosts")
+	}
+	a.ctx, a.stop = context.WithCancel(context.Background())
+	a.loadTriggers()
+	return a, nil
+}
+
+// Shutdown closes all connections.
+func (a *App) Shutdown() {
+	a.stop()
+	a.mu.Lock()
+	tabs := make([]*Tab, 0, len(a.tabs))
+	for _, t := range a.tabs {
+		tabs = append(tabs, t)
+	}
+	servers := make([]*serve.Server, 0, len(a.servers))
+	for _, s := range a.servers {
+		servers = append(servers, s)
+	}
+	a.mu.Unlock()
+	for _, t := range tabs {
+		t.close()
+	}
+	for _, s := range servers {
+		s.Close()
+	}
+}
+
+// State is everything the user interface needs to start.
+type State struct {
+	Version     string                 `json:"version"`
+	Dir         string                 `json:"dir"`
+	Settings    model.Settings         `json:"settings"`
+	Folders     []string               `json:"folders"`
+	Sessions    []model.Session        `json:"sessions"`
+	Credentials []model.Credential     `json:"credentials"`
+	Bars        []model.ButtonBar      `json:"bars"`
+	Snippets    []model.Snippet        `json:"snippets"`
+	Triggers    []model.Trigger        `json:"triggers"`
+	Vault       vault.Status           `json:"vault"`
+	Shells      []transport.LocalShell `json:"shells"`
+	Tabs        []TabInfo              `json:"tabs"`
+	Problems    []string               `json:"problems"`
+}
+
+// State returns the configuration. A file that cannot be read is reported in
+// Problems and never overwritten.
+func (a *App) State() State {
+	s := State{Version: Version, Dir: a.store.Dir, Vault: a.vault.Status(), Shells: transport.LocalShells()}
+	note := func(err error) {
+		if err != nil {
+			s.Problems = append(s.Problems, err.Error())
+		}
+	}
+	var err error
+	s.Settings, err = a.store.Settings()
+	note(err)
+	tree, err := a.store.Sessions()
+	note(err)
+	s.Folders, s.Sessions = tree.Folders, tree.Sessions
+	s.Credentials, err = a.store.Credentials()
+	note(err)
+	s.Bars, err = a.store.ButtonBars()
+	note(err)
+	s.Snippets, err = a.store.Snippets()
+	note(err)
+	s.Triggers, err = a.store.Triggers()
+	note(err)
+	_, bad := a.rules.List()
+	s.Problems = append(s.Problems, bad...)
+	a.mu.Lock()
+	for _, t := range a.tabs {
+		s.Tabs = append(s.Tabs, t.info())
+	}
+	a.mu.Unlock()
+	return s
+}
+
+// changed tells every window that part of the configuration is different.
+func (a *App) changed(what string, err error) error {
+	if err == nil {
+		a.shell.Emit("changed", what)
+	}
+	return err
+}
+
+func (a *App) settings() model.Settings {
+	s, err := a.store.Settings()
+	if err != nil {
+		return model.DefaultSettings()
+	}
+	return s
+}
+
+// ask shows a question in the user interface and waits for the answer. It
+// returns transport.ErrCancelled when the question is dismissed.
+func (a *App) ask(ctx context.Context, tab, kind string, q, answer any) error {
+	id, ch := store.NewID(), make(chan json.RawMessage, 1)
+	a.mu.Lock()
+	a.asks[id] = ch
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		delete(a.asks, id)
+		a.mu.Unlock()
+		a.shell.Emit("answered", id)
+	}()
+	a.shell.Emit("ask", map[string]any{"id": id, "tab": tab, "kind": kind, "question": q})
+	select {
+	case raw := <-ch:
+		if len(raw) == 0 || string(raw) == "null" {
+			return transport.ErrCancelled
+		}
+		return json.Unmarshal(raw, answer)
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-a.ctx.Done():
+		return transport.ErrCancelled
+	}
+}
+
+// Answer replies to an "ask" event. null dismisses the question.
+func (a *App) Answer(id string, answer json.RawMessage) error {
+	a.mu.Lock()
+	ch := a.asks[id]
+	delete(a.asks, id)
+	a.mu.Unlock()
+	if ch == nil {
+		return errors.New("this question is no longer open")
+	}
+	ch <- answer
+	return nil
+}
+
+// job is something that runs in a tab and can be stopped.
+type job struct {
+	ID    string    `json:"id"`
+	Tab   string    `json:"tab"`
+	Name  string    `json:"name"`
+	Kind  string    `json:"kind"`  // macro, login, paste, script, transfer
+	State string    `json:"state"` // running, done, failed, stopped
+	Error string    `json:"error,omitempty"`
+	Name2 string    `json:"file,omitempty"`
+	Done  int64     `json:"done,omitempty"`
+	Size  int64     `json:"size,omitempty"`
+	Start time.Time `json:"start"`
+
+	cancel context.CancelFunc
+	last   time.Time
+}
+
+// start runs fn in the background and reports its progress as "job" events.
+func (a *App) start(ctx context.Context, tab, kind, name string, fn func(ctx context.Context, j *job) error) string {
+	ctx, cancel := context.WithCancel(ctx)
+	j := &job{ID: store.NewID(), Tab: tab, Name: name, Kind: kind, State: "running", Start: time.Now(), cancel: cancel}
+	a.mu.Lock()
+	a.jobs[j.ID] = j
+	a.mu.Unlock()
+	a.shell.Emit("job", *j)
+	go func() {
+		defer cancel()
+		err := fn(ctx, j)
+		a.mu.Lock()
+		delete(a.jobs, j.ID)
+		switch {
+		case err == nil:
+			j.State = "done"
+		case ctx.Err() != nil || errors.Is(err, transport.ErrCancelled):
+			j.State = "stopped"
+		default:
+			j.State, j.Error = "failed", err.Error()
+		}
+		end := *j
+		a.mu.Unlock()
+		a.shell.Emit("job", end)
+	}()
+	return j.ID
+}
+
+// progress updates a transfer, at most ten times a second.
+func (a *App) progress(j *job, file string, done, size int64) {
+	a.mu.Lock()
+	fresh := file != j.Name2
+	j.Name2, j.Done, j.Size = file, done, size
+	if !fresh && time.Since(j.last) < 100*time.Millisecond {
+		a.mu.Unlock()
+		return
+	}
+	j.last = time.Now()
+	now := *j
+	a.mu.Unlock()
+	a.shell.Emit("job", now)
+}
+
+// StopJob cancels a macro, script or transfer.
+func (a *App) StopJob(id string) {
+	a.mu.Lock()
+	j := a.jobs[id]
+	a.mu.Unlock()
+	if j != nil {
+		j.cancel()
+	}
+}
+
+// PickFiles, PickDir and PickSave show the system's file dialogs.
+func (a *App) PickFiles(title string, multiple bool) ([]string, error) {
+	return a.shell.OpenFiles(title, multiple)
+}
+func (a *App) PickDir(title string) (string, error)        { return a.shell.OpenDir(title) }
+func (a *App) PickSave(title, name string) (string, error) { return a.shell.SaveFile(title, name) }
+
+// UIState and SetUIState keep window layout and similar values.
+func (a *App) UIState(key string) (json.RawMessage, error) {
+	v, err := a.store.UIState(key)
+	if len(v) == 0 {
+		v = json.RawMessage("null")
+	}
+	return v, err
+}
+func (a *App) SetUIState(key string, v json.RawMessage) error { return a.store.SetUIState(key, v) }
+
+func itoa(n int) string { return strconv.Itoa(n) }

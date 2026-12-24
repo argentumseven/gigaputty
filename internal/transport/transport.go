@@ -254,22 +254,7 @@ func (c *rloginConn) Info() Info {
 
 // tlsClient wraps nc, trusting unknown certificates the way SSH trusts host keys.
 func tlsClient(ctx context.Context, o *Options, nc net.Conn) (*tls.Conn, error) {
-	var suites []uint16
-	for _, s := range append(tls.CipherSuites(), tls.InsecureCipherSuites()...) {
-		suites = append(suites, s.ID)
-	}
-	cfg := &tls.Config{
-		ServerName:         o.Session.Host,
-		InsecureSkipVerify: true, // verified below, with a prompt as fallback
-		MinVersion:         tls.VersionTLS10,
-		CipherSuites:       suites,
-	}
-	cfg.VerifyConnection = func(cs tls.ConnectionState) error {
-		if o.Session.Telnet.NoTLSAuth {
-			return nil
-		}
-		return o.Hosts.checkCertificate(ctx, o, cs)
-	}
+	cfg := TLSConfig(ctx, o)
 	c := tls.Client(nc, cfg)
 	hctx, cancel := context.WithTimeout(ctx, 2*time.Minute) // includes the trust prompt
 	defer cancel()

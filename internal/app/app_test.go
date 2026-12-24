@@ -1,0 +1,341 @@
+package app
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/transport"
+)
+
+// window is a user interface that answers questions by itself.
+type window struct {
+	t      *testing.T
+	app    *App
+	mu     sync.Mutex
+	out    map[string]*strings.Builder
+	tabs   map[string]TabInfo
+	jobs   []job
+	prints []string
+	asked  []string
+	reply  map[string]any // kind -> answer
+}
+
+func (w *window) Emit(event string, data any) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch event {
+	case "out":
+		m := data.(map[string]any)
+		b, _ := base64.StdEncoding.DecodeString(m["data"].(string))
+		id := m["tab"].(string)
+		if w.out[id] == nil {
+			w.out[id] = &strings.Builder{}
+		}
+		w.out[id].Write(b)
+		go w.app.Ack(id, m["n"].(int))
+	case "tab":
+		i := data.(TabInfo)
+		w.tabs[i.ID] = i
+	case "job":
+		w.jobs = append(w.jobs, data.(job))
+	case "print":
+		w.prints = append(w.prints, data.(map[string]any)["text"].(string))
+	case "ask":
+		m := data.(map[string]any)
+		q, _ := json.Marshal(m["question"])
+		w.asked = append(w.asked, m["kind"].(string)+" "+string(q))
+		raw := json.RawMessage("null")
+		if v, ok := w.reply[m["kind"].(string)]; ok {
+			raw, _ = json.Marshal(v)
+		}
+		go w.app.Answer(m["id"].(string), raw)
+	}
+}
+func (w *window) OpenFiles(string, bool) ([]string, error) { return nil, nil }
+func (w *window) OpenDir(string) (string, error)           { return "", nil }
+func (w *window) SaveFile(string, string) (string, error)  { return "", nil }
+func (w *window) OpenURL(string)                           {}
+func (w *window) Clipboard() (string, error)               { return "from clipboard", nil }
+
+func (w *window) wait(what string, ok func() bool) {
+	w.t.Helper()
+	for range 1000 {
+		w.mu.Lock()
+		done := ok()
+		w.mu.Unlock()
+		if done {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var out string
+	for _, b := range w.out {
+		out += b.String()
+	}
+	w.t.Fatalf("timed out: %s\noutput: %q\njobs: %+v\nasked: %v\nprinted: %q", what, out, w.jobs, w.asked, w.prints)
+}
+
+func (w *window) finished(name string) job {
+	w.t.Helper()
+	var found job
+	w.wait(name+" to finish", func() bool {
+		for _, j := range w.jobs {
+			if strings.HasPrefix(j.Name, name) && j.State != "running" {
+				found = j
+				return true
+			}
+		}
+		return false
+	})
+	return found
+}
+
+type noKeyring struct{}
+
+func (noKeyring) Get(string, string) (string, error) { return "", os.ErrNotExist }
+func (noKeyring) Set(string, string, string) error   { return os.ErrPermission }
+func (noKeyring) Delete(string, string) error        { return os.ErrNotExist }
+
+func open(t *testing.T) (*App, *window) {
+	t.Helper()
+	w := &window{t: t, out: map[string]*strings.Builder{}, tabs: map[string]TabInfo{}, reply: map[string]any{"hostkey": "always"}}
+	a, err := New(w, Options{Dir: t.TempDir(), Keyring: noKeyring{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.app = a
+	a.hosts.System = "" // not the developer's own known hosts
+	t.Cleanup(a.Shutdown)
+	return a, w
+}
+
+// connect opens a shell with a plain prompt.
+func connect(t *testing.T, a *App, w *window, s model.Session) string {
+	t.Helper()
+	info, err := a.NewTab("", &s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Start(info.ID, 100, 30); err != nil {
+		t.Fatal(err)
+	}
+	w.wait("the connection", func() bool {
+		i := w.tabs[info.ID]
+		if i.State == "closed" {
+			t.Fatalf("not connected: %s (asked %v)", i.Error, w.asked)
+		}
+		return i.State == "open"
+	})
+	return info.ID
+}
+
+func (w *window) text(id string) string {
+	if b := w.out[id]; b != nil {
+		return b.String()
+	}
+	return ""
+}
+
+func shell(t *testing.T) model.Session {
+	rc := filepath.Join(t.TempDir(), "rc")
+	os.WriteFile(rc, []byte("PS1='sw-01# '\nbind 'set enable-bracketed-paste off'\ncd "+filepath.Dir(rc)+"\n"), 0o600)
+	return model.Session{Name: "local", Protocol: model.ProtoLocal, Local: model.LocalOptions{Command: "bash", Args: []string{"--noprofile", "--rcfile", rc, "-i"}}}
+}
+
+func sshd(t *testing.T) model.Session {
+	t.Helper()
+	bin, err := exec.LookPath("sshd")
+	if err != nil {
+		t.Skip("sshd is not installed")
+	}
+	dir := t.TempDir()
+	id, host := filepath.Join(dir, "id"), filepath.Join(dir, "host")
+	for _, p := range []string{id, host} {
+		if _, err := transport.GenerateKey(p, "ed25519", "test", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l, _ := net.Listen("tcp", "127.0.0.1:0")
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	conf := filepath.Join(dir, "conf")
+	os.WriteFile(conf, fmt.Appendf(nil, "HostKey %s\nAuthorizedKeysFile %s.pub\nStrictModes no\nUsePAM no\nPidFile none\nListenAddress 127.0.0.1\nSubsystem sftp internal-sftp\n", host, id), 0o600)
+	cmd := exec.Command(bin, "-D", "-f", conf, "-p", fmt.Sprint(port))
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	for range 100 {
+		if c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+			c.Close()
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	user := os.Getenv("USER")
+	if user == "" {
+		user = "root"
+	}
+	return model.Session{Name: "server", Protocol: model.ProtoSSH, Host: "127.0.0.1", Port: port, Username: user, SSH: model.SSHOptions{IdentityFiles: []string{id}, NoAgent: true}}
+}
+
+func TestMacrosInAShell(t *testing.T) {
+	t.Parallel()
+	a, w := open(t)
+	w.reply["macro"] = map[string]string{"MAC": "7c2e"}
+	id := connect(t, a, w, shell(t))
+	w.wait("a prompt", func() bool { return strings.Contains(w.text(id), "sw-01# ") })
+	// The pattern also matches the echo of the command, which must not count.
+	if err := a.RunMacro([]string{id}, "find", `echo {{?MAC}} is on G"i1/0/14" of Gi9/9/9\r{{wait 5:(?<port>Gi1/\S+)}}echo port={{$port}}\r{{wait 5:#}}{{if:port=Gi1/0/14}}echo yes\r{{else}}echo no\r{{end}}`, ""); err != nil {
+		t.Fatal(err)
+	}
+	if j := w.finished("find"); j.State != "done" {
+		t.Fatal(j.Error)
+	}
+	w.wait("the last command", func() bool { return strings.Contains(w.text(id), "\r\nyes\r\n") })
+
+	a.RunMacro([]string{id}, "loop", `{{for p:1-3}}echo "<{{$p}}>"\r{{end}}`, "")
+	w.wait("the loop", func() bool { return strings.Contains(w.text(id), "\r\n<3>\r\n") })
+
+	a.RunMacro([]string{id}, "stuck", `{{wait 60:never there}}`, "")
+	w.wait("the macro to run", func() bool { return len(w.jobs) > 0 && w.jobs[len(w.jobs)-1].Name == "stuck" })
+	a.StopJob(w.jobs[len(w.jobs)-1].ID)
+	if j := w.finished("stuck"); j.State != "stopped" {
+		t.Errorf("stuck: %+v", j)
+	}
+}
+
+func TestLoginStepsTriggersAndLog(t *testing.T) {
+	t.Parallel()
+	a, w := open(t)
+	s := shell(t)
+	s.LoginSteps = []model.LoginStep{{Expect: "not here", Send: `x\r`, Optional: true, TimeoutSec: 1}, {Expect: "#", Send: `echo logged-in\r`}}
+	log := filepath.Join(t.TempDir(), "session.log")
+	s.Logging = model.LogOptions{Auto: "on", Path: log}
+	if _, err := a.SaveTrigger(model.Trigger{Name: "answer", Pattern: `^logged-in$`, Action: "send", Value: `echo triggered\r`}); err != nil {
+		t.Fatal(err)
+	}
+	id := connect(t, a, w, s)
+	w.wait("the trigger", func() bool { return strings.Contains(w.text(id), "\r\ntriggered\r\n") })
+	a.CloseTab(id)
+	b, _ := os.ReadFile(log)
+	if !strings.Contains(string(b), "\nlogged-in\n") || strings.Contains(string(b), "\x1b") {
+		t.Errorf("log: %q", b)
+	}
+}
+
+func TestOutputWaitsForTheWindow(t *testing.T) {
+	t.Parallel()
+	a, w := open(t)
+	id := connect(t, a, w, shell(t))
+	a.Input(id, "head -c 12000000 /dev/zero | tr '\\0' x; echo; echo the-end\r")
+	w.wait("all output", func() bool { return strings.Contains(w.text(id), "\r\nthe-end\r\n") })
+	if n := strings.Count(w.text(id), "x"); n < 12000000 {
+		t.Errorf("only %d of 12000000 bytes arrived", n)
+	}
+}
+
+func TestScripts(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	js := filepath.Join(dir, "a.js")
+	os.WriteFile(js, []byte(`// Counts files
+const out = term.run('echo one; echo two');
+print('js', out.split('\n').length, out.includes('two'), session.info().name, args[0]);
+const m = (term.sendLine('echo val=42'), term.waitFor(/^val=(\d+)/, 5));
+print('group', m.groups[1]);
+print('none', term.waitFor('never', 0.2));
+fs.write('made.txt', 'x'); print(fs.exists('made.txt'));
+throw new Error('on purpose');`), 0o600)
+	py := filepath.Join(dir, "b.py")
+	os.WriteFile(py, []byte(`import re, sys
+out = term.run("echo one; echo two")
+print("py", len(out.split("\n")), "two" in out, session.info()["name"], sys.argv[1])
+term.send_line("echo val=42")
+print("group", term.wait_for(re.compile(r"^val=(?P<n>\d+)"), 5)["groups"][1])
+print("none", term.wait_for("never", 0.2))
+raise ValueError("on purpose")
+`), 0o600)
+	for lang, file := range map[string]string{"js": js, "py": py} {
+		t.Run(lang, func(t *testing.T) {
+			t.Parallel()
+			if lang == "py" {
+				if _, err := exec.LookPath("python3"); err != nil {
+					t.Skip("python3 is not installed")
+				}
+			}
+			a, w := open(t)
+			id := connect(t, a, w, shell(t))
+			w.wait("a prompt", func() bool { return strings.Contains(w.text(id), "sw-01# ") })
+			if err := a.RunScript(id, file, []string{"arg"}); err != nil {
+				t.Fatal(err)
+			}
+			j := w.finished(filepath.Base(file))
+			got := strings.ToLower(strings.Join(w.prints, "\n"))
+			none := map[string]string{"js": "null", "py": "none"}[lang]
+			for _, want := range []string{lang + " 2 true local arg", "group 42", "none " + none} {
+				if !strings.Contains(got, want) {
+					t.Errorf("%q is missing in %q", want, got)
+				}
+			}
+			if j.State != "failed" || !strings.Contains(j.Error, "on purpose") {
+				t.Errorf("ended with %+v", j)
+			}
+		})
+	}
+}
+
+func TestServer(t *testing.T) {
+	t.Parallel()
+	a, w := open(t)
+	id := connect(t, a, w, sshd(t))
+	if i := w.tabs[id]; !i.Files || i.Info.CipherOut == "" {
+		t.Errorf("info: %+v", i)
+	}
+	if len(w.asked) != 1 || !strings.HasPrefix(w.asked[0], "hostkey") {
+		t.Errorf("asked %v", w.asked)
+	}
+	exercise(t, a, w, id, true)
+
+	// The older protocol, for devices without SFTP.
+	dir := t.TempDir()
+	src := filepath.Join(dir, "a file")
+	os.WriteFile(src, []byte("content"), 0o600)
+	a.ScpUpload(id, src, filepath.Join(dir, "it's up"))
+	if j := w.finished("SCP upload"); j.State != "done" {
+		t.Fatal(j.Error)
+	}
+	a.ScpDownload(id, filepath.Join(dir, "it's up"), filepath.Join(dir, "down"))
+	if j := w.finished("SCP download"); j.State != "done" {
+		t.Fatal(j.Error)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "down")); string(b) != "content" {
+		t.Errorf("got %q", b)
+	}
+	if err := a.StartTunnel(id, model.PortForward{Kind: "dynamic", BindPort: 0}, false); err != nil {
+		t.Error(err)
+	}
+	if l, err := a.Tunnels(id); err != nil || len(l) != 1 {
+		t.Errorf("tunnels: %v %v", l, err)
+	}
+}
+
+func TestSFTPOnly(t *testing.T) {
+	t.Parallel()
+	a, w := open(t)
+	s := sshd(t)
+	s.Protocol = model.ProtoSFTP
+	exercise(t, a, w, connect(t, a, w, s), true)
+}

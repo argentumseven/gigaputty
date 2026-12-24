@@ -1,0 +1,512 @@
+package app
+
+import (
+	"bufio"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/dop251/goja"
+
+	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/rx"
+	"github.com/argentumseven/gigaputty/internal/textstream"
+)
+
+// Scripts drive a terminal in JavaScript or Python. Both languages see the
+// same objects; api implements them by name so that they cannot differ.
+
+//go:embed gigaputty.py
+var pythonModule string
+
+//go:embed prelude.js
+var jsPrelude string
+
+type scriptAPI struct {
+	a    *App
+	t    *Tab // the tab the script talks to; changes with session.open
+	pos  textstream.Pos
+	file string
+	args []string
+	own  []string // tabs opened by the script
+}
+
+func (s *scriptAPI) print(text string) {
+	s.a.shell.Emit("print", map[string]any{"tab": s.t.ID, "script": filepath.Base(s.file), "text": text})
+}
+
+func msOr(v float64, d time.Duration) time.Duration {
+	if v <= 0 {
+		return d
+	}
+	return time.Duration(v * float64(time.Second))
+}
+
+type pattern struct {
+	Text    string `json:"text"`
+	Literal bool   `json:"literal"`
+	Case    bool   `json:"case"`
+}
+
+func (s *scriptAPI) wait(ctx context.Context, pats []pattern, timeout float64) (*textstream.Match, error) {
+	var res []*rx.Regexp
+	for _, p := range pats {
+		if p.Literal {
+			p.Text = rx.Quote(p.Text)
+		}
+		re, err := rx.Compile(p.Text, p.Case)
+		if err != nil {
+			return nil, err
+		}
+		res = append(res, re)
+	}
+	if len(res) == 0 {
+		return nil, errors.New("nothing to wait for")
+	}
+	wctx, cancel := context.WithTimeout(ctx, msOr(timeout, 30*time.Second))
+	defer cancel()
+	m, err := s.t.stream.Wait(wctx, s.pos, res...)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, nil // time ran out
+	}
+	s.pos = m.Next
+	return m, nil
+}
+
+func (s *scriptAPI) send(ctx context.Context, text string) error {
+	s.pos = s.t.stream.Mark()
+	return s.t.send(ctx, text)
+}
+
+// call runs one function of the API.
+func (s *scriptAPI) call(ctx context.Context, name string, raw []json.RawMessage) (any, error) {
+	arg := func(i int, v any) {
+		if i < len(raw) {
+			json.Unmarshal(raw[i], v)
+		}
+	}
+	str := func(i int) (v string) { arg(i, &v); return }
+	num := func(i int) (v float64) { arg(i, &v); return }
+	switch name {
+	case "print":
+		s.print(str(0))
+		return nil, nil
+	case "sleep":
+		select {
+		case <-time.After(time.Duration(num(0) * float64(time.Second))):
+			return nil, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	case "term.send":
+		return nil, s.send(ctx, str(0))
+	case "term.macro":
+		return nil, s.t.runMacro(ctx, str(0), nil)
+	case "term.wait":
+		var pats []pattern
+		arg(0, &pats)
+		m, err := s.wait(ctx, pats, num(1))
+		if m == nil {
+			return nil, err
+		}
+		return m, nil
+	case "term.run":
+		// Sends a command and returns its output, without echo and prompt.
+		cmd := str(0)
+		prompt := strings.TrimSpace(s.t.stream.Current())
+		var pats []pattern
+		arg(1, &pats)
+		if len(pats) == 0 {
+			if prompt == "" {
+				return nil, errors.New("term.run needs a prompt: none is on screen, pass one as the second argument")
+			}
+			pats = []pattern{{Text: `^\s*` + rx.Quote(prompt) + `\s*$`, Case: true}}
+		}
+		if err := s.send(ctx, cmd+"\r"); err != nil {
+			return nil, err
+		}
+		start := s.pos
+		s.pos = textstream.Pos{Line: start.Line + 1} // the prompt now on screen does not count
+		m, err := s.wait(ctx, pats, num(2))
+		if err != nil {
+			return nil, err
+		}
+		if m == nil {
+			return nil, fmt.Errorf("%q did not finish in time", cmd)
+		}
+		return strings.TrimRight(m.Before, "\n"), nil
+	case "term.idle":
+		wctx, cancel := context.WithTimeout(ctx, msOr(num(1), 30*time.Second))
+		defer cancel()
+		err := s.t.stream.WaitIdle(wctx, msOr(num(0), 500*time.Millisecond), nil)
+		return err == nil, ctx.Err()
+	case "term.tail":
+		return s.t.stream.Tail(max(1, int(num(0)))), nil
+	case "term.line":
+		return s.t.stream.Current(), nil
+	case "term.break":
+		return nil, s.t.sendBreak()
+	case "session.info":
+		i := s.t.info()
+		return map[string]any{"name": i.Session.Name, "host": i.Session.Host, "port": i.Session.Port, "protocol": i.Session.Protocol, "username": i.Session.Username,
+			"folder": i.Session.Folder, "tags": i.Session.Tags, "notes": i.Session.Notes, "connected": i.State == "open", "info": i.Info}, nil
+	case "session.list":
+		tree, err := s.a.store.Sessions()
+		out := []map[string]any{}
+		for _, x := range tree.Sessions {
+			out = append(out, map[string]any{"name": x.Name, "folder": x.Folder, "host": x.Host, "protocol": x.Protocol, "tags": x.Tags})
+		}
+		return out, err
+	case "session.open":
+		return nil, s.open(ctx, str(0))
+	case "session.close":
+		s.a.CloseTab(s.t.ID)
+		return nil, nil
+	case "ui.ask":
+		var out map[string]string
+		q := map[string]any{"label": or(str(0), "Value"), "default": str(1), "secret": str(2) == "secret"}
+		var choices []string
+		arg(3, &choices)
+		if len(choices) > 0 {
+			q["choices"] = choices
+		}
+		if err := s.a.ask(ctx, s.t.ID, "macro", []any{q}, &out); err != nil {
+			return nil, err
+		}
+		return out[q["label"].(string)], nil
+	case "ui.confirm":
+		var ok bool
+		err := s.a.ask(ctx, s.t.ID, "confirm", map[string]string{"text": str(0)}, &ok)
+		if err != nil && ctx.Err() == nil {
+			return false, nil
+		}
+		return ok, err
+	case "ui.notify":
+		s.a.shell.Emit("notice", map[string]any{"tab": s.t.ID, "text": str(0)})
+		return nil, nil
+	case "ui.openFile":
+		list, err := s.a.shell.OpenFiles(or(str(0), "Open"), false)
+		if err != nil || len(list) == 0 {
+			return nil, err
+		}
+		return list[0], nil
+	case "ui.saveFile":
+		p, err := s.a.shell.SaveFile(or(str(0), "Save"), str(1))
+		if p == "" {
+			return nil, err
+		}
+		return p, err
+	case "fs.read":
+		b, err := os.ReadFile(s.path(str(0)))
+		return string(b), err
+	case "fs.write", "fs.append":
+		p := s.path(str(0))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return nil, err
+		}
+		flag := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+		if name == "fs.append" {
+			flag = os.O_CREATE | os.O_WRONLY | os.O_APPEND
+		}
+		f, err := os.OpenFile(p, flag, 0o644)
+		if err != nil {
+			return nil, err
+		}
+		_, err = f.WriteString(str(1))
+		return nil, errors.Join(err, f.Close())
+	case "fs.list":
+		des, err := os.ReadDir(s.path(str(0)))
+		out := []string{}
+		for _, d := range des {
+			out = append(out, d.Name())
+		}
+		return out, err
+	case "fs.exists":
+		_, err := os.Stat(s.path(str(0)))
+		return err == nil, nil
+	}
+	return nil, errors.New("unknown function " + name)
+}
+
+// path resolves names relative to the script.
+func (s *scriptAPI) path(p string) string {
+	if rest, ok := strings.CutPrefix(p, "~/"); ok {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, rest)
+		}
+	}
+	if filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(filepath.Dir(s.file), p)
+}
+
+// open connects a saved session in a new tab and switches the script to it.
+func (s *scriptAPI) open(ctx context.Context, name string) error {
+	tree, err := s.a.store.Sessions()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(tree.Sessions, func(x model.Session) bool {
+		return strings.EqualFold(strings.Trim(x.Folder+"/"+x.Name, "/"), name) || strings.EqualFold(x.Name, name)
+	})
+	if i < 0 {
+		return fmt.Errorf("there is no session named %q", name)
+	}
+	info, err := s.a.NewTab(tree.Sessions[i].ID, nil)
+	if err != nil {
+		return err
+	}
+	t, err := s.a.tab(info.ID)
+	if err != nil {
+		return err
+	}
+	s.a.shell.Emit("opened", info) // the window adds a terminal
+	s.a.Start(info.ID, 0, 0)
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+		switch i := t.info(); i.State {
+		case "open":
+			s.t, s.own = t, append(s.own, t.ID)
+			s.pos = textstream.Pos{}
+			return nil
+		case "closed":
+			return fmt.Errorf("%s: %s", name, or(i.Error, "could not connect"))
+		}
+	}
+}
+
+// ScriptFile is an entry of the script list.
+type ScriptFile struct {
+	Path     string `json:"path"`
+	Name     string `json:"name"`
+	Language string `json:"language"`
+	About    string `json:"about,omitempty"` // first comment line
+}
+
+func (a *App) scriptDir() string {
+	return or(a.settings().ScriptDir, filepath.Join(a.store.Dir, "scripts"))
+}
+
+// ScriptList is the content of the script folder.
+type ScriptList struct {
+	Dir   string       `json:"dir"`
+	Files []ScriptFile `json:"files"`
+}
+
+// Scripts lists the script folder.
+func (a *App) Scripts() (ScriptList, error) {
+	dir := a.scriptDir()
+	out := []ScriptFile{}
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || len(out) > 2000 {
+			return nil
+		}
+		f := ScriptFile{Path: p}
+		switch strings.ToLower(filepath.Ext(p)) {
+		case ".js":
+			f.Language = "JavaScript"
+		case ".py":
+			f.Language = "Python"
+		default:
+			return nil
+		}
+		f.Name, _ = filepath.Rel(dir, p)
+		if r, err := os.Open(p); err == nil {
+			l, _ := bufio.NewReader(io.LimitReader(r, 300)).ReadString('\n')
+			r.Close()
+			if l = strings.TrimSpace(l); strings.HasPrefix(l, "//") || strings.HasPrefix(l, "#") && !strings.HasPrefix(l, "#!") {
+				f.About = strings.TrimSpace(strings.TrimLeft(l, "/#"))
+			}
+		}
+		out = append(out, f)
+		return nil
+	})
+	return ScriptList{dir, out}, err
+}
+
+func (a *App) ReadScript(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	return string(b), err
+}
+
+// SaveScript writes a script. A bare name goes to the script folder.
+func (a *App) SaveScript(path, text string) (string, error) {
+	if !filepath.IsAbs(path) {
+		if !filepath.IsLocal(path) {
+			return "", errors.New("this is not a file name")
+		}
+		path = filepath.Join(a.scriptDir(), path)
+	}
+	if e := strings.ToLower(filepath.Ext(path)); e != ".js" && e != ".py" {
+		path += ".js"
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+	return path, a.changed("scripts", os.WriteFile(path, []byte(text), 0o644))
+}
+
+// RunScript starts a script in a tab. A relative path is looked up in the
+// script folder.
+func (a *App) RunScript(tab, path string, args []string) error {
+	t, err := a.tab(tab)
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(a.scriptDir(), path)
+	}
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if args == nil {
+		args = []string{}
+	}
+	s := &scriptAPI{a: a, t: t, file: path, args: args, pos: t.stream.Mark()}
+	a.start(a.ctx, t.ID, "script", filepath.Base(path), func(ctx context.Context, _ *job) error {
+		if strings.EqualFold(filepath.Ext(path), ".py") {
+			return s.python(ctx)
+		}
+		return s.javascript(ctx, string(src))
+	})
+	return nil
+}
+
+func (s *scriptAPI) javascript(ctx context.Context, src string) error {
+	vm := goja.New()
+	stop := context.AfterFunc(ctx, func() { vm.Interrupt("stopped") })
+	defer stop()
+	vm.Set("__call", func(c goja.FunctionCall) goja.Value {
+		var args []json.RawMessage
+		if err := json.Unmarshal([]byte(c.Argument(1).String()), &args); err != nil {
+			panic(vm.NewTypeError(err.Error()))
+		}
+		v, err := s.call(ctx, c.Argument(0).String(), args)
+		if err != nil {
+			panic(vm.NewGoError(err))
+		}
+		b, err := json.Marshal(v)
+		if err != nil {
+			panic(vm.NewGoError(err))
+		}
+		return vm.ToValue(string(b))
+	})
+	vm.Set("args", s.args)
+	if _, err := vm.RunScript("prelude", jsPrelude); err != nil {
+		return err
+	}
+	// Wrapped so that "return" ends the script. Line numbers stay right.
+	_, err := vm.RunScript(filepath.Base(s.file), "(function () {"+src+"\n})()")
+	var in *goja.InterruptedError
+	if errors.As(err, &in) {
+		return context.Canceled
+	}
+	var ex *goja.Exception
+	if errors.As(err, &ex) {
+		return errors.New(strings.TrimPrefix(ex.String(), "GoError: "))
+	}
+	return err
+}
+
+func (a *App) pythonPath() (string, error) {
+	if p := a.settings().PythonPath; p != "" {
+		return p, nil
+	}
+	names := []string{"python3", "python"}
+	if runtime.GOOS == "windows" {
+		names = []string{"py", "python", "python3"}
+	}
+	for _, n := range names {
+		if p, err := exec.LookPath(n); err == nil {
+			return p, nil
+		}
+	}
+	return "", errors.New("Python is not installed, or its path is not set in the settings")
+}
+
+// python runs the script in a Python process that talks JSON lines over its
+// standard streams.
+func (s *scriptAPI) python(ctx context.Context) error {
+	bin, err := s.a.pythonPath()
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, bin, append([]string{"-u", "-c", pythonModule, s.file}, s.args...)...)
+	cmd.Dir = filepath.Dir(s.file)
+	cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
+	hideWindow(cmd)
+	in, err1 := cmd.StdinPipe()
+	out, err2 := cmd.StdoutPipe()
+	var stderr strings.Builder
+	cmd.Stderr = &limited{w: &stderr, n: 64 << 10}
+	if err := errors.Join(err1, err2, cmd.Start()); err != nil {
+		return err
+	}
+	r := bufio.NewReader(out)
+	enc := json.NewEncoder(in)
+	for {
+		l, err := r.ReadBytes('\n')
+		if len(l) > 0 {
+			var req struct {
+				Fn   string            `json:"fn"`
+				Args []json.RawMessage `json:"args"`
+			}
+			if json.Unmarshal(l, &req) != nil || req.Fn == "" { // output of a child process
+				s.print(strings.TrimRight(string(l), "\r\n"))
+				continue
+			}
+			v, err := s.call(ctx, req.Fn, req.Args)
+			reply := map[string]any{"value": v}
+			if err != nil {
+				reply = map[string]any{"error": err.Error()}
+			}
+			enc.Encode(reply)
+		}
+		if err != nil {
+			break
+		}
+	}
+	err = cmd.Wait()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			s.print(msg)
+			lines := strings.Split(msg, "\n")
+			return errors.New(strings.TrimSpace(lines[len(lines)-1]))
+		}
+	}
+	return err
+}
+
+type limited struct {
+	w io.Writer
+	n int
+}
+
+func (l *limited) Write(b []byte) (int, error) {
+	k := min(len(b), l.n)
+	l.n -= k
+	l.w.Write(b[:k])
+	return len(b), nil
+}

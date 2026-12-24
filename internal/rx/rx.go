@@ -85,3 +85,6 @@ func (r *Regexp) Names() []string {
 	}
 	return names
 }
+
+// Quote escapes text so that it matches itself.
+func Quote(s string) string { return regexp.QuoteMeta(s) }

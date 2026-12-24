@@ -1,0 +1,148 @@
+package app
+
+import (
+	"bytes"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/serve"
+)
+
+// exercise uses the file browser of a tab. The server sees the same disk when
+// same is set; otherwise paths on it start at its own root.
+func exercise(t *testing.T, a *App, w *window, id string, same bool) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := "/work"
+	if same {
+		root = filepath.Join(t.TempDir(), "work")
+	}
+	must(a.MakeRemoteDir(id, root))
+	here := t.TempDir()
+	tree := filepath.Join(here, "tree")
+	os.MkdirAll(filepath.Join(tree, "sub", "empty"), 0o755)
+	big := bytes.Repeat([]byte("0123456789\r\n"), 100_000)
+	os.WriteFile(filepath.Join(tree, "big"), big, 0o644)
+	os.WriteFile(filepath.Join(tree, "sub", "naïve name.txt"), []byte("first"), 0o644)
+
+	must(a.Upload(id, []string{tree}, root, ""))
+	if j := w.finished("Upload tree"); j.State != "done" {
+		t.Fatal(j.Error)
+	}
+	l, err := a.ListRemote(id, root+"/tree")
+	must(err)
+	if len(l.Entries) != 2 || l.Entries[0].Name != "sub" || !l.Entries[0].Dir || l.Entries[1].Size != int64(len(big)) {
+		t.Fatalf("listing: %+v", l)
+	}
+	name := root + "/tree/sub/naïve name.txt"
+	text, err := a.ReadRemote(id, name)
+	must(err)
+	must(a.WriteRemote(id, name, text, "second"))
+	if err := a.WriteRemote(id, name, text, "third"); err == nil {
+		t.Error("an edit replaced a newer version")
+	}
+	must(a.RenameRemote(id, name, root+"/tree/sub/plain.txt"))
+	if err := a.RenameRemote(id, root+"/tree/big", root+"/tree/sub/plain.txt"); err == nil {
+		t.Error("a rename replaced a file")
+	}
+
+	must(a.Download(id, []string{root + "/tree"}, filepath.Join(here, "back"), "overwrite"))
+	if j := w.finished("Download tree"); j.State != "done" {
+		t.Fatal(j.Error)
+	}
+	if b, _ := os.ReadFile(filepath.Join(here, "back", "tree", "big")); !bytes.Equal(b, big) {
+		t.Errorf("big file: %d bytes", len(b))
+	}
+	if b, _ := os.ReadFile(filepath.Join(here, "back", "tree", "sub", "plain.txt")); string(b) != "second" {
+		t.Errorf("small file: %q", b)
+	}
+	if !isDir(filepath.Join(here, "back", "tree", "sub", "empty")) {
+		t.Error("the empty folder is missing")
+	}
+	must(a.DeleteRemote(id, []string{root + "/tree"}))
+	if l, err := a.ListRemote(id, root); err != nil || len(l.Entries) != 0 {
+		t.Errorf("after deleting: %+v %v", l, err)
+	}
+}
+
+func freePort(t *testing.T) int {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+// The FTP client talks to our own server, which other clients are tested
+// against in package serve.
+func TestFTPClient(t *testing.T) {
+	t.Parallel()
+	a, w := open(t)
+	w.reply["secret"] = map[string]any{"value": "pw"}
+	port := freePort(t)
+	if err := a.StartServer(serve.Options{Kind: serve.FTP, Dir: t.TempDir(), Host: "127.0.0.1", Port: port, User: "admin", Password: "pw", Write: true, Overwrite: true}); err != nil {
+		t.Fatal(err)
+	}
+	id := connect(t, a, w, model.Session{Name: "ftp", Protocol: model.ProtoFTP, Host: "127.0.0.1", Port: port, Username: "admin"})
+	exercise(t, a, w, id, false)
+	if v := a.Servers(); len(v.Running) != 1 || len(v.Log) < 3 {
+		t.Errorf("servers: %+v", v)
+	}
+	a.StopServer(serve.FTP)
+	w.wait("the connection to end", func() bool { return w.tabs[id].State == "closed" || a.pingFTP(id) != nil })
+}
+
+func (a *App) pingFTP(tab string) error {
+	_, err := a.ListRemote(tab, "")
+	return err
+}
+
+func TestTFTPClient(t *testing.T) {
+	t.Parallel()
+	a, w := open(t)
+	dir, here := t.TempDir(), t.TempDir()
+	port := freePort(t)
+	if err := a.StartServer(serve.Options{Kind: serve.TFTP, Dir: dir, Host: "127.0.0.1", Port: port, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	data := bytes.Repeat([]byte("abc"), 50_000)
+	os.WriteFile(filepath.Join(here, "up"), data, 0o644)
+	host := net.JoinHostPort("127.0.0.1", itoa(port))
+	a.TFTPPut(host, filepath.Join(here, "up"), "")
+	if j := w.finished("TFTP put"); j.State != "done" {
+		t.Fatal(j.Error)
+	}
+	a.TFTPGet(host, "up", filepath.Join(here, "down"))
+	if j := w.finished("TFTP get"); j.State != "done" {
+		t.Fatal(j.Error)
+	}
+	if b, _ := os.ReadFile(filepath.Join(here, "down")); !bytes.Equal(b, data) {
+		t.Errorf("got %d bytes", len(b))
+	}
+}
+
+func TestDeviceCommands(t *testing.T) {
+	o := serve.Options{Kind: serve.FTP, Port: 2121, User: "u", Password: "p", Write: true}
+	for set, want := range map[string]string{
+		"cisco-ios": "copy ftp://u:p@10.0.0.5:2121/ios.bin flash:ios.bin; copy running-config ftp://u:p@10.0.0.5:2121/core-sw-01.cfg",
+		"juniper":   "file copy ftp://u:p@10.0.0.5:2121/ios.bin /var/tmp/ios.bin; show configuration | save ftp://u:p@10.0.0.5:2121/core-sw-01.cfg",
+	} {
+		var got []string
+		for _, c := range deviceCommands(o, set, "core sw/01", "10.0.0.5", "ios.bin") {
+			got = append(got, c.Text)
+		}
+		if g := strings.Join(got, "; "); g != want {
+			t.Errorf("%s: %s", set, g)
+		}
+	}
+}

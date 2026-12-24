@@ -1,0 +1,902 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/charmap"
+	"golang.org/x/text/encoding/htmlindex"
+
+	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/store"
+	"github.com/argentumseven/gigaputty/internal/termlog"
+	"github.com/argentumseven/gigaputty/internal/textstream"
+	"github.com/argentumseven/gigaputty/internal/transport"
+	"github.com/argentumseven/gigaputty/internal/xfer"
+)
+
+const (
+	flushAfter  = 8 * time.Millisecond
+	flushSize   = 64 << 10
+	maxUnacked  = 2 << 20 // the window is this far behind: stop sending
+	maxBuffered = 1 << 20 // and this much waits: stop reading
+)
+
+// Tab is one terminal.
+type Tab struct {
+	ID  string
+	app *App
+
+	mu       sync.Mutex
+	session  model.Session
+	settings model.Settings
+	term     model.TerminalOptions // session options over the global ones
+	state    string                // new, connecting, open, closed
+	status   string
+	err      string
+	conn     transport.Conn
+	connInfo transport.Info
+	cancel   context.CancelFunc
+	cols     int
+	rows     int
+	detected string
+	log      *termlog.Log
+	since    time.Time
+	lastSent time.Time
+	gen      int // connection attempts, so that old goroutines keep quiet
+	closed   bool
+	port     *xfer.Port
+	recorder *recorder
+
+	sendMu sync.Mutex // one writer at a time
+	stream textstream.Stream
+	enc    encoding.Encoding // nil = UTF-8
+
+	outMu   sync.Mutex
+	outCond *sync.Cond
+	out     []byte
+	unacked int
+	timer   bool
+}
+
+// TabInfo describes a tab for the user interface.
+type TabInfo struct {
+	ID       string                `json:"id"`
+	Session  model.Session         `json:"session"`
+	Terminal model.TerminalOptions `json:"terminal"`
+	State    string                `json:"state"`
+	Status   string                `json:"status,omitempty"`
+	Error    string                `json:"error,omitempty"`
+	Info     transport.Info        `json:"info"`
+	Detected string                `json:"detected,omitempty"`
+	Logging  string                `json:"logging,omitempty"` // path of the log
+	Since    int64                 `json:"since,omitempty"`   // ms
+	Files    bool                  `json:"files"`             // has a file browser
+}
+
+func (t *Tab) info() TabInfo {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	i := TabInfo{ID: t.ID, Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Error: t.err, Info: t.connInfo, Detected: t.detected}
+	if t.log != nil {
+		i.Logging = t.log.Path
+	}
+	if !t.since.IsZero() {
+		i.Since = t.since.UnixMilli()
+	}
+	switch t.conn.(type) {
+	case *transport.SSHConn, *fileConn:
+		i.Files = true
+	}
+	return i
+}
+
+func (t *Tab) emit() { t.app.shell.Emit("tab", t.info()) }
+
+func (a *App) tab(id string) (*Tab, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if t := a.tabs[id]; t != nil {
+		return t, nil
+	}
+	return nil, errors.New("this tab is closed")
+}
+
+// NewTab prepares a terminal for a saved session, or for s when id is empty.
+// It connects once Start is called.
+func (a *App) NewTab(id string, s *model.Session) (TabInfo, error) {
+	if id != "" {
+		found, err := a.session(id)
+		if err != nil {
+			return TabInfo{}, err
+		}
+		s = found
+		a.store.Touch(id)
+	}
+	if s == nil {
+		return TabInfo{}, errors.New("no session given")
+	}
+	t := &Tab{ID: store.NewID(), app: a, session: *s, state: "new", cols: 80, rows: 24}
+	t.outCond = sync.NewCond(&t.outMu)
+	t.stream.OnLine = t.onLine
+	t.configure()
+	a.mu.Lock()
+	a.tabs[t.ID] = t
+	a.mu.Unlock()
+	return t.info(), nil
+}
+
+func (a *App) session(id string) (*model.Session, error) {
+	tree, err := a.store.Sessions()
+	if err != nil {
+		return nil, err
+	}
+	for i := range tree.Sessions {
+		if tree.Sessions[i].ID == id {
+			return &tree.Sessions[i], nil
+		}
+	}
+	return nil, errors.New("this session does not exist any more")
+}
+
+func or(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+func orN[T int | float64](a, b T) T {
+	if a != 0 {
+		return a
+	}
+	return b
+}
+
+func mergeTerminal(s, d model.TerminalOptions) model.TerminalOptions {
+	return model.TerminalOptions{
+		Type: or(s.Type, d.Type), Encoding: or(s.Encoding, d.Encoding), Scrollback: orN(s.Scrollback, d.Scrollback),
+		FontFamily: or(s.FontFamily, d.FontFamily), FontSize: orN(s.FontSize, d.FontSize), LineHeight: orN(s.LineHeight, d.LineHeight),
+		Theme: or(s.Theme, d.Theme), CursorStyle: or(s.CursorStyle, d.CursorStyle), CursorBlink: or(s.CursorBlink, d.CursorBlink),
+		Backspace: or(s.Backspace, d.Backspace), EnterSends: or(s.EnterSends, d.EnterSends), LocalEcho: or(s.LocalEcho, d.LocalEcho),
+		ImplicitCR: or(s.ImplicitCR, d.ImplicitCR), CharDelayMs: orN(s.CharDelayMs, d.CharDelayMs), LineDelayMs: orN(s.LineDelayMs, d.LineDelayMs),
+		PromptPattern: or(s.PromptPattern, d.PromptPattern), Timestamps: or(s.Timestamps, d.Timestamps),
+	}
+}
+
+func charset(name string) encoding.Encoding {
+	switch strings.ToLower(name) {
+	case "", "utf-8", "utf8":
+		return nil
+	case "cp437", "ibm437":
+		return charmap.CodePage437
+	case "cp850", "ibm850":
+		return charmap.CodePage850
+	}
+	e, err := htmlindex.Get(name)
+	if err != nil {
+		return nil
+	}
+	return e
+}
+
+// configure applies the session and global settings.
+func (t *Tab) configure() {
+	s := t.app.settings()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.settings = s
+	t.term = mergeTerminal(t.session.Terminal, s.Terminal)
+	t.enc = charset(t.term.Encoding)
+}
+
+// refresh reloads options after a change in the settings or the session.
+func (a *App) refresh() {
+	a.mu.Lock()
+	tabs := make([]*Tab, 0, len(a.tabs))
+	for _, t := range a.tabs {
+		tabs = append(tabs, t)
+	}
+	a.mu.Unlock()
+	for _, t := range tabs {
+		t.mu.Lock()
+		id := t.session.ID
+		t.mu.Unlock()
+		if id != "" {
+			if s, err := a.session(id); err == nil {
+				t.mu.Lock()
+				t.session = *s
+				t.mu.Unlock()
+			}
+		}
+		t.configure()
+		t.emit()
+	}
+}
+
+// Start connects a tab, or connects it again.
+func (a *App) Start(tab string, cols, rows int) error {
+	t, err := a.tab(tab)
+	if err != nil {
+		return err
+	}
+	if cols > 0 && rows > 0 {
+		t.mu.Lock()
+		t.cols, t.rows = cols, rows
+		t.mu.Unlock()
+	}
+	t.configure()
+	go t.connect(0)
+	return nil
+}
+
+func (t *Tab) options(ctx context.Context) *transport.Options {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s, g := t.session, t.settings
+	a := t.app
+	if s.CredentialID != "" {
+		if cs, err := a.store.Credentials(); err == nil {
+			for _, c := range cs {
+				if c.ID != s.CredentialID {
+					continue
+				}
+				s.Username = or(c.Username, s.Username)
+				if c.IdentityFile != "" {
+					s.SSH.IdentityFiles = append([]string{c.IdentityFile}, s.SSH.IdentityFiles...)
+				}
+			}
+		}
+	}
+	return &transport.Options{
+		Session: &s, Settings: &g, Cols: t.cols, Rows: t.rows, Prompter: &prompter{t}, Secrets: a.vault, Hosts: a.hosts,
+		Lookup: func(ref string) *model.Session {
+			if s, err := a.session(ref); err == nil {
+				return s
+			}
+			return nil
+		},
+	}
+}
+
+// connect opens the connection and serves it until it ends. tries counts
+// automatic reconnects.
+func (t *Tab) connect(tries int) {
+	t.mu.Lock()
+	if t.closed || t.state == "connecting" || t.state == "open" {
+		t.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(t.app.ctx)
+	t.gen++
+	gen := t.gen
+	t.state, t.status, t.err, t.cancel = "connecting", "", "", cancel
+	t.mu.Unlock()
+	t.emit()
+
+	var conn transport.Conn
+	var err error
+	if o := t.options(ctx); model.FilesOnly(o.Session.Protocol) {
+		conn, err = openFiles(ctx, o)
+	} else {
+		conn, err = transport.Open(ctx, o)
+	}
+	t.mu.Lock()
+	if t.gen != gen || t.closed {
+		t.mu.Unlock()
+		cancel()
+		if err == nil {
+			conn.Close()
+		}
+		return
+	}
+	if err != nil {
+		t.state, t.status, t.err = "closed", "", err.Error()
+		if errors.Is(err, transport.ErrCancelled) || ctx.Err() != nil {
+			t.err = "Cancelled"
+		}
+		again := t.session.AutoReconnect && tries > 0 && ctx.Err() == nil
+		t.mu.Unlock()
+		cancel()
+		t.emit()
+		if again {
+			t.retry(tries)
+		}
+		return
+	}
+	t.conn, t.connInfo, t.state, t.status, t.since, t.lastSent = conn, conn.Info(), "open", "", time.Now(), time.Now()
+	t.detected = ""
+	cols, rows, logging := t.cols, t.rows, or(t.session.Logging.Auto, t.settings.Logging.Auto) == "on" && t.log == nil
+	steps := t.session.LoginSteps
+	t.mu.Unlock()
+	conn.Resize(cols, rows)
+	if logging {
+		if err := t.startLog("", "", false); err != nil {
+			t.app.shell.Emit("notice", map[string]any{"tab": t.ID, "text": "Logging could not start: " + err.Error()})
+		}
+	}
+	t.emit()
+	pos := t.stream.Mark()
+	if len(steps) > 0 {
+		t.app.start(ctx, t.ID, "login", "Sign-in steps", func(ctx context.Context, _ *job) error { return t.login(ctx, pos, steps) })
+	}
+	go t.keepAlive(ctx, conn)
+	if _, ok := conn.(*fileConn); !ok {
+		go t.detect(ctx)
+	}
+
+	err = t.read(ctx, conn)
+	conn.Close()
+	cancel()
+	t.stream.Flush()
+	t.flush()
+	t.mu.Lock()
+	if t.gen != gen {
+		t.mu.Unlock()
+		return
+	}
+	t.conn, t.state = nil, "closed"
+	if err != nil && !errors.Is(err, io.EOF) && !t.closed {
+		t.err = err.Error()
+	}
+	if t.log != nil {
+		t.log.Note("connection closed")
+	}
+	lasted := time.Since(t.since)
+	clean := t.err == ""
+	if c, ok := conn.(*transport.SSHConn); ok && c.ExitStatus() < 0 {
+		clean = false // the server went away without ending the shell
+	}
+	again := t.session.AutoReconnect && !clean && !t.closed && t.app.ctx.Err() == nil
+	t.mu.Unlock()
+	t.emit()
+	if again {
+		if lasted > time.Minute {
+			tries = 0
+		}
+		t.retry(tries)
+	}
+}
+
+// retry connects again after a growing pause.
+func (t *Tab) retry(tries int) {
+	wait := []time.Duration{2, 5, 10, 20, 30}[min(tries, 4)] * time.Second
+	t.mu.Lock()
+	gen := t.gen
+	t.status = fmt.Sprintf("Reconnecting in %d seconds", int(wait.Seconds()))
+	t.mu.Unlock()
+	t.emit()
+	select {
+	case <-time.After(wait):
+	case <-t.app.ctx.Done():
+		return
+	}
+	t.mu.Lock()
+	same := t.gen == gen && t.state == "closed" && !t.closed
+	t.mu.Unlock()
+	if same {
+		t.connect(tries + 1)
+	}
+}
+
+func (t *Tab) read(ctx context.Context, conn transport.Conn) error {
+	buf := make([]byte, 32<<10)
+	var dec *encoding.Decoder
+	var left []byte
+	t.mu.Lock()
+	if t.enc != nil {
+		dec = t.enc.NewDecoder()
+	}
+	t.mu.Unlock()
+	var zm xfer.Detector
+	for {
+		n, err := conn.Read(buf)
+		if n > 0 {
+			b := buf[:n]
+			t.mu.Lock()
+			port := t.port
+			t.mu.Unlock()
+			if port != nil && port.Feed(b) {
+				continue
+			}
+			var rest []byte
+			mode, end := zm.Find(b)
+			if mode != "" {
+				rest = append(xfer.Intro(mode), b[end:]...)
+				b = bytes.TrimSuffix(b[:end], xfer.Intro(mode))
+			}
+			raw, text := b, b
+			if dec != nil {
+				// Keep an incomplete multi-byte character for the next round.
+				src := append(left, b...)
+				dst := make([]byte, 4*len(src)+16)
+				nd, ns, _ := dec.Transform(dst, src, false)
+				left = append([]byte(nil), src[ns:]...)
+				text = dst[:nd]
+			}
+			t.output(raw, text)
+			if mode != "" {
+				t.zmodem(ctx, mode, rest)
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// output passes text to the log, the line stream and the window.
+func (t *Tab) output(raw, text []byte) {
+	t.mu.Lock()
+	log := t.log
+	t.mu.Unlock()
+	if log != nil {
+		if err := log.Write(raw, text); err != nil {
+			t.stopLog()
+			t.app.shell.Emit("notice", map[string]any{"tab": t.ID, "text": "Logging stopped: " + err.Error()})
+		}
+	}
+	t.show(text)
+	t.stream.Write(text)
+}
+
+// show queues text for the window.
+func (t *Tab) show(text []byte) {
+	t.outMu.Lock()
+	for len(t.out) > maxBuffered && !t.closed {
+		t.outCond.Wait()
+	}
+	t.out = append(t.out, text...)
+	if len(t.out) >= flushSize {
+		t.flushLocked()
+	} else if !t.timer && len(t.out) > 0 {
+		t.timer = true
+		time.AfterFunc(flushAfter, func() {
+			t.outMu.Lock()
+			t.timer = false
+			t.flushLocked()
+			t.outMu.Unlock()
+		})
+	}
+	t.outMu.Unlock()
+}
+
+func (t *Tab) flush() {
+	t.outMu.Lock()
+	t.flushLocked()
+	t.outMu.Unlock()
+}
+
+func (t *Tab) flushLocked() {
+	if len(t.out) == 0 || t.unacked > maxUnacked {
+		return
+	}
+	n := len(t.out)
+	t.app.shell.Emit("out", map[string]any{"tab": t.ID, "n": n, "data": base64.StdEncoding.EncodeToString(t.out)})
+	t.unacked += n
+	t.out = t.out[:0]
+	if cap(t.out) > 4*maxBuffered {
+		t.out = nil
+	}
+	t.outCond.Broadcast()
+}
+
+// Ack reports that the window has drawn n bytes.
+func (a *App) Ack(tab string, n int) {
+	t, err := a.tab(tab)
+	if err != nil {
+		return
+	}
+	t.outMu.Lock()
+	t.unacked = max(0, t.unacked-n)
+	if !t.timer {
+		t.flushLocked()
+	}
+	t.outMu.Unlock()
+}
+
+// Resize tells the server about a new window size.
+func (a *App) Resize(tab string, cols, rows int) {
+	t, err := a.tab(tab)
+	if err != nil || cols < 1 || rows < 1 {
+		return
+	}
+	t.mu.Lock()
+	same := t.cols == cols && t.rows == rows
+	t.cols, t.rows = cols, rows
+	conn, log := t.conn, t.log
+	t.mu.Unlock()
+	if same {
+		return
+	}
+	if log != nil {
+		log.Resize(cols, rows)
+	}
+	if conn != nil {
+		conn.Resize(cols, rows)
+	}
+}
+
+// Disconnect ends the connection and keeps the tab.
+func (a *App) Disconnect(tab string) {
+	if t, err := a.tab(tab); err == nil {
+		t.disconnect()
+	}
+}
+
+func (t *Tab) disconnect() {
+	t.mu.Lock()
+	conn, cancel := t.conn, t.cancel
+	if t.state != "open" { // also stops a pending reconnect
+		t.gen++
+		t.state, t.status = "closed", ""
+	}
+	t.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if conn != nil {
+		conn.Close()
+	}
+	t.emit()
+}
+
+// CloseTab disconnects and removes a tab.
+func (a *App) CloseTab(tab string) {
+	t, err := a.tab(tab)
+	if err != nil {
+		return
+	}
+	a.mu.Lock()
+	delete(a.tabs, tab)
+	a.mu.Unlock()
+	t.close()
+	a.shell.Emit("closed", tab)
+}
+
+func (t *Tab) close() {
+	t.mu.Lock()
+	t.closed = true
+	conn, cancel := t.conn, t.cancel
+	t.mu.Unlock()
+	t.outMu.Lock()
+	t.outCond.Broadcast()
+	t.outMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if conn != nil {
+		conn.Close()
+	}
+	t.stopLog()
+}
+
+var errNotConnected = errors.New("not connected")
+
+// write encodes and sends text to the server.
+func (t *Tab) write(text string) error {
+	t.mu.Lock()
+	conn, enc, enter := t.conn, t.enc, t.term.EnterSends
+	echo := t.term.LocalEcho == "on"
+	if t.term.LocalEcho == "auto" || t.term.LocalEcho == "" {
+		if e, ok := conn.(transport.Echoer); ok {
+			echo = !e.RemoteEcho()
+		}
+	}
+	t.lastSent = time.Now()
+	t.mu.Unlock()
+	if conn == nil {
+		return errNotConnected
+	}
+	if echo {
+		t.show([]byte(strings.NewReplacer("\r", "\r\n", "\x7f", "\b \b").Replace(text)))
+	}
+	switch enter {
+	case "lf":
+		text = strings.ReplaceAll(text, "\r", "\n")
+	case "crlf":
+		text = strings.ReplaceAll(text, "\r", "\r\n")
+	}
+	b := []byte(text)
+	if enc != nil {
+		if x, err := encoding.ReplaceUnsupported(enc.NewEncoder()).Bytes(b); err == nil {
+			b = x
+		}
+	}
+	_, err := conn.Write(b)
+	return err
+}
+
+// Input sends what the user typed.
+func (a *App) Input(tab, data string) error {
+	t, err := a.tab(tab)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	rec := t.recorder
+	t.mu.Unlock()
+	if rec != nil {
+		rec.typed(t, data)
+	}
+	return t.write(data)
+}
+
+// InputAll types into several tabs at once.
+func (a *App) InputAll(tabs []string, data string) {
+	for _, id := range tabs {
+		a.Input(id, data)
+	}
+}
+
+// send writes text at the configured pace, waiting for the prompt between
+// lines when a pattern is set.
+func (t *Tab) send(ctx context.Context, text string) error {
+	t.sendMu.Lock()
+	defer t.sendMu.Unlock()
+	t.mu.Lock()
+	o := t.term
+	t.mu.Unlock()
+	pause := func(ms int) error {
+		select {
+		case <-time.After(time.Duration(ms) * time.Millisecond):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if o.CharDelayMs == 0 && o.LineDelayMs == 0 && o.PromptPattern == "" {
+		// Large pastes go out in pieces so that they can be stopped.
+		for len(text) > 0 {
+			n := min(len(text), 4096)
+			for n < len(text) && text[n]&0xc0 == 0x80 {
+				n++
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := t.write(text[:n]); err != nil {
+				return err
+			}
+			text = text[n:]
+		}
+		return nil
+	}
+	lines := strings.SplitAfter(text, "\r")
+	for i, l := range lines {
+		if l == "" {
+			continue
+		}
+		pos := t.stream.Mark()
+		if o.CharDelayMs > 0 {
+			for _, c := range l {
+				if err := t.write(string(c)); err != nil {
+					return err
+				}
+				if err := pause(o.CharDelayMs); err != nil {
+					return err
+				}
+			}
+		} else if err := t.write(l); err != nil {
+			return err
+		}
+		if i == len(lines)-1 || !strings.HasSuffix(l, "\r") {
+			break
+		}
+		if o.PromptPattern != "" {
+			if err := t.waitPrompt(ctx, pos, o.PromptPattern); err != nil {
+				return err
+			}
+		}
+		if o.LineDelayMs > 0 {
+			if err := pause(o.LineDelayMs); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Paste sends text from the clipboard. bracketed is set when the application
+// asked for marked pastes.
+func (a *App) Paste(tab, text string, bracketed bool) error {
+	t, err := a.tab(tab)
+	if err != nil {
+		return err
+	}
+	text = strings.NewReplacer("\r\n", "\r", "\n", "\r").Replace(text)
+	if bracketed {
+		text = "\x1b[200~" + strings.ReplaceAll(text, "\x1b", "") + "\x1b[201~"
+	}
+	t.app.start(t.app.ctx, t.ID, "paste", "Paste", func(ctx context.Context, _ *job) error { return t.send(ctx, text) })
+	return nil
+}
+
+// SendBreak signals a break.
+func (a *App) SendBreak(tab string) error {
+	t, err := a.tab(tab)
+	if err != nil {
+		return err
+	}
+	return t.sendBreak()
+}
+
+func (t *Tab) sendBreak() error {
+	t.mu.Lock()
+	conn := t.conn
+	t.mu.Unlock()
+	if b, ok := conn.(transport.Breaker); ok {
+		return b.SendBreak()
+	}
+	return errors.New("this connection cannot send a break")
+}
+
+func (t *Tab) keepAlive(ctx context.Context, conn transport.Conn) {
+	for {
+		t.mu.Lock()
+		k := t.session.KeepAlive
+		if k.Seconds == 0 {
+			k = t.settings.KeepAlive
+		}
+		idle := time.Since(t.lastSent)
+		t.mu.Unlock()
+		every := time.Duration(k.Seconds) * time.Second
+		if k.Seconds <= 0 { // off; look again later in case it is switched on
+			every, idle = time.Minute, 0
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(max(every-idle, time.Second)):
+		}
+		t.mu.Lock()
+		due := k.Seconds > 0 && time.Since(t.lastSent) >= every
+		if due {
+			t.lastSent = time.Now()
+		}
+		t.mu.Unlock()
+		if !due {
+			continue
+		}
+		if k.Send != "" {
+			t.runMacro(ctx, k.Send, nil)
+		} else if n, ok := conn.(transport.NoOper); ok {
+			if n.NoOp() != nil {
+				return
+			}
+		}
+	}
+}
+
+// detect picks a rule set from the first output.
+func (t *Tab) detect(ctx context.Context) {
+	for range 40 {
+		t.mu.Lock()
+		version := t.connInfo.ServerVersion
+		t.mu.Unlock()
+		if id := t.app.rules.Detect(version, t.stream.Tail(200)); id != "" {
+			t.mu.Lock()
+			t.detected = id
+			t.mu.Unlock()
+			t.emit()
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+func (t *Tab) startLog(path, format string, appendTo bool) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.log != nil {
+		return nil
+	}
+	o, g := t.session.Logging, t.settings.Logging
+	if path == "" {
+		path = termlog.Expand(or(o.Path, g.Path), &t.session, time.Now())
+		if !filepath.IsAbs(path) {
+			base := filepath.Join(t.app.store.Dir, "logs")
+			if home, err := os.UserHomeDir(); err == nil && os.Getenv("GIGAPUTTY_HOME") == "" {
+				base = filepath.Join(home, "GigaPuTTY logs")
+			}
+			path = filepath.Join(base, path)
+		}
+	}
+	l, err := termlog.Open(termlog.Options{
+		Path: path, Format: or(format, or(o.Format, g.Format)), Timestamps: or(o.Timestamps, g.Timestamps) == "on",
+		Overwrite: !appendTo && or(o.Overwrite, g.Overwrite) == "on", Cols: t.cols, Rows: t.rows, Title: t.session.Name,
+	})
+	if err != nil {
+		return err
+	}
+	t.log = l
+	return nil
+}
+
+func (t *Tab) stopLog() {
+	t.mu.Lock()
+	l := t.log
+	t.log = nil
+	t.mu.Unlock()
+	if l != nil {
+		l.Close()
+	}
+}
+
+// StartLog begins logging. Empty values use the settings of the session.
+func (a *App) StartLog(tab, path, format string) error {
+	t, err := a.tab(tab)
+	if err != nil {
+		return err
+	}
+	if err := t.startLog(path, format, true); err != nil {
+		return err
+	}
+	t.emit()
+	return nil
+}
+
+// StopLog ends logging.
+func (a *App) StopLog(tab string) {
+	if t, err := a.tab(tab); err == nil {
+		t.stopLog()
+		t.emit()
+	}
+}
+
+// ReadRecording loads an asciicast file for playback.
+func (a *App) ReadRecording(path string) (*termlog.Recording, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return termlog.ReadCast(f)
+}
+
+type prompter struct{ t *Tab }
+
+func (p *prompter) HostKey(ctx context.Context, q transport.HostKeyQuestion) (d transport.Decision, err error) {
+	err = p.t.app.ask(ctx, p.t.ID, "hostkey", q, &d)
+	return d, err
+}
+
+func (p *prompter) Weak(ctx context.Context, q transport.WeakQuestion) (d transport.Decision, err error) {
+	err = p.t.app.ask(ctx, p.t.ID, "weak", q, &d)
+	return d, err
+}
+
+func (p *prompter) Secret(ctx context.Context, q transport.SecretQuestion) (string, bool, error) {
+	var x struct {
+		Value string `json:"value"`
+		Save  bool   `json:"save"`
+	}
+	err := p.t.app.ask(ctx, p.t.ID, "secret", q, &x)
+	return x.Value, x.Save, err
+}
+
+func (p *prompter) Challenge(ctx context.Context, q transport.ChallengeQuestion) (answers []string, err error) {
+	err = p.t.app.ask(ctx, p.t.ID, "challenge", q, &answers)
+	return answers, err
+}
+
+func (p *prompter) Status(msg string) {
+	p.t.mu.Lock()
+	p.t.status = msg
+	p.t.mu.Unlock()
+	p.t.emit()
+}

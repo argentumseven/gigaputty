@@ -1,0 +1,508 @@
+package app
+
+import (
+	"errors"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/argentumseven/gigaputty/internal/importer"
+	"github.com/argentumseven/gigaputty/internal/keywords"
+	"github.com/argentumseven/gigaputty/internal/macro"
+	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/rx"
+	"github.com/argentumseven/gigaputty/internal/store"
+	"github.com/argentumseven/gigaputty/internal/transport"
+	"github.com/argentumseven/gigaputty/internal/vault"
+)
+
+// SaveSettings stores the global settings and applies them to open tabs.
+func (a *App) SaveSettings(s model.Settings) error {
+	err := a.changed("settings", a.store.SaveSettings(s))
+	a.refresh()
+	return err
+}
+
+// Passwords travel separately from the session, so that they never end up in
+// sessions.json. nil leaves a password as it is, "" removes it.
+type Passwords struct {
+	Login  *string `json:"login,omitempty"`
+	Enable *string `json:"enable,omitempty"`
+	Proxy  *string `json:"proxy,omitempty"`
+}
+
+func (a *App) setSecret(key string, v *string) error {
+	switch {
+	case v == nil:
+		return nil
+	case *v == "":
+		return a.vault.Delete(key)
+	}
+	return a.vault.Set(key, *v)
+}
+
+// SaveSession adds or replaces a session.
+func (a *App) SaveSession(s model.Session, p Passwords) (model.Session, error) {
+	if err := checkSession(&s); err != nil {
+		return s, err
+	}
+	saved, err := a.store.SaveSessions(s)
+	if err != nil {
+		return s, err
+	}
+	s = saved[0]
+	err = errors.Join(a.setSecret(transport.PasswordKey(&s), p.Login), a.setSecret(transport.EnableKey(&s), p.Enable), a.setSecret(transport.ProxyKey(&s), p.Proxy))
+	a.changed("sessions", nil)
+	a.refresh()
+	return s, err
+}
+
+func checkSession(s *model.Session) error {
+	s.Host, s.Name = strings.TrimSpace(s.Host), strings.TrimSpace(s.Name)
+	if s.Name == "" {
+		s.Name = or(s.Host, or(s.Serial.Device, or(s.Local.Command, "Local shell")))
+	}
+	for i, l := range s.LoginSteps {
+		if _, err := rx.Compile(l.Expect, false); err != nil {
+			return errors.New("sign-in step " + itoa(i+1) + ": " + err.Error())
+		}
+		if _, err := macro.Parse(l.Send, func(string) (string, bool) { return "", true }); err != nil {
+			return errors.New("sign-in step " + itoa(i+1) + ": " + err.Error())
+		}
+	}
+	return nil
+}
+
+// HasPassword reports which passwords of a session are stored.
+func (a *App) HasPassword(s model.Session) map[string]bool {
+	return map[string]bool{"login": a.vault.Has(transport.PasswordKey(&s)), "enable": a.vault.Has(transport.EnableKey(&s)), "proxy": a.vault.Has(transport.ProxyKey(&s))}
+}
+
+// SessionPatch changes several sessions at once; nil fields stay.
+type SessionPatch struct {
+	Folder       *string                 `json:"folder,omitempty"`
+	Username     *string                 `json:"username,omitempty"`
+	CredentialID *string                 `json:"credentialId,omitempty"`
+	Production   *bool                   `json:"production,omitempty"`
+	ButtonBar    *string                 `json:"buttonBar,omitempty"`
+	Algorithms   *string                 `json:"algorithms,omitempty"`
+	Highlight    *model.HighlightOptions `json:"highlight,omitempty"`
+	AutoLog      *string                 `json:"autoLog,omitempty"`
+}
+
+// EditSessions applies a patch to sessions.
+func (a *App) EditSessions(ids []string, p SessionPatch) error {
+	set := func(dst, v *string) {
+		if v != nil {
+			*dst = *v
+		}
+	}
+	err := a.store.EditSessions(ids, func(s *model.Session) {
+		set(&s.Folder, p.Folder)
+		set(&s.Username, p.Username)
+		set(&s.CredentialID, p.CredentialID)
+		set(&s.ButtonBar, p.ButtonBar)
+		set(&s.SSH.Algorithms, p.Algorithms)
+		set(&s.Logging.Auto, p.AutoLog)
+		if p.Production != nil {
+			s.Production = *p.Production
+		}
+		if p.Highlight != nil {
+			s.Highlight = *p.Highlight
+		}
+	})
+	a.changed("sessions", err)
+	a.refresh()
+	return err
+}
+
+// DuplicateSession copies a session including its passwords.
+func (a *App) DuplicateSession(id string) (model.Session, error) {
+	s, err := a.session(id)
+	if err != nil {
+		return model.Session{}, err
+	}
+	old := *s
+	s.ID, s.Name = "", s.Name+" copy"
+	saved, err := a.store.SaveSessions(*s)
+	if err != nil {
+		return *s, err
+	}
+	for _, key := range []func(*model.Session) string{transport.PasswordKey, transport.EnableKey, transport.ProxyKey} {
+		if v, ok := a.vault.Get(key(&old)); ok && key(&old) != key(&saved[0]) {
+			a.vault.Set(key(&saved[0]), v)
+		}
+	}
+	return saved[0], a.changed("sessions", nil)
+}
+
+// DeleteSessions removes sessions with their passwords.
+func (a *App) DeleteSessions(ids []string) error {
+	if err := a.store.DeleteSessions(ids); err != nil {
+		return err
+	}
+	a.forget(ids)
+	return a.changed("sessions", nil)
+}
+
+func (a *App) forget(ids []string) {
+	for _, id := range ids {
+		for _, k := range []string{"password", "enable", "proxy"} {
+			if key := "session:" + id + ":" + k; a.vault.Has(key) {
+				a.vault.Delete(key)
+			}
+		}
+	}
+}
+
+func (a *App) AddFolder(path string) error { return a.changed("sessions", a.store.AddFolder(path)) }
+func (a *App) RenameFolder(from, to string) error {
+	return a.changed("sessions", a.store.RenameFolder(from, to))
+}
+
+// DeleteFolder removes a folder with everything in it.
+func (a *App) DeleteFolder(path string) error {
+	tree, err := a.store.Sessions()
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for _, s := range tree.Sessions {
+		if s.Folder == path || strings.HasPrefix(s.Folder, path+"/") {
+			ids = append(ids, s.ID)
+		}
+	}
+	if err := a.store.DeleteFolder(path); err != nil {
+		return err
+	}
+	a.forget(ids)
+	return a.changed("sessions", nil)
+}
+
+// SaveCredential stores a login; password nil leaves the stored one.
+func (a *App) SaveCredential(c model.Credential, password *string) (model.Credential, error) {
+	c, err := a.store.SaveCredential(c)
+	if err == nil {
+		err = a.setSecret("cred:"+c.ID+":password", password)
+	}
+	return c, a.changed("credentials", err)
+}
+
+func (a *App) DeleteCredential(id string) error {
+	if a.vault.Has("cred:" + id + ":password") {
+		a.vault.Delete("cred:" + id + ":password")
+	}
+	return a.changed("credentials", a.store.DeleteCredential(id))
+}
+
+// SaveBar stores a button bar after checking its macros.
+func (a *App) SaveBar(b model.ButtonBar) (model.ButtonBar, error) {
+	for i := range b.Buttons {
+		x := &b.Buttons[i]
+		if x.ID == "" {
+			x.ID = store.NewID()
+		}
+		if x.Action == "" {
+			x.Action = "send"
+		}
+		if x.Action == "send" {
+			if _, err := macro.Parse(x.Value, a.snippet); err != nil {
+				return b, errors.New(x.Label + ": " + err.Error())
+			}
+		}
+	}
+	b, err := a.store.SaveButtonBar(b)
+	return b, a.changed("bars", err)
+}
+
+// DeleteBar removes a bar, or restores a built-in one.
+func (a *App) DeleteBar(id string) error { return a.changed("bars", a.store.DeleteButtonBar(id)) }
+
+func (a *App) SaveSnippet(s model.Snippet) (model.Snippet, error) {
+	s, err := a.store.SaveSnippet(s)
+	return s, a.changed("snippets", err)
+}
+func (a *App) DeleteSnippet(id string) error {
+	return a.changed("snippets", a.store.DeleteSnippet(id))
+}
+
+// SaveTrigger stores a trigger after checking its pattern and macro.
+func (a *App) SaveTrigger(t model.Trigger) (model.Trigger, error) {
+	if t.Pattern == "" {
+		return t, errors.New("a trigger needs a pattern")
+	}
+	if _, err := rx.Compile(t.Pattern, t.MatchCase); err != nil {
+		return t, err
+	}
+	if t.Action == "send" {
+		if _, err := macro.Parse(t.Value, a.snippet); err != nil {
+			return t, err
+		}
+	}
+	t, err := a.store.SaveTrigger(t)
+	a.loadTriggers()
+	return t, a.changed("triggers", err)
+}
+
+func (a *App) DeleteTrigger(id string) error {
+	err := a.store.DeleteTrigger(id)
+	a.loadTriggers()
+	return a.changed("triggers", err)
+}
+
+// Vault.
+
+func (a *App) VaultStatus() vault.Status { return a.vault.Status() }
+func (a *App) VaultUnlock(pass string) error {
+	return a.changed("vault", a.vault.Unlock(pass))
+}
+func (a *App) VaultLock() error { a.vault.Lock(); return a.changed("vault", nil) }
+
+// VaultPassphrase protects stored passwords with a master passphrase, or with
+// the system's credential store when pass is empty.
+func (a *App) VaultPassphrase(pass string) error {
+	if pass == "" {
+		return a.changed("vault", a.vault.UseKeyring())
+	}
+	return a.changed("vault", a.vault.SetPassphrase(pass))
+}
+
+// VaultReset deletes all stored passwords.
+func (a *App) VaultReset() error { return a.changed("vault", a.vault.Reset()) }
+
+// Keys and hosts.
+
+func (a *App) KnownHosts() ([]transport.KnownHost, error) { return a.hosts.List() }
+func (a *App) ForgetHost(line int, sha256 string) error {
+	return a.changed("hosts", a.hosts.Remove(line, sha256))
+}
+func (a *App) Algorithms() transport.AlgorithmCatalog       { return transport.Algorithms() }
+func (a *App) SerialPorts() ([]transport.SerialPort, error) { return transport.SerialPorts() }
+func (a *App) PublicKey(path string) (string, error)        { return transport.PublicKeyOf(path) }
+func (a *App) GenerateKey(path, kind, comment, passphrase string) (*transport.GeneratedKey, error) {
+	return transport.GenerateKey(path, kind, comment, passphrase)
+}
+func (a *App) ConvertKey(src, dst, passphrase, comment string) (*transport.GeneratedKey, error) {
+	return transport.ConvertKey(src, dst, passphrase, comment)
+}
+
+// InstallKey adds a public key to authorized_keys of a connected server.
+func (a *App) InstallKey(tab, path string) error {
+	pub, err := transport.PublicKeyOf(path)
+	if err != nil {
+		return err
+	}
+	c, err := a.ssh(tab)
+	if err != nil {
+		return err
+	}
+	const script = `umask 077; mkdir -p ~/.ssh && IFS= read -r k && { grep -qxF "$k" ~/.ssh/authorized_keys 2>/dev/null || printf '%s\n' "$k" >> ~/.ssh/authorized_keys; }`
+	out, err := c.Run(script, strings.NewReader(strings.TrimSpace(pub)+"\n"))
+	if err != nil {
+		return errors.New(or(strings.TrimSpace(out), err.Error()))
+	}
+	return nil
+}
+
+func (a *App) ssh(tab string) (*transport.SSHClient, error) {
+	t, err := a.tab(tab)
+	if err != nil {
+		return nil, err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if c, ok := t.conn.(*transport.SSHConn); ok {
+		return c.Client, nil
+	}
+	if f, ok := t.conn.(*fileConn); ok && f.client != nil {
+		return f.client, nil
+	}
+	if t.conn == nil {
+		return nil, errNotConnected
+	}
+	return nil, errors.New("this needs an SSH connection")
+}
+
+// Tunnels.
+
+func (a *App) Tunnels(tab string) ([]transport.ForwardStatus, error) {
+	c, err := a.ssh(tab)
+	if err != nil {
+		return nil, err
+	}
+	return c.Forwards.List(), nil
+}
+
+// StartTunnel opens a port forward. With save it is added to the session.
+func (a *App) StartTunnel(tab string, f model.PortForward, save bool) error {
+	c, err := a.ssh(tab)
+	if err != nil {
+		return err
+	}
+	if f.ID == "" {
+		f.ID = store.NewID()
+	}
+	if err := c.Forwards.Start(f); err != nil {
+		return err
+	}
+	if save {
+		t, err := a.tab(tab)
+		if err != nil {
+			return err
+		}
+		t.mu.Lock()
+		id := t.session.ID
+		t.mu.Unlock()
+		if id == "" {
+			return errors.New("save the session first to keep its tunnels")
+		}
+		err = a.store.EditSessions([]string{id}, func(s *model.Session) {
+			s.SSH.Forwards = slices.DeleteFunc(s.SSH.Forwards, func(x model.PortForward) bool { return x.ID == f.ID })
+			s.SSH.Forwards = append(s.SSH.Forwards, f)
+		})
+		a.changed("sessions", err)
+		a.refresh()
+		return err
+	}
+	return nil
+}
+
+func (a *App) StopTunnel(tab, id string) error {
+	c, err := a.ssh(tab)
+	if err != nil {
+		return err
+	}
+	return c.Forwards.Stop(id)
+}
+
+// Highlighting.
+
+// RuleSets is the content of the highlighting editor.
+type RuleSets struct {
+	Sets     []keywords.Set          `json:"sets"`
+	Palette  []keywords.PaletteColor `json:"palette"`
+	Problems []string                `json:"problems"`
+	Dir      string                  `json:"dir"`
+}
+
+func (a *App) RuleSets() RuleSets {
+	sets, bad := a.rules.List()
+	return RuleSets{Sets: sets, Palette: a.rules.Palette(), Problems: bad, Dir: a.rules.Dir()}
+}
+
+// Rules resolves active sets into one ordered list.
+func (a *App) Rules(refs []keywords.Ref) []keywords.Rule { return a.rules.Resolve(refs) }
+
+func (a *App) SaveRuleSet(s keywords.Set) (string, error) {
+	id, err := a.rules.Save(s)
+	return id, a.changed("rules", err)
+}
+func (a *App) DeleteRuleSet(id string) error { return a.changed("rules", a.rules.Delete(id)) }
+func (a *App) DuplicateRuleSet(id, name string) (string, error) {
+	id, err := a.rules.Duplicate(id, name)
+	return id, a.changed("rules", err)
+}
+
+// OverrideRule changes the look of a built-in rule.
+func (a *App) OverrideRule(set, rule string, o keywords.Override) error {
+	return a.changed("rules", a.rules.Override(set, rule, o))
+}
+func (a *App) ResetRuleSet(id string) error { return a.changed("rules", a.rules.ResetSet(id)) }
+func (a *App) SetPaletteColor(name, dark, light string) error {
+	return a.changed("rules", a.rules.SetPalette(name, dark, light))
+}
+
+// ImportRuleSets adds .ini files. With a name they are also combined into a
+// collection of that name.
+func (a *App) ImportRuleSets(paths []string, collection string) ([]string, error) {
+	var ids []string
+	var errs []error
+	for _, p := range paths {
+		id, err := a.rules.Import(p)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		ids = append(ids, id)
+	}
+	if collection != "" && len(ids) > 0 {
+		s := keywords.Set{Name: collection}
+		for _, id := range ids {
+			s.Include = append(s.Include, keywords.Include{ID: id})
+		}
+		id, err := a.rules.Save(s)
+		if err != nil {
+			errs = append(errs, err)
+		} else {
+			ids = append([]string{id}, ids...)
+		}
+	}
+	a.changed("rules", nil)
+	return ids, errors.Join(errs...)
+}
+
+func (a *App) ExportRuleSet(id, path, format string) error { return a.rules.Export(id, path, format) }
+
+// Import and export of sessions.
+
+// ImportSessions reads profiles of other programs. source is putty, openssh,
+// reg, csv or ini; path is a file or folder and may be empty for the first two.
+func (a *App) ImportSessions(source, path string) (r importer.Result, err error) {
+	switch source {
+	case "putty":
+		r, err = importer.PuTTY()
+	case "openssh":
+		if path == "" {
+			home, herr := os.UserHomeDir()
+			if herr != nil {
+				return r, herr
+			}
+			path = home + "/.ssh/config"
+		}
+		r, err = importer.OpenSSH(path)
+	case "ini":
+		r, err = importer.INIFolder(path)
+	case "reg", "csv":
+		var data []byte
+		if data, err = os.ReadFile(path); err != nil {
+			return r, err
+		}
+		if source == "reg" {
+			r, err = importer.PuTTYReg(data)
+		} else {
+			r, err = importer.CSV(data)
+		}
+	default:
+		err = errors.New("unknown source " + source)
+	}
+	return r, err
+}
+
+// AddSessions stores imported sessions below a folder.
+func (a *App) AddSessions(list []model.Session, folder string) (int, error) {
+	for i := range list {
+		list[i].ID = ""
+		if folder != "" {
+			list[i].Folder = strings.Trim(folder+"/"+list[i].Folder, "/")
+		}
+	}
+	saved, err := a.store.SaveSessions(list...)
+	return len(saved), a.changed("sessions", err)
+}
+
+// ExportSessions writes sessions, without passwords, as CSV.
+func (a *App) ExportSessions(path string, ids []string) error {
+	tree, err := a.store.Sessions()
+	if err != nil {
+		return err
+	}
+	list := tree.Sessions
+	if len(ids) > 0 {
+		list = slices.DeleteFunc(list, func(s model.Session) bool { return !slices.Contains(ids, s.ID) })
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(importer.Export(f, list), f.Close())
+}

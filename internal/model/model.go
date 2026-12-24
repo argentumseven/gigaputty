@@ -11,13 +11,24 @@ const (
 	ProtoRaw     = "raw"
 	ProtoSerial  = "serial"
 	ProtoLocal   = "local"
+	// File browsing without a terminal.
+	ProtoSFTP = "sftp"
+	ProtoFTP  = "ftp"
+	ProtoFTPS = "ftps" // explicit TLS, or implicit on port 990
 )
+
+// FilesOnly reports whether a protocol has no terminal.
+func FilesOnly(proto string) bool {
+	return proto == ProtoSFTP || proto == ProtoFTP || proto == ProtoFTPS
+}
 
 // DefaultPort returns the usual port of a protocol, or 0.
 func DefaultPort(proto string) int {
 	switch proto {
-	case ProtoSSH, ProtoSSH1:
+	case ProtoSSH, ProtoSSH1, ProtoSFTP:
 		return 22
+	case ProtoFTP, ProtoFTPS:
+		return 21
 	case ProtoTelnet:
 		return 23
 	case ProtoTelnetS:
@@ -34,7 +45,7 @@ type Session struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
 	Folder       string   `json:"folder,omitempty"` // slash separated
-	Protocol     string   `json:"protocol"`
+	Protocol     string   `json:"protocol"`         // see Proto…
 	Host         string   `json:"host,omitempty"`
 	Port         int      `json:"port,omitempty"`
 	Username     string   `json:"username,omitempty"`
