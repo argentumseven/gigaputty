@@ -171,3 +171,23 @@ func TestPreview(t *testing.T) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
 	}
 }
+
+func TestHelpExamples(t *testing.T) {
+	for _, s := range Help() {
+		for _, e := range s.Entries {
+			if e.Example == "" {
+				continue
+			}
+			m, err := Parse(e.Example, nil)
+			if err != nil {
+				t.Errorf("%s: %v", e.Syntax, err)
+				continue
+			}
+			for _, i := range m.Preview(nil) {
+				if i.Kind == "send" && strings.Contains(i.Text, "{{") {
+					t.Errorf("%s: not understood: %s", e.Syntax, i.Text)
+				}
+			}
+		}
+	}
+}
