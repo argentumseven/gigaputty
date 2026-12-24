@@ -403,9 +403,16 @@ func (a *App) DuplicateRuleSet(id, name string) (string, error) {
 	return id, a.changed("rules", err)
 }
 
-// OverrideRule changes the look of a built-in rule.
-func (a *App) OverrideRule(set, rule string, o keywords.Override) error {
-	return a.changed("rules", a.rules.Override(set, rule, o))
+// SaveRule changes a rule or adds one. Changes to built-in sets are kept apart
+// from them.
+func (a *App) SaveRule(set string, r keywords.Rule) (string, error) {
+	id, err := a.rules.SaveRule(set, r)
+	return id, a.changed("rules", err)
+}
+
+// DeleteRule removes a rule of the user and restores a built-in one.
+func (a *App) DeleteRule(set, rule string) error {
+	return a.changed("rules", a.rules.DeleteRule(set, rule))
 }
 func (a *App) ResetRuleSet(id string) error { return a.changed("rules", a.rules.ResetSet(id)) }
 func (a *App) SetPaletteColor(name, dark, light string) error {

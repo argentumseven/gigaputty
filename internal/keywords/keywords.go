@@ -1,7 +1,7 @@
 // Package keywords manages the highlight rule sets.
 //
 // Built-in sets are embedded and never modified; user changes to them are kept
-// as overrides, so updates of the defaults do not clobber customised colours.
+// apart, so updates of the defaults do not clobber them.
 package keywords
 
 import (
@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/argentumseven/gigaputty/internal/rx"
 )
 
 //go:embed sets/*.ini
@@ -56,7 +58,8 @@ type Rule struct {
 	Level       int    `json:"level,omitempty"` // thoroughness step from which the rule is shown, 1 to MaxLevel
 	Disabled    bool   `json:"disabled,omitempty"`
 	Set         string `json:"set,omitempty"`
-	Overridden  bool   `json:"overridden,omitempty"`
+	Overridden  bool   `json:"overridden,omitempty"` // built-in, changed by the user
+	Own         bool   `json:"own,omitempty"`        // added to a built-in set by the user
 
 	// Set by Resolve.
 	Layer  int  `json:"layer,omitempty"`  // index of the active set the rule came from
@@ -77,13 +80,31 @@ type Include struct {
 	From int    `json:"from,omitempty"`
 }
 
-// Override is a user change to a single rule. Nil fields are unchanged.
-type Override struct {
+// change is what the user changed in a rule of a built-in set. Nil fields
+// follow the built-in rule, also when an update improves it.
+type change struct {
+	Name       *string `json:"name,omitempty"`
+	Pattern    *string `json:"pattern,omitempty"`
+	MatchCase  *bool   `json:"matchCase,omitempty"`
+	Group      *int    `json:"group,omitempty"`
 	Color      *string `json:"color,omitempty"`
 	Background *string `json:"background,omitempty"`
 	Style      *string `json:"style,omitempty"`
 	Level      *int    `json:"level,omitempty"`
 	Disabled   *bool   `json:"disabled,omitempty"`
+}
+
+func diff[T comparable](from, to T) *T {
+	if from == to {
+		return nil
+	}
+	return &to
+}
+
+func pick[T any](dst *T, v *T) {
+	if v != nil {
+		*dst = *v
+	}
 }
 
 // PaletteColor is a named colour with a value for dark and light terminals.
@@ -121,8 +142,9 @@ var defaultPalette = []PaletteColor{
 }
 
 type customisation struct {
-	Palette map[string]PaletteColor        `json:"palette,omitempty"`
-	Rules   map[string]map[string]Override `json:"rules,omitempty"`
+	Palette map[string]PaletteColor      `json:"palette,omitempty"`
+	Rules   map[string]map[string]change `json:"rules,omitempty"`
+	Added   map[string][]Rule            `json:"added,omitempty"` // rules of the user in built-in sets
 }
 
 // Library gives access to all sets.
@@ -168,7 +190,10 @@ func (l *Library) load() customisation {
 		c.Palette = map[string]PaletteColor{}
 	}
 	if c.Rules == nil {
-		c.Rules = map[string]map[string]Override{}
+		c.Rules = map[string]map[string]change{}
+	}
+	if c.Added == nil {
+		c.Added = map[string][]Rule{}
 	}
 	return c
 }
@@ -224,7 +249,7 @@ func (l *Library) List() (sets []Set, problems []string) {
 	defer l.mu.Unlock()
 	c := l.load()
 	for _, s := range l.builtin {
-		sets = append(sets, applyOverrides(s, c.Rules[s.ID]))
+		sets = append(sets, c.apply(s))
 	}
 	files, _ := filepath.Glob(filepath.Join(l.dir, "*.ini"))
 	for _, f := range files {
@@ -238,7 +263,7 @@ func (l *Library) List() (sets []Set, problems []string) {
 			problems = append(problems, filepath.Base(f)+": "+err.Error())
 			continue
 		}
-		sets = append(sets, applyOverrides(s, c.Rules[id]))
+		sets = append(sets, c.apply(s))
 	}
 	sort.Slice(sets, func(i, j int) bool {
 		if sets[i].Category != sets[j].Category {
@@ -249,30 +274,32 @@ func (l *Library) List() (sets []Set, problems []string) {
 	return sets, problems
 }
 
-func applyOverrides(s *Set, o map[string]Override) Set {
+// apply returns the set with the changes of the user. Their own rules come
+// first, so that they win.
+func (c customisation) apply(s *Set) Set {
 	out := *s
 	out.Rules = slices.Clone(s.Rules)
 	for i := range out.Rules {
 		r := &out.Rules[i]
-		v, ok := o[r.ID]
+		v, ok := c.Rules[s.ID][r.ID]
 		if !ok {
 			continue
 		}
 		r.Overridden = true
-		if v.Color != nil {
-			r.Color = *v.Color
-		}
-		if v.Background != nil {
-			r.Background = *v.Background
-		}
-		if v.Style != nil {
-			r.Style = *v.Style
-		}
-		if v.Level != nil {
-			r.Level = clampLevel(*v.Level)
-		}
-		if v.Disabled != nil {
-			r.Disabled = *v.Disabled
+		pick(&r.Name, v.Name)
+		pick(&r.Pattern, v.Pattern)
+		pick(&r.MatchCase, v.MatchCase)
+		pick(&r.Group, v.Group)
+		pick(&r.Color, v.Color)
+		pick(&r.Background, v.Background)
+		pick(&r.Style, v.Style)
+		pick(&r.Level, v.Level)
+		pick(&r.Disabled, v.Disabled)
+	}
+	if own := c.Added[s.ID]; len(own) > 0 && s.Builtin {
+		out.Rules = append(slices.Clone(own), out.Rules...)
+		for i := range own {
+			out.Rules[i].Own = true
 		}
 	}
 	return out
@@ -308,7 +335,7 @@ func (l *Library) Resolve(refs []Ref) []Rule {
 		if err != nil {
 			return
 		}
-		for _, r := range applyOverrides(s, c.Rules[id]).Rules {
+		for _, r := range c.apply(s).Rules {
 			if r.Disabled {
 				continue
 			}
@@ -330,47 +357,102 @@ func (l *Library) Resolve(refs []Ref) []Rule {
 	return rules
 }
 
-// Override changes how a single rule looks. An empty override restores it.
-func (l *Library) Override(set, rule string, o Override) error {
+// SaveRule changes a rule, or adds it when the set has none with its ID. New
+// rules come first. It returns the ID.
+func (l *Library) SaveRule(set string, r Rule) (string, error) {
+	if !r.Literal {
+		if _, err := rx.Compile(r.Pattern, r.MatchCase); err != nil {
+			return "", err
+		}
+	}
+	if r.Pattern == "" {
+		return "", errors.New("the rule needs a pattern")
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	c := l.load()
-	if o == (Override{}) {
-		delete(c.Rules[set], rule)
-		if len(c.Rules[set]) == 0 {
-			delete(c.Rules, set)
-		}
-		return l.store(c)
+	if !l.validColor(r.Color) || !l.validColor(r.Background) {
+		return "", errors.New("invalid colour")
 	}
-	if o.Color != nil && !l.validColor(*o.Color) || o.Background != nil && !l.validColor(*o.Background) {
-		return errors.New("invalid colour")
+	s, err := l.get(set)
+	if err != nil {
+		return "", err
+	}
+	r.Level = clampLevel(r.Level)
+	r.Set, r.Layer, r.Silent, r.Overridden, r.Own = "", 0, false, false, false
+	c := l.load()
+	has := func(rules []Rule, id string) int {
+		return slices.IndexFunc(rules, func(x Rule) bool { return x.ID == id })
+	}
+	i := has(s.Rules, r.ID)
+	if r.ID == "" {
+		base := slug(r.Name)
+		if base == "" {
+			base = "rule"
+		}
+		r.ID = base
+		for n := 2; has(s.Rules, r.ID) >= 0 || has(c.Added[set], r.ID) >= 0; n++ {
+			r.ID = fmt.Sprintf("%s-%d", base, n)
+		}
+		i = -1
+	}
+	if !s.Builtin {
+		if i < 0 {
+			s.Rules = append([]Rule{r}, s.Rules...)
+		} else {
+			s.Rules[i] = r
+		}
+		return r.ID, writeFile(filepath.Join(l.dir, set+".ini"), Format(s))
+	}
+	if i < 0 {
+		if k := has(c.Added[set], r.ID); k >= 0 {
+			c.Added[set][k] = r
+		} else {
+			c.Added[set] = append([]Rule{r}, c.Added[set]...)
+		}
+		return r.ID, l.store(c)
+	}
+	o := s.Rules[i]
+	d := change{
+		Name: diff(o.Name, r.Name), Pattern: diff(o.Pattern, r.Pattern), MatchCase: diff(o.MatchCase, r.MatchCase), Group: diff(o.Group, r.Group),
+		Color: diff(o.Color, r.Color), Background: diff(o.Background, r.Background), Style: diff(o.Style, r.Style),
+		Level: diff(clampLevel(o.Level), r.Level), Disabled: diff(o.Disabled, r.Disabled),
 	}
 	if c.Rules[set] == nil {
-		c.Rules[set] = map[string]Override{}
+		c.Rules[set] = map[string]change{}
 	}
-	prev := c.Rules[set][rule]
-	if o.Color != nil {
-		prev.Color = o.Color
+	c.Rules[set][r.ID] = d
+	if d == (change{}) {
+		delete(c.Rules[set], r.ID)
 	}
-	if o.Background != nil {
-		prev.Background = o.Background
+	return r.ID, l.store(c)
+}
+
+// DeleteRule removes a rule of the user. A built-in rule is restored instead.
+func (l *Library) DeleteRule(set, rule string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s, err := l.get(set)
+	if err != nil {
+		return err
 	}
-	if o.Style != nil {
-		prev.Style = o.Style
+	is := func(r Rule) bool { return r.ID == rule }
+	if !s.Builtin {
+		s.Rules = slices.DeleteFunc(s.Rules, is)
+		return writeFile(filepath.Join(l.dir, set+".ini"), Format(s))
 	}
-	if o.Disabled != nil {
-		prev.Disabled = o.Disabled
-	}
-	c.Rules[set][rule] = prev
+	c := l.load()
+	c.Added[set] = slices.DeleteFunc(c.Added[set], is)
+	delete(c.Rules[set], rule)
 	return l.store(c)
 }
 
-// ResetSet drops all overrides of a set.
+// ResetSet drops all changes to a built-in set.
 func (l *Library) ResetSet(set string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	c := l.load()
 	delete(c.Rules, set)
+	delete(c.Added, set)
 	return l.store(c)
 }
 
@@ -462,7 +544,7 @@ func (l *Library) Duplicate(id, name string) (string, error) {
 		l.mu.Unlock()
 		return "", err
 	}
-	c := applyOverrides(s, l.load().Rules[id])
+	c := l.load().apply(s)
 	l.mu.Unlock()
 	c.ID, c.Name, c.Builtin = "", name, false
 	return l.Save(c)
@@ -513,7 +595,7 @@ func (l *Library) Export(id, path, format string) error {
 		l.mu.Unlock()
 		return err
 	}
-	c := applyOverrides(s, l.load().Rules[id])
+	c := l.load().apply(s)
 	l.mu.Unlock()
 	if format != "list" {
 		return os.WriteFile(path, Format(&c), 0o644)

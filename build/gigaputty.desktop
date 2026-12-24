@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=GigaPuTTY
+Comment=Terminal for SSH, Telnet, serial lines and files
+Exec=gigaputty
+Icon=gigaputty
+Categories=Network;TerminalEmulator;System;

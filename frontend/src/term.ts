@@ -12,7 +12,7 @@ import { Painter, parseColour, type Look } from './highlight/painter';
 import { get, set, subscribe, termModeOf, toast, type AppState } from './state';
 import { xtermTheme } from './themes';
 
-const engine = new Highlighter();
+export const engine = new Highlighter();
 engine.onSlow = (r) => toast(`The rule "${r.name || r.id}" takes too long and is off for now.`, true);
 engine.onBad = (r, e) => toast(`The rule "${r.name || r.id}" does not work: ${e}`, true);
 

@@ -34,7 +34,7 @@ export function HighlightPane() {
     if (!x || seen.has(id)) return [0, 0];
     seen.add(id);
     const own = (x.rules ?? []).filter((r) => !r.disabled);
-    return (x.include ?? []).reduce(([a, b], i) => { const [c, d] = count(i.id, level, seen); return [a + c, b + d]; }, [own.filter((r) => (r.level || 3) <= level).length, own.length]);
+    return (x.include ?? []).reduce(([a, b], i) => { const [c, d] = count(i.id, level, seen); return [a + c, b + d]; }, [own.filter((r) => (r.level || 1) <= level).length, own.length]);
   };
   const put = (list: Active[]) => t && setHighlight(t.id, { mode: 'sets', sets: list.map(({ detected: _, ...x }) => x as RuleSet) });
   const free = sets.filter((x) => !stack.some((y) => y.id === x.id)).sort((a, b) => a.name.localeCompare(b.name));
@@ -68,6 +68,7 @@ export function HighlightPane() {
                   <Range label={`Thoroughness of ${x?.name}`} value={level} onChange={(v) => edit({ level: v })} />
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                     <span className="g" style={{ flex: 1 }}>{r.detected ? 'Detected' : x?.include?.length && !x.builtin ? `Collection of ${x.include.length} files` : x?.builtin ? 'Built in' : 'Yours'}</span>
+                    <button type="button" onClick={() => set({ dialog: { kind: 'rules', set: r.id } })} style={{ color: 'var(--acc)', fontWeight: 600 }}>Advanced</button>
                     <IconBtn icon="x" size={20} label={`Remove ${x?.name}`} onClick={() => put(stack.filter((_, k) => k !== i))} />
                   </div>
                 </div>

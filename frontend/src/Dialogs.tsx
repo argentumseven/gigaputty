@@ -2,24 +2,27 @@ import { useEffect, useState } from 'react';
 import { api, type AlgorithmCatalog, type Question, type Session } from './api';
 import type { Ask } from './bridge';
 import { ButtonEditor } from './Buttons';
+import { RuleEditor } from './Rules';
 import { attempt, openSession, set, useApp } from './state';
 import { termOf } from './term';
 import { Btn, Field, Modal, Seg, Select, Switch, Text } from './ui';
 
 export function Dialogs() {
   const d = useApp((s) => s.dialog);
+  const q = useApp((s) => s.popup);
   const ask = useApp((s) => s.asks[0]);
   return (
     <>
       {d?.kind === 'session' && <SessionDialog key={d.session.id} first={d.session} />}
       {d?.kind === 'buttons' && <ButtonEditor bar={d.bar} button={d.button} />}
-      {d?.kind === 'confirm' && (
-        <Modal title={d.title} onClose={() => set({ dialog: null })} onSubmit={() => (set({ dialog: null }), d.run())} foot={<><Btn onClick={() => set({ dialog: null })}>Cancel</Btn><Btn pri type="submit" style={d.danger ? { background: 'var(--prod)', color: '#fff' } : undefined}>{d.ok}</Btn></>}>
-          <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{d.text}</span>
+      {d?.kind === 'rules' && <RuleEditor first={d.set} />}
+      {d?.kind === 'paste' && <PasteDialog tab={d.tab} text={d.text} bracketed={d.bracketed} />}
+      {q?.kind === 'confirm' && (
+        <Modal title={q.title} onClose={() => set({ popup: null })} onSubmit={() => (set({ popup: null }), q.run())} foot={<><Btn onClick={() => set({ popup: null })}>Cancel</Btn><Btn pri type="submit" style={q.danger ? { background: 'var(--prod)', color: '#fff' } : undefined}>{q.ok}</Btn></>}>
+          <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{q.text}</span>
         </Modal>
       )}
-      {d?.kind === 'text' && <TextDialog title={d.title} label={d.label} value={d.value} run={d.run} />}
-      {d?.kind === 'paste' && <PasteDialog tab={d.tab} text={d.text} bracketed={d.bracketed} />}
+      {q?.kind === 'text' && <TextDialog title={q.title} label={q.label} value={q.value} run={q.run} />}
       {ask && <AskDialog key={ask.id} a={ask} />}
     </>
   );
@@ -27,7 +30,7 @@ export function Dialogs() {
 
 function TextDialog({ title, label, value, run }: { title: string; label: string; value: string; run: (v: string) => void }) {
   const [v, setV] = useState(value);
-  const close = () => set({ dialog: null });
+  const close = () => set({ popup: null });
   return (
     <Modal title={title} onClose={close} onSubmit={() => (close(), run(v))} foot={<><Btn onClick={close}>Cancel</Btn><Btn pri type="submit">OK</Btn></>}>
       <Field label={label}><Text auto type={/pass/i.test(label) ? 'password' : 'text'} value={v} onChange={setV} /></Field>
@@ -173,7 +176,7 @@ function SessionDialog({ first }: { first: Session }) {
   return (
     <Modal width={page === 'crypto' ? 940 : 640} title={first.id ? first.name : 'New session'} onClose={close} onSubmit={() => void save(true)}
       foot={<>
-        {first.id && <Btn onClick={() => set({ dialog: { kind: 'confirm', title: `Delete ${first.name}?`, text: 'Its saved password is removed too.', ok: 'Delete', danger: true, run: () => void attempt(api.DeleteSessions([first.id])) } })}>Delete</Btn>}
+        {first.id && <Btn onClick={() => set({ popup: { kind: 'confirm', title: `Delete ${first.name}?`, text: 'Its saved password is removed too.', ok: 'Delete', danger: true, run: () => (close(), void attempt(api.DeleteSessions([first.id]))) } })}>Delete</Btn>}
         <span style={{ flex: 1 }} /><Btn onClick={close}>Cancel</Btn>
         {!first.id && <Btn onClick={() => (close(), void openSession(ready))}>Connect without saving</Btn>}
         <Btn onClick={() => void save(false)}>Save</Btn><Btn pri type="submit">Save and connect</Btn>

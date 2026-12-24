@@ -10,7 +10,7 @@ import { Btn, Field, Ic, IconBtn, Range, Select, Switch, Text } from './ui';
 // ---- which bar belongs to a session
 
 const families: [RegExp, string][] = [
-  [/juniper/, 'juniper'], [/windows/, 'windows'], [/linux|vyos|mikrotik/, 'linux'], [/cisco|arista|network|dell|ruckus|extreme|aruba|huawei|nokia/, 'cisco-ios'],
+  [/juniper/, 'juniper'], [/windows/, 'windows'], [/linux|vyos|mikrotik/, 'linux'], [/cisco|arista|dell|ruckus|extreme|aruba|huawei|nokia/, 'cisco-ios'],
 ];
 export function barFor(s: AppState, t: TabInfo | null): ButtonBar | undefined {
   const bars = s.cfg.bars ?? [];
@@ -31,7 +31,7 @@ export async function press(b: Button) {
   };
   const production = tabs.filter((id) => s.tabs[id].session.production).length;
   if (b.confirm || (tabs.length > 1 && production)) {
-    set({ dialog: { kind: 'confirm', title: `${b.label.replace(/…$/, '')}?`, text: `Sends to ${tabs.length > 1 ? `${tabs.length} sessions` : t.session.name}${production ? ', production' : ''}:\n${b.value}`, ok: 'Send', danger: b.color === 'bad', run } });
+    set({ popup: { kind: 'confirm', title: `${b.label.replace(/…$/, '')}?`, text: `Sends to ${tabs.length > 1 ? `${tabs.length} sessions` : t.session.name}${production ? ', production' : ''}:\n${b.value}`, ok: 'Send', danger: b.color === 'bad', run } });
   } else await run();
   termOf(t.id)?.term.focus();
 }
@@ -198,7 +198,7 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
   };
   const close = () => {
     const go = () => set({ dialog: null });
-    if (dirty) set({ dialog: { kind: 'confirm', title: 'Discard the changes?', text: `The bar "${bar.name}" has changes that are not saved.`, ok: 'Discard', danger: true, run: go } });
+    if (dirty) set({ popup: { kind: 'confirm', title: 'Discard the changes?', text: `The bar "${bar.name}" has changes that are not saved.`, ok: 'Discard', danger: true, run: go } });
     else go();
   };
   const save = async () => {

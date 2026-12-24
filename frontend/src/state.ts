@@ -17,7 +17,10 @@ export interface Panels { side: boolean; bar: boolean; pane: string | null; side
 export type Dialog =
   | { kind: 'session'; session: Session; folder?: string }
   | { kind: 'buttons'; bar: string; button?: string }
-  | { kind: 'paste'; tab: string; text: string; bracketed: boolean }
+  | { kind: 'rules'; set: string }
+  | { kind: 'paste'; tab: string; text: string; bracketed: boolean };
+/** Small questions of the window itself. They lie on top of an open editor. */
+export type Popup =
   | { kind: 'confirm'; title: string; text: string; ok: string; danger?: boolean; run: () => void }
   | { kind: 'text'; title: string; label: string; value: string; run: (v: string) => void };
 
@@ -33,6 +36,8 @@ export interface AppState {
   spaces: Workspace[];
   space: string;
   jobs: Job[];
+  /** Transfers that ended, the latest first. */
+  history: Job[];
   asks: Ask[];
   toasts: Toast[];
   look: Look;
@@ -42,6 +47,7 @@ export interface AppState {
   /** Tabs that want attention: a trigger fired or a bell rang. */
   alert: Record<string, boolean>;
   dialog: Dialog | null;
+  popup: Popup | null;
   drag: string | null;
 }
 
@@ -50,10 +56,10 @@ const first = space(1);
 
 let state: AppState = {
   ready: false, failed: '', cfg: null as unknown as State, rules: { sets: [], palette: [], problems: [], dir: '' }, rulesVersion: 0,
-  tabs: {}, spaces: [first], space: first.id, jobs: [], asks: [], toasts: [],
+  tabs: {}, spaces: [first], space: first.id, jobs: [], history: [], asks: [], toasts: [],
   look: { theme: 'faceplate', term: 'follow', custom: [] },
   panels: { side: true, bar: true, pane: null, sideWidth: 214, paneWidth: 300, locked: true },
-  barOf: {}, alert: {}, dialog: null, drag: null,
+  barOf: {}, alert: {}, dialog: null, popup: null, drag: null,
 };
 const subs = new Set<() => void>();
 
@@ -167,7 +173,7 @@ export function closeTab(tab: string) {
     void api.CloseTab(tab);
   };
   if (t && t.state === 'open' && state.cfg.settings.confirmClose) {
-    set({ dialog: { kind: 'confirm', title: `Close ${t.session.name || 'this session'}?`, text: 'The connection is still open.', ok: 'Close', run: go } });
+    set({ popup: { kind: 'confirm', title: `Close ${t.session.name || 'this session'}?`, text: 'The connection is still open.', ok: 'Close', run: go } });
   } else go();
 }
 
@@ -222,6 +228,7 @@ export async function boot() {
     });
     on('job', (j) => {
       set((s) => ({ jobs: j.state === 'running' ? [...s.jobs.filter((x) => x.id !== j.id), j] : s.jobs.filter((x) => x.id !== j.id) }));
+      if (j.state !== 'running' && j.kind === 'transfer') set((s) => ({ history: [j, ...s.history].slice(0, 50) }));
       if (j.state === 'failed') toast(`${j.name}: ${j.error}`, true);
       if (j.state === 'done' && j.kind === 'transfer') toast(`${j.name}: done`);
     });

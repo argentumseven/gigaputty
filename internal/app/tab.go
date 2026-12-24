@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -778,18 +779,38 @@ func (t *Tab) keepAlive(ctx context.Context, conn transport.Conn) {
 	}
 }
 
-// detect picks a rule set from the first output.
+// detect picks a rule set from the first output. A set that fits in general
+// is used until, or unless, the device is recognised.
 func (t *Tab) detect(ctx context.Context) {
-	for range 40 {
+	set := func(id string) {
 		t.mu.Lock()
-		version := t.connInfo.ServerVersion
+		changed := t.detected != id
+		t.detected = id
 		t.mu.Unlock()
-		if id := t.app.rules.Detect(version, t.stream.Tail(200)); id != "" {
-			t.mu.Lock()
-			t.detected = id
-			t.mu.Unlock()
+		if changed {
 			t.emit()
+		}
+	}
+	t.mu.Lock()
+	version, local := t.connInfo.ServerVersion, t.session.Protocol == "local"
+	command := strings.ToLower(t.session.Local.Command)
+	t.mu.Unlock()
+	if local {
+		if runtime.GOOS == "windows" && !strings.Contains(command, "wsl") && !strings.Contains(command, "bash") {
+			set("windows-admin")
+		} else {
+			set("linux-admin")
+		}
+		return
+	}
+	for i := range 40 {
+		tail := t.stream.Tail(200)
+		if id := t.app.rules.Detect(version, tail); id != "" {
+			set(id)
 			return
+		}
+		if i == 5 && strings.TrimSpace(tail) != "" {
+			set("network-generic")
 		}
 		select {
 		case <-ctx.Done():

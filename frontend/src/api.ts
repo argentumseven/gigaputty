@@ -28,7 +28,6 @@ export interface LogOptions { auto?: string; path?: string; format?: string; tim
 export interface LoginStep { expect: string; send: string; timeoutSec?: number; optional?: boolean; }
 export interface MacroPreview { error?: string; questions: Question[] | null; steps: Item[] | null; }
 export interface Options { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; minutes?: number; }
-export interface Override { color?: string; background?: string; style?: string; level?: number; disabled?: boolean; }
 export interface PaletteColor { name: string; label: string; dark: string; light: string; changed?: boolean; }
 export interface Passwords { login?: string; enable?: string; proxy?: string; }
 export interface PatternMatch { line: number; start: number; end: number; groups: string[] | null; names: string[] | null; }
@@ -38,7 +37,7 @@ export interface Question { label: string; default?: string; choices?: string[];
 export interface Recording { width: number; height: number; title: string; events: Event[] | null; }
 export interface Ref { id: string; level?: number; }
 export interface Result { sessions: Session[] | null; warnings: string[] | null; }
-export interface Rule { id: string; name?: string; description?: string; pattern: string; literal?: boolean; matchCase?: boolean; wordMode?: boolean; group?: number; color?: string; background?: string; style?: string; topic?: string; level?: number; disabled?: boolean; set?: string; overridden?: boolean; layer?: number; silent?: boolean; }
+export interface Rule { id: string; name?: string; description?: string; pattern: string; literal?: boolean; matchCase?: boolean; wordMode?: boolean; group?: number; color?: string; background?: string; style?: string; topic?: string; level?: number; disabled?: boolean; set?: string; overridden?: boolean; own?: boolean; layer?: number; silent?: boolean; }
 export interface RuleSet { id: string; level?: number; off?: boolean; }
 export interface RuleSets { sets: Set[] | null; palette: PaletteColor[] | null; problems: string[] | null; dir: string; }
 export interface SSHOptions { algorithms?: string; custom: AlgorithmSet; identityFiles?: string[]; noAgent?: boolean; noPublicKey?: boolean; forwardAgent?: boolean; forwardX11?: boolean; x11Display?: string; jump?: string[]; forwards?: PortForward[]; command?: string; noPty?: boolean; env?: string[]; }
@@ -75,6 +74,7 @@ export const api = {
   DeleteCredential: (id: string) => call<void>('DeleteCredential', [id]),
   DeleteFolder: (path: string) => call<void>('DeleteFolder', [path]),
   DeleteRemote: (tab: string, paths: string[]) => call<void>('DeleteRemote', [tab, paths]),
+  DeleteRule: (set: string, rule: string) => call<void>('DeleteRule', [set, rule]),
   DeleteRuleSet: (id: string) => call<void>('DeleteRuleSet', [id]),
   DeleteSessions: (ids: string[]) => call<void>('DeleteSessions', [ids]),
   DeleteSnippet: (id: string) => call<void>('DeleteSnippet', [id]),
@@ -104,7 +104,6 @@ export const api = {
   MakeRemoteDir: (tab: string, p: string) => call<void>('MakeRemoteDir', [tab, p]),
   NewPassword: () => call<string>('NewPassword', []),
   NewTab: (id: string, s: Session | null) => call<TabInfo>('NewTab', [id, s]),
-  OverrideRule: (set: string, rule: string, o: Override) => call<void>('OverrideRule', [set, rule, o]),
   Paste: (tab: string, text: string, bracketed: boolean) => call<void>('Paste', [tab, text, bracketed]),
   PickDir: (title: string) => call<string>('PickDir', [title]),
   PickFiles: (title: string, multiple: boolean) => call<string[]>('PickFiles', [title, multiple]),
@@ -126,6 +125,7 @@ export const api = {
   RunScript: (tab: string, path: string, args: string[]) => call<void>('RunScript', [tab, path, args]),
   SaveBar: (b: ButtonBar) => call<ButtonBar>('SaveBar', [b]),
   SaveCredential: (c: Credential, password: string | null) => call<Credential>('SaveCredential', [c, password]),
+  SaveRule: (set: string, r: Rule) => call<string>('SaveRule', [set, r]),
   SaveRuleSet: (s: Set) => call<string>('SaveRuleSet', [s]),
   SaveScript: (path: string, text: string) => call<string>('SaveScript', [path, text]),
   SaveSession: (s: Session, p: Passwords) => call<Session>('SaveSession', [s, p]),

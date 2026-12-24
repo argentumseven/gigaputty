@@ -106,7 +106,7 @@ function Vault() {
   return (
     <button
       className="g" title={v.error || `${v.items} saved passwords`}
-      onClick={() => (v.locked ? set({ dialog: { kind: 'text', title: 'Unlock the vault', label: 'Passphrase', value: '', run: (p) => void attempt(api.VaultUnlock(p)) } }) : v.mode === 'passphrase' && void attempt(api.VaultLock()))}
+      onClick={() => (v.locked ? set({ popup: { kind: 'text', title: 'Unlock the vault', label: 'Passphrase', value: '', run: (p) => void attempt(api.VaultUnlock(p)) } }) : v.mode === 'passphrase' && void attempt(api.VaultLock()))}
       style={{ borderTop: '1px solid var(--line)', padding: '9px 13px', display: 'flex', gap: 8, alignItems: 'center' }}
     >
       <Ic n={v.locked ? 'lock' : 'unlock'} s={14} />

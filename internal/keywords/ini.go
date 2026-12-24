@@ -91,10 +91,7 @@ func parseNative(id, text string) (*Set, error) {
 			section = strings.ToLower(strings.TrimSpace(kind))
 			if section == "rule" {
 				name = strings.TrimSpace(name)
-				rid := slug(name)
-				for i := 2; rid == "" || seen[rid]; i++ {
-					rid = fmt.Sprintf("%s-%d", slug(name), i)
-				}
+				rid := ruleID(name, seen)
 				seen[rid] = true
 				rule = &Rule{ID: rid, Name: name, MatchCase: s.MatchCase, WordMode: s.WordMode}
 			}
@@ -135,6 +132,12 @@ func parseNative(id, text string) (*Set, error) {
 			}
 		case "rule":
 			switch key {
+			case "id":
+				if id := slug(value); id != "" && !seen[id] {
+					delete(seen, rule.ID)
+					seen[id] = true
+					rule.ID = id
+				}
 			case "pattern":
 				rule.Pattern = value
 			case "text":
@@ -174,6 +177,15 @@ func parseNative(id, text string) (*Set, error) {
 	return s, nil
 }
 
+// ruleID is the ID of a rule that does not name one itself.
+func ruleID(name string, seen map[string]bool) string {
+	id := slug(name)
+	for i := 2; id == "" || seen[id]; i++ {
+		id = fmt.Sprintf("%s-%d", slug(name), i)
+	}
+	return id
+}
+
 // Format writes the native format.
 func Format(s *Set) []byte {
 	var b bytes.Buffer
@@ -205,12 +217,18 @@ func Format(s *Set) []byte {
 	kv("include", strings.Join(inc, ", "))
 	flag("match-case", s.MatchCase)
 	flag("whole-words", s.WordMode)
+	seen := map[string]bool{}
 	for _, r := range s.Rules {
 		name := r.Name
 		if name == "" {
 			name = r.ID
 		}
-		fmt.Fprintf(&b, "\n[rule: %s]\n", strings.NewReplacer("[", "(", "]", ")").Replace(oneLine(name)))
+		name = strings.NewReplacer("[", "(", "]", ")").Replace(oneLine(name))
+		fmt.Fprintf(&b, "\n[rule: %s]\n", name)
+		if ruleID(name, seen) != r.ID {
+			kv("id", r.ID)
+		}
+		seen[r.ID] = true
 		kv("topic", r.Topic)
 		if r.Level > 0 {
 			kv("level", strconv.Itoa(r.Level))

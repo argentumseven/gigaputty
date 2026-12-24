@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { TabInfo } from './api';
 import { copy } from './bridge';
+import { Files, filesOnly } from './Files';
 import * as L from './layout';
 import { attempt, closeTab, focusTab, focused, get, openSession, set, setSpace, spaceOf, useApp, type Workspace } from './state';
 import { Term, termOf } from './term';
@@ -119,6 +120,7 @@ function Tile({ l, w }: { l: L.Leaf; w: Workspace }) {
       </div>
       <div className="scr" style={{ flex: 1, minHeight: 0, position: 'relative', padding: '7px 4px 5px 9px', display: 'flex' }}>
         {t && <TerminalBox key={l.active} tab={l.active} focus={l.active === w.focus} />}
+        {t && filesOnly(t) && t.state === 'open' && <div style={{ position: 'absolute', inset: 0, zIndex: 1, display: 'flex', background: 'var(--side)', backgroundColor: 'var(--bg)' }}><Files key={t.id} tab={t} /></div>}
         {t && t.state !== 'open' && t.state !== 'new' && <Status t={t} />}
         {drag && !(l.tabs.length === 1 && l.tabs[0] === drag) && (
           <div
@@ -160,7 +162,7 @@ function Security({ t }: { t: TabInfo }) {
 function Status({ t }: { t: TabInfo }) {
   const busy = t.state === 'connecting';
   return (
-    <div className="tile" role="status" style={{ position: 'absolute', right: 12, bottom: 12, zIndex: 2, maxWidth: 'min(460px,90%)', background: 'var(--bg)', padding: '10px 12px', gap: 9 }}>
+    <div className="tile pop" role="status" style={{ position: 'absolute', right: 12, bottom: 12, zIndex: 2, maxWidth: 'min(460px,90%)', padding: '10px 12px', gap: 9 }}>
       <span className={t.error ? 'bad' : ''} style={{ overflowWrap: 'anywhere' }}>{t.error || t.status || (busy ? 'Connecting…' : 'Not connected')}</span>
       <div style={{ display: 'flex', gap: 7, justifyContent: 'flex-end' }}>
         {busy ? <Btn onClick={() => void api.Disconnect(t.id)}>Stop</Btn> : <>

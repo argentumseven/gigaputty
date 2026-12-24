@@ -74,7 +74,7 @@ func TestListFormat(t *testing.T) {
 	}
 }
 
-func TestImportExportAndOverrides(t *testing.T) {
+func TestImportExportAndChanges(t *testing.T) {
 	l := newLib(t)
 	path := filepath.Join(t.TempDir(), "My Words.ini")
 	if err := l.Export("cisco-ios", path, "list"); err != nil {
@@ -88,13 +88,6 @@ func TestImportExportAndOverrides(t *testing.T) {
 		t.Errorf("%d rules after a round trip, want %d", got, want)
 	}
 
-	red, off := "#ff0000", true
-	if err := l.Override("cisco-ios", "up", Override{Color: &red}); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.Override("cisco-ios", "down", Override{Disabled: &off}); err != nil {
-		t.Fatal(err)
-	}
 	find := func(rules []Rule, id string) *Rule {
 		for i := range rules {
 			if rules[i].ID == id {
@@ -103,10 +96,35 @@ func TestImportExportAndOverrides(t *testing.T) {
 		}
 		return nil
 	}
-	// Overrides also reach sets that include the changed one.
+	edit := func(rule string, f func(*Rule)) {
+		sets, _ := l.List()
+		for _, s := range sets {
+			if s.ID == "cisco-ios" {
+				r := *find(s.Rules, rule)
+				f(&r)
+				if _, err := l.SaveRule(s.ID, r); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	red := "#ff0000"
+	edit("up", func(r *Rule) { r.Color, r.Level, r.Pattern = red, 5, `\bUP!` })
+	edit("down", func(r *Rule) { r.Disabled = true })
+	mine, err := l.SaveRule("cisco-ios", Rule{Name: "Our sites", Pattern: `SITE-\d+`, Color: "vlan"})
+	if err != nil || mine != "our-sites" {
+		t.Fatalf("%q, %v", mine, err)
+	}
+	if _, err := l.SaveRule("cisco-ios", Rule{Name: "x", Pattern: `(`}); err == nil {
+		t.Error("accepted a broken pattern")
+	}
+	if r := l.Resolve([]Ref{{"cisco-ios", 5}})[0]; r.ID != mine || !r.Own || r.Level != 1 {
+		t.Errorf("the added rule is not first: %+v", r)
+	}
+	// Changes also reach sets that include the changed one.
 	rules := l.Resolve([]Ref{{"arista-eos", 5}})
-	if r := find(rules, "up"); r == nil || r.Color != red {
-		t.Errorf("override not applied: %+v", r)
+	if r := find(rules, "up"); r == nil || r.Color != red || r.Level != 5 || r.Pattern != `\bUP!` || !r.Overridden {
+		t.Errorf("change not applied: %+v", r)
 	}
 	if find(rules, "down") != nil {
 		t.Error("disabled rule still active")
@@ -133,7 +151,21 @@ func TestImportExportAndOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	if r := find(l.Resolve([]Ref{{dup, 5}}), "up"); r == nil || r.Color != red {
-		t.Error("duplicate lost the override")
+		t.Error("duplicate lost the change")
+	}
+	// Rules of an own set are edited in its file.
+	n := len(l.Resolve([]Ref{{dup, 5}}))
+	if id, err := l.SaveRule(dup, Rule{Name: "up", Pattern: "x"}); err != nil || id != "up-2" {
+		t.Errorf("%q, %v", id, err)
+	}
+	if err := l.DeleteRule(dup, "up"); err != nil {
+		t.Error(err)
+	}
+	if rules := l.Resolve([]Ref{{dup, 5}}); len(rules) != n || rules[0].ID != "up-2" || find(rules, "up") != nil && find(rules, "up").Set == dup {
+		t.Errorf("own set was not changed: %d rules of %d, %+v, %+v", len(rules), n, rules[0], find(rules, "up"))
+	}
+	if err := l.DeleteRule("cisco-ios", mine); err != nil || find(l.Resolve([]Ref{{"cisco-ios", 5}}), mine) != nil {
+		t.Error("added rule is still there", err)
 	}
 	if err := l.ResetSet("cisco-ios"); err != nil {
 		t.Fatal(err)

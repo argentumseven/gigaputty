@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Bar, barFor, chord, press } from './Buttons';
 import { Dialogs } from './Dialogs';
+import { FilesPane } from './Files';
 import { HighlightPane } from './Highlighting';
 import * as L from './layout';
+import { ServersPane } from './Servers';
 import { Sidebar } from './Sidebar';
 import { addSpace, closeSpace, closeTab, focusTab, focused, get, modeOf, saveSettings, set, setSpace, showSpace, spaceOf, termModeOf, useApp } from './state';
 import { termOf } from './term';
@@ -36,8 +38,10 @@ export function App() {
           {s.panels.bar && <Bar />}
         </main>
         {s.panels.pane === 'eye' && <HighlightPane />}
+        {s.panels.pane === 'files' && <FilesPane />}
+        {s.panels.pane === 'servers' && <ServersPane />}
         <nav className="tile hide" aria-label="Tools" style={{ width: 40, flex: 'none', alignItems: 'center', padding: '6px 0', gap: 4 }}>
-          <IconBtn icon="eye" size={31} label="Highlighting" on={s.panels.pane === 'eye'} onClick={() => panel({ pane: s.panels.pane === 'eye' ? null : 'eye' })} />
+          {panes.map(([k, icon, label]) => <IconBtn key={k} icon={icon} size={31} label={label} on={s.panels.pane === k} onClick={() => panel({ pane: s.panels.pane === k ? null : k })} />)}
           <IconBtn icon="edit" size={31} label="Buttons and macros" onClick={() => set({ dialog: { kind: 'buttons', bar: barFor(get(), focused(get()))?.id ?? 'general' } })} />
         </nav>
       </div>
@@ -56,7 +60,7 @@ export function App() {
       </footer>
       <div aria-live="polite" style={{ position: 'absolute', right: 60, bottom: 50, zIndex: 60, display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 460 }}>
         {s.toasts.map((t) => (
-          <button key={t.id} className="tile" onClick={() => set({ toasts: s.toasts.filter((x) => x !== t) })} style={{ flexDirection: 'row', gap: 10, alignItems: 'center', padding: '10px 13px', background: 'var(--bg)', boxShadow: '0 12px 40px rgba(0,0,0,.5),var(--edge)', overflowWrap: 'anywhere' }}>
+          <button key={t.id} className="tile pop" onClick={() => set({ toasts: s.toasts.filter((x) => x !== t) })} style={{ flexDirection: 'row', gap: 10, alignItems: 'center', padding: '10px 13px', position: 'relative', boxShadow: '0 12px 40px rgba(0,0,0,.5),var(--edge)', overflowWrap: 'anywhere' }}>
             <Led c={t.bad ? 'bad' : 'acc'} />{t.text}
           </button>
         ))}
@@ -65,6 +69,7 @@ export function App() {
     </div>
   );
 }
+const panes = [['eye', 'eye', 'Highlighting'], ['files', 'files', 'Files'], ['servers', 'server', 'Servers on this computer']] as const;
 const foot = { display: 'flex', gap: 6, alignItems: 'center' } as const;
 
 const drawings: [L.Arrangement | 'full', string, string][] = [
@@ -85,7 +90,7 @@ function TopBar({ mode }: { mode: Mode }) {
         const alert = !on && L.tabsOf(x.root).some((t) => s.alert[t]);
         return (
           <button key={x.id} aria-pressed={on} onClick={() => showSpace(x.id)} onAuxClick={(e) => e.button === 1 && !x.root && closeSpace(x.id)}
-            onDoubleClick={() => set({ dialog: { kind: 'text', title: 'Rename the workspace', label: 'Name', value: x.name, run: (v) => v && setSpace((y) => ({ ...y, name: v }), x.id) } })}
+            onDoubleClick={() => set({ popup: { kind: 'text', title: 'Rename the workspace', label: 'Name', value: x.name, run: (v) => v && setSpace((y) => ({ ...y, name: v }), x.id) } })}
             onDragOver={(e) => s.drag && e.preventDefault()} onDrop={() => s.drag && sendTo(s.drag, x.id)}
             style={{ display: 'flex', alignItems: 'center', gap: 8, height: 30, padding: '0 13px 0 5px', borderRadius: 'min(var(--r),8px)', whiteSpace: 'nowrap', ...(on ? { background: 'var(--fill)', color: 'var(--on)', boxShadow: 'var(--sh)' } : { color: 'var(--sub)' }) }}>
             <span style={{ display: 'grid', placeItems: 'center', width: 21, height: 21, borderRadius: 'min(var(--r),5px)', background: on ? 'rgba(0,0,0,.24)' : 'var(--field)', fontWeight: 600 }}>{i + 1}</span>
@@ -109,7 +114,7 @@ function TopBar({ mode }: { mode: Mode }) {
       </button>
       <Seg label="Appearance" value={mode} onChange={(appearance) => saveSettings({ appearance })} options={[['light', <><Sun />Light</>], ['dark', <><Moon />Dark</>]]} />
       {pop && (
-        <div className="popover" role="group" aria-label="Window theme">
+        <div className="popover pop" role="group" aria-label="Window theme">
           <strong style={{ fontWeight: 600, fontSize: 16 }}>Window theme</strong>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 10 }}>
             {[...themes.map((t) => [t[0], t[1]]), ...s.look.custom.map((c) => [c.id, c.name])].map(([id, n]) => {
@@ -155,7 +160,7 @@ function sendTo(tab: string, to: string) {
 /** Shortcuts. They are looked at before the terminal gets the key. */
 function keys(e: KeyboardEvent) {
   const s = get();
-  if (!s.ready || s.dialog || s.asks.length) return;
+  if (!s.ready || s.dialog || s.popup || s.asks.length) return;
   const c = chord(e);
   if (!c) return;
   const w = spaceOf(s);
