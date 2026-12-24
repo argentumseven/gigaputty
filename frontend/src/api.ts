@@ -34,11 +34,12 @@ export interface PaletteColor { name: string; label: string; dark: string; light
 export interface Passwords { login?: string; enable?: string; proxy?: string; }
 export interface PatternMatch { line: number; start: number; end: number; groups: string[] | null; names: string[] | null; }
 export interface PortForward { id: string; name?: string; kind: string; bindHost?: string; bindPort: number; destHost?: string; destPort?: number; manual?: boolean; }
+export interface Proxy { name: string; sessions: string[] | null; }
 export interface ProxyOptions { kind?: string; host?: string; port?: number; username?: string; }
 export interface Question { label: string; default?: string; choices?: string[]; secret?: boolean; pattern?: string; }
 export interface Recording { width: number; height: number; title: string; events: Event[] | null; }
 export interface Ref { id: string; level?: number; }
-export interface Result { sessions: Session[] | null; bars: ButtonBar[] | null; rules: RuleFile[] | null; hosts: HostKey[] | null; themes: Theme[] | null; warnings: string[] | null; }
+export interface Result { sessions: Session[] | null; bars: ButtonBar[] | null; rules: RuleFile[] | null; hosts: HostKey[] | null; themes: Theme[] | null; proxies: Proxy[] | null; logins: string[] | null; warnings: string[] | null; known: Record<string, string> | null; }
 export interface Rule { id: string; name?: string; description?: string; pattern: string; literal?: boolean; matchCase?: boolean; wordMode?: boolean; group?: number; color?: string; background?: string; style?: string; topic?: string; level?: number; disabled?: boolean; set?: string; overridden?: boolean; own?: boolean; layer?: number; silent?: boolean; }
 export interface RuleFile { path: string; name: string; }
 export interface RuleSet { id: string; level?: number; off?: boolean; }
@@ -94,6 +95,7 @@ export const api = {
   ForgetHost: (line: number, sha256: string) => call<void>('ForgetHost', [line, sha256]),
   GenerateKey: (path: string, kind: string, comment: string, passphrase: string) => call<GeneratedKey | null>('GenerateKey', [path, kind, comment, passphrase]),
   HasPassword: (s: Session) => call<Record<string, boolean>>('HasPassword', [s]),
+  ImportFolders: () => call<string[]>('ImportFolders', []),
   ImportRuleSets: (paths: string[], collection: string) => call<string[]>('ImportRuleSets', [paths, collection]),
   ImportSessions: (source: string, path: string) => call<Result>('ImportSessions', [source, path]),
   Input: (tab: string, data: string) => call<void>('Input', [tab, data]),

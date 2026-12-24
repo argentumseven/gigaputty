@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -493,5 +494,36 @@ func TestPPK(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A session without a proxy reaches its first jump host the way that host is
+// reached on its own.
+func TestJumpHostBehindProxy(t *testing.T) {
+	asked := make(chan string, 1)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, p, _ := parseProxyAuth(r)
+		asked <- r.Host + " " + u + ":" + p
+		w.WriteHeader(403)
+	}))
+	defer proxy.Close()
+	host, port, _ := net.SplitHostPort(proxy.Listener.Addr().String())
+	pn, _ := strconv.Atoi(port)
+	hop := model.Session{ID: "hop", Protocol: "ssh", Host: "gate.invalid", Proxy: model.ProxyOptions{Kind: "http", Host: host, Port: pn, Username: "u"}}
+	o, p := options(t, model.Session{ID: "s", Protocol: "ssh", Host: "target.invalid", SSH: model.SSHOptions{Jump: []string{"hop"}}})
+	o.Lookup = func(string) *model.Session { return &hop }
+	p.secret = "secret" // is asked for, since none is stored
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := buildDialer(ctx, o); err == nil || !strings.Contains(err.Error(), "jump host hop") {
+		t.Errorf("%v", err)
+	}
+	select {
+	case got := <-asked:
+		if got != "gate.invalid:22 u:secret" {
+			t.Errorf("got %q", got)
+		}
+	default:
+		t.Error("the proxy was not used")
 	}
 }

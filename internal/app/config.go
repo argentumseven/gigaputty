@@ -465,8 +465,8 @@ func (a *App) ExportRuleSet(id, path, format string) error { return a.rules.Expo
 // Import and export of sessions.
 
 // ImportSessions reads what other programs have stored, without saving it.
-// source is putty, openssh, reg, csv or ini; path is a file or folder and may
-// be empty for the first two.
+// source is putty, openssh, reg, csv, ini or xml; path is a file or folder and
+// may be empty for the first two.
 func (a *App) ImportSessions(source, path string) (r importer.Result, err error) {
 	switch source {
 	case "putty":
@@ -482,14 +482,17 @@ func (a *App) ImportSessions(source, path string) (r importer.Result, err error)
 		r, err = importer.OpenSSH(path)
 	case "ini":
 		r, err = importer.INIFolder(path)
-	case "reg", "csv":
+	case "reg", "csv", "xml":
 		var data []byte
 		if data, err = os.ReadFile(path); err != nil {
 			return r, err
 		}
-		if source == "reg" {
+		switch source {
+		case "reg":
 			r, err = importer.PuTTYReg(data)
-		} else {
+		case "xml":
+			r, err = importer.Settings(data)
+		default:
 			r, err = importer.CSV(data)
 		}
 	default:
@@ -500,7 +503,50 @@ func (a *App) ImportSessions(source, path string) (r importer.Result, err error)
 			r.Sessions[i].ID = store.NewID()
 		}
 	}
+	if err == nil {
+		err = a.known(&r)
+	}
 	return r, err
+}
+
+// ImportFolders finds folders for the source ini on this computer.
+func (a *App) ImportFolders() []string { return importer.Folders() }
+
+// known marks what an earlier import has brought.
+func (a *App) known(r *importer.Result) error {
+	tree, err := a.store.Sessions()
+	if err != nil {
+		return err
+	}
+	type key struct {
+		name, protocol, host, user, device string
+		port                               int
+	}
+	of := func(s model.Session) key {
+		return key{s.Name, s.Protocol, strings.ToLower(s.Host), s.Username, s.Serial.Device, s.Port}
+	}
+	have := map[key]string{}
+	for _, s := range tree.Sessions {
+		have[of(s)] = s.ID
+		// A user name can have been added since.
+		if s.Username = ""; have[of(s)] == "" {
+			have[of(s)] = s.ID
+		}
+	}
+	for _, s := range r.Sessions {
+		if id := have[of(s)]; id != "" {
+			r.Known[s.ID] = id
+		}
+	}
+	sets, _ := a.rules.List()
+	for _, f := range r.Rules {
+		for _, s := range sets {
+			if !s.Builtin && s.Name == f.Name {
+				r.Known[importer.RulePrefix+f.Path] = s.ID
+			}
+		}
+	}
+	return nil
 }
 
 // Themes reads window themes and terminal colours from a file. SaveTheme writes one.
@@ -512,6 +558,11 @@ func (a *App) SaveTheme(path string, l importer.Look) error { return importer.Wr
 func (a *App) AddImport(r importer.Result, skip []string, folder string) error {
 	var errs []error
 	rules := map[string]string{}
+	for ref, id := range r.Known {
+		if strings.HasPrefix(ref, importer.RulePrefix) {
+			rules[ref] = id
+		}
+	}
 	for _, f := range r.Rules {
 		id, err := a.rules.Import(f.Path)
 		if err != nil {
@@ -536,9 +587,12 @@ func (a *App) AddImport(r importer.Result, skip []string, folder string) error {
 	for i := range list {
 		s := &list[i]
 		s.Folder = strings.Trim(folder+"/"+s.Folder, "/")
-		// Jump hosts that are not taken over are used by their address.
+		// Jump hosts that are not taken over are the ones that are here already,
+		// or are used by their address.
 		for j, ref := range s.SSH.Jump {
-			if x, ok := left[ref]; ok {
+			if x, ok := left[ref]; ok && r.Known[ref] != "" {
+				s.SSH.Jump[j] = r.Known[ref]
+			} else if ok {
 				s.SSH.Jump[j] = importer.Address(x.Username, x.Host, x.Port)
 			}
 		}

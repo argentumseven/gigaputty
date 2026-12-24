@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type AlgorithmCatalog, type Question, type Session } from './api';
 import type { Ask } from './bridge';
 import { ButtonEditor } from './Buttons';
-import { ImportDialog } from './Import';
+import { ImportDialog, proxyKinds } from './Import';
 import { Palette } from './Palette';
 import { RuleEditor } from './Rules';
 import { SettingsDialog } from './Settings';
@@ -159,6 +159,7 @@ function AskDialog({ a }: { a: Ask }) {
 
 const protocols: [string, string][] = [['ssh', 'SSH'], ['telnet', 'Telnet'], ['telnets', 'Telnet over TLS'], ['serial', 'Serial'], ['local', 'Local shell'], ['sftp', 'SFTP, files only'], ['ftps', 'FTP over TLS'], ['ftp', 'FTP'], ['ssh1', 'SSH-1'], ['rlogin', 'RLogin'], ['raw', 'Raw TCP']];
 const ports: Record<string, number> = { ssh: 22, ssh1: 22, sftp: 22, telnet: 23, telnets: 992, rlogin: 513, ftp: 21, ftps: 21 };
+const charsets = ['utf-8', 'iso-8859-1', 'windows-1252', 'cp437', 'shift_jis', 'gbk', 'koi8-r'];
 const presets: [string, string, string][] = [
   ['', 'As in the settings', 'Uses the choice made for all sessions.'],
   ['modern', 'Modern', 'Strong algorithms only. Never falls back to weak ones.'],
@@ -172,11 +173,13 @@ function SessionDialog({ first }: { first: Session }) {
   const [x, setX] = useState<Session>(() => structuredClone(first));
   const [pass, setPass] = useState<string | null>(null);
   const [has, setHas] = useState(false);
+  const [proxyPass, setProxyPass] = useState<string | null>(null);
+  const [hasProxy, setHasProxy] = useState(false);
   const [page, setPage] = useState<'main' | 'crypto' | 'terminal' | 'steps'>('main');
   const [algos, setAlgos] = useState<AlgorithmCatalog | null>(null);
   const [serial, setSerial] = useState<string[]>([]);
   useEffect(() => {
-    if (first.id) void api.HasPassword(first).then((h) => setHas(!!h.login));
+    if (first.id) void api.HasPassword(first).then((h) => (setHas(!!h.login), setHasProxy(!!h.proxy)));
     void api.Algorithms().then(setAlgos);
   }, []);
   useEffect(() => {
@@ -186,7 +189,7 @@ function SessionDialog({ first }: { first: Session }) {
   const close = () => set({ dialog: null });
   const ready = { ...x, name: x.name || x.host || x.serial.device || 'Session' };
   const save = async (connect: boolean) => {
-    const s = await attempt(api.SaveSession(ready, pass === null ? {} : { login: pass }));
+    const s = await attempt(api.SaveSession(ready, { ...(pass !== null && { login: pass }), ...(proxyPass !== null && { proxy: proxyPass }) }));
     if (!s) return;
     close();
     if (connect) void openSession(s.id);
@@ -230,6 +233,15 @@ function SessionDialog({ first }: { first: Session }) {
           <Btn style={{ height: 31 }} onClick={() => void attempt(api.PickFiles('Key files', true)).then((p) => p?.length && up({ ssh: { ...x.ssh, identityFiles: p } }))}>Browse</Btn>
         </div>}
         {ssh && <Field label="Through these jump hosts, outermost first"><Text mono value={(x.ssh.jump ?? []).join(', ')} placeholder="user@bastion.example.com" onChange={(v) => up({ ssh: { ...x.ssh, jump: v ? v.split(',').map((k) => k.trim()) : undefined } })} /></Field>}
+        {net && <div style={row}>
+          <Field label="Proxy" style={{ flex: '0 0 110px' }}><Select value={x.proxy.kind ?? ''} options={[['', 'None'], ...proxyKinds]} onChange={(kind) => up({ proxy: kind ? { ...x.proxy, kind } : {} })} /></Field>
+          {x.proxy.kind && <>
+            <Field label="Proxy address" style={{ flex: '1 1 150px' }}><Text mono value={x.proxy.host ?? ''} onChange={(host) => up({ proxy: { ...x.proxy, host: host.trim() } })} /></Field>
+            <Field label="Proxy port" style={{ flex: '0 0 86px' }}><Text mono value={x.proxy.port ? String(x.proxy.port) : ''} placeholder={x.proxy.kind === 'http' ? '8080' : '1080'} onChange={(p) => up({ proxy: { ...x.proxy, port: +p.replace(/\D/g, '') || undefined } })} /></Field>
+            <Field label="Proxy user" style={{ flex: '1 1 90px' }}><Text mono value={x.proxy.username ?? ''} onChange={(username) => up({ proxy: { ...x.proxy, username } })} /></Field>
+            {x.proxy.kind !== 'socks4' && x.proxy.username && <Field label="Proxy password" style={{ flex: '1 1 90px' }}><Text type="password" value={proxyPass ?? ''} placeholder={hasProxy && proxyPass === null ? 'Saved' : ''} onChange={setProxyPass} /></Field>}
+          </>}
+        </div>}
         <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap' }}>
           <Switch on={!!x.production} onChange={(production) => up({ production })}>Production: mark it and ask before sending</Switch>
           <Switch on={!!x.autoReconnect} onChange={(autoReconnect) => up({ autoReconnect })}>Reconnect by itself</Switch>
@@ -257,7 +269,7 @@ function SessionDialog({ first }: { first: Session }) {
         </div>
         <div style={row}>
           <Field label="Font size" style={{ flex: '0 0 100px' }}><Text value={x.terminal.fontSize ? String(x.terminal.fontSize) : ''} placeholder={String(cfg.settings.terminal.fontSize)} onChange={(v) => up({ terminal: { ...x.terminal, fontSize: +v || undefined } })} /></Field>
-          <Field label="Character set" style={{ flex: '0 0 150px' }}><Select value={x.terminal.encoding ?? ''} options={[['', 'As in the settings'], ['utf-8', 'UTF-8'], ['iso-8859-1', 'Latin 1'], ['windows-1252', 'Windows 1252'], ['cp437', 'DOS 437'], ['shift_jis', 'Shift JIS'], ['gbk', 'GBK'], ['koi8-r', 'KOI8-R']]} onChange={(encoding) => up({ terminal: { ...x.terminal, encoding } })} /></Field>
+          <Field label="Character set" style={{ flex: '0 0 150px' }}><Select value={x.terminal.encoding ?? ''} options={[['', 'As in the settings'], ['utf-8', 'UTF-8'], ['iso-8859-1', 'Latin 1'], ['windows-1252', 'Windows 1252'], ['cp437', 'DOS 437'], ['shift_jis', 'Shift JIS'], ['gbk', 'GBK'], ['koi8-r', 'KOI8-R'], ...(first.terminal.encoding && !charsets.includes(first.terminal.encoding) ? [[first.terminal.encoding, first.terminal.encoding.toUpperCase()] as [string, string]] : [])]} onChange={(encoding) => up({ terminal: { ...x.terminal, encoding } })} /></Field>
           <Field label="Backspace sends" style={{ flex: '0 0 150px' }}><Select value={x.terminal.backspace ?? ''} options={[['', 'As in the settings'], ['del', 'Delete, 127'], ['bs', 'Ctrl+H']]} onChange={(backspace) => up({ terminal: { ...x.terminal, backspace } })} /></Field>
           <Field label="Log to a file" style={{ flex: '0 0 150px' }}><Select value={x.logging.auto ?? ''} options={[['', 'As in the settings'], ['on', 'Always'], ['off', 'Never']]} onChange={(auto) => up({ logging: { ...x.logging, auto } })} /></Field>
         </div>

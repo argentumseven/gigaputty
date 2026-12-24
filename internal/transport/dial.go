@@ -26,9 +26,30 @@ func directDial(ctx context.Context, addr string) (net.Conn, error) {
 // buildDialer chains the proxy and all jump hosts of a session.
 func buildDialer(ctx context.Context, o *Options) (dialFunc, error) {
 	d := dialFunc(directDial)
-	if p := o.Session.Proxy; p.Kind != "" {
-		pw, _ := o.Secrets.Get(ProxyKey(o.Session))
-		d = proxyDialer(p, pw, d)
+	via := o.Session
+	if j := o.Session.SSH.Jump; via.Proxy.Kind == "" && len(j) > 0 && strings.TrimSpace(j[0]) != "" {
+		via = o.resolveJump(strings.TrimSpace(j[0])) // the way to the first jump host is its own
+	}
+	if p := via.Proxy; p.Kind != "" {
+		pw, known := o.Secrets.Get(ProxyKey(via))
+		if known || p.Username == "" || p.Kind == "socks4" {
+			d = proxyDialer(p, pw, d)
+		} else {
+			pw, save, err := o.Prompter.Secret(ctx, SecretQuestion{Title: "Sign in to the proxy " + p.Host, Prompt: "Password for " + p.Username, CanSave: true})
+			if err != nil {
+				return nil, err
+			}
+			through := proxyDialer(p, pw, d)
+			d = func(ctx context.Context, addr string) (net.Conn, error) {
+				c, err := through(ctx, addr)
+				if err == nil && save {
+					o.Secrets.Set(ProxyKey(via), pw)
+				} else if err == nil {
+					o.Secrets.Remember(ProxyKey(via), pw)
+				}
+				return c, err
+			}
+		}
 	}
 	var opened []*SSHClient
 	for _, ref := range o.Session.SSH.Jump {

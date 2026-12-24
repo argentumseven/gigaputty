@@ -29,7 +29,12 @@ type Result struct {
 	Rules    []RuleFile        `json:"rules"`
 	Hosts    []HostKey         `json:"hosts"`
 	Themes   []Theme           `json:"themes"`
+	Proxies  []Proxy           `json:"proxies"` // only their names are known
+	Logins   []string          `json:"logins"`  // sessions without SSH that logged in by steps, which cannot be read
 	Warnings []string          `json:"warnings"`
+	// Known tells what is there already: the ID of a session, or RulePrefix and
+	// the path of a rule file, and the ID it has here.
+	Known map[string]string `json:"known"`
 }
 
 // RuleFile is a file with highlighting rules. A session that uses it has
@@ -54,8 +59,14 @@ type Theme struct {
 	Colours map[string]string `json:"colours"`
 }
 
+// Proxy is a proxy that sessions use by its name.
+type Proxy struct {
+	Name     string   `json:"name"`
+	Sessions []string `json:"sessions"` // their IDs
+}
+
 func newResult() Result {
-	return Result{Sessions: []model.Session{}, Bars: []model.ButtonBar{}, Rules: []RuleFile{}, Hosts: []HostKey{}, Themes: []Theme{}, Warnings: []string{}}
+	return Result{Sessions: []model.Session{}, Bars: []model.ButtonBar{}, Rules: []RuleFile{}, Hosts: []HostKey{}, Themes: []Theme{}, Proxies: []Proxy{}, Logins: []string{}, Warnings: []string{}, Known: map[string]string{}}
 }
 
 func (r *Result) empty() bool {
@@ -89,13 +100,14 @@ func pick(i int, v ...string) string {
 // link fills in the jump hosts of sessions that name another session. via maps
 // the position of a session to that name.
 func (r *Result) link(via map[int]string) {
-	find := func(name string) int {
-		for i, s := range r.Sessions {
-			if strings.EqualFold(name, s.Name) || strings.EqualFold(name, strings.Trim(s.Folder+"/"+s.Name, "/")) {
-				return i
-			}
+	find := func(name string) int { // the path comes first, names can repeat
+		i := slices.IndexFunc(r.Sessions, func(s model.Session) bool {
+			return strings.EqualFold(name, strings.Trim(s.Folder+"/"+s.Name, "/"))
+		})
+		if i < 0 {
+			i = slices.IndexFunc(r.Sessions, func(s model.Session) bool { return strings.EqualFold(name, s.Name) })
 		}
-		return -1
+		return i
 	}
 	for _, i := range slices.Sorted(maps.Keys(via)) {
 		s := &r.Sessions[i]

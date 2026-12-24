@@ -8,11 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/argentumseven/gigaputty/internal/importer"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/transport"
 )
@@ -384,6 +386,7 @@ func TestAddImport(t *testing.T) {
 	}
 	put("/Sessions/gate.ini", session("gate.example", ""))
 	put("/Sessions/old.ini", session("old.example", ""))
+	put("/Sessions/nobody.ini", session("n.example", "S:\"Username\"=\n"))
 	put("/Sessions/DC/a.ini", session("10.0.0.1", "S:\"Firewall Name\"=Session:gate\nS:\"Keyword Set\"=mine\n"))
 	put("/Sessions/DC/b.ini", session("10.0.0.2", "S:\"Firewall Name\"=Session:old\nS:\"Keyword Set\"=mine\n"))
 	put("/Keywords/Mine.ini", "Z:\"Keyword List V2\"=00000001\n \"up\",0000ff00\n")
@@ -391,7 +394,7 @@ func TestAddImport(t *testing.T) {
 	put("/ButtonBarV5.ini", "Z:\"Mine\"=00000001\n SEND,\"show clock\\r\",\"Clock\"\n")
 
 	r, err := a.ImportSessions("ini", dir)
-	if err != nil || len(r.Sessions) != 4 || len(r.Warnings) != 0 {
+	if err != nil || len(r.Sessions) != 5 || len(r.Warnings) != 0 {
 		t.Fatalf("%v %+v", err, r)
 	}
 	old := ""
@@ -412,7 +415,7 @@ func TestAddImport(t *testing.T) {
 		by[s.Name] = s
 	}
 	x := by["a"]
-	if len(by) != 3 || x.Folder != "Imported/DC" || x.SSH.Jump[0] != by["gate"].ID || by["b"].SSH.Jump[0] != "me@old.example" {
+	if len(by) != 4 || x.Folder != "Imported/DC" || x.SSH.Jump[0] != by["gate"].ID || by["b"].SSH.Jump[0] != "me@old.example" {
 		t.Errorf("%+v", by)
 	}
 	if sets := x.Highlight.Sets; len(sets) != 1 || strings.HasPrefix(sets[0].ID, "file:") || x.Highlight.Mode != "sets" {
@@ -433,8 +436,39 @@ func TestAddImport(t *testing.T) {
 	if err := a.AddImport(r, nil, ""); err != nil {
 		t.Error(err)
 	}
+	// A second look knows what is there, and new sessions use it.
+	named := by["nobody"]
+	named.Username = "me"
+	if _, err := a.SaveSession(named, Passwords{}); err != nil {
+		t.Fatal(err)
+	}
 	r, _ = a.ImportSessions("ini", dir)
-	r.Rules, r.Bars, r.Hosts = nil, nil, r.Hosts[:1]
+	ref := importer.RulePrefix + r.Rules[0].Path
+	if len(r.Known) != 5 || r.Known[r.Sessions[0].ID] != x.ID || r.Known[ref] != x.Highlight.Sets[0].ID {
+		t.Errorf("%v", r.Known)
+	}
+	var skip []string
+	for _, s := range r.Sessions[1:] {
+		skip = append(skip, s.ID)
+	}
+	more := r
+	more.Rules, more.Bars, more.Hosts = nil, nil, nil
+	more.Sessions = slices.Clone(r.Sessions)
+	more.Sessions[0].Name, more.Sessions[0].SSH.Jump = "c", slices.Clone(r.Sessions[0].SSH.Jump)
+	if err := a.AddImport(more, skip, "More"); err != nil {
+		t.Error(err)
+	}
+	found := false
+	for _, s := range a.State().Sessions {
+		if s.Folder == "More/DC" && s.Name == "c" {
+			found = s.SSH.Jump[0] == by["gate"].ID && s.Highlight.Sets[0].ID == x.Highlight.Sets[0].ID
+		}
+	}
+	if !found {
+		t.Errorf("not linked to what was there: %+v", a.State().Sessions)
+	}
+	r, _ = a.ImportSessions("ini", dir)
+	r.Rules, r.Bars, r.Hosts, r.Known = nil, nil, r.Hosts[:1], nil
 	r.Hosts[0].Line = "10.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"
 	if err := a.AddImport(r, nil, "Again"); err == nil || !strings.Contains(err.Error(), "another key") {
 		t.Error(err)

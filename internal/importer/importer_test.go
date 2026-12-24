@@ -2,9 +2,11 @@ package importer
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -161,6 +163,8 @@ func TestFolder(t *testing.T) {
 		write(t, c+"/Sessions/"+path+".ini", "\ufeffS:\"Protocol Name\"=SSH2\r\nS:\"Hostname\"="+host+"\r\nS:\"Username\"=me\r\nD:\"[SSH2] Port\"=00000016\r\nS:\"Firewall Name\"=None\r\n"+strings.ReplaceAll(more, "\n", "\r\n"))
 	}
 	session("Default", "", "")
+	session("Default_LocalShell", "", "")
+	session("Jump/outer", "wrong.example", "") // the path decides, not the name
 	session("Jump/Default", "gate", "S:\"Firewall Name\"=Session:outer\n")
 	session("outer", "outer.example", "")
 	session("Lab/r1", "10.1.1.1", `S:"Firewall Name"=Session:Jump\Default
@@ -179,11 +183,69 @@ D:"Idle NO-OP Check"=00000001
 D:"Idle NO-OP Timeout"=0000003c
 S:"Log Filename V2"=C:\logs\%S-%Y%M%D.log
 D:"Start Log Upon Connect"=00000001
-Z:"Login Script V3"=00000001
- something
+D:"Use Login Script"=00000001
+S:"Login Script V3"=02:00
+`)
+	// What a new installation writes says nothing about the user.
+	session("fresh", "f", `S:"Emulation"=VT100
+D:"Scrollback"=000001f4
+D:"Line Send Delay"=00000005
+D:"Character Send Delay"=00000000
+D:"Auto Reconnect"=00000002
+D:"Enable Agent Forwarding"=00000002
+D:"Use Login Script"=00000000
+S:"Login Script V2"=
+S:"Output Transformer Name"=Default
+S:"Color Scheme"=Plain
+S:"Keyword Set"=<None>
 `)
 	session("loop", "l", "S:\"Firewall Name\"=Session:loop\n")
-	session("px", "p", "S:\"Firewall Name\"=office\n")
+	session("px", "p", `S:"Firewall Name"=office
+S:"Emulation"=Xterm
+D:"Use Terminal Type"=00000001
+S:"Terminal Type"=xterm-old
+D:"Scrollback"=0000c350
+D:"Newline Mode"=00000001
+D:"Line Send Delay"=00000032
+D:"Character Send Delay"=00000002
+D:"Auto Reconnect"=00000001
+D:"Enable Agent Forwarding"=00000001
+D:"Local Echo"=00000001
+S:"Output Transformer Name"=ISO-8859-2
+S:"Color Scheme"=Yellow / Teal
+D:"Use Global Public Key"=00000001
+S:"Identity Filename V2"=own
+D:"Use Script File"=00000001
+S:"Script Filename V2"=C:\x.vbs
+`)
+	session("px2", "p2", "S:\"Firewall Name\"=office\n")
+	for i := range 6 {
+		session(fmt.Sprint("fax", i), "f", "S:\"Protocol Name\"=TAPI\n")
+	}
+	write(t, c+"/Sessions/con.ini", `S:"Protocol Name"=Serial
+S:"Com Port"=COM3
+D:"Baud Rate"=0001c200
+D:"Data Bits"=00000007
+D:"Parity"=00000002
+D:"Stop Bits"=00000002
+D:"XON Flow"=00000001
+D:"CTS Flow"=00000001
+D:"Use Login Script"=00000001
+`)
+	write(t, c+"/SSH2.ini", "S:\"Identity Filename V2\"=C:\\keys\\all\n")
+	write(t, c+"/Global.ini", `B:"ANSI Color RGB"=00000040
+ 01 02 03 00 a0 00 00 00 00 a0 00 00 a0 a0 00 00 00 00 a0 00 a0 00 a0 00 00 a0 a0 00 c0 c0 c0 00
+ 80 80 80 00 ff 00 00 00 00 ff 00 00 ff ff 00 00 00 00 ff 00 ff 00 ff 00 00 ff ff 00 ff ff ff 00
+`)
+	write(t, c+"/Color Schemes.ini", `B:"Yellow / Teal"=00000044
+ 00 01 01 01 ff ff 00 00 ff ff 00 00 ff ff 00 00 ff ff 00 00 ff ff 00 00 ff ff 00 00 ff ff 00 00
+ ff ff 00 00 00 80 81 00 00 80 81 00 00 80 81 00 00 80 81 00 00 80 81 00 00 80 81 00 00 80 81 00
+ 00 80 81 00
+B:"Unused"=00000044
+ 00 01 01 01 ff ff 00 00 ff ff 00 00 ff ff 00 00 ff ff 00 00 ff ff 00 00 ff ff 00 00 ff ff 00 00
+ ff ff 00 00 00 80 81 00 00 80 81 00 00 80 81 00 00 80 81 00 00 80 81 00 00 80 81 00 00 80 81 00
+ 00 80 81 00
+`)
 	write(t, c+"/Sessions/Lab/__FolderData__.ini", "S:\"x\"=y\n")
 	write(t, c+"/Keywords/Mine.ini", "Z:\"Keyword List V2\"=00000001\n \"up\",0000ff00\n")
 	keys, _ := os.ReadFile("testdata/hostkeys.txt")
@@ -191,7 +253,7 @@ Z:"Login Script V3"=00000001
 	write(t, c+"/KnownHosts/r1[10.1.1.1]2222.pub", "---- BEGIN SSH2 PUBLIC KEY ----\r\nSubject: me\r\nComment: \"long \\\r\nline\"\r\n"+f[2][:70]+"\r\n"+f[2][70:]+"\r\n---- END SSH2 PUBLIC KEY ----\r\n")
 	write(t, c+"/KnownHosts/abc.pub", f[1]+" "+f[2])
 	write(t, c+"/ButtonBarV3.ini", "Z:\"Old\"=00000001\n SEND,\"a\\r\",\"b\"\n")
-	write(t, c+"/ButtonBarV5.ini", "S:\"Other\"=x\nZ:\"Core && more\"=00000005\n"+
+	write(t, c+"/ButtonBarV5.ini", "S:\"Other\"=x\nZ:\"Core && more\"=00000006\n SEND,\"show arp\\r\",\"ACE\",0,0,\"\"\n"+
 		" MENU_SEND,\"show ip route | i 10\\r\",0,\"&Routes && more\"\n SEND|terminal length 0\\\\r\\\\p|Setup||0\n RUN_SCRIPT,\"C:\\x.vbs\",Go\n one,two\n MENU_COPY,,Copy\n")
 
 	r, err := INIFolder(dir)
@@ -203,7 +265,7 @@ Z:"Login Script V3"=00000001
 		by[strings.Trim(s.Folder+"/"+s.Name, "/")] = s
 	}
 	s := by["Lab/r1"]
-	if len(by) != 5 || !reflect.DeepEqual(s.SSH.Jump, []string{by["outer"].ID, by["Jump/Default"].ID}) || s.Notes != "first\nsecond" || s.KeepAlive.Seconds != 60 ||
+	if len(by) != 9 || !reflect.DeepEqual(s.SSH.Jump, []string{by["outer"].ID, by["Jump/Default"].ID}) || s.Notes != "first\nsecond" || s.KeepAlive.Seconds != 60 ||
 		s.SSH.IdentityFiles[0] != `C:\keys\id` || s.Logging.Path != `C:\logs\%N-%Y%M%D.log` || s.Highlight.Mode != "sets" || s.Highlight.Sets[0].ID != RulePrefix+r.Rules[0].Path || s.Port != 0 {
 		t.Errorf("%+v", by)
 	}
@@ -220,17 +282,101 @@ Z:"Login Script V3"=00000001
 	if len(r.Hosts) != 2 || r.Hosts[0].Host != "[r1]:2222" || r.Hosts[1].Host != "[10.1.1.1]:2222" || !strings.HasSuffix(r.Hosts[0].Line, f[1]+" "+f[2]) {
 		t.Errorf("%+v", r.Hosts)
 	}
-	if len(r.Bars) != 1 || len(r.Bars[0].Buttons) != 2 || r.Bars[0].Buttons[0].Label != "Routes & more" || r.Bars[0].Buttons[0].Value != `show ip route | i 10\r` ||
-		r.Bars[0].Buttons[1].Label != "Setup" || r.Bars[0].Buttons[1].Value != `terminal length 0\r\p` {
-		t.Errorf("%+v", r.Bars)
+	got := ""
+	for _, b := range r.Bars[0].Buttons {
+		got += b.Label + "=" + b.Value + ";"
+	}
+	if want := `ACE=show arp\r;Routes & more=show ip route | i 10\r;Setup=terminal length 0\r\p;`; len(r.Bars) != 1 || got != want {
+		t.Errorf("got %s", got)
+	}
+
+	f1, px, con := by["fresh"], by["px"], by["con"]
+	f1.ID = ""
+	if want := (model.Session{Name: "fresh", Protocol: "ssh", Host: "f", Username: "me"}); !reflect.DeepEqual(f1, want) {
+		t.Errorf("%+v", f1)
+	}
+	if want := (model.TerminalOptions{Type: "xterm-old", Encoding: "iso-8859-2", Scrollback: 50000, EnterSends: "crlf", LocalEcho: "on", ImplicitCR: "on", CharDelayMs: 2, LineDelayMs: 50}); px.Terminal != want ||
+		!px.AutoReconnect || !px.SSH.ForwardAgent || px.SSH.IdentityFiles[0] != `C:\keys\all` {
+		t.Errorf("%+v", px)
+	}
+	if want := (model.SerialOptions{Device: "COM3", Baud: 115200, DataBits: 7, Parity: "even", StopBits: "2", Flow: "xonxoff"}); con.Serial != want {
+		t.Errorf("%+v", con.Serial)
+	}
+	if want := []Proxy{{Name: "office", Sessions: []string{px.ID, by["px2"].ID}}}; !reflect.DeepEqual(r.Proxies, want) || !reflect.DeepEqual(r.Logins, []string{con.ID}) {
+		t.Errorf("%+v %v", r.Proxies, r.Logins)
+	}
+	if len(r.Themes) != 1 || r.Themes[0].Name != "Yellow / Teal" || r.Themes[0].Colours["tink"] != "#ffff00" || r.Themes[0].Colours["term"] != "#008081" || r.Themes[0].Colours["a0"] != "#010203" {
+		t.Errorf("%+v", r.Themes)
 	}
 	all := strings.Join(r.Warnings, "\n")
-	for _, w := range []string{"broken", "loop: the jump host", "proxy office", "steps after login", "1 host keys", "runs a script", "one,two", "MENU_COPY"} {
+	for _, w := range []string{"broken", "loop: the jump host", "1 host keys", "runs a script or", "one,two", "MENU_COPY", "fax0, fax1, fax2, fax3 and 2 more: skipped, protocol TAPI", `px: runs a script after login, which has to be set up again: C:\x.vbs`, "con: uses RTS/CTS", "r1: set the steps after login"} {
 		if !strings.Contains(all, w) {
 			t.Errorf("no warning about %s in\n%s", w, all)
 		}
 	}
+	if len(r.Warnings) != 10 {
+		t.Errorf("%d warnings in\n%s", len(r.Warnings), all)
+	}
+	// The folder with the sessions leads to the same.
+	if x, err := INIFolder(c + "/Sessions"); err != nil || len(x.Sessions) != len(r.Sessions) || len(x.Bars) != 1 {
+		t.Errorf("%v %d", err, len(x.Sessions))
+	}
 	if _, err := INIFolder(t.TempDir()); err == nil {
 		t.Error("an empty folder is no error")
+	}
+}
+
+func TestSettings(t *testing.T) {
+	r, err := Settings([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<Export version="3.0">
+	<key name="Global"><dword name="Rows">24</dword></key>
+	<key name="Sessions">
+		<key name="Default"><string name="Protocol Name">SSH2</string><string name="Hostname"/></key>
+		<key name="DC &amp; Lab">
+			<key name="SSH2">
+				<key name="sw1">
+					<string name="Protocol Name">SSH2</string><string name="Hostname">10.0.0.1</string>
+					<dword name="[SSH2] Port">2222</dword><dword name="Scrollback">128000</dword>
+					<string name="Firewall Name">Session:gate</string>
+					<array name="Description"><string>one</string><string>two</string></array>
+					<array name="Port Forward Table V2"><string>web|127.0.0.1,8033|1|192.168.1.222|80||</string></array>
+				</key>
+			</key>
+		</key>
+		<key name="gate"><string name="Protocol Name">Telnet</string><string name="Hostname">g</string><dword name="Port">00000019</dword></key>
+	</key>
+	<key name="Button Bars"><array name="Main"><string>SEND,"show clock\r","Clock"</string></array></key>
+	<key name="Color Schemes"><binary name="x">00</binary></key>
+</Export>`))
+	if err != nil || len(r.Sessions) != 2 || len(r.Bars) != 1 || r.Bars[0].Buttons[0].Label != "Clock" || len(r.Warnings) != 0 {
+		t.Fatalf("%v %+v", err, r)
+	}
+	s, g := r.Sessions[0], r.Sessions[1]
+	if s.Folder != "DC & Lab/SSH2" || s.Name != "sw1" || s.Port != 2222 || s.Notes != "one\ntwo" || s.Terminal.Scrollback != 128000 || len(s.SSH.Forwards) != 1 || s.SSH.Jump[0] != g.ID {
+		t.Errorf("%+v", s)
+	}
+	if g.Protocol != "telnet" || g.Port != 25 {
+		t.Errorf("%+v", g)
+	}
+	for _, bad := range []string{"", "text", "<a><b></a>", "<a><key name=\"x\"/></a>", "<a><key name=\"Sessions\"/></a>"} {
+		if _, err := Settings([]byte(bad)); err == nil {
+			t.Errorf("%q is no error", bad)
+		}
+	}
+}
+
+func TestFolders(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("other places")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home+"/.config")
+	write(t, home+"/.maker/product/Config/Sessions/DC/a.ini", "x")
+	write(t, home+"/.config/other/Config/Sessions/a.ini", "x")
+	write(t, home+"/.config/empty/Config/Sessions/a.txt", "x")
+	write(t, home+"/.config/none/Config/a.ini", "x")
+	if got, want := Folders(), []string{home + "/.config/other/Config", home + "/.maker/product/Config"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("%v", got)
 	}
 }
