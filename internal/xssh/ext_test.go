@@ -2,6 +2,7 @@ package ssh
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
@@ -98,7 +99,7 @@ func startServer(t *testing.T, addr string, cmd *exec.Cmd) {
 
 // checkEcho pushes data through the connection in both directions and forces a
 // rekey, so that every packet path of the negotiated algorithms is used.
-func checkEcho(t *testing.T, addr string, cfg *ClientConfig, want func(NegotiatedAlgorithms) string, name string) {
+func checkEcho(t *testing.T, addr string, cfg *ClientConfig, size int, want func(NegotiatedAlgorithms) string, name string) {
 	t.Helper()
 	cfg.HostKeyCallback = InsecureIgnoreHostKey()
 	cfg.Timeout = 10 * time.Second
@@ -123,7 +124,7 @@ func checkEcho(t *testing.T, addr string, cfg *ClientConfig, want func(Negotiate
 		t.Errorf("%s: %v", name, err)
 		return
 	}
-	data := make([]byte, 200_000)
+	data := make([]byte, size)
 	rand.Read(data)
 	s.Stdin = bytes.NewReader(data)
 	got, err := s.Output("cat")
@@ -137,6 +138,7 @@ type interopEnv struct {
 	signer Signer
 	// start, when set, launches a dedicated server for one connection.
 	start func(t *testing.T) string
+	size  int // bytes to send, 200 kB when 0
 }
 
 func eachAlgorithm(t *testing.T, env interopEnv, algos Algorithms) {
@@ -160,7 +162,7 @@ func eachAlgorithm(t *testing.T, env interopEnv, algos Algorithms) {
 				if env.start != nil {
 					addr = env.start(t)
 				}
-				checkEcho(t, addr, cfg, get, n)
+				checkEcho(t, addr, cfg, cmp.Or(env.size, 200_000), get, n)
 			})
 		}
 	}
@@ -275,7 +277,9 @@ func TestInteropPuTTY(t *testing.T) {
 		time.Sleep(300 * time.Millisecond) // probing would use up the one connection
 		return "127.0.0.1:" + port
 	}
-	eachAlgorithm(t, interopEnv{signer: signer, start: start}, algos)
+	// uppity has one thread and writes to the command with blocking calls. When
+	// both pipes of the command are full it hangs, so send less than one holds.
+	eachAlgorithm(t, interopEnv{signer: signer, start: start, size: 60_000}, algos)
 }
 
 // TestSelfInterop covers everything registered, including methods that neither

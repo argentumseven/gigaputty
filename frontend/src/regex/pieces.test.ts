@@ -6,8 +6,10 @@ import { choices, describe as words, fromExample, locate, parse, PatternError, p
 const root = new URL('../../../', import.meta.url).pathname;
 const labels = (s: string) => parse(s).map((a) => a.map((p) => words(p).label));
 
+// Outside of the test, which has a time limit: Go may have to compile first.
+const all = JSON.parse(execFileSync('go', ['run', './internal/keywords/dump'], { cwd: root, maxBuffer: 1 << 28 }).toString());
+
 test('every built-in pattern survives unchanged', () => {
-  const all = JSON.parse(execFileSync('go', ['run', './internal/keywords/dump'], { cwd: root, maxBuffer: 1 << 28 }).toString());
   const patterns = new Set<string>(Object.values<any>(all).flatMap((l) => l[5].map((r: any) => r.pattern)));
   expect(patterns.size).toBeGreaterThan(500);
   for (const p of patterns) {
