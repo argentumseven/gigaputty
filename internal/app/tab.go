@@ -261,7 +261,7 @@ func (t *Tab) options(ctx context.Context) *transport.Options {
 		}
 	}
 	return &transport.Options{
-		Session: &s, Settings: &g, Cols: t.cols, Rows: t.rows, Prompter: &prompter{t}, Secrets: a.vault, Hosts: a.hosts,
+		Session: &s, Settings: &g, Cols: t.cols, Rows: t.rows, Prompter: &prompter{t}, Secrets: secrets{a.vault, a, t.ID}, Hosts: a.hosts,
 		Lookup: func(ref string) *model.Session {
 			if s, err := a.session(ref); err == nil {
 				return s

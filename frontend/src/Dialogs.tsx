@@ -8,6 +8,8 @@ import { RuleEditor } from './Rules';
 import { SettingsDialog } from './Settings';
 import { attempt, openSession, set, targets, useApp } from './state';
 import { Appearance } from './Appearance';
+import { Player } from './Player';
+import { Scripts } from './Scripts';
 import { pasteTo, termOf } from './term';
 import { Btn, Field, Modal, Seg, Select, Switch, Text } from './ui';
 
@@ -25,6 +27,8 @@ export function Dialogs() {
       {d?.kind === 'settings' && <SettingsDialog first={d.page} />}
       {d?.kind === 'import' && <ImportDialog />}
       {d?.kind === 'appearance' && <Appearance />}
+      {d?.kind === 'scripts' && <Scripts first={d.path} />}
+      {d?.kind === 'play' && <Player path={d.path} />}
       {q?.kind === 'confirm' && (
         <Modal title={q.title} onClose={() => set({ popup: null })} onSubmit={() => (set({ popup: null }), q.run())} foot={<><Btn onClick={() => set({ popup: null })}>Cancel</Btn><Btn pri type="submit" style={q.danger ? { background: 'var(--prod)', color: '#fff' } : undefined}>{q.ok}</Btn></>}>
           <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{q.text}</span>
@@ -92,6 +96,15 @@ function AskDialog({ a }: { a: Ask }) {
         <Modal width={560} title={`${q.host} only offers weak encryption`} onClose={no} foot={<><Btn onClick={no}>Do not connect</Btn><Btn onClick={() => answer('once')}>Just this once</Btn><Btn pri onClick={() => answer('always')}>Allow for this session</Btn></>}>
           <span>{q.what}</span>
           <span className="m warn">{q.offered?.join(', ')}</span>
+        </Modal>
+      );
+    case 'vault':
+      return (
+        <Modal title={q.new ? 'Choose a passphrase for the vault' : 'Unlock the vault'} onClose={no} onSubmit={() => text && (!q.new || text === many.again) && answer(text)} foot={<><Btn onClick={no}>{q.new ? 'Do not save the password' : 'Leave it locked'}</Btn><Btn pri type="submit" disabled={!text || (q.new && (text.length < 8 || text !== many.again))}>{q.new ? 'Set passphrase' : 'Unlock'}</Btn></>}>
+          <span>{q.new ? 'This computer has no keyring that could protect saved passwords. A passphrase does it instead. You enter it once each time the program starts.' : 'Saved passwords are encrypted with your passphrase.'}</span>
+          {q.problem && <span className="bad">{q.problem}</span>}
+          <Field label={q.new ? 'Passphrase, 8 characters or more' : 'Passphrase'}><Text auto type="password" value={text} onChange={setText} /></Field>
+          {q.new && <Field label="Passphrase again"><Text type="password" value={many.again ?? ''} onChange={(again) => setMany({ ...many, again })} /></Field>}
         </Modal>
       );
     case 'secret':
@@ -207,7 +220,8 @@ function SessionDialog({ first }: { first: Session }) {
           <Field label="Name" style={{ flex: '1 1 180px' }}><Text value={x.name} placeholder={x.host} onChange={(name) => up({ name })} /></Field>
           <Field label="Folder" style={{ flex: '1 1 180px' }}><Text list="folders" value={x.folder ?? ''} placeholder="Campus/Core" onChange={(folder) => up({ folder })} /><datalist id="folders">{cfg.folders?.map((f) => <option key={f} value={f} />)}</datalist></Field>
         </div>
-        {net && x.protocol !== 'raw' && <div style={row}>
+        {net && x.protocol !== 'raw' && (cfg.credentials?.length ?? 0) > 0 && <Field label="Login"><Select value={x.credentialId ?? ''} options={[['', 'Its own user name and password'], ...cfg.credentials!.map((c): [string, string] => [c.id, `${c.name}, ${c.username}`])]} onChange={(id) => up({ credentialId: id || undefined })} /></Field>}
+        {net && x.protocol !== 'raw' && !x.credentialId && <div style={row}>
           <Field label="User name" style={{ flex: '1 1 180px' }}><Text mono value={x.username ?? ''} onChange={(username) => up({ username })} /></Field>
           <Field label="Password" style={{ flex: '1 1 180px' }}><Text type="password" value={pass ?? ''} placeholder={has && pass === null ? 'Saved' : 'Asked when needed'} onChange={setPass} /></Field>
         </div>}

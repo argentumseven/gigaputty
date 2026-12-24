@@ -470,3 +470,44 @@ func TestRecorder(t *testing.T) {
 		t.Errorf("\n%s\n%s", got, want)
 	}
 }
+
+// Without a keyring the vault needs a passphrase, and asks for it when a
+// password is to be kept or used.
+func TestVaultAsks(t *testing.T) {
+	t.Parallel()
+	a, w := open(t)
+	pw := "pw"
+	// Nobody answers with a passphrase, so nothing is saved.
+	if _, err := a.SaveCredential(model.Credential{Name: "x", Username: "u"}, &pw); err == nil {
+		t.Error("the password seems to be saved")
+	}
+	if l := a.State().Credentials; len(l) != 0 {
+		t.Errorf("a login without its password was saved: %+v", l)
+	}
+	w.mu.Lock()
+	w.reply["vault"] = "open sesame"
+	w.mu.Unlock()
+	c, err := a.SaveCredential(model.Credential{Name: "x", Username: "u"}, &pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := a.SaveSession(model.Session{Name: "s", Protocol: "ssh", Host: "h"}, Passwords{Login: &pw})
+	if err != nil || s.ID == "" || len(w.asked) != 2 {
+		t.Fatalf("%v, asked %v", err, w.asked)
+	}
+	get := func(key string) string {
+		v, _ := secrets{a.vault, a, ""}.Get(key)
+		return v
+	}
+	a.VaultLock()
+	if got := get("cred:" + c.ID + ":password"); got != pw || len(w.asked) != 3 {
+		t.Errorf("got %q, asked %v", got, w.asked)
+	}
+	a.VaultLock()
+	w.mu.Lock()
+	delete(w.reply, "vault")
+	w.mu.Unlock()
+	if get("session:"+s.ID+":password") != "" || get("session:"+s.ID+":password") != "" || len(w.asked) != 4 {
+		t.Errorf("a refusal is not remembered: %v", w.asked)
+	}
+}

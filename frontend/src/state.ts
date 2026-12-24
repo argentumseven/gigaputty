@@ -22,6 +22,8 @@ export type Dialog =
   | { kind: 'palette' }
   | { kind: 'import' }
   | { kind: 'appearance' }
+  | { kind: 'scripts'; path?: string }
+  | { kind: 'play'; path: string }
   | { kind: 'settings'; page: string };
 /** Small questions of the window itself. They lie on top of an open editor. */
 export type Popup =
@@ -57,6 +59,8 @@ export interface AppState {
   find: string | null;
   /** Tabs that get the same keys. */
   broadcast: string[];
+  /** What scripts printed. */
+  prints: string[];
 }
 
 const space = (n: number): Workspace => ({ id: L.newId(), name: `Workspace ${n}`, root: null, focus: null, full: false });
@@ -67,7 +71,7 @@ let state: AppState = {
   tabs: {}, spaces: [first], space: first.id, jobs: [], history: [], asks: [], toasts: [],
   look: { theme: 'faceplate', term: 'follow', custom: [] },
   panels: { side: true, bar: true, pane: null, sideWidth: 214, paneWidth: 300, locked: true },
-  barOf: {}, alert: {}, dialog: null, popup: null, drag: null, find: null, broadcast: [],
+  barOf: {}, alert: {}, dialog: null, popup: null, drag: null, find: null, broadcast: [], prints: [],
 };
 const subs = new Set<() => void>();
 
@@ -246,6 +250,7 @@ export async function boot() {
     on('answered', (id) => set((s) => ({ asks: s.asks.filter((a) => a.id !== id) })));
     on('changed', refresh);
     on('notice', (n) => toast(n.text));
+    on('print', (x) => printed(x.script, x.text));
     on('trigger', (t) => {
       if (focused(state)?.id !== t.tab) set((s) => ({ alert: { ...s.alert, [t.tab]: true } }));
       if (t.action === 'notify') toast(`${state.tabs[t.tab]?.session.name ?? ''}: ${t.text || t.line}`);
@@ -263,4 +268,11 @@ export async function boot() {
   } catch (e) {
     set({ failed: (e as Error).message });
   }
+}
+
+/** Keeps what scripts print, and says so while the script window is closed. */
+function printed(script: string, text: string) {
+  const had = state.prints.length;
+  set((s) => ({ prints: [...s.prints, ...text.replace(/\n$/, '').split('\n')].slice(-2000) }));
+  if (!had && state.dialog?.kind !== 'scripts') toast(`${script} printed something. It is in the script window.`);
 }

@@ -111,6 +111,8 @@ export const commands: Command[] = [
   { id: 'files', name: 'Files pane', group: 'Window', keys: 'Ctrl+Shift+E', run: pane('files') },
   { id: 'tunnels', name: 'Tunnels pane', group: 'Window', run: pane('tunnels') },
   { id: 'servers', name: 'Servers on this computer', group: 'Window', run: pane('servers') },
+  { id: 'scripts', name: 'Scripts…', group: 'Window', run: () => set({ dialog: { kind: 'scripts' } }) },
+  { id: 'play', name: 'Play a recorded session…', group: 'Window', run: async () => { const p = (await attempt(api.PickFiles('Recordings, .cast', false)))?.[0]; if (p) set({ dialog: { kind: 'play', path: p } }); } },
   { id: 'buttons', name: 'Edit buttons and macros…', group: 'Window', run: (t, s) => set({ dialog: { kind: 'buttons', bar: (t && s.barOf[t.id]) || 'general' } }) },
   { id: 'rules', name: 'Edit highlighting rules…', group: 'Window', run: (t) => set({ dialog: { kind: 'rules', set: t?.detected || 'cisco-ios' } }) },
   { id: 'mode', name: 'Switch between light and dark', group: 'Window', keys: 'Ctrl+Shift+L', run: (_, s) => saveSettings({ appearance: modeOf(s) === 'dark' ? 'light' : 'dark' }) },

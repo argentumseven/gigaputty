@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { Logins, SSHKeys } from './Access';
 import { api, type KnownHost, type Settings as Values, type Trigger } from './api';
 import { chord } from './chord';
 import { commands, keysOf } from './commands';
@@ -6,7 +7,7 @@ import { PatternEditor } from './regex/PatternEditor';
 import { attempt, saveSettings, set, toast, useApp } from './state';
 import { Btn, Field, Modal, Select, Switch, Text } from './ui';
 
-const pages = [['terminal', 'Terminal'], ['mouse', 'Mouse and paste'], ['connections', 'Connections'], ['logging', 'Logging'], ['triggers', 'Triggers'], ['snippets', 'Snippets'], ['keys', 'Shortcuts'], ['hosts', 'Known hosts'], ['vault', 'Passwords']] as const;
+const pages = [['terminal', 'Terminal'], ['mouse', 'Mouse and paste'], ['connections', 'Connections'], ['logging', 'Logging'], ['triggers', 'Triggers'], ['snippets', 'Snippets'], ['keys', 'Shortcuts'], ['logins', 'Logins'], ['sshkeys', 'SSH keys'], ['hosts', 'Known hosts'], ['vault', 'Passwords']] as const;
 const onOff = [['on', 'On'], ['off', 'Off']] as [string, string][];
 
 export function SettingsDialog({ first }: { first: string }) {
@@ -75,6 +76,8 @@ export function SettingsDialog({ first }: { first: string }) {
           {page === 'snippets' && <Snippets />}
           {page === 'keys' && <Keys />}
           {page === 'hosts' && <Hosts />}
+          {page === 'logins' && <Logins />}
+          {page === 'sshkeys' && <SSHKeys />}
           {page === 'vault' && <Passwords />}
         </div>
       </div>

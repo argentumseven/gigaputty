@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -41,10 +42,12 @@ type App struct {
 	stop  context.CancelFunc
 	shell Shell
 
-	store *store.Store
-	vault *vault.Vault
-	rules *keywords.Library
-	hosts *transport.HostStore
+	store    *store.Store
+	vault    *vault.Vault
+	vaultAsk sync.Mutex  // one question at a time
+	noUnlock atomic.Bool // the user does not want to unlock it
+	rules    *keywords.Library
+	hosts    *transport.HostStore
 
 	mu       sync.Mutex
 	tabs     map[string]*Tab

@@ -39,7 +39,7 @@ func (a *App) setSecret(key string, v *string) error {
 	case *v == "":
 		return a.vault.Delete(key)
 	}
-	return a.vault.Set(key, *v)
+	return a.keep(a.ctx, "", key, *v)
 }
 
 // SaveSession adds or replaces a session.
@@ -47,15 +47,21 @@ func (a *App) SaveSession(s model.Session, p Passwords) (model.Session, error) {
 	if err := checkSession(&s); err != nil {
 		return s, err
 	}
+	// The passwords come first. When they cannot be kept nothing is saved, and
+	// the user can try again.
+	s.ID = or(s.ID, store.NewID())
+	for key, v := range map[string]*string{transport.PasswordKey(&s): p.Login, transport.EnableKey(&s): p.Enable, transport.ProxyKey(&s): p.Proxy} {
+		if err := a.setSecret(key, v); err != nil {
+			return s, err
+		}
+	}
 	saved, err := a.store.SaveSessions(s)
 	if err != nil {
 		return s, err
 	}
-	s = saved[0]
-	err = errors.Join(a.setSecret(transport.PasswordKey(&s), p.Login), a.setSecret(transport.EnableKey(&s), p.Enable), a.setSecret(transport.ProxyKey(&s), p.Proxy))
 	a.changed("sessions", nil)
 	a.refresh()
-	return s, err
+	return saved[0], nil
 }
 
 func checkSession(s *model.Session) error {
@@ -182,10 +188,11 @@ func (a *App) DeleteFolder(path string) error {
 
 // SaveCredential stores a login; password nil leaves the stored one.
 func (a *App) SaveCredential(c model.Credential, password *string) (model.Credential, error) {
-	c, err := a.store.SaveCredential(c)
-	if err == nil {
-		err = a.setSecret("cred:"+c.ID+":password", password)
+	c.ID = or(c.ID, store.NewID())
+	if err := a.setSecret("cred:"+c.ID+":password", password); err != nil {
+		return c, err
 	}
+	c, err := a.store.SaveCredential(c)
 	return c, a.changed("credentials", err)
 }
 
@@ -257,7 +264,11 @@ func (a *App) VaultStatus() vault.Status { return a.vault.Status() }
 func (a *App) VaultUnlock(pass string) error {
 	return a.changed("vault", a.vault.Unlock(pass))
 }
-func (a *App) VaultLock() error { a.vault.Lock(); return a.changed("vault", nil) }
+func (a *App) VaultLock() error {
+	a.vault.Lock()
+	a.noUnlock.Store(false)
+	return a.changed("vault", nil)
+}
 
 // VaultPassphrase protects stored passwords with a master passphrase, or with
 // the system's credential store when pass is empty.

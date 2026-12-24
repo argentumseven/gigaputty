@@ -153,7 +153,7 @@ func (e *macroEnv) Var(ctx context.Context, name string) (string, error) {
 		if name == "enable" {
 			key, title = transport.EnableKey(&s), "Enable password"
 		}
-		if v, ok := t.app.vault.Get(key); ok {
+		if v, ok := (secrets{t.app.vault, t.app, t.ID}).Get(key); ok {
 			return v, nil
 		}
 		v, save, err := (&prompter{t}).Secret(ctx, transport.SecretQuestion{Title: s.Name, Prompt: title, CanSave: s.ID != "" || s.CredentialID != ""})
@@ -161,7 +161,7 @@ func (e *macroEnv) Var(ctx context.Context, name string) (string, error) {
 			return "", err
 		}
 		if save {
-			err = t.app.vault.Set(key, v)
+			err = t.app.keep(ctx, t.ID, key, v)
 		} else {
 			t.app.vault.Remember(key, v)
 		}

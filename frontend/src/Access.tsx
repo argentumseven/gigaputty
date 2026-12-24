@@ -1,0 +1,111 @@
+// Two pages of the settings: logins shared by sessions, and SSH keys.
+import { useState, type CSSProperties } from 'react';
+import { api, type Credential, type GeneratedKey } from './api';
+import { copy } from './bridge';
+import { attempt, focused, set, toast, useApp } from './state';
+import { Btn, Field, Select, Text } from './ui';
+
+const line: CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', borderBottom: '1px solid var(--line)' };
+const cut: CSSProperties = { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+const row: CSSProperties = { display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' };
+const pick = async (title: string) => (await attempt(api.PickFiles(title, false)))?.[0];
+
+export function Logins() {
+  const list = useApp((s) => s.cfg.credentials) ?? [];
+  const sessions = useApp((s) => s.cfg.sessions) ?? [];
+  const [x, setX] = useState<Credential | null>(null);
+  const [pass, setPass] = useState<string | null>(null);
+  const edit = (c: Credential) => (setX({ ...c }), setPass(null));
+  if (x) {
+    const save = async () => {
+      if (await attempt(api.SaveCredential({ ...x, name: x.name.trim() || x.username }, pass))) setX(null);
+    };
+    return (
+      <>
+        <div style={row}><Field label="Name" style={{ flex: '1 1 180px' }}><Text auto value={x.name} placeholder={x.username} onChange={(name) => setX({ ...x, name })} /></Field><Field label="User name" style={{ flex: '1 1 180px' }}><Text mono value={x.username} onChange={(username) => setX({ ...x, username })} /></Field></div>
+        <Field label="Password"><Text type="password" value={pass ?? ''} placeholder={x.id ? 'Unchanged' : 'Asked when needed'} onChange={setPass} /></Field>
+        <div style={row}><Field label="Key file" style={{ flex: 1 }}><Text mono value={x.identityFile ?? ''} placeholder="The usual ones and the key agent" onChange={(identityFile) => setX({ ...x, identityFile })} /></Field><Btn style={{ height: 31 }} onClick={() => void pick('Key file').then((identityFile) => identityFile && setX({ ...x, identityFile }))}>Browse</Btn></div>
+        <div style={{ display: 'flex', gap: 8 }}><Btn pri disabled={!x.username} onClick={() => void save()}>Save login</Btn><Btn onClick={() => setX(null)}>Cancel</Btn></div>
+      </>
+    );
+  }
+  const used = (id: string) => sessions.filter((s) => s.credentialId === id).length;
+  return (
+    <>
+      <span className="g">A login that many sessions share. Change its password once and all of them use the new one. Choose it in the settings of a session.</span>
+      {list.map((c) => (
+        <div key={c.id} style={line}>
+          <span>{c.name}</span><span className="g m" style={{ ...cut, fontSize: 12.5 }}>{c.username}</span><span className="g">{used(c.id) === 1 ? '1 session' : `${used(c.id)} sessions`}</span>
+          <Btn onClick={() => edit(c)}>Edit</Btn>
+          <Btn onClick={() => set({ popup: { kind: 'confirm', title: `Delete ${c.name}?`, text: used(c.id) ? 'Sessions that use it ask for the user name and password again.' : 'Its saved password is removed too.', ok: 'Delete', danger: true, run: () => void attempt(api.DeleteCredential(c.id)) } })}>Delete</Btn>
+        </div>
+      ))}
+      <div><Btn icon="plus" onClick={() => edit({ id: '', name: '', username: '' })}>Login</Btn></div>
+    </>
+  );
+}
+
+const kinds: [string, string][] = [['ed25519', 'Ed25519, the usual choice'], ['ecdsa256', 'ECDSA 256'], ['ecdsa384', 'ECDSA 384'], ['ecdsa521', 'ECDSA 521'], ['rsa3072', 'RSA 3072'], ['rsa4096', 'RSA 4096, for old devices'], ['rsa2048', 'RSA 2048, for very old devices']];
+
+export function SSHKeys() {
+  const t = useApp(focused);
+  const [kind, setKind] = useState('ed25519');
+  const [path, setPath] = useState('~/.ssh/id_ed25519');
+  const [comment, setComment] = useState('');
+  const [pass, setPass] = useState('');
+  const [again, setAgain] = useState('');
+  const [from, setFrom] = useState('');
+  const [old, setOld] = useState('');
+  const [key, setKey] = useState<Partial<GeneratedKey> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async (p: Promise<GeneratedKey | null>) => {
+    setBusy(true);
+    const k = await attempt(p);
+    setBusy(false);
+    if (k) (setKey(k), setPass(''), setAgain(''), setOld(''));
+  };
+  const look = async () => {
+    const p = await pick('Key file');
+    const pub = p && (await attempt(api.PublicKey(p)));
+    if (pub) setKey({ path: p, publicKey: pub });
+  };
+  const install = async () => {
+    if (await attempt(api.InstallKey(t!.id, key!.path!).then(() => true))) toast(`The key opens ${t!.session.name || t!.session.host} now`);
+  };
+  return (
+    <>
+      {key && (
+        <div style={{ border: '1px solid var(--line)', borderRadius: 'min(var(--r),7px)', padding: 12, display: 'flex', flexDirection: 'column', gap: 9 }}>
+          <span><strong style={{ fontWeight: 600 }}>Public key</strong> <span className="g">of {key.path}</span></span>
+          <span className="m" style={{ fontSize: 12, overflowWrap: 'anywhere', userSelect: 'all' }}>{key.publicKey}</span>
+          {key.fingerprint && <span className="g m" style={{ fontSize: 12 }}>{key.fingerprint}</span>}
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Btn onClick={() => void copy(key.publicKey!).then(() => toast('Copied'))}>Copy</Btn>
+            <Btn disabled={!t || t.state !== 'open' || t.session.protocol !== 'ssh'} onClick={() => void install()}>{t?.session.protocol === 'ssh' ? `Allow it on ${t.session.name || t.session.host}` : 'Allow it on a server: open the session first'}</Btn>
+            <Btn onClick={() => setKey(null)}>Hide</Btn>
+          </div>
+        </div>
+      )}
+      <h2 className="h">New key</h2>
+      <div style={row}>
+        <Field label="Kind" style={{ flex: '1 1 200px' }}><Select value={kind} options={kinds} onChange={(k) => (setKind(k), setPath(path.replace(/id_(ed25519|ecdsa|rsa)$/, `id_${k.replace(/\d+$/, (n) => (k === 'ed25519' ? n : ''))}`)))} /></Field>
+        <Field label="File" style={{ flex: '1 1 220px' }}><Text mono value={path} onChange={setPath} /></Field>
+        <Field label="Comment" style={{ flex: '1 1 140px' }}><Text value={comment} placeholder="Whose key it is" onChange={setComment} /></Field>
+      </div>
+      <div style={row}>
+        <Field label="Passphrase, empty for none" style={{ flex: '1 1 180px' }}><Text type="password" value={pass} onChange={setPass} /></Field>
+        <Field label="Passphrase again" style={{ flex: '1 1 180px' }}><Text type="password" value={again} onChange={setAgain} /></Field>
+        <Btn pri style={{ height: 31 }} disabled={busy || !path || pass !== again} onClick={() => void run(api.GenerateKey(path, kind, comment, pass))}>Make the key</Btn>
+      </div>
+      <h2 className="h" style={{ borderTop: '1px solid var(--line)', paddingTop: 14 }}>Use a PuTTY key elsewhere</h2>
+      <span className="g">This program reads .ppk files as they are. Convert one to use it with OpenSSH.</span>
+      <div style={row}>
+        <Field label="Key file" style={{ flex: '2 1 220px' }}><Text mono value={from} placeholder="key.ppk" onChange={setFrom} /></Field>
+        <Btn style={{ height: 31 }} onClick={() => void pick('Key file').then((p) => p && setFrom(p))}>Browse</Btn>
+        <Field label="Its passphrase" style={{ flex: '1 1 130px' }}><Text type="password" value={old} onChange={setOld} /></Field>
+        <Btn style={{ height: 31 }} disabled={busy || !from} onClick={() => void run(api.ConvertKey(from, `${from.replace(/\.ppk$/i, '')}${/\.ppk$/i.test(from) ? '' : '-openssh'}`, old, ''))}>Convert</Btn>
+      </div>
+      <div><Btn onClick={() => void look()}>Show the public key of a file</Btn></div>
+    </>
+  );
+}
