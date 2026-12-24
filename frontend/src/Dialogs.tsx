@@ -7,6 +7,7 @@ import { Palette } from './Palette';
 import { RuleEditor } from './Rules';
 import { SettingsDialog } from './Settings';
 import { attempt, openSession, set, targets, useApp } from './state';
+import { Appearance } from './Appearance';
 import { pasteTo, termOf } from './term';
 import { Btn, Field, Modal, Seg, Select, Switch, Text } from './ui';
 
@@ -23,6 +24,7 @@ export function Dialogs() {
       {d?.kind === 'palette' && <Palette />}
       {d?.kind === 'settings' && <SettingsDialog first={d.page} />}
       {d?.kind === 'import' && <ImportDialog />}
+      {d?.kind === 'appearance' && <Appearance />}
       {q?.kind === 'confirm' && (
         <Modal title={q.title} onClose={() => set({ popup: null })} onSubmit={() => (set({ popup: null }), q.run())} foot={<><Btn onClick={() => set({ popup: null })}>Cancel</Btn><Btn pri type="submit" style={q.danger ? { background: 'var(--prod)', color: '#fff' } : undefined}>{q.ok}</Btn></>}>
           <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{q.text}</span>

@@ -114,6 +114,7 @@ export const commands: Command[] = [
   { id: 'buttons', name: 'Edit buttons and macros…', group: 'Window', run: (t, s) => set({ dialog: { kind: 'buttons', bar: (t && s.barOf[t.id]) || 'general' } }) },
   { id: 'rules', name: 'Edit highlighting rules…', group: 'Window', run: (t) => set({ dialog: { kind: 'rules', set: t?.detected || 'cisco-ios' } }) },
   { id: 'mode', name: 'Switch between light and dark', group: 'Window', keys: 'Ctrl+Shift+L', run: (_, s) => saveSettings({ appearance: modeOf(s) === 'dark' ? 'light' : 'dark' }) },
+  { id: 'appearance', name: 'Edit themes and colours…', group: 'Window', run: () => set({ dialog: { kind: 'appearance' } }) },
   { id: 'settings', name: 'Settings…', group: 'Window', keys: 'Ctrl+,', run: () => set({ dialog: { kind: 'settings', page: 'terminal' } }) },
   { id: 'vault-lock', name: 'Lock the vault', group: 'Window', when: (_, s) => s.cfg.vault.mode === 'passphrase' && !s.cfg.vault.locked, run: () => attempt(api.VaultLock()) },
 ];

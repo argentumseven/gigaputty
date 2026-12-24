@@ -27,6 +27,7 @@ export interface LocalOptions { command?: string; args?: string[]; dir?: string;
 export interface LocalShell { name: string; command: string; args?: string[]; }
 export interface LogOptions { auto?: string; path?: string; format?: string; timestamps?: string; overwrite?: string; }
 export interface LoginStep { expect: string; send: string; timeoutSec?: number; optional?: boolean; }
+export interface Look { format: string; name: string; from?: string; colours: Record<string, string[]> | null; shape?: Record<string, number>; backdrop?: string; glow?: boolean; rules?: Record<string, string[]>; }
 export interface MacroPreview { error?: string; questions: Question[] | null; steps: Item[] | null; }
 export interface Options { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; minutes?: number; }
 export interface PaletteColor { name: string; label: string; dark: string; light: string; changed?: boolean; }
@@ -134,6 +135,7 @@ export const api = {
   SaveSession: (s: Session, p: Passwords) => call<Session>('SaveSession', [s, p]),
   SaveSettings: (s: Settings) => call<void>('SaveSettings', [s]),
   SaveSnippet: (s: Snippet) => call<Snippet>('SaveSnippet', [s]),
+  SaveTheme: (path: string, l: Look) => call<void>('SaveTheme', [path, l]),
   SaveTrigger: (t: Trigger) => call<Trigger>('SaveTrigger', [t]),
   ScpDownload: (tab: string, remote: string, local: string) => call<void>('ScpDownload', [tab, remote, local]),
   ScpUpload: (tab: string, local: string, remote: string) => call<void>('ScpUpload', [tab, local, remote]),
@@ -155,6 +157,7 @@ export const api = {
   StopTunnel: (tab: string, id: string) => call<void>('StopTunnel', [tab, id]),
   TFTPGet: (host: string, remote: string, local: string) => call<void>('TFTPGet', [host, remote, local]),
   TFTPPut: (host: string, local: string, remote: string) => call<void>('TFTPPut', [host, local, remote]),
+  Themes: (path: string) => call<Look[]>('Themes', [path]),
   TryPattern: (pattern: string, text: string) => call<PatternMatch[]>('TryPattern', [pattern, text]),
   Tunnels: (tab: string) => call<ForwardStatus[]>('Tunnels', [tab]),
   UIState: (key: string) => call<unknown>('UIState', [key]),

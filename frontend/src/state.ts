@@ -21,6 +21,7 @@ export type Dialog =
   | { kind: 'paste'; tab: string; text: string }
   | { kind: 'palette' }
   | { kind: 'import' }
+  | { kind: 'appearance' }
   | { kind: 'settings'; page: string };
 /** Small questions of the window itself. They lie on top of an open editor. */
 export type Popup =

@@ -139,7 +139,7 @@ function TopBar({ mode }: { mode: Mode }) {
             <span style={{ flex: 1 }}>Terminal colours</span>
             <Seg label="Terminal colours" value={s.look.term} onChange={(term) => look({ term })} options={[['follow', 'Follow'], ['dark', 'Always dark'], ['light', 'Always light']]} />
           </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}><Btn pri onClick={() => setPop(false)}>Done</Btn></div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}><Btn icon="edit" onClick={() => (setPop(false), set({ dialog: { kind: 'appearance' } }))}>Change every colour</Btn><Btn pri onClick={() => setPop(false)}>Done</Btn></div>
         </div>
       )}
     </header>

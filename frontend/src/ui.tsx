@@ -89,11 +89,18 @@ export const Range = ({ value, onChange, label, min = 1, max = 5 }: { value: num
   <input type="range" className="rng" min={min} max={max} step={1} value={value} aria-label={label} onChange={(e) => onChange(+e.target.value)} style={{ ['--p' as string]: `${((value - min) / (max - min)) * 100}%` }} />
 );
 
-/** Gives a new full-size editor the keyboard, so that Escape reaches it. */
+/** Gives a full-size editor the keyboard, also when the focused part of it goes away, so that Escape always reaches it. */
 export function useFocus() {
   const r = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!r.current?.contains(document.activeElement)) r.current?.focus();
+    const lost = (e: KeyboardEvent) => {
+      if (e.target !== document.body || !r.current) return;
+      r.current.focus();
+      r.current.dispatchEvent(new KeyboardEvent('keydown', { key: e.key, code: e.code, bubbles: true, cancelable: true }));
+    };
+    window.addEventListener('keydown', lost);
+    return () => window.removeEventListener('keydown', lost);
   }, []);
   return r;
 }

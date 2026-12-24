@@ -10,9 +10,13 @@ package main
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"compress/gzip"
+	"encoding/binary"
 	"flag"
 	"fmt"
+	"image"
+	"image/color"
 	"image/png"
 	"io"
 	"log"
@@ -92,7 +96,7 @@ func pack(goos, arch, ver string, skip bool) error {
 		if err := os.WriteFile(filepath.Join(app, "Info.plist"), fmt.Appendf(nil, plist, ver, ver), 0o644); err != nil {
 			return err
 		}
-		if err := run(nil, "", "sips", "-s", "format", "icns", "build/icon.png", "--out", filepath.Join(app, "Resources", "icon.icns")); err != nil {
+		if err := macIcon(filepath.Join(app, "Resources", "icon.icns")); err != nil {
 			return err
 		}
 	}
@@ -124,6 +128,55 @@ func pack(goos, arch, ver string, skip bool) error {
 	}
 	log.Print("built ", name)
 	return nil
+}
+
+// macIcon writes the icon in the sizes that macOS wants, as PNG images in one
+// file.
+func macIcon(path string) error {
+	f, err := os.Open("build/icon.png")
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	img, err := png.Decode(f)
+	if err != nil {
+		return err
+	}
+	if s := img.Bounds().Size(); s.X != 1024 || s.Y != 1024 {
+		return fmt.Errorf("build/icon.png is %v, not 1024 by 1024", s)
+	}
+	var body bytes.Buffer
+	for _, kind := range []string{"ic10", "ic09", "ic08", "ic07", "ic12", "ic11"} { // 1024, 512, 256, 128, 64, 32
+		var b bytes.Buffer
+		if err := png.Encode(&b, img); err != nil {
+			return err
+		}
+		body.WriteString(kind)
+		binary.Write(&body, binary.BigEndian, uint32(8+b.Len()))
+		body.Write(b.Bytes())
+		img = half(img)
+	}
+	head := binary.BigEndian.AppendUint32([]byte("icns"), uint32(8+body.Len()))
+	return os.WriteFile(path, append(head, body.Bytes()...), 0o644)
+}
+
+// half shrinks an image to half its size.
+func half(img image.Image) image.Image {
+	b := img.Bounds()
+	out := image.NewRGBA(image.Rect(0, 0, b.Dx()/2, b.Dy()/2))
+	for y := range b.Dy() / 2 {
+		for x := range b.Dx() / 2 {
+			var sum [4]uint32
+			for i := range 4 {
+				r, g, bl, a := img.At(b.Min.X+2*x+i%2, b.Min.Y+2*y+i/2).RGBA()
+				for k, v := range [4]uint32{r, g, bl, a} {
+					sum[k] += v
+				}
+			}
+			out.SetRGBA(x, y, color.RGBA{uint8(sum[0] >> 10), uint8(sum[1] >> 10), uint8(sum[2] >> 10), uint8(sum[3] >> 10)})
+		}
+	}
+	return out
 }
 
 // resources writes the icon, the version and the manifest for Windows.

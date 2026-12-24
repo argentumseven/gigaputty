@@ -492,6 +492,10 @@ func (a *App) ImportSessions(source, path string) (r importer.Result, err error)
 	return r, err
 }
 
+// Themes reads window themes and terminal colours from a file. SaveTheme writes one.
+func (a *App) Themes(path string) ([]importer.Look, error)  { return importer.Looks(path) }
+func (a *App) SaveTheme(path string, l importer.Look) error { return importer.WriteLook(path, l) }
+
 // AddImport saves what ImportSessions found, except for the sessions in skip.
 // Their folders go below folder.
 func (a *App) AddImport(r importer.Result, skip []string, folder string) error {
