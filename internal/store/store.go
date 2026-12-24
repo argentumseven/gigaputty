@@ -1,0 +1,400 @@
+// Package store keeps the configuration in human readable JSON files.
+package store
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/argentumseven/gigaputty/internal/model"
+)
+
+const (
+	fileSettings    = "settings.json"
+	fileSessions    = "sessions.json"
+	fileCredentials = "credentials.json"
+	fileButtons     = "buttons.json"
+	fileSnippets    = "snippets.json"
+	fileTriggers    = "triggers.json"
+	fileState       = "state.json"
+)
+
+// Store is the configuration directory.
+type Store struct{ Dir string }
+
+// DefaultDir returns the portable directory next to the program when it
+// exists, and the per-user configuration directory otherwise.
+func DefaultDir() (string, error) {
+	if d := os.Getenv("GIGAPUTTY_HOME"); d != "" {
+		return filepath.Abs(d)
+	}
+	if exe, err := os.Executable(); err == nil {
+		d := filepath.Join(filepath.Dir(exe), "gigaputty-data")
+		if st, err := os.Stat(d); err == nil && st.IsDir() {
+			return d, nil
+		}
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "GigaPuTTY"), nil
+}
+
+// Open prepares the directory.
+func Open(dir string) (*Store, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	return &Store{Dir: dir}, nil
+}
+
+// NewID returns a random identifier.
+func NewID() string {
+	b := make([]byte, 6)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func read[T any](s *Store, name string, v *T) error {
+	data, err := os.ReadFile(filepath.Join(s.Dir, name))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), v); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	return nil
+}
+
+func update[T any](s *Store, name string, v *T, fn func() error) error {
+	return UpdateFile(filepath.Join(s.Dir, name), func(old []byte) ([]byte, error) {
+		if old != nil {
+			// A damaged file is kept for inspection, never overwritten silently.
+			if err := json.Unmarshal(bytes.TrimPrefix(old, []byte("\xef\xbb\xbf")), v); err != nil {
+				return nil, fmt.Errorf("%s is damaged, fix or remove it: %w", name, err)
+			}
+		}
+		if err := fn(); err != nil {
+			return nil, err
+		}
+		return json.MarshalIndent(v, "", "  ")
+	})
+}
+
+// Versions returns modification stamps so other windows can detect changes.
+func (s *Store) Versions() map[string]int64 {
+	out := map[string]int64{}
+	for _, f := range []string{fileSettings, fileSessions, fileCredentials, fileButtons, fileSnippets, fileTriggers, "highlight.json", "vault.json"} {
+		if st, err := os.Stat(filepath.Join(s.Dir, f)); err == nil {
+			out[strings.TrimSuffix(f, ".json")] = st.ModTime().UnixNano()
+		}
+	}
+	return out
+}
+
+// Settings returns the global settings merged over the defaults.
+func (s *Store) Settings() (model.Settings, error) {
+	v := model.DefaultSettings()
+	err := read(s, fileSettings, &v)
+	return v, err
+}
+
+// SaveSettings replaces the global settings.
+func (s *Store) SaveSettings(v model.Settings) error {
+	var old model.Settings
+	return update(s, fileSettings, &old, func() error { old = v; return nil })
+}
+
+// Tree is the saved session list.
+type Tree struct {
+	Folders  []string        `json:"folders"`
+	Sessions []model.Session `json:"sessions"`
+}
+
+func cleanFolder(f string) string {
+	var parts []string
+	for _, p := range strings.Split(f, "/") {
+		if p = strings.TrimSpace(p); p != "" {
+			parts = append(parts, p)
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
+func (t *Tree) addFolder(f string) {
+	for f != "" {
+		if !slices.Contains(t.Folders, f) {
+			t.Folders = append(t.Folders, f)
+		}
+		i := strings.LastIndex(f, "/")
+		if i < 0 {
+			break
+		}
+		f = f[:i]
+	}
+	slices.SortFunc(t.Folders, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+}
+
+// Sessions returns all saved sessions.
+func (s *Store) Sessions() (Tree, error) {
+	t := Tree{Folders: []string{}, Sessions: []model.Session{}}
+	err := read(s, fileSessions, &t)
+	return t, err
+}
+
+func (s *Store) tree(fn func(t *Tree) error) error {
+	t := Tree{Folders: []string{}, Sessions: []model.Session{}}
+	return update(s, fileSessions, &t, func() error { return fn(&t) })
+}
+
+// SaveSessions adds or replaces sessions and returns them with their IDs.
+func (s *Store) SaveSessions(in ...model.Session) ([]model.Session, error) {
+	err := s.tree(func(t *Tree) error {
+		for i := range in {
+			v := &in[i]
+			v.Folder = cleanFolder(v.Folder)
+			v.Name = strings.TrimSpace(v.Name)
+			if v.Name == "" {
+				if v.Name = v.Host; v.Name == "" {
+					v.Name = v.Protocol
+				}
+			}
+			if v.ID == "" {
+				v.ID = NewID()
+			}
+			t.addFolder(v.Folder)
+			if j := slices.IndexFunc(t.Sessions, func(x model.Session) bool { return x.ID == v.ID }); j >= 0 {
+				t.Sessions[j] = *v
+			} else {
+				t.Sessions = append(t.Sessions, *v)
+			}
+		}
+		return nil
+	})
+	return in, err
+}
+
+// EditSessions applies fn to the sessions with the given IDs.
+func (s *Store) EditSessions(ids []string, fn func(*model.Session)) error {
+	return s.tree(func(t *Tree) error {
+		for i := range t.Sessions {
+			if slices.Contains(ids, t.Sessions[i].ID) {
+				fn(&t.Sessions[i])
+				t.Sessions[i].Folder = cleanFolder(t.Sessions[i].Folder)
+				t.addFolder(t.Sessions[i].Folder)
+			}
+		}
+		return nil
+	})
+}
+
+// DeleteSessions removes sessions.
+func (s *Store) DeleteSessions(ids []string) error {
+	return s.tree(func(t *Tree) error {
+		t.Sessions = slices.DeleteFunc(t.Sessions, func(x model.Session) bool { return slices.Contains(ids, x.ID) })
+		return nil
+	})
+}
+
+// AddFolder creates an empty folder.
+func (s *Store) AddFolder(path string) error {
+	path = cleanFolder(path)
+	if path == "" {
+		return errors.New("the folder needs a name")
+	}
+	return s.tree(func(t *Tree) error { t.addFolder(path); return nil })
+}
+
+// RenameFolder moves a folder with everything below it.
+func (s *Store) RenameFolder(from, to string) error {
+	from, to = cleanFolder(from), cleanFolder(to)
+	if from == "" || to == "" {
+		return errors.New("the folder needs a name")
+	}
+	if to == from {
+		return nil
+	}
+	if strings.HasPrefix(to, from+"/") {
+		return errors.New("a folder cannot be moved into itself")
+	}
+	return s.tree(func(t *Tree) error {
+		move := func(f string) string {
+			if f == from || strings.HasPrefix(f, from+"/") {
+				return to + f[len(from):]
+			}
+			return f
+		}
+		old := t.Folders
+		t.Folders = []string{}
+		for _, f := range old {
+			t.addFolder(move(f))
+		}
+		for i := range t.Sessions {
+			t.Sessions[i].Folder = move(t.Sessions[i].Folder)
+			t.addFolder(t.Sessions[i].Folder)
+		}
+		return nil
+	})
+}
+
+// DeleteFolder removes a folder with all sessions in it.
+func (s *Store) DeleteFolder(path string) error {
+	path = cleanFolder(path)
+	if path == "" {
+		return errors.New("the folder needs a name")
+	}
+	in := func(f string) bool { return f == path || strings.HasPrefix(f, path+"/") }
+	return s.tree(func(t *Tree) error {
+		t.Folders = slices.DeleteFunc(t.Folders, in)
+		t.Sessions = slices.DeleteFunc(t.Sessions, func(x model.Session) bool { return in(x.Folder) })
+		return nil
+	})
+}
+
+type list[T any] struct {
+	Items []T `json:"items"`
+}
+
+func items[T any](s *Store, file string) ([]T, error) {
+	l := list[T]{Items: []T{}}
+	err := read(s, file, &l)
+	return l.Items, err
+}
+
+func saveItem[T any](s *Store, file string, v T, id func(*T) *string) (T, error) {
+	l := list[T]{Items: []T{}}
+	err := update(s, file, &l, func() error {
+		if *id(&v) == "" {
+			*id(&v) = NewID()
+		}
+		for i := range l.Items {
+			if *id(&l.Items[i]) == *id(&v) {
+				l.Items[i] = v
+				return nil
+			}
+		}
+		l.Items = append(l.Items, v)
+		return nil
+	})
+	return v, err
+}
+
+func deleteItem[T any](s *Store, file, key string, id func(*T) *string) error {
+	l := list[T]{Items: []T{}}
+	return update(s, file, &l, func() error {
+		l.Items = slices.DeleteFunc(l.Items, func(x T) bool { return *id(&x) == key })
+		return nil
+	})
+}
+
+func credID(c *model.Credential) *string { return &c.ID }
+func barID(c *model.ButtonBar) *string   { return &c.ID }
+func snipID(c *model.Snippet) *string    { return &c.ID }
+func trigID(c *model.Trigger) *string    { return &c.ID }
+
+func (s *Store) Credentials() ([]model.Credential, error) {
+	return items[model.Credential](s, fileCredentials)
+}
+func (s *Store) SaveCredential(c model.Credential) (model.Credential, error) {
+	return saveItem(s, fileCredentials, c, credID)
+}
+func (s *Store) DeleteCredential(id string) error {
+	return deleteItem(s, fileCredentials, id, credID)
+}
+
+func (s *Store) Snippets() ([]model.Snippet, error) { return items[model.Snippet](s, fileSnippets) }
+func (s *Store) SaveSnippet(c model.Snippet) (model.Snippet, error) {
+	return saveItem(s, fileSnippets, c, snipID)
+}
+func (s *Store) DeleteSnippet(id string) error { return deleteItem(s, fileSnippets, id, snipID) }
+
+func (s *Store) Triggers() ([]model.Trigger, error) { return items[model.Trigger](s, fileTriggers) }
+func (s *Store) SaveTrigger(c model.Trigger) (model.Trigger, error) {
+	return saveItem(s, fileTriggers, c, trigID)
+}
+func (s *Store) DeleteTrigger(id string) error { return deleteItem(s, fileTriggers, id, trigID) }
+
+// ButtonBars returns the built-in bars, replaced by user versions where they
+// exist, followed by the bars the user created.
+func (s *Store) ButtonBars() ([]model.ButtonBar, error) {
+	user, err := items[model.ButtonBar](s, fileButtons)
+	out := BuiltinBars()
+	for _, u := range user {
+		if i := slices.IndexFunc(out, func(b model.ButtonBar) bool { return b.ID == u.ID }); i >= 0 {
+			u.Builtin = true
+			out[i] = u
+		} else {
+			u.Builtin = false
+			out = append(out, u)
+		}
+	}
+	return out, err
+}
+
+// SaveButtonBar stores a bar; saving a built-in bar shadows it.
+func (s *Store) SaveButtonBar(b model.ButtonBar) (model.ButtonBar, error) {
+	if strings.TrimSpace(b.Name) == "" {
+		return b, errors.New("the button bar needs a name")
+	}
+	for i := range b.Buttons {
+		if b.Buttons[i].ID == "" {
+			b.Buttons[i].ID = NewID()
+		}
+	}
+	return saveItem(s, fileButtons, b, barID)
+}
+
+// DeleteButtonBar removes a user bar or restores a built-in one.
+func (s *Store) DeleteButtonBar(id string) error { return deleteItem(s, fileButtons, id, barID) }
+
+// UIState returns a value saved by the user interface.
+func (s *Store) UIState(key string) (json.RawMessage, error) {
+	m := map[string]json.RawMessage{}
+	err := read(s, fileState, &m)
+	return m[key], err
+}
+
+// SetUIState saves a user interface value.
+func (s *Store) SetUIState(key string, v json.RawMessage) error {
+	m := map[string]json.RawMessage{}
+	return update(s, fileState, &m, func() error {
+		if len(v) == 0 || string(v) == "null" {
+			delete(m, key)
+		} else {
+			m[key] = v
+		}
+		return nil
+	})
+}
+
+// Touch records that a session was opened, newest first.
+func (s *Store) Touch(id string) error {
+	m := map[string]json.RawMessage{}
+	return update(s, fileState, &m, func() error {
+		type recent struct {
+			ID string    `json:"id"`
+			At time.Time `json:"at"`
+		}
+		var r []recent
+		json.Unmarshal(m["recent"], &r)
+		r = slices.DeleteFunc(r, func(x recent) bool { return x.ID == id })
+		r = append([]recent{{id, time.Now()}}, r...)
+		if len(r) > 30 {
+			r = r[:30]
+		}
+		m["recent"], _ = json.Marshal(r)
+		return nil
+	})
+}

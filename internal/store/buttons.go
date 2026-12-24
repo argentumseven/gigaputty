@@ -1,0 +1,147 @@
+package store
+
+import (
+	"fmt"
+
+	"github.com/argentumseven/gigaputty/internal/model"
+)
+
+const (
+	cSafe   = "" // read only
+	cChange = "warn"
+	cDanger = "bad"
+	cNav    = "info"
+)
+
+func bar(id, name string, buttons ...model.Button) model.ButtonBar {
+	for i := range buttons {
+		buttons[i].ID = fmt.Sprintf("%s-%d", id, i+1)
+		if buttons[i].Action == "" {
+			buttons[i].Action = "send"
+		}
+	}
+	return model.ButtonBar{ID: id, Name: name, Builtin: true, Buttons: buttons}
+}
+
+func b(label, value, color, tip string) model.Button {
+	return model.Button{Label: label, Value: value, Color: color, Tooltip: tip, Confirm: color == cDanger}
+}
+
+// BuiltinBars returns the button bars shipped with the program.
+func BuiltinBars() []model.ButtonBar {
+	return []model.ButtonBar{
+		bar("general", "General",
+			b("Ctrl+C", `\x03`, cNav, "Interrupt"),
+			b("Ctrl+Z", `\x1a`, cNav, "Suspend, or leave configuration mode"),
+			b("Break", `{{break}}`, cNav, "Send a serial, SSH or telnet break"),
+			b("Username", `{{username}}\r`, cSafe, "Type the login name of this session"),
+			b("Password", `{{password}}\r`, cSafe, "Type the saved password of this session"),
+			b("Paste", `\v`, cSafe, "Type the clipboard"),
+			b("Time", `{{date}} {{time}}`, cSafe, "Type the current date and time"),
+		),
+		bar("cisco-ios", "Cisco IOS",
+			b("Enable", `enable\r{{wait:[Pp]assword:}}{{enable}}\r`, cNav, "Enter privileged mode with the saved enable password"),
+			b("No paging", `terminal length 0\r`, cNav, ""),
+			b("Int brief", `show ip interface brief\r`, cSafe, ""),
+			b("Int status", `show interfaces status\r`, cSafe, ""),
+			b("Interface…", `show interfaces {{?Interface|Gi1/0/1}}\r`, cSafe, ""),
+			b("Int errors", `show interfaces counters errors\r`, cSafe, ""),
+			b("Log", `show logging\r`, cSafe, ""),
+			b("CDP", `show cdp neighbors\r`, cSafe, ""),
+			b("LLDP", `show lldp neighbors\r`, cSafe, ""),
+			b("VLANs", `show vlan brief\r`, cSafe, ""),
+			b("Trunks", `show interfaces trunk\r`, cSafe, ""),
+			b("STP", `show spanning-tree\r`, cSafe, ""),
+			b("Find MAC…", `show mac address-table | include {{?MAC, e.g. a1b2}}\r`, cSafe, ""),
+			b("ARP…", `show ip arp | include {{?Address}}\r`, cSafe, ""),
+			b("Routes", `show ip route\r`, cSafe, ""),
+			b("OSPF", `show ip ospf neighbor\r`, cSafe, ""),
+			b("BGP", `show ip bgp summary\r`, cSafe, ""),
+			b("CPU", `show processes cpu sorted | exclude 0.00\r`, cSafe, ""),
+			b("Inventory", `show inventory\r`, cSafe, ""),
+			b("Version", `show version\r`, cSafe, ""),
+			b("Config", `show running-config\r`, cSafe, ""),
+			b("Int config…", `show running-config interface {{?Interface|Gi1/0/1}}\r`, cSafe, ""),
+			b("Config diff", `show archive config differences nvram:startup-config system:running-config\r`, cSafe, "Unsaved changes"),
+			b("Conf t", `configure terminal\r`, cChange, ""),
+			b("Safety reload", `reload in {{?Minutes until reload|10}}\r`, cDanger, "Reload unless cancelled, in case a change locks you out"),
+			b("Cancel reload", `reload cancel\r`, cNav, ""),
+			b("Bounce port…", `configure terminal\rinterface {{?Interface}}\rshutdown\r{{sleep:3000}}no shutdown\rend\r`, cDanger, "Shut and re-enable an interface"),
+			b("Save", `write memory\r`, cChange, ""),
+		),
+		bar("juniper", "Juniper",
+			b("No paging", `set cli screen-length 0\r`, cNav, ""),
+			b("Interfaces", `show interfaces terse\r`, cSafe, ""),
+			b("Descriptions", `show interfaces descriptions\r`, cSafe, ""),
+			b("Alarms", `show system alarms\r`, cSafe, ""),
+			b("Chassis", `show chassis hardware\r`, cSafe, ""),
+			b("LLDP", `show lldp neighbors\r`, cSafe, ""),
+			b("Routes", `show route summary\r`, cSafe, ""),
+			b("BGP", `show bgp summary\r`, cSafe, ""),
+			b("OSPF", `show ospf neighbor\r`, cSafe, ""),
+			b("Log", `show log messages | last 50\r`, cSafe, ""),
+			b("Config set", `show configuration | display set\r`, cSafe, ""),
+			b("Configure", `configure\r`, cChange, ""),
+			b("Compare", `show | compare\r`, cSafe, "Candidate changes"),
+			b("Check", `commit check\r`, cSafe, ""),
+			b("Commit 5 min", `commit confirmed 5\r`, cDanger, "Rolls back unless committed again within 5 minutes"),
+			b("Commit", `commit\r`, cDanger, ""),
+			b("Discard", `rollback 0\r`, cChange, "Drop candidate changes"),
+		),
+		bar("linux", "Linux",
+			b("Overview", `hostnamectl; uptime; free -h; df -hT -x tmpfs -x devtmpfs\r`, cSafe, "Host, load, memory and disks"),
+			b("Addresses", `ip -br address\r`, cSafe, ""),
+			b("Routes", `ip route\r`, cSafe, ""),
+			b("Listening", `sudo ss -tulpn\r`, cSafe, "Listening ports with their processes"),
+			b("Connections", `ss -tnp state established\r`, cSafe, ""),
+			b("Failed units", `systemctl --failed\r`, cSafe, ""),
+			b("Service…", `systemctl status {{?Unit|ssh}}\r`, cSafe, ""),
+			b("Service log…", `journalctl -u {{?Unit|ssh}} -n 100 --no-pager\r`, cSafe, ""),
+			b("Errors", `journalctl -p err -b -n 100 --no-pager\r`, cSafe, "Errors since boot"),
+			b("Follow log…", `sudo tail -F {{?File|/var/log/syslog}}\r`, cSafe, ""),
+			b("Kernel", `sudo dmesg -T | tail -n 50\r`, cSafe, ""),
+			b("Top memory", `ps -eo pid,user,%cpu,%mem,etime,args --sort=-%mem | head -n 20\r`, cSafe, ""),
+			b("Top CPU", `ps -eo pid,user,%cpu,%mem,etime,args --sort=-%cpu | head -n 20\r`, cSafe, ""),
+			b("Big folders", `sudo du -xh --max-depth=1 {{?Folder|/var}} 2>/dev/null | sort -h | tail -n 20\r`, cSafe, ""),
+			b("Find text…", `grep -rniI --color=auto "{{?Text}}" {{?Folder|/etc}}\r`, cSafe, ""),
+			b("Logins", `last -n 20; who\r`, cSafe, ""),
+			b("Timers", `systemctl list-timers --all --no-pager\r`, cSafe, ""),
+			b("Containers", `docker ps -a\r`, cSafe, ""),
+			b("Root", `sudo -i\r`, cChange, ""),
+			b("Restart unit…", `sudo systemctl restart {{?Unit}}\r`, cDanger, ""),
+			b("Reboot", `sudo systemctl reboot\r`, cDanger, ""),
+		),
+		bar("windows", "Windows",
+			b("PowerShell", `powershell -NoLogo\r`, cNav, "Start PowerShell from cmd"),
+			b("System", `Get-ComputerInfo -Property CsName,OsName,OsVersion,OsLastBootUpTime,CsTotalPhysicalMemory\r`, cSafe, ""),
+			b("IP config", `ipconfig /all\r`, cSafe, ""),
+			b("Listening", `Get-NetTCPConnection -State Listen | Sort-Object LocalPort | Format-Table LocalAddress,LocalPort,OwningProcess,@{n='Process';e={(Get-Process -Id $_.OwningProcess).ProcessName}}\r`, cSafe, ""),
+			b("Test port…", `Test-NetConnection {{?Host}} -Port {{?Port|443}}\r`, cSafe, ""),
+			b("Stopped auto", `Get-Service | Where-Object { $_.StartType -eq 'Automatic' -and $_.Status -ne 'Running' }\r`, cSafe, "Automatic services that are not running"),
+			b("Service…", `Get-Service {{?Service}} | Format-List *\r`, cSafe, ""),
+			b("System events", `Get-WinEvent -FilterHashtable @{LogName='System';Level=1,2,3} -MaxEvents 30 | Format-Table TimeCreated,LevelDisplayName,ProviderName,Message -Wrap\r`, cSafe, "Latest warnings and errors"),
+			b("App events", `Get-WinEvent -FilterHashtable @{LogName='Application';Level=1,2,3} -MaxEvents 30 | Format-Table TimeCreated,LevelDisplayName,ProviderName,Message -Wrap\r`, cSafe, ""),
+			b("Volumes", `Get-Volume\r`, cSafe, ""),
+			b("Top memory", `Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 20 Id,ProcessName,CPU,@{n='MB';e={[int]($_.WorkingSet64/1MB)}}\r`, cSafe, ""),
+			b("Updates", `Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 15\r`, cSafe, ""),
+			b("Users", `quser\r`, cSafe, "Logged on users"),
+			b("Policy result", `gpresult /r\r`, cSafe, ""),
+			b("Policy update", `gpupdate /force\r`, cChange, ""),
+			b("Restart service…", `Restart-Service {{?Service}} -Verbose\r`, cDanger, ""),
+			b("Restart", `Restart-Computer\r`, cDanger, ""),
+		),
+		bar("active-directory", "Active Directory",
+			b("Replication", `repadmin /replsummary\r`, cSafe, ""),
+			b("DC health", `dcdiag /q\r`, cSafe, "Only problems are listed"),
+			b("Find DC", `nltest /dsgetdc:{{?Domain}}\r`, cSafe, ""),
+			b("FSMO", `netdom query fsmo\r`, cSafe, ""),
+			b("User…", `Get-ADUser {{?User}} -Properties LockedOut,Enabled,PasswordLastSet,LastLogonDate,MemberOf\r`, cSafe, ""),
+			b("Locked out", `Search-ADAccount -LockedOut | Format-Table SamAccountName,LastLogonDate\r`, cSafe, ""),
+			b("Group members…", `Get-ADGroupMember "{{?Group}}" | Format-Table SamAccountName,objectClass\r`, cSafe, ""),
+			b("Stale computers", `Search-ADAccount -ComputersOnly -AccountInactive -TimeSpan 90.00:00:00 | Format-Table Name,LastLogonDate\r`, cSafe, ""),
+			b("Time source", `w32tm /query /status\r`, cSafe, ""),
+			b("Sync now", `repadmin /syncall /AdeP\r`, cChange, "Push replication to all partners"),
+			b("Unlock…", `Unlock-ADAccount {{?User}}\r`, cChange, ""),
+		),
+	}
+}
