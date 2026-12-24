@@ -82,6 +82,7 @@ export function Sidebar() {
       <div style={{ flex: 1, overflow: 'auto', padding: '0 6px' }}>
         {Inside({ f: tree, d: 0 })}
         {!sessions.length && <p className="g" style={{ padding: '4px 8px' }}>Saved sessions appear here. Type an address above and press Enter to connect right away.</p>}
+        {!sessions.length && <div style={{ padding: '0 8px' }}><Btn icon="folder" onClick={() => set({ dialog: { kind: 'import' } })}>Import sessions</Btn></div>}
         {words.length > 0 && !hits.length && <p className="g" style={{ padding: '4px 8px' }}>{parseAddress(find) ? `Enter connects to ${find}.` : 'Nothing found.'}</p>}
         {loose.length > 0 && (
           <>

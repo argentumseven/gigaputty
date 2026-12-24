@@ -8,7 +8,7 @@ import { PatternEditor } from './regex/PatternEditor';
 import { fromExample, print } from './regex/pieces';
 import { attempt, focused, modeOf, saveSettings, set, toast, useApp } from './state';
 import { engine, termOf } from './term';
-import { Btn, Field, Ic, IconBtn, Moon, Range, Seg, Select, Sun, Switch, Text } from './ui';
+import { Btn, Field, Ic, IconBtn, Moon, Range, Seg, Select, Sun, Switch, Text, useFocus } from './ui';
 
 const css = (c?: string) => (!c ? undefined : c[0] === '#' ? c : `var(--${c})`);
 const lookOf = (r?: Rule): CSSProperties => {
@@ -76,6 +76,7 @@ function Painted({ list, lines, selected, onRule, onWord }: { list: RuleList | n
 }
 
 export function RuleEditor({ first }: { first: string }) {
+  const root = useFocus();
   const s = useApp((x) => x);
   const sets = (s.rules.sets ?? []) as RuleSet[];
   const [id, setId] = useState(first);
@@ -137,7 +138,7 @@ export function RuleEditor({ first }: { first: string }) {
   const mode = modeOf(s);
 
   return (
-    <div role="dialog" aria-label="Highlighting rules" className="overlay" onKeyDown={(e) => e.key === 'Escape' && !typing && !s.popup && (e.stopPropagation(), set({ dialog: null }))}>
+    <div ref={root} tabIndex={-1} role="dialog" aria-label="Highlighting rules" className="overlay" onKeyDown={(e) => e.key === 'Escape' && !typing && !s.popup && (e.stopPropagation(), set({ dialog: null }))}>
       <header className="bar top">
         <h1>Highlighting</h1>
         <span className="g" style={{ flex: 1 }}>Rule sets, colours and patterns</span>

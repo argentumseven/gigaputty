@@ -146,6 +146,32 @@ func (h *HostStore) append(addr string, key ssh.PublicKey) error {
 	return err
 }
 
+// Add stores a line of a known_hosts file, unless it is there already. A key
+// that contradicts a stored one is refused.
+func (h *HostStore) Add(line string) error {
+	marker, hosts, key, _, _, err := ssh.ParseKnownHosts([]byte(line))
+	if err != nil || marker != "" {
+		return errors.New("cannot read the entry")
+	}
+	for _, host := range hosts {
+		addr := host
+		if _, _, err := net.SplitHostPort(host); err != nil {
+			addr = net.JoinHostPort(strings.Trim(host, "[]"), "22")
+		}
+		trusted, known, revoked := h.lookup(addr, key)
+		if trusted {
+			continue
+		}
+		if revoked || slices.ContainsFunc(known, func(k ssh.PublicKey) bool { return k.Type() == key.Type() }) {
+			return errors.New("another key is stored already")
+		}
+		if err := h.append(addr, key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // forget drops all plain entries for addr from our own file.
 func (h *HostStore) forget(addr string) error {
 	want := knownhosts.Normalize(addr)

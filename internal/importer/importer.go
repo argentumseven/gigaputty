@@ -8,11 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,10 +22,44 @@ import (
 	"github.com/argentumseven/gigaputty/internal/store"
 )
 
-// Result is a list of sessions ready to be saved.
+// Result is what was found, ready to be looked at and saved.
 type Result struct {
-	Sessions []model.Session `json:"sessions"`
-	Warnings []string        `json:"warnings"`
+	Sessions []model.Session   `json:"sessions"`
+	Bars     []model.ButtonBar `json:"bars"`
+	Rules    []RuleFile        `json:"rules"`
+	Hosts    []HostKey         `json:"hosts"`
+	Themes   []Theme           `json:"themes"`
+	Warnings []string          `json:"warnings"`
+}
+
+// RuleFile is a file with highlighting rules. A session that uses it has
+// RulePrefix and the path as the ID of its rule set until the file is imported.
+type RuleFile struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+}
+
+const RulePrefix = "file:"
+
+// HostKey is the identity of a server that the user trusted before.
+type HostKey struct {
+	Host string `json:"host"`
+	Type string `json:"type"`
+	Line string `json:"line"` // for a known_hosts file
+}
+
+// Theme holds terminal colours: term, tink, cur, curt and a0 to a15.
+type Theme struct {
+	Name    string            `json:"name"`
+	Colours map[string]string `json:"colours"`
+}
+
+func newResult() Result {
+	return Result{Sessions: []model.Session{}, Bars: []model.ButtonBar{}, Rules: []RuleFile{}, Hosts: []HostKey{}, Themes: []Theme{}, Warnings: []string{}}
+}
+
+func (r *Result) empty() bool {
+	return len(r.Sessions)+len(r.Bars)+len(r.Rules)+len(r.Hosts) == 0
 }
 
 func (r *Result) warn(format string, a ...any) {
@@ -45,148 +79,38 @@ func text(data []byte) string {
 	return string(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
 }
 
-// PuTTY reads the sessions of this user: the registry on Windows and
-// ~/.putty/sessions elsewhere.
-func PuTTY() (Result, error) {
-	raw, err := puttySessions()
-	if err != nil {
-		return Result{}, err
-	}
-	return puttyResult(raw), nil
-}
-
-// PuTTYReg reads an exported registry file.
-func PuTTYReg(data []byte) (Result, error) {
-	raw := map[string]map[string]string{}
-	var cur map[string]string
-	header := regexp.MustCompile(`(?i)^\[HKEY_[^\]]*\\PuTTY\\Sessions\\([^\\\]]+)\]$`)
-	value := regexp.MustCompile(`^"((?:[^"\\]|\\.)*)"=(.*)$`)
-	unescape := strings.NewReplacer(`\\`, `\`, `\"`, `"`)
-	for _, line := range strings.Split(text(data), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[") {
-			cur = nil
-			if m := header.FindStringSubmatch(line); m != nil {
-				cur = map[string]string{}
-				raw[unmunge(m[1])] = cur
-			}
-			continue
-		}
-		m := value.FindStringSubmatch(line)
-		if m == nil || cur == nil {
-			continue
-		}
-		if hex, ok := strings.CutPrefix(m[2], "dword:"); ok {
-			n, _ := strconv.ParseUint(hex, 16, 32)
-			cur[m[1]] = strconv.FormatUint(n, 10)
-		} else {
-			cur[m[1]] = unescape.Replace(strings.TrimSuffix(strings.TrimPrefix(m[2], `"`), `"`))
-		}
-	}
-	if len(raw) == 0 {
-		return Result{}, errors.New("the file contains no PuTTY sessions")
-	}
-	return puttyResult(raw), nil
-}
-
-func unmunge(s string) string {
-	if u, err := url.PathUnescape(s); err == nil {
-		return u
-	}
-	return s
-}
-
-func puttyResult(raw map[string]map[string]string) Result {
-	r := Result{Sessions: []model.Session{}, Warnings: []string{}}
-	names := make([]string, 0, len(raw))
-	for n := range raw {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		v := raw[name]
-		num := func(k string) int { n, _ := strconv.Atoi(v[k]); return n }
-		s := model.Session{Name: name, Folder: "PuTTY", Host: v["HostName"], Port: num("PortNumber"), Username: v["UserName"]}
-		switch v["Protocol"] {
-		case "ssh", "":
-			s.Protocol = model.ProtoSSH
-			if v["SshProt"] == "0" {
-				s.Protocol = model.ProtoSSH1
-			}
-		case "telnet", "rlogin", "raw", "serial":
-			s.Protocol = v["Protocol"]
-		default:
-			r.warn("%s: protocol %s is not supported", name, v["Protocol"])
-			continue
-		}
-		if s.Protocol == model.ProtoSerial {
-			s.Host, s.Port = "", 0
-			s.Serial = model.SerialOptions{Device: v["SerialLine"], Baud: num("SerialSpeed"), DataBits: num("SerialDataBits")}
-			s.Serial.Parity = pick(num("SerialParity"), "none", "odd", "even", "mark", "space")
-			switch num("SerialStopHalfbits") {
-			case 3:
-				s.Serial.StopBits = "1.5"
-			case 4:
-				s.Serial.StopBits = "2"
-			}
-			if _, ok := v["SerialFlowControl"]; ok {
-				s.Serial.Flow = pick(num("SerialFlowControl"), "none", "xonxoff", "rtscts", "dsrdtr")
-			}
-		} else if s.Host == "" {
-			if name != "Default Settings" {
-				r.warn("%s: skipped, no host name", name)
-			}
-			continue
-		}
-		if user, host, ok := cutLast(s.Host, "@"); ok {
-			s.Host = host
-			if s.Username == "" {
-				s.Username = user
-			}
-		}
-		if s.Port == model.DefaultPort(s.Protocol) {
-			s.Port = 0
-		}
-		if f := v["PublicKeyFile"]; f != "" {
-			s.SSH.IdentityFiles = []string{f}
-		}
-		s.SSH.ForwardAgent = v["AgentFwd"] == "1"
-		s.SSH.ForwardX11 = v["X11Forward"] == "1"
-		s.SSH.NoPTY = v["NoPTY"] == "1"
-		s.SSH.Command = v["RemoteCommand"]
-		s.KeepAlive.Seconds = num("PingInterval")*60 + num("PingIntervalSecs")
-		if v["BackspaceIsDelete"] == "0" {
-			s.Terminal.Backspace = "bs"
-		}
-		s.Terminal.Type = v["TerminalType"]
-		if s.Terminal.Type == "xterm" {
-			s.Terminal.Type = ""
-		}
-		for _, f := range strings.Split(v["PortForwardings"], ",") {
-			if f == "" {
-				continue
-			}
-			if pf, ok := puttyForward(f); ok {
-				s.SSH.Forwards = append(s.SSH.Forwards, pf)
-			} else {
-				r.warn("%s: cannot read port forwarding %s", name, f)
-			}
-		}
-		if k := pick(num("ProxyMethod"), "", "socks4", "socks5", "http"); k != "" {
-			s.Proxy = model.ProxyOptions{Kind: k, Host: v["ProxyHost"], Port: num("ProxyPort"), Username: v["ProxyUsername"]}
-		} else if num("ProxyMethod") > 3 {
-			r.warn("%s: the proxy type is not supported", name)
-		}
-		r.Sessions = append(r.Sessions, s)
-	}
-	return r
-}
-
 func pick(i int, v ...string) string {
 	if i >= 0 && i < len(v) {
 		return v[i]
 	}
 	return ""
+}
+
+// link fills in the jump hosts of sessions that name another session. via maps
+// the position of a session to that name.
+func (r *Result) link(via map[int]string) {
+	find := func(name string) int {
+		for i, s := range r.Sessions {
+			if strings.EqualFold(name, s.Name) || strings.EqualFold(name, strings.Trim(s.Folder+"/"+s.Name, "/")) {
+				return i
+			}
+		}
+		return -1
+	}
+	for _, i := range slices.Sorted(maps.Keys(via)) {
+		s := &r.Sessions[i]
+		seen := map[int]bool{i: true}
+		for name, ok := via[i], true; ok; {
+			j := find(name)
+			if j < 0 || seen[j] {
+				r.warn("%s: the jump host %s was not found", s.Name, name)
+				break
+			}
+			seen[j] = true
+			s.SSH.Jump = append([]string{r.Sessions[j].ID}, s.SSH.Jump...)
+			name, ok = via[j]
+		}
+	}
 }
 
 func cutLast(s, sep string) (before, after string, ok bool) {
@@ -207,38 +131,9 @@ func hostPort(s string) (string, int, bool) {
 	return strings.Trim(host, "[]"), n, err == nil && n > 0 && n < 65536
 }
 
-// puttyForward reads [46]?[LRD][host:]port[=host:port].
-func puttyForward(f string) (model.PortForward, bool) {
-	pf := model.PortForward{ID: store.NewID()}
-	f = strings.TrimLeft(f, "46")
-	if f == "" {
-		return pf, false
-	}
-	switch f[0] {
-	case 'L':
-		pf.Kind = "local"
-	case 'R':
-		pf.Kind = "remote"
-	case 'D':
-		pf.Kind = "dynamic"
-	default:
-		return pf, false
-	}
-	src, dst, _ := strings.Cut(f[1:], "=")
-	var ok bool
-	if pf.BindHost, pf.BindPort, ok = hostPort(src); !ok {
-		return pf, false
-	}
-	if pf.Kind == "dynamic" {
-		return pf, true
-	}
-	pf.DestHost, pf.DestPort, ok = hostPort(dst)
-	return pf, ok && pf.DestHost != ""
-}
-
 // OpenSSH reads an ssh_config file.
 func OpenSSH(file string) (Result, error) {
-	r := Result{Sessions: []model.Session{}, Warnings: []string{}}
+	r := newResult()
 	type block struct {
 		patterns []string
 		opts     [][2]string
@@ -413,7 +308,7 @@ func expand(p string) string {
 // CSV reads a table with a header row. Known columns are name, host, port,
 // protocol, username, folder, tags, notes, jump and key.
 func CSV(data []byte) (Result, error) {
-	r := Result{Sessions: []model.Session{}, Warnings: []string{}}
+	r := newResult()
 	t := text(data)
 	first, _, _ := strings.Cut(t, "\n")
 	c := csv.NewReader(strings.NewReader(t))
@@ -509,71 +404,6 @@ func protocol(p string) (string, bool) {
 		return model.ProtoLocal, true
 	}
 	return "", false
-}
-
-// INIFolder reads a directory tree with one .ini file per session, where each
-// line has the form T:"Key"=value and T is S for text and D for hexadecimal
-// numbers.
-func INIFolder(dir string) (Result, error) {
-	r := Result{Sessions: []model.Session{}, Warnings: []string{}}
-	entry := regexp.MustCompile(`^([SD]):"([^"]+)"=(.*)$`)
-	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.EqualFold(filepath.Ext(p), ".ini") {
-			return err
-		}
-		name := strings.TrimSuffix(d.Name(), filepath.Ext(p))
-		if strings.HasPrefix(name, "__") || strings.EqualFold(name, "Default") {
-			return nil
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			r.warn("%v", err)
-			return nil
-		}
-		v := map[string]string{}
-		for _, line := range strings.Split(text(data), "\n") {
-			if m := entry.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
-				if m[1] == "D" {
-					n, _ := strconv.ParseUint(m[3], 16, 32)
-					m[3] = strconv.FormatUint(n, 10)
-				}
-				v[m[2]] = m[3]
-			}
-		}
-		proto, ok := protocol(v["Protocol Name"])
-		if !ok || v["Protocol Name"] == "" {
-			r.warn("%s: skipped, protocol %q", name, v["Protocol Name"])
-			return nil
-		}
-		s := model.Session{Name: name, Protocol: proto, Host: v["Hostname"], Username: v["Username"]}
-		if rel, err := filepath.Rel(dir, filepath.Dir(p)); err == nil && rel != "." {
-			s.Folder = filepath.ToSlash(rel)
-		}
-		port := v["Port"]
-		switch proto {
-		case model.ProtoSSH:
-			port = v["[SSH2] Port"]
-		case model.ProtoSSH1:
-			port = v["[SSH1] Port"]
-		case model.ProtoSerial:
-			s.Host, port = "", ""
-			s.Serial.Device = v["Com Port"]
-			s.Serial.Baud, _ = strconv.Atoi(v["Baud Rate"])
-		}
-		if n, _ := strconv.Atoi(port); n != model.DefaultPort(proto) {
-			s.Port = n
-		}
-		if s.Host == "" && proto != model.ProtoSerial && proto != model.ProtoLocal {
-			r.warn("%s: skipped, no host name", name)
-			return nil
-		}
-		r.Sessions = append(r.Sessions, s)
-		return nil
-	})
-	if err == nil && len(r.Sessions) == 0 {
-		err = errors.New("no sessions found in this folder")
-	}
-	return r, err
 }
 
 // Export writes sessions as CSV.

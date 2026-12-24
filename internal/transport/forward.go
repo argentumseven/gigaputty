@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -40,6 +42,46 @@ type forward struct {
 	total, open      atomic.Int64
 	bytesIn, bytesUp atomic.Int64
 	lastErr          atomic.Value
+
+	mu      sync.Mutex
+	conns   map[net.Conn]bool
+	stopped bool
+}
+
+// hold remembers a connection until the forward is stopped. It fails when that
+// has happened already.
+func (f *forward) hold(c net.Conn) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stopped {
+		c.Close()
+		return false
+	}
+	if f.conns == nil {
+		f.conns = map[net.Conn]bool{}
+	}
+	f.conns[c] = true
+	return true
+}
+
+func (f *forward) release(c net.Conn) {
+	f.mu.Lock()
+	delete(f.conns, c)
+	f.mu.Unlock()
+	c.Close()
+}
+
+// stop closes the listener and everything that came through it.
+func (f *forward) stop() error {
+	err := f.l.Close()
+	f.mu.Lock()
+	f.stopped = true
+	conns := slices.Collect(maps.Keys(f.conns))
+	f.mu.Unlock()
+	for _, c := range conns {
+		c.Close()
+	}
+	return err
 }
 
 func newForwardManager(c *ssh.Client) *ForwardManager {
@@ -108,7 +150,10 @@ func (m *ForwardManager) serve(f *forward) {
 }
 
 func (m *ForwardManager) handle(f *forward, c net.Conn) error {
-	defer c.Close()
+	if !f.hold(c) {
+		return nil
+	}
+	defer f.release(c)
 	dest := net.JoinHostPort(f.spec.DestHost, strconv.Itoa(f.spec.DestPort))
 	var up net.Conn
 	var err error
@@ -123,9 +168,17 @@ func (m *ForwardManager) handle(f *forward, c net.Conn) error {
 	if err != nil {
 		return err
 	}
-	out, in := pipe(c, up)
-	f.bytesUp.Add(out)
-	f.bytesIn.Add(in)
+	if !f.hold(up) {
+		return nil
+	}
+	defer f.release(up)
+	// Out is what leaves this computer. What comes from the far end of a remote
+	// forward goes in.
+	out, in := &f.bytesUp, &f.bytesIn
+	if f.spec.Kind == "remote" {
+		out, in = in, out
+	}
+	countedPipe(c, up, out, in)
 	return nil
 }
 
@@ -238,7 +291,7 @@ func readCString(r io.Reader) (string, error) {
 	return "", errors.New("SOCKS: name too long")
 }
 
-// Stop ends one forward. Established connections finish on their own.
+// Stop ends one forward and the connections through it.
 func (m *ForwardManager) Stop(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -247,7 +300,7 @@ func (m *ForwardManager) Stop(id string) error {
 		return errors.New("not running")
 	}
 	delete(m.active, id)
-	return f.l.Close()
+	return f.stop()
 }
 
 // StopAll ends all forwards.
@@ -255,7 +308,7 @@ func (m *ForwardManager) StopAll() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for id, f := range m.active {
-		f.l.Close()
+		f.stop()
 		delete(m.active, id)
 	}
 }

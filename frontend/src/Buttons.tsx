@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, type Button, type ButtonBar, type HelpSection, type Item, type MacroPreview, type TabInfo } from './api';
+import { chord } from './chord';
 import { MacroEditor } from './macro/MacroEditor';
 import { readAsk, readFor, readIf, readPause, readWait, tokenise, writeAsk, writeFor, writeIf, writePause, writeWait, type Token } from './macro/tokens';
 import { captured, PatternEditor, patternWords, Sample } from './regex/PatternEditor';
-import { attempt, focused, get, openSession, set, toast, useApp, type AppState } from './state';
+import { attempt, focused, get, openSession, saveAndOpen, set, targets, toast, useApp, type AppState } from './state';
 import { stackOf, termOf } from './term';
-import { Btn, Field, Ic, IconBtn, Range, Select, Switch, Text } from './ui';
+import { Btn, Field, Ic, IconBtn, Range, Select, Switch, Text, useFocus } from './ui';
 
 // ---- which bar belongs to a session
 
@@ -24,7 +25,7 @@ export async function press(b: Button) {
   const t = focused(s);
   if (b.action === 'session') return void openSession(b.value);
   if (!t) return toast('Open a session first.');
-  const tabs = b.target === 'all' ? Object.values(s.tabs).filter((x) => x.state === 'open').map((x) => x.id) : [t.id];
+  const tabs = b.target === 'all' ? Object.values(s.tabs).filter((x) => x.state === 'open').map((x) => x.id) : targets(t.id);
   const run = () => {
     if (b.action === 'script') return attempt(api.RunScript(t.id, b.value, []));
     return attempt(api.RunMacro(tabs, b.label, b.value, termOf(t.id)?.term.getSelection() ?? ''));
@@ -123,7 +124,7 @@ export function Bar() {
               <span className="g">{at + 1} of {list.length}</span>
               <Btn label="Move left" onClick={() => move(at - 1)}>←</Btn>
               <Btn label="Move right" onClick={() => move(at + 1)}>→</Btn>
-              <Btn onClick={() => { window.clearTimeout(timer.current); void attempt(api.SaveBar(bar)).then((b) => b && set({ dialog: { kind: 'buttons', bar: b.id, button: b.buttons?.[at]?.id } })); }}>Edit</Btn>
+              <Btn onClick={() => { window.clearTimeout(timer.current); void saveAndOpen(bar, at); }}>Edit</Btn>
               <Btn onClick={() => { const l = [...list]; l.splice(at + 1, 0, { ...list[at], id: '', hotkey: undefined, label: list[at].label + ' copy' }); change(l, at + 1); }}>Duplicate</Btn>
               <Btn onClick={() => change(list.filter((_, i) => i !== at), Math.max(0, at - 1))}>Remove</Btn>
             </>
@@ -167,6 +168,7 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
   const [live, setLive] = useState(false);
   const [preview, setPreview] = useState<MacroPreview>({ questions: [], steps: [] });
   const caret = useRef(0);
+  const root = useFocus();
   const list = bar.buttons ?? [];
   const b = list[Math.min(sel, list.length - 1)] as Button | undefined;
 
@@ -221,7 +223,7 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
   const got = pattern !== null ? captured(pattern, lines) : { found: false, names: [] };
 
   return (
-    <div role="dialog" aria-label="Buttons" onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), close())} className="overlay">
+    <div ref={root} tabIndex={-1} role="dialog" aria-label="Buttons" onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), close())} className="overlay">
       <header className="bar top">
         <h1>Buttons</h1>
         <span className="g" style={{ flex: 1 }}>Bars, macros and hotkeys</span>
@@ -420,14 +422,6 @@ function Hotkey({ value, onChange }: { value: string; onChange: (v: string) => v
     />
   );
 }
-/** "Ctrl+Alt+M" for a key press with a modifier, or a function key. */
-export function chord(e: KeyboardEvent): string {
-  if (['Control', 'Alt', 'Shift', 'Meta', 'AltGraph', 'Dead'].includes(e.key)) return '';
-  const key = e.key.length === 1 ? (/^Digit\d$/.test(e.code) ? e.code[5] : e.key.toUpperCase()) : e.key.replace('Arrow', '');
-  if (!e.ctrlKey && !e.altKey && !e.metaKey && !/^F\d+$/.test(key)) return '';
-  return [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Meta', key === ' ' ? 'Space' : key].filter(Boolean).join('+');
-}
-
 function Help({ onClose, onInsert }: { onClose: () => void; onInsert: (s: string) => void }) {
   const [all, setAll] = useState<HelpSection[]>([]);
   const [tab, setTab] = useState(0);

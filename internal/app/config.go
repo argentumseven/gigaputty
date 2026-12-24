@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -452,8 +453,9 @@ func (a *App) ExportRuleSet(id, path, format string) error { return a.rules.Expo
 
 // Import and export of sessions.
 
-// ImportSessions reads profiles of other programs. source is putty, openssh,
-// reg, csv or ini; path is a file or folder and may be empty for the first two.
+// ImportSessions reads what other programs have stored, without saving it.
+// source is putty, openssh, reg, csv or ini; path is a file or folder and may
+// be empty for the first two.
 func (a *App) ImportSessions(source, path string) (r importer.Result, err error) {
 	switch source {
 	case "putty":
@@ -482,19 +484,78 @@ func (a *App) ImportSessions(source, path string) (r importer.Result, err error)
 	default:
 		err = errors.New("unknown source " + source)
 	}
+	for i := range r.Sessions {
+		if r.Sessions[i].ID == "" {
+			r.Sessions[i].ID = store.NewID()
+		}
+	}
 	return r, err
 }
 
-// AddSessions stores imported sessions below a folder.
-func (a *App) AddSessions(list []model.Session, folder string) (int, error) {
+// AddImport saves what ImportSessions found, except for the sessions in skip.
+// Their folders go below folder.
+func (a *App) AddImport(r importer.Result, skip []string, folder string) error {
+	var errs []error
+	rules := map[string]string{}
+	for _, f := range r.Rules {
+		id, err := a.rules.Import(f.Path)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		rules[importer.RulePrefix+f.Path] = id
+	}
+	if len(r.Rules) > 0 {
+		a.changed("rules", nil)
+	}
+
+	left := map[string]model.Session{}
+	var list []model.Session
+	for _, s := range r.Sessions {
+		if slices.Contains(skip, s.ID) {
+			left[s.ID] = s
+			continue
+		}
+		list = append(list, s)
+	}
 	for i := range list {
-		list[i].ID = ""
-		if folder != "" {
-			list[i].Folder = strings.Trim(folder+"/"+list[i].Folder, "/")
+		s := &list[i]
+		s.Folder = strings.Trim(folder+"/"+s.Folder, "/")
+		// Jump hosts that are not taken over are used by their address.
+		for j, ref := range s.SSH.Jump {
+			if x, ok := left[ref]; ok {
+				s.SSH.Jump[j] = importer.Address(x.Username, x.Host, x.Port)
+			}
+		}
+		var sets []model.RuleSet
+		for _, x := range s.Highlight.Sets {
+			if strings.HasPrefix(x.ID, importer.RulePrefix) {
+				if x.ID = rules[x.ID]; x.ID == "" {
+					continue
+				}
+			}
+			sets = append(sets, x)
+		}
+		if len(sets) == 0 && s.Highlight.Mode == "sets" {
+			s.Highlight.Mode = ""
+		}
+		s.Highlight.Sets = sets
+	}
+	if len(list) > 0 {
+		_, err := a.store.SaveSessions(list...)
+		errs = append(errs, a.changed("sessions", err))
+	}
+	for _, b := range r.Bars {
+		b.ID = ""
+		_, err := a.SaveBar(b)
+		errs = append(errs, err)
+	}
+	for _, h := range r.Hosts {
+		if err := a.hosts.Add(h.Line); err != nil {
+			errs = append(errs, fmt.Errorf("host key of %s: %w", h.Host, err))
 		}
 	}
-	saved, err := a.store.SaveSessions(list...)
-	return len(saved), a.changed("sessions", err)
+	return errors.Join(errs...)
 }
 
 // ExportSessions writes sessions, without passwords, as CSV.

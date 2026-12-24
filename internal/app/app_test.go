@@ -339,3 +339,104 @@ func TestSFTPOnly(t *testing.T) {
 	s.Protocol = model.ProtoSFTP
 	exercise(t, a, w, connect(t, a, w, s), true)
 }
+
+func TestAddImport(t *testing.T) {
+	a, _ := open(t)
+	dir := t.TempDir()
+	put := func(path, data string) {
+		os.MkdirAll(filepath.Dir(dir+path), 0o700)
+		if err := os.WriteFile(dir+path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session := func(host, more string) string {
+		return "S:\"Protocol Name\"=SSH2\nS:\"Hostname\"=" + host + "\nS:\"Username\"=me\nD:\"[SSH2] Port\"=00000016\n" + more
+	}
+	put("/Sessions/gate.ini", session("gate.example", ""))
+	put("/Sessions/old.ini", session("old.example", ""))
+	put("/Sessions/DC/a.ini", session("10.0.0.1", "S:\"Firewall Name\"=Session:gate\nS:\"Keyword Set\"=mine\n"))
+	put("/Sessions/DC/b.ini", session("10.0.0.2", "S:\"Firewall Name\"=Session:old\nS:\"Keyword Set\"=mine\n"))
+	put("/Keywords/Mine.ini", "Z:\"Keyword List V2\"=00000001\n \"up\",0000ff00\n")
+	put("/KnownHosts/a[10.0.0.1]22.pub", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILjiWrlgfLmO1AEpQAqe0jSoummoUKAJOHTeZo9+9s8v\n")
+	put("/ButtonBarV5.ini", "Z:\"Mine\"=00000001\n SEND,\"show clock\\r\",\"Clock\"\n")
+
+	r, err := a.ImportSessions("ini", dir)
+	if err != nil || len(r.Sessions) != 4 || len(r.Warnings) != 0 {
+		t.Fatalf("%v %+v", err, r)
+	}
+	old := ""
+	for _, s := range r.Sessions {
+		if s.Name == "old" {
+			old = s.ID
+		}
+	}
+	if s := a.State(); len(s.Sessions) != 0 {
+		t.Error("reading saved something")
+	}
+	if err := a.AddImport(r, []string{old}, "Imported"); err != nil {
+		t.Fatal(err)
+	}
+	st := a.State()
+	by := map[string]model.Session{}
+	for _, s := range st.Sessions {
+		by[s.Name] = s
+	}
+	x := by["a"]
+	if len(by) != 3 || x.Folder != "Imported/DC" || x.SSH.Jump[0] != by["gate"].ID || by["b"].SSH.Jump[0] != "me@old.example" {
+		t.Errorf("%+v", by)
+	}
+	if sets := x.Highlight.Sets; len(sets) != 1 || strings.HasPrefix(sets[0].ID, "file:") || x.Highlight.Mode != "sets" {
+		t.Errorf("%+v", x.Highlight)
+	}
+	bar := false
+	for _, b := range st.Bars {
+		bar = bar || b.Name == "Mine" && b.Buttons[0].Label == "Clock"
+	}
+	hosts, _ := a.KnownHosts()
+	if !bar || len(hosts) != 2 {
+		t.Errorf("bar %v, hosts %+v", bar, hosts)
+	}
+
+	// Again: the same key is fine, a different one is refused, and without
+	// the rule file the sessions fall back to detection.
+	r.Rules, r.Bars, r.Sessions = nil, nil, nil
+	if err := a.AddImport(r, nil, ""); err != nil {
+		t.Error(err)
+	}
+	r, _ = a.ImportSessions("ini", dir)
+	r.Rules, r.Bars, r.Hosts = nil, nil, r.Hosts[:1]
+	r.Hosts[0].Line = "10.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"
+	if err := a.AddImport(r, nil, "Again"); err == nil || !strings.Contains(err.Error(), "another key") {
+		t.Error(err)
+	}
+	if hosts, _ := a.KnownHosts(); len(hosts) != 2 {
+		t.Errorf("%+v", hosts)
+	}
+	st = a.State()
+	for _, s := range st.Sessions {
+		if s.Folder == "Again/DC" && (s.Highlight.Mode != "" || len(s.Highlight.Sets) != 0) {
+			t.Errorf("%+v", s.Highlight)
+		}
+	}
+}
+
+func TestRecorder(t *testing.T) {
+	r := &recorder{}
+	r.typed("en", "sw1>")
+	r.typed("able\r", "sw1>en")
+	r.shown("sw1>enable") // the echo can come later than Enter
+	r.typed("s3cret\r", "Password: ")
+	r.shown("Password: ")
+	r.typed("sh ru\t\x7f\t\r", "sw1#")
+	r.shown("sw1#show running-config")
+	r.typed("pin\r", "Token: ")
+	r.shown("Token: ***")
+	r.typed("a\rb\r", "sw1#")
+	r.shown("sw1#a")
+	r.shown("output")
+	r.typed("lost", "sw1#")
+	want := `enable\r{{wait:Password:$}}{{?!Hidden input}}\r{{wait:sw1#$}}sh ru\t\r{{wait:Token:$}}{{?!Hidden input}}\r{{wait:sw1#$}}a\r{{?!Hidden input}}\r`
+	if got := r.macro(); got != want {
+		t.Errorf("\n%s\n%s", got, want)
+	}
+}

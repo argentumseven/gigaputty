@@ -1,9 +1,10 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { TabInfo } from './api';
 import { copy } from './bridge';
+import { gets, share, startShell } from './commands';
 import { Files, filesOnly } from './Files';
 import * as L from './layout';
-import { attempt, closeTab, focusTab, focused, get, openSession, set, setSpace, spaceOf, useApp, type Workspace } from './state';
+import { attempt, closeTab, focusTab, focused, get, set, setSpace, spaceOf, useApp, type Workspace } from './state';
 import { Term, termOf } from './term';
 import { api } from './api';
 import { Btn, Ic, IconBtn, Led, Off, Production } from './ui';
@@ -19,24 +20,20 @@ export function Tiles() {
 
 function Empty() {
   const shells = useApp((s) => s.cfg.shells) ?? [];
+  const sessions = useApp((s) => s.cfg.sessions?.length);
   return (
     <div className="tile" style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
         <strong style={{ fontWeight: 600, fontSize: 16 }}>Nothing open here</strong>
         <span className="g">Type an address in the session list, or open a saved session.</span>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-          {shells.slice(0, 4).map((x) => <Btn key={x.name} icon="script" onClick={() => void openShell(x.name)}>{x.name}</Btn>)}
+          {shells.slice(0, 4).map((x) => <Btn key={x.name} icon="script" onClick={() => void startShell(x.name)}>{x.name}</Btn>)}
+          {!sessions && <Btn icon="folder" onClick={() => set({ dialog: { kind: 'import' } })}>Import sessions</Btn>}
         </div>
       </div>
     </div>
   );
 }
-export function openShell(name: string, side?: L.Side) {
-  const x = get().cfg.shells?.find((y) => y.name === name);
-  if (!x) return;
-  return openSession({ id: '', name: x.name, protocol: 'local', ssh: { custom: {} }, telnet: {}, serial: {}, local: { command: x.command, args: x.args }, proxy: {}, terminal: {}, highlight: {}, logging: {}, keepAlive: {} }, side);
-}
-
 function View({ n, w, path }: { n: L.Node; w: Workspace; path: number[] }) {
   const box = useRef<HTMLDivElement>(null);
   if (n.kind === 'leaf') return <Tile l={n} w={w} />;
@@ -76,6 +73,8 @@ function Tile({ l, w }: { l: L.Leaf; w: Workspace }) {
   const tabs = useApp((s) => s.tabs);
   const alert = useApp((s) => s.alert);
   const drag = useApp((s) => s.drag);
+  const find = useApp((s) => s.find);
+  const cast = useApp((s) => s.broadcast);
   const [over, setOver] = useState<L.Side | null>(null);
   const t = tabs[l.active];
   const on = l.tabs.includes(w.focus ?? '');
@@ -106,20 +105,24 @@ function Tile({ l, w }: { l: L.Leaf; w: Workspace }) {
             ))}
           </div>
         ) : (
-          <span {...handle(l.active)} style={{ display: 'flex', alignItems: 'center', gap: 9, cursor: 'grab', overflow: 'hidden' }}>
+          <span {...handle(l.active)} style={{ display: 'flex', alignItems: 'center', gap: 9, cursor: 'grab', overflow: 'hidden', flex: '0 1 auto', minWidth: 0 }}>
             {alert[l.active] ? <Led c="alert" /> : stateLed(t)}
-            <strong style={{ fontWeight: 600 }}>{t?.session.name || t?.session.host}</strong>
+            <strong style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>{t?.session.name || t?.session.host}</strong>
           </span>
         )}
         {t?.session.production && <Production />}
-        {!several && <span className="g hide" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{[t?.session.username, t?.session.host].filter(Boolean).join('@')}</span>}
+        {!several && <span className="g hide" style={{ flex: '0 1000 auto', overflow: 'hidden', textOverflow: 'ellipsis' }}>{[t?.session.username, t?.session.host].filter(Boolean).join('@')}</span>}
         <span style={{ flex: 1 }} />
+        {t && cast.length > 0 && gets(t) && (
+          <button aria-pressed={cast.includes(t.id)} onClick={() => share(t)} title="Keys typed into one of these tiles go to all of them" style={{ fontSize: 12, fontWeight: 600, padding: '1px 8px', borderRadius: 'min(var(--r),4px)', flex: 'none', ...(cast.includes(t.id) ? { background: 'var(--bcast)', color: '#111' } : { border: '1px solid currentColor', opacity: 0.8 }) }}>{cast.includes(t.id) ? 'Shares keys' : 'Left out'}</button>
+        )}
         {t && t.info.protocol && t.state === 'open' && <Security t={t} />}
         <IconBtn icon={w.full ? 'split' : 'fill'} size={22} label={w.full ? 'Show all tiles' : 'Fill the workspace'} onClick={() => (focusTab(l.active), setSpace((x) => ({ ...x, full: !x.full })))} />
         <IconBtn icon="x" size={22} label={`Close ${t?.session.name}`} onClick={() => closeTab(l.active)} />
       </div>
       <div className="scr" style={{ flex: 1, minHeight: 0, position: 'relative', padding: '7px 4px 5px 9px', display: 'flex' }}>
         {t && <TerminalBox key={l.active} tab={l.active} focus={l.active === w.focus} />}
+        {t && find === t.id && <Find key={t.id} tab={t.id} />}
         {t && filesOnly(t) && t.state === 'open' && <div style={{ position: 'absolute', inset: 0, zIndex: 1, display: 'flex', background: 'var(--side)', backgroundColor: 'var(--bg)' }}><Files key={t.id} tab={t} /></div>}
         {t && t.state !== 'open' && t.state !== 'new' && <Status t={t} />}
         {drag && !(l.tabs.length === 1 && l.tabs[0] === drag) && (
@@ -143,6 +146,49 @@ function Tile({ l, w }: { l: L.Leaf; w: Workspace }) {
         )}
       </div>
     </section>
+  );
+}
+
+/** Searches the output, the newest match first. */
+function Find({ tab }: { tab: string }) {
+  const [q, setQ] = useState('');
+  const [regex, setRegex] = useState(false);
+  const [exact, setExact] = useState(false);
+  const [hits, setHits] = useState<{ resultIndex: number; resultCount: number } | null>(null);
+  const css = (n: string) => getComputedStyle(document.querySelector('.app')!).getPropertyValue(n).trim();
+  let bad = false;
+  try {
+    if (regex) new RegExp(q);
+  } catch {
+    bad = true;
+  }
+  const go = (back: boolean, incremental = false) => {
+    const s = termOf(tab)?.search;
+    if (!s || !q || bad) return s?.clearDecorations(), setHits(null);
+    const o = { regex, caseSensitive: exact, incremental, decorations: { matchBackground: css('--find'), activeMatchBackground: css('--acc'), matchOverviewRuler: css('--alert'), activeMatchColorOverviewRuler: css('--acc') } };
+    if (back) s.findPrevious(q, o);
+    else s.findNext(q, o);
+  };
+  useEffect(() => {
+    const d = termOf(tab)?.search.onDidChangeResults(setHits);
+    return () => (d?.dispose(), termOf(tab)?.search.clearDecorations());
+  }, [tab]);
+  useEffect(() => {
+    termOf(tab)?.search.clearDecorations(); // it does not notice changed options by itself
+    go(true, true);
+  }, [q, regex, exact]);
+  const close = () => (set({ find: null }), termOf(tab)?.term.focus());
+  const flag = (on: boolean, text: string, label: string, f: () => void) => <button type="button" className={'btn m' + (on ? ' pri' : '')} aria-pressed={on} aria-label={label} title={label} onClick={f} style={{ height: 26, padding: '0 7px', fontSize: 12 }}>{text}</button>;
+  return (
+    <div role="search" className="tile pop" onKeyDown={(e) => (e.stopPropagation(), e.key === 'Escape' && close())} style={{ position: 'absolute', right: 14, top: 8, zIndex: 2, flexDirection: 'row', alignItems: 'center', gap: 6, padding: 6 }}>
+      <input autoFocus className="f" aria-label="Find in the output" aria-invalid={bad} value={q} spellCheck={false} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), go(!e.shiftKey))} style={{ width: 210, height: 26 }} />
+      {flag(exact, 'Aa', 'Match upper and lower case', () => setExact(!exact))}
+      {flag(regex, '.*', 'Regular expression', () => setRegex(!regex))}
+      <span className={bad ? 'warn' : 'g'} role="status" style={{ minWidth: 58, textAlign: 'center' }}>{bad ? 'Not valid' : !q ? '' : hits?.resultCount ? (hits.resultIndex < 0 ? `${hits.resultCount}+` : `${hits.resultIndex + 1} of ${hits.resultCount}`) : 'No match'}</span>
+      <IconBtn icon="up" size={24} label="Earlier match" onClick={() => go(true)} />
+      <IconBtn icon="down" size={24} label="Later match" onClick={() => go(false)} />
+      <IconBtn icon="x" size={24} label="Close the search" onClick={close} />
+    </div>
   );
 }
 

@@ -72,23 +72,24 @@ type Tab struct {
 
 // TabInfo describes a tab for the user interface.
 type TabInfo struct {
-	ID       string                `json:"id"`
-	Session  model.Session         `json:"session"`
-	Terminal model.TerminalOptions `json:"terminal"`
-	State    string                `json:"state"`
-	Status   string                `json:"status,omitempty"`
-	Error    string                `json:"error,omitempty"`
-	Info     transport.Info        `json:"info"`
-	Detected string                `json:"detected,omitempty"`
-	Logging  string                `json:"logging,omitempty"` // path of the log
-	Since    int64                 `json:"since,omitempty"`   // ms
-	Files    bool                  `json:"files"`             // has a file browser
+	ID        string                `json:"id"`
+	Session   model.Session         `json:"session"`
+	Terminal  model.TerminalOptions `json:"terminal"`
+	State     string                `json:"state"`
+	Status    string                `json:"status,omitempty"`
+	Error     string                `json:"error,omitempty"`
+	Info      transport.Info        `json:"info"`
+	Detected  string                `json:"detected,omitempty"`
+	Logging   string                `json:"logging,omitempty"`   // path of the log
+	Since     int64                 `json:"since,omitempty"`     // ms
+	Files     bool                  `json:"files"`               // has a file browser
+	Recording bool                  `json:"recording,omitempty"` // what is typed becomes a macro
 }
 
 func (t *Tab) info() TabInfo {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	i := TabInfo{ID: t.ID, Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Error: t.err, Info: t.connInfo, Detected: t.detected}
+	i := TabInfo{ID: t.ID, Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Error: t.err, Info: t.connInfo, Detected: t.detected, Recording: t.recorder != nil}
 	if t.log != nil {
 		i.Logging = t.log.Path
 	}
@@ -628,7 +629,7 @@ func (a *App) Input(tab, data string) error {
 	rec := t.recorder
 	t.mu.Unlock()
 	if rec != nil {
-		rec.typed(t, data)
+		rec.typed(data, t.stream.Current())
 	}
 	return t.write(data)
 }

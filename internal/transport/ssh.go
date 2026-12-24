@@ -540,22 +540,39 @@ func forwardAgent(client *ssh.Client) error {
 	return nil
 }
 
-func pipe(a, b io.ReadWriteCloser) (toB, toA int64) {
+func pipe(a, b io.ReadWriteCloser) { countedPipe(a, b, nil, nil) }
+
+type counter struct {
+	io.Writer
+	n *atomic.Int64
+}
+
+func (c counter) Write(b []byte) (int, error) {
+	n, err := c.Writer.Write(b)
+	c.n.Add(int64(n))
+	return n, err
+}
+
+// countedPipe adds the bytes to the counters as they pass.
+func countedPipe(a, b io.ReadWriteCloser, toB, toA *atomic.Int64) {
 	var wg sync.WaitGroup
 	wg.Add(2)
-	cp := func(dst, src io.ReadWriteCloser, n *int64) {
+	cp := func(dst, src io.ReadWriteCloser, n *atomic.Int64) {
 		defer wg.Done()
-		*n, _ = io.Copy(dst, src)
+		if n == nil {
+			io.Copy(dst, src)
+		} else {
+			io.Copy(counter{dst, n}, src)
+		}
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 			cw.CloseWrite()
 		} else {
 			dst.Close()
 		}
 	}
-	go cp(b, a, &toB)
-	go cp(a, b, &toA)
+	go cp(b, a, toB)
+	go cp(a, b, toA)
 	wg.Wait()
 	a.Close()
 	b.Close()
-	return toB, toA
 }

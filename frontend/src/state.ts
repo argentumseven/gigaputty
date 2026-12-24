@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { api, type RuleSets, type Session, type Settings, type State, type TabInfo, type TerminalOptions } from './api';
+import { api, type ButtonBar, type RuleSets, type Session, type Settings, type State, type TabInfo, type TerminalOptions } from './api';
 import { connect, on, type Ask, type Job } from './bridge';
 import * as L from './layout';
 import type { CustomTheme, Mode } from './themes';
@@ -18,7 +18,10 @@ export type Dialog =
   | { kind: 'session'; session: Session; folder?: string }
   | { kind: 'buttons'; bar: string; button?: string }
   | { kind: 'rules'; set: string }
-  | { kind: 'paste'; tab: string; text: string; bracketed: boolean };
+  | { kind: 'paste'; tab: string; text: string }
+  | { kind: 'palette' }
+  | { kind: 'import' }
+  | { kind: 'settings'; page: string };
 /** Small questions of the window itself. They lie on top of an open editor. */
 export type Popup =
   | { kind: 'confirm'; title: string; text: string; ok: string; danger?: boolean; run: () => void }
@@ -49,6 +52,10 @@ export interface AppState {
   dialog: Dialog | null;
   popup: Popup | null;
   drag: string | null;
+  /** The tab whose output is searched. */
+  find: string | null;
+  /** Tabs that get the same keys. */
+  broadcast: string[];
 }
 
 const space = (n: number): Workspace => ({ id: L.newId(), name: `Workspace ${n}`, root: null, focus: null, full: false });
@@ -59,7 +66,7 @@ let state: AppState = {
   tabs: {}, spaces: [first], space: first.id, jobs: [], history: [], asks: [], toasts: [],
   look: { theme: 'faceplate', term: 'follow', custom: [] },
   panels: { side: true, bar: true, pane: null, sideWidth: 214, paneWidth: 300, locked: true },
-  barOf: {}, alert: {}, dialog: null, popup: null, drag: null,
+  barOf: {}, alert: {}, dialog: null, popup: null, drag: null, find: null, broadcast: [],
 };
 const subs = new Set<() => void>();
 
@@ -150,11 +157,21 @@ export async function openSession(s: Session | string, side?: L.Side) {
   return info;
 }
 
+/** Broadcasting to a single tab is no broadcast. */
+export const cut = (list: string[], tab: string) => {
+  const l = list.filter((x) => x !== tab);
+  return l.length > 1 ? l : [];
+};
+/** Where text typed into this tab goes. */
+export const targets = (tab: string) => (state.broadcast.includes(tab) ? state.broadcast.filter((x) => state.tabs[x]?.state === 'open') : [tab]);
+
 export function dropTab(tab: string) {
   set((s) => {
     const { [tab]: _, ...tabs } = s.tabs;
     return {
       tabs,
+      find: s.find === tab ? null : s.find,
+      broadcast: cut(s.broadcast, tab),
       spaces: s.spaces.map((w) => {
         const l = L.leafOf(w.root, tab);
         if (!l) return w;
@@ -175,6 +192,12 @@ export function closeTab(tab: string) {
   if (t && t.state === 'open' && state.cfg.settings.confirmClose) {
     set({ popup: { kind: 'confirm', title: `Close ${t.session.name || 'this session'}?`, text: 'The connection is still open.', ok: 'Close', run: go } });
   } else go();
+}
+
+/** Saves a button bar and opens one of its buttons. */
+export async function saveAndOpen(bar: ButtonBar, at: number) {
+  const b = await attempt(api.SaveBar(bar));
+  if (b) set((s) => ({ cfg: { ...s.cfg, bars: (s.cfg.bars ?? []).map((x) => (x.id === b.id ? b : x)) }, dialog: { kind: 'buttons', bar: b.id, button: b.buttons?.at(at)?.id } }));
 }
 
 // ---- appearance

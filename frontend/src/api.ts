@@ -15,6 +15,7 @@ export interface GeneratedKey { path: string; publicKey: string; fingerprint: st
 export interface HelpEntry { syntax: string; text: string; example?: string; result?: string; }
 export interface HelpSection { title: string; entries: HelpEntry[] | null; }
 export interface HighlightOptions { mode?: string; sets?: RuleSet[]; level?: number; }
+export interface HostKey { host: string; type: string; line: string; }
 export interface Include { id: string; from?: number; }
 export interface Info { protocol: string; remote: string; local?: string; serverVersion?: string; kex?: string; hostKeyAlgo?: string; hostKeySha256?: string; cipherIn?: string; cipherOut?: string; macIn?: string; macOut?: string; banner?: string; weak?: string[]; postQuantum?: boolean; encrypted: boolean; }
 export interface Item { kind: string; text?: string; ms?: number; soft?: boolean; depth: number; }
@@ -36,8 +37,9 @@ export interface ProxyOptions { kind?: string; host?: string; port?: number; use
 export interface Question { label: string; default?: string; choices?: string[]; secret?: boolean; pattern?: string; }
 export interface Recording { width: number; height: number; title: string; events: Event[] | null; }
 export interface Ref { id: string; level?: number; }
-export interface Result { sessions: Session[] | null; warnings: string[] | null; }
+export interface Result { sessions: Session[] | null; bars: ButtonBar[] | null; rules: RuleFile[] | null; hosts: HostKey[] | null; themes: Theme[] | null; warnings: string[] | null; }
 export interface Rule { id: string; name?: string; description?: string; pattern: string; literal?: boolean; matchCase?: boolean; wordMode?: boolean; group?: number; color?: string; background?: string; style?: string; topic?: string; level?: number; disabled?: boolean; set?: string; overridden?: boolean; own?: boolean; layer?: number; silent?: boolean; }
+export interface RuleFile { path: string; name: string; }
 export interface RuleSet { id: string; level?: number; off?: boolean; }
 export interface RuleSets { sets: Set[] | null; palette: PaletteColor[] | null; problems: string[] | null; dir: string; }
 export interface SSHOptions { algorithms?: string; custom: AlgorithmSet; identityFiles?: string[]; noAgent?: boolean; noPublicKey?: boolean; forwardAgent?: boolean; forwardX11?: boolean; x11Display?: string; jump?: string[]; forwards?: PortForward[]; command?: string; noPty?: boolean; env?: string[]; }
@@ -55,15 +57,16 @@ export interface Settings { appearance: string; accent?: string; terminal: Termi
 export interface Snippet { id: string; name: string; folder?: string; body: string; tags?: string[]; }
 export interface State { version: string; dir: string; settings: Settings; folders: string[] | null; sessions: Session[] | null; credentials: Credential[] | null; bars: ButtonBar[] | null; snippets: Snippet[] | null; triggers: Trigger[] | null; vault: Status; shells: LocalShell[] | null; tabs: TabInfo[] | null; problems: string[] | null; }
 export interface Status { mode: string; locked: boolean; items: number; error?: string; }
-export interface TabInfo { id: string; session: Session; terminal: TerminalOptions; state: string; status?: string; error?: string; info: Info; detected?: string; logging?: string; since?: number; files: boolean; }
+export interface TabInfo { id: string; session: Session; terminal: TerminalOptions; state: string; status?: string; error?: string; info: Info; detected?: string; logging?: string; since?: number; files: boolean; recording?: boolean; }
 export interface TelnetOptions { passive?: boolean; noTlsAuth?: boolean; breakIac?: boolean; }
 export interface TerminalOptions { type?: string; encoding?: string; scrollback?: number; fontFamily?: string; fontSize?: number; lineHeight?: number; theme?: string; cursorStyle?: string; cursorBlink?: string; backspace?: string; enterSends?: string; localEcho?: string; implicitCr?: string; charDelayMs?: number; lineDelayMs?: number; promptPattern?: string; timestamps?: string; }
+export interface Theme { name: string; colours: Record<string, string> | null; }
 export interface Trigger { id: string; name: string; pattern: string; matchCase?: boolean; action: string; value?: string; cooldownSec?: number; disabled?: boolean; }
 
 export const api = {
   Ack: (tab: string, n: number) => call<void>('Ack', [tab, n]),
   AddFolder: (path: string) => call<void>('AddFolder', [path]),
-  AddSessions: (list: Session[], folder: string) => call<number>('AddSessions', [list, folder]),
+  AddImport: (r: Result, skip: string[], folder: string) => call<void>('AddImport', [r, skip, folder]),
   Algorithms: () => call<AlgorithmCatalog>('Algorithms', []),
   Answer: (id: string, answer: unknown) => call<void>('Answer', [id, answer]),
   CheckAnswer: (pattern: string, answer: string) => call<string>('CheckAnswer', [pattern, answer]),

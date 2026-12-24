@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -318,8 +320,32 @@ func TestJumpAndForwards(t *testing.T) {
 	if l := fw.List(); len(l) != 3 || l[0].Connections != 4 {
 		t.Errorf("status: %+v", l)
 	}
+	open, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", lp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer open.Close()
+	open.SetDeadline(time.Now().Add(5 * time.Second))
+	fmt.Fprint(open, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+	if _, err := open.Read(make([]byte, 1)); err != nil {
+		t.Fatal(err)
+	}
+	counted := func() bool {
+		return slices.ContainsFunc(fw.List(), func(s ForwardStatus) bool {
+			return s.ID == "l" && s.Open == 1 && s.BytesOut == 45 && s.BytesIn > 100
+		})
+	}
+	for i := 0; !counted(); i++ {
+		if i == 200 {
+			t.Fatalf("an open connection is not counted: %+v", fw.List())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if err := fw.Stop("l"); err != nil {
 		t.Error(err)
+	}
+	if _, err := io.Copy(io.Discard, open); errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Error("a connection outlives its forward")
 	}
 	if _, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", lp)); err == nil {
 		t.Error("stopped forward still listens")

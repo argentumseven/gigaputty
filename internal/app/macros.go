@@ -352,6 +352,12 @@ func (a *App) loadTriggers() {
 // onLine runs for each finished line of output.
 func (t *Tab) onLine(line string) {
 	a := t.app
+	t.mu.Lock()
+	rec := t.recorder
+	t.mu.Unlock()
+	if rec != nil {
+		rec.shown(line)
+	}
 	a.mu.Lock()
 	list := a.triggers
 	a.mu.Unlock()
@@ -393,47 +399,83 @@ func (t *Tab) onLine(line string) {
 
 // recorder turns typed commands into a macro.
 type recorder struct {
-	mu    sync.Mutex
-	buf   strings.Builder
-	line  strings.Builder
-	count int
+	mu     sync.Mutex
+	steps  []recorded
+	line   []rune
+	prompt string // what was on the line before typing
+	typing bool
 }
 
-func (r *recorder) typed(t *Tab, data string) {
+type recorded struct {
+	wait, prompt, text string
+	seen, judged       bool // whether the text was shown, and whether that is known
+}
+
+func (r *recorder) typed(data, current string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.line.Len() == 0 && data != "\r" {
-		// Wait for the prompt that is on screen now before sending this line.
-		if p := strings.TrimSpace(t.stream.Current()); p != "" && r.count > 0 {
-			if len(p) > 40 {
-				p = p[len(p)-40:]
-			}
-			fmt.Fprintf(&r.buf, "{{wait:%s$}}", rx.Quote(p))
-		}
-	}
 	for _, c := range data {
+		if !r.typing {
+			r.typing, r.prompt = true, strings.TrimSpace(current)
+			current = "" // more lines in one go have no prompt yet
+		}
 		switch c {
 		case '\r':
-			// Passwords are not echoed and must not end up in a macro.
-			cur := t.stream.Current()
-			if l := r.line.String(); l != "" && !strings.Contains(cur, strings.TrimSpace(l)) {
-				r.buf.WriteString("{{?!Hidden input}}")
-			} else {
-				r.buf.WriteString(macro.Escape(l))
+			s := recorded{prompt: r.prompt, text: string(r.line)}
+			if p := []rune(r.prompt); len(p) > 0 && len(r.steps) > 0 {
+				s.wait = string(p[max(0, len(p)-40):])
 			}
-			r.buf.WriteString(`\r`)
-			r.line.Reset()
-			r.count++
+			s.judged = s.text == ""
+			r.steps = append(r.steps, s)
+			r.line, r.typing = nil, false
 		case 0x7f, '\b':
-			l := []rune(r.line.String())
-			r.line.Reset()
-			if len(l) > 0 {
-				r.line.WriteString(string(l[:len(l)-1]))
-			}
+			r.line = r.line[:max(0, len(r.line)-1)]
 		default:
-			r.line.WriteRune(c)
+			r.line = append(r.line, c)
 		}
 	}
+}
+
+// shown looks at a finished line of output. Passwords are not echoed and must
+// not end up in a macro, so that the first line after Enter has to show that
+// something was typed after the prompt.
+func (r *recorder) shown(line string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	line = strings.TrimSpace(line)
+	for i := range r.steps {
+		s := &r.steps[i]
+		if s.judged {
+			continue
+		}
+		after, ok := strings.CutPrefix(line, s.prompt)
+		if s.prompt == "" || !ok {
+			text := strings.TrimSpace(s.text)
+			ok = text != "" && strings.HasSuffix(line, text)
+			after = text
+		}
+		s.judged, s.seen = true, ok && strings.Trim(after, " *•") != ""
+		return
+	}
+}
+
+func (r *recorder) macro() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var b strings.Builder
+	for _, s := range r.steps {
+		// Wait for the prompt that was on screen before this line was typed.
+		if s.wait != "" {
+			fmt.Fprintf(&b, "{{wait:%s$}}", rx.Quote(s.wait))
+		}
+		if s.text != "" && !s.seen {
+			b.WriteString("{{?!Hidden input}}")
+		} else {
+			b.WriteString(macro.Escape(s.text))
+		}
+		b.WriteString(`\r`)
+	}
+	return b.String()
 }
 
 // Record starts or stops recording what is typed. Stopping returns the macro.
@@ -443,17 +485,14 @@ func (a *App) Record(tab string, on bool) (string, error) {
 		return "", err
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	if on {
-		t.recorder = &recorder{}
-		return "", nil
-	}
 	r := t.recorder
-	t.recorder = nil
-	if r == nil {
+	if t.recorder = nil; on {
+		t.recorder = &recorder{}
+	}
+	t.mu.Unlock()
+	t.emit()
+	if on || r == nil {
 		return "", nil
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.buf.String() + macro.Escape(r.line.String()), nil
+	return r.macro(), nil
 }

@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react';
-import { Bar, barFor, chord, press } from './Buttons';
+import { Bar, barFor, press } from './Buttons';
+import { chord } from './chord';
+import { broadcastHere, commands, keysOf, runKeys, stopRecording } from './commands';
 import { Dialogs } from './Dialogs';
 import { FilesPane } from './Files';
 import { HighlightPane } from './Highlighting';
 import * as L from './layout';
 import { ServersPane } from './Servers';
 import { Sidebar } from './Sidebar';
-import { addSpace, closeSpace, closeTab, focusTab, focused, get, modeOf, saveSettings, set, setSpace, showSpace, spaceOf, termModeOf, useApp } from './state';
-import { termOf } from './term';
+import { addSpace, closeSpace, focused, get, modeOf, saveSettings, set, setSpace, showSpace, spaceOf, termModeOf, useApp } from './state';
 import { themes, themeStyle, type Mode } from './themes';
-import { openShell, Tiles } from './Tiles';
+import { Tiles } from './Tiles';
+import { TunnelsPane } from './Tunnels';
 import { api } from './api';
 import { Btn, Ic, IconBtn, Led, Moon, Seg, Sun } from './ui';
 
@@ -40,9 +42,12 @@ export function App() {
         {s.panels.pane === 'eye' && <HighlightPane />}
         {s.panels.pane === 'files' && <FilesPane />}
         {s.panels.pane === 'servers' && <ServersPane />}
+        {s.panels.pane === 'tunnels' && <TunnelsPane />}
         <nav className="tile hide" aria-label="Tools" style={{ width: 40, flex: 'none', alignItems: 'center', padding: '6px 0', gap: 4 }}>
           {panes.map(([k, icon, label]) => <IconBtn key={k} icon={icon} size={31} label={label} on={s.panels.pane === k} onClick={() => panel({ pane: s.panels.pane === k ? null : k })} />)}
           <IconBtn icon="edit" size={31} label="Buttons and macros" onClick={() => set({ dialog: { kind: 'buttons', bar: barFor(get(), focused(get()))?.id ?? 'general' } })} />
+          <span style={{ flex: 1 }} />
+          <IconBtn icon="gear" size={31} label="Settings" onClick={() => set({ dialog: { kind: 'settings', page: 'terminal' } })} />
         </nav>
       </div>
       <footer className="bar" style={{ display: 'flex', alignItems: 'center', gap: 16, height: 29, flex: 'none', padding: '0 8px', borderRadius: 'var(--r)', fontSize: 12.5, whiteSpace: 'nowrap', overflow: 'hidden' }}>
@@ -51,12 +56,12 @@ export function App() {
         <button className={s.panels.pane === 'eye' ? '' : 'g'} aria-pressed={s.panels.pane === 'eye'} onClick={() => panel({ pane: s.panels.pane === 'eye' ? null : 'eye' })} style={foot}><Ic n="eye" s={13} />Highlighting</button>
         <span style={{ width: 1, height: 14, background: 'var(--line)' }} />
         <span className="g" style={foot}>{up > 0 && <Led c="up" s={7} />}{up} connected</span>
+        {s.broadcast.length > 0 && <button onClick={broadcastHere} style={{ ...foot, fontWeight: 600, background: 'var(--bcast)', color: '#111', padding: '1px 9px', borderRadius: 'min(var(--r),4px)' }}>Typing into {s.broadcast.length} sessions. Stop</button>}
+        {open.filter((t) => t.recording).map((t) => <button key={t.id} onClick={() => void stopRecording(t)} style={{ ...foot, fontWeight: 600 }}><Led c="alert" s={7} />Recording {t.session.name}. Stop</button>)}
         {logs > 0 && <span className="g hide">Logging {logs}</span>}
         {s.jobs.map((j) => <span key={j.id} style={foot}><Led c="alert" s={7} />{j.name}{j.size ? ` ${Math.round(((j.done ?? 0) / j.size) * 100)} %` : ''}<button onClick={() => void api.StopJob(j.id)} className="g">Stop</button></span>)}
         <span style={{ flex: 1 }} />
-        <span className="g hide">Alt+arrows focus</span>
-        <span className="g hide">Alt+Shift+arrows move the tile</span>
-        <span className="g hide">Alt+Enter fill</span>
+        {['palette', 'find', 'broadcast', 'fill'].map((id) => commands.find((c) => c.id === id)!).map((c) => <button key={c.id} className="g hide" onClick={() => void c.run(focused(s)!, s)} disabled={!!c.when && !c.when(focused(s), s)}>{keysOf(c, s)} {c.name.toLowerCase()}</button>)}
       </footer>
       <div aria-live="polite" style={{ position: 'absolute', right: 60, bottom: 50, zIndex: 60, display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 460 }}>
         {s.toasts.map((t) => (
@@ -69,7 +74,7 @@ export function App() {
     </div>
   );
 }
-const panes = [['eye', 'eye', 'Highlighting'], ['files', 'files', 'Files'], ['servers', 'server', 'Servers on this computer']] as const;
+const panes = [['eye', 'eye', 'Highlighting'], ['files', 'files', 'Files'], ['tunnels', 'tunnel', 'Tunnels'], ['servers', 'server', 'Servers on this computer']] as const;
 const foot = { display: 'flex', gap: 6, alignItems: 'center' } as const;
 
 const drawings: [L.Arrangement | 'full', string, string][] = [
@@ -161,40 +166,10 @@ function sendTo(tab: string, to: string) {
 function keys(e: KeyboardEvent) {
   const s = get();
   if (!s.ready || s.dialog || s.popup || s.asks.length) return;
-  const c = chord(e);
-  if (!c) return;
-  const w = spaceOf(s);
-  const here = w.focus ? L.leafOf(w.root, w.focus) : undefined;
-  const t = focused(s);
-  const term = t && termOf(t.id);
-  const side = { Left: 'left', Right: 'right', Up: 'up', Down: 'down' }[c.split('+').pop()!] as Exclude<L.Side, 'center'> | undefined;
-  const run = (fn: () => unknown) => {
-    e.preventDefault();
-    e.stopPropagation();
-    fn();
-  };
-  if (side && here && (c.startsWith('Alt+Shift+') || /^Alt\+\w+$/.test(c))) {
-    const to = L.neighbour(w.root, here.id, side);
-    if (!to) return run(() => {});
-    const l = L.leaves(w.root).find((x) => x.id === to)!;
-    if (/^Alt\+\w+$/.test(c)) return run(() => focusTab(l.active));
-    // Two tiles change places.
-    return run(() => setSpace((x) => {
-      const swap = (n: L.Node): L.Node => (n.kind === 'split' ? { ...n, children: n.children.map(swap) } : n.id === here.id ? l : n.id === l.id ? here : n);
-      return { ...x, root: swap(x.root!) };
-    }));
-  }
-  if (/^Alt\+[1-9]$/.test(c)) return s.spaces[+c[4] - 1] && run(() => showSpace(s.spaces[+c[4] - 1].id));
-  switch (c) {
-    case 'Alt+Enter': return run(() => setSpace((x) => ({ ...x, full: !x.full })));
-    case 'Ctrl+Shift+C': return run(() => term?.copy());
-    case 'Ctrl+Shift+V': return run(() => void term?.paste());
-    case 'Ctrl+Shift+W': return run(() => t && closeTab(t.id));
-    case 'Ctrl+Shift+T': return run(() => s.cfg.shells?.[0] && openShell(s.cfg.shells[0].name, 'center'));
-    case 'Ctrl+Shift+PageDown': case 'Ctrl+Shift+PageUp': return run(() => {
-      if (here) focusTab(here.tabs[(here.tabs.indexOf(here.active) + (c.endsWith('Down') ? 1 : -1) + here.tabs.length) % here.tabs.length]);
-    });
-  }
-  const b = barFor(s, t)?.buttons?.find((x) => x.hotkey === c);
-  if (b) run(() => void press(b));
+  const b = barFor(s, focused(s))?.buttons?.find((x) => x.hotkey && x.hotkey === chord(e));
+  const done = runKeys(e);
+  if (!done && !b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (!done) void press(b!);
 }

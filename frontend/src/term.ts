@@ -9,7 +9,7 @@ import { clipboard, copy, on, openURL } from './bridge';
 import { Highlighter, type RuleList } from './highlight/client';
 import type { Rule } from './highlight/engine';
 import { Painter, parseColour, type Look } from './highlight/painter';
-import { get, set, subscribe, termModeOf, toast, type AppState } from './state';
+import { get, set, subscribe, termModeOf, toast, type AppState, targets } from './state';
 import { xtermTheme } from './themes';
 
 export const engine = new Highlighter();
@@ -91,7 +91,7 @@ export class Term {
     this.term.loadAddon(new WebLinksAddon((e, url) => (e.ctrlKey || e.metaKey ? openURL(url) : toast('Hold Ctrl and click to open the link'))));
     this.painter = new Painter(this.term, engine);
     this.painter.onPainted = () => this.count();
-    this.term.onData((d) => this.input(d));
+    this.term.onData((d) => this.typed(d));
     this.term.onBinary((d) => this.input(d));
     this.term.onWriteParsed(() => this.painter.update());
     this.term.onRender(() => this.painter.schedule());
@@ -158,6 +158,11 @@ export class Term {
     this.el.remove();
   }
 
+  /** Keys can go to several tabs. What the terminal answers by itself, and the mouse, stays here. */
+  private typed(d: string) {
+    if (/^\x1b(\[[?>=]?[\d;]*\$?[cnRy]|\[[IO]|\[M|\[<|\]|P)/.test(d)) this.input(d);
+    else for (const id of targets(this.tab)) all.get(id)?.input(d);
+  }
   /** Keys go out one call at a time, so that they arrive in order. */
   input(data: string) {
     this.queue += data;
@@ -275,10 +280,15 @@ export class Term {
     if (!t) return;
     const guard = get().cfg.settings.pasteGuard;
     const lines = /[\r\n]./.test(t.trimEnd());
-    const bracketed = this.term.modes.bracketedPasteMode;
-    if (guard === 'always' || (guard !== 'never' && lines) || (get().tabs[this.tab]?.session.production && /[\r\n]/.test(t))) set({ dialog: { kind: 'paste', tab: this.tab, text: t, bracketed } });
-    else void api.Paste(this.tab, t, bracketed).catch((e) => toast(e.message, true));
+    const to = targets(this.tab);
+    if (guard === 'always' || (guard !== 'never' && lines) || (to.some((x) => get().tabs[x]?.session.production) && /[\r\n]/.test(t))) set({ dialog: { kind: 'paste', tab: this.tab, text: t } });
+    else pasteTo(to, t);
   }
+}
+
+/** Pastes into several terminals, each in the way its program wants it. */
+export function pasteTo(tabs: string[], text: string) {
+  for (const id of tabs) void api.Paste(id, text, all.get(id)?.term.modes.bracketedPasteMode ?? false).catch((e) => toast(e.message, true));
 }
 
 on('out', (o) => all.get(o.tab)?.write(o.n, o.data));

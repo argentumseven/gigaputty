@@ -8,6 +8,7 @@ const paths = {
   drag: 'M6 3v.01M10 3v.01M6 8v.01M10 8v.01M6 13v.01M10 13v.01', help: 'M8 1.8a6.2 6.2 0 1 1 0 12.4A6.2 6.2 0 0 1 8 1.8zM6.2 6.3a1.85 1.85 0 1 1 2.7 1.65c-.6.35-.9.7-.9 1.35M8 11.4v.1',
   again: 'M13 8a5 5 0 1 1-1.5-3.5M13 2v3h-3', menu: 'M2.5 4.5h11M2.5 8h11M2.5 11.500h11', edit: 'M3 13l.8-3L11 2.800l2.200 2.200L6 12.200z',
   server: 'M2.5 2.500h11v4.500h-11zM2.500 9h11v4.500h-11zM5 4.750v.01M5 11.250v.01',
+  gear: 'M2 4.500h6M11 4.500h3M9.500 3v3M2 11.500h3M8 11.500h6M6.500 10v3',
   left: 'M2 3h12v10H2zM6 3v10M11.5 6l-2 2 2 2', right: 'M2 3h12v10H2zM10 3v10M4.5 6l2 2-2 2', bottom: 'M2 3h12v10H2zM2 9.5h12M6 5l2 2 2-2',
 };
 export type Icon = keyof typeof paths;
@@ -87,6 +88,15 @@ export const Select = ({ value, options, onChange, label, style }: { value: stri
 export const Range = ({ value, onChange, label, min = 1, max = 5 }: { value: number; onChange: (v: number) => void; label: string; min?: number; max?: number }) => (
   <input type="range" className="rng" min={min} max={max} step={1} value={value} aria-label={label} onChange={(e) => onChange(+e.target.value)} style={{ ['--p' as string]: `${((value - min) / (max - min)) * 100}%` }} />
 );
+
+/** Gives a new full-size editor the keyboard, so that Escape reaches it. */
+export function useFocus() {
+  const r = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!r.current?.contains(document.activeElement)) r.current?.focus();
+  }, []);
+  return r;
+}
 
 /** A window over the main window. Escape and a click beside it close it. */
 export function Modal({ title, children, onClose, width = 460, foot, onSubmit }: { title: string; children: ReactNode; onClose: () => void; width?: number; foot?: ReactNode; onSubmit?: () => void }) {

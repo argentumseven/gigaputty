@@ -2,9 +2,12 @@ import { useEffect, useState } from 'react';
 import { api, type AlgorithmCatalog, type Question, type Session } from './api';
 import type { Ask } from './bridge';
 import { ButtonEditor } from './Buttons';
+import { ImportDialog } from './Import';
+import { Palette } from './Palette';
 import { RuleEditor } from './Rules';
-import { attempt, openSession, set, useApp } from './state';
-import { termOf } from './term';
+import { SettingsDialog } from './Settings';
+import { attempt, openSession, set, targets, useApp } from './state';
+import { pasteTo, termOf } from './term';
 import { Btn, Field, Modal, Seg, Select, Switch, Text } from './ui';
 
 export function Dialogs() {
@@ -16,7 +19,10 @@ export function Dialogs() {
       {d?.kind === 'session' && <SessionDialog key={d.session.id} first={d.session} />}
       {d?.kind === 'buttons' && <ButtonEditor bar={d.bar} button={d.button} />}
       {d?.kind === 'rules' && <RuleEditor first={d.set} />}
-      {d?.kind === 'paste' && <PasteDialog tab={d.tab} text={d.text} bracketed={d.bracketed} />}
+      {d?.kind === 'paste' && <PasteDialog tab={d.tab} text={d.text} />}
+      {d?.kind === 'palette' && <Palette />}
+      {d?.kind === 'settings' && <SettingsDialog first={d.page} />}
+      {d?.kind === 'import' && <ImportDialog />}
       {q?.kind === 'confirm' && (
         <Modal title={q.title} onClose={() => set({ popup: null })} onSubmit={() => (set({ popup: null }), q.run())} foot={<><Btn onClick={() => set({ popup: null })}>Cancel</Btn><Btn pri type="submit" style={q.danger ? { background: 'var(--prod)', color: '#fff' } : undefined}>{q.ok}</Btn></>}>
           <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{q.text}</span>
@@ -38,15 +44,16 @@ function TextDialog({ title, label, value, run }: { title: string; label: string
   );
 }
 
-function PasteDialog({ tab, text, bracketed }: { tab: string; text: string; bracketed: boolean }) {
-  const t = useApp((s) => s.tabs[tab]);
+function PasteDialog({ tab, text }: { tab: string; text: string }) {
+  const tabs = useApp((s) => s.tabs);
+  const to = targets(tab);
   const [v, setV] = useState(text.replace(/\r\n?/g, '\n'));
   const close = () => (set({ dialog: null }), termOf(tab)?.term.focus());
   const n = v.replace(/\n$/, '').split('\n').length;
   return (
-    <Modal width={620} title={`Paste ${n} ${n === 1 ? 'line' : 'lines'} into ${t?.session.name ?? ''}?`} onClose={close} onSubmit={() => (close(), void attempt(api.Paste(tab, v, bracketed)))}
+    <Modal width={620} title={`Paste ${n} ${n === 1 ? 'line' : 'lines'} into ${to.length > 1 ? `${to.length} sessions` : tabs[tab]?.session.name ?? ''}?`} onClose={close} onSubmit={() => (close(), pasteTo(to, v))}
       foot={<><Btn onClick={close}>Cancel</Btn><Btn onClick={() => setV(v.split('\n').map((l) => l.trim()).filter(Boolean).join('\n'))}>Trim lines</Btn><Btn pri type="submit">Paste</Btn></>}>
-      {t?.session.production && <span className="bad">This is a production session.</span>}
+      {to.some((x) => tabs[x]?.session.production) && <span className="bad">{to.length > 1 ? 'A production session is among them.' : 'This is a production session.'}</span>}
       <textarea className="f m" aria-label="Text to paste" value={v} onChange={(e) => setV(e.target.value)} spellCheck={false} style={{ height: 260, padding: '8px 10px', resize: 'vertical', fontSize: 12.5 }} />
     </Modal>
   );
