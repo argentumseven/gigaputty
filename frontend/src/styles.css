@@ -51,9 +51,9 @@ html,body,#root{height:100%}body{overflow:hidden}
 .app .crit>span{font-weight:500;opacity:.78}
 .app .crit.full{padding:0 6px;border-radius:3px;background:color-mix(in srgb,var(--lv) 22%,transparent)}.app .crit.full>span{font-weight:600;opacity:1}
 .app button.crit:hover{background:color-mix(in srgb,var(--lv) 36%,transparent)}
-.app .levels{display:flex;height:31px}
-.app .levels button{flex:1;padding:0;justify-content:center;font-weight:600;font-variant-numeric:tabular-nums;color:var(--sub)}
-.app .levels button:first-child{flex:0 0 92px;font-weight:500}
-.app .levels button:hover{color:var(--ink);background:color-mix(in srgb,var(--lv,var(--sub)) 16%,transparent)}
-.app .levels button[aria-checked=true]{background:var(--lv);color:#14161a}
-.app .levels button:first-child[aria-checked=true]{background:color-mix(in srgb,var(--sub) 26%,transparent);color:var(--ink)}
+.app .levels{display:flex;align-items:center;justify-content:space-between;height:40px;padding:0 6px;border-radius:min(var(--r),20px)}
+.app .levels button{flex:none;width:29px;height:29px;padding:0;justify-content:center;border-radius:min(var(--r) * 9,15px);font-size:14px;font-weight:600;line-height:1;color:var(--sub)}
+.app .levels button:first-child{width:auto;padding:0 13px;font-weight:500}
+.app .levels button:hover{color:var(--ink);background:color-mix(in srgb,var(--lv,var(--sub)) 20%,transparent)}
+.app .levels button[aria-checked=true]{background:var(--lv);color:#14161a;font-weight:700}
+.app .levels button:first-child[aria-checked=true]{background:color-mix(in srgb,var(--sub) 26%,transparent);color:var(--ink);font-weight:500}
