@@ -1,3 +1,6 @@
+// Old equipment has RSA keys shorter than 1024 bits.
+//go:debug rsa1024min=0
+
 // Command devserver runs the application without a window: the user interface
 // is opened in a browser instead. It exists for development and the tests and
 // is not part of a release.
@@ -28,8 +31,6 @@ import (
 	"github.com/argentumseven/gigaputty/internal/rpc"
 	"github.com/argentumseven/gigaputty/internal/store"
 )
-
-//go:debug rsa1024min=0
 
 // browser replaces the desktop window. File dialogs are asked in the page.
 type browser struct {

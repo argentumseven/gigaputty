@@ -169,6 +169,7 @@ type HighlightOptions struct {
 type RuleSet struct {
 	ID    string `json:"id"`
 	Level int    `json:"level,omitempty"`
+	Off   bool   `json:"off,omitempty"` // listed but not used
 }
 
 type LogOptions struct {

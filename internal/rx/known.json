@@ -1,0 +1,15 @@
+[
+ {"id":"ipv4","label":"IPv4","group":"Network","src":"(?:(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(?:\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){3})","yes":["10.0.0.1","255.255.255.0"],"no":["10.0.0","host"]},
+ {"id":"cidr","label":"IP prefix","group":"Network","src":"(?:\\d{1,3}(?:\\.\\d{1,3}){3}/\\d{1,2})","yes":["10.40.0.0/16","0.0.0.0/0"],"no":["10.40.0.0","Gi1/0/1"]},
+ {"id":"ipv6","label":"IPv6","group":"Network","src":"(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?=[0-9A-Fa-f:]*::)[0-9A-Fa-f:]{2,39})","yes":["fe80::250:56ff:fea1:7c2e","::1","2001:db8:0:0:0:0:0:1"],"no":["09:14:02","00:50:56:a1:7c:2e"]},
+ {"id":"mac","label":"MAC","group":"Network","src":"(?:(?:[0-9A-Fa-f]{4}\\.){2}[0-9A-Fa-f]{4}|(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2})","yes":["0050.56a1.7c2e","00:50:56:a1:7c:2e","00-50-56-A1-7C-2E"],"no":["10.0.0.1","0050.56a1"]},
+ {"id":"port","label":"Interface","group":"Network","src":"(?:(?:(?:Gi|Te|Twe|Fo|Fi|Hu|Fa|Eth|Et|Po|Vl|Lo|Tu|Se|Bu|mgmt)[A-Za-z]*(?:-[A-Za-z]+)?|(?:ge|xe|et|ae|irb|lo|vlan|eth|ens|eno|bond|br|port)-?)\\d+(?:[/:]\\d+)*(?:\\.\\d+)?)","yes":["Gi1/0/14","TenGigabitEthernet1/1/1","ge-0/0/2.100","Vlan10","Port-channel1","ens192","ae0"],"no":["1/0/14","up","10.0.0.1"]},
+ {"id":"vlan","label":"VLAN","group":"Network","src":"(?:\\b(?:409[0-4]|40[0-8]\\d|[1-3]\\d{3}|[1-9]\\d{0,2})\\b)","yes":["1","10","4094"],"no":["0","4095","5000"]},
+ {"id":"host","label":"Host name","group":"Network","src":"(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*)","yes":["core-sw-01","web-02.example.com"],"no":["-","!!"]},
+ {"id":"percent","label":"Percentage","group":"Common","src":"(?:\\d{1,3}(?:\\.\\d+)?\\s?%)","yes":["98%","4.5 %"],"no":["98"]},
+ {"id":"size","label":"Size","group":"Common","src":"(?:\\d+(?:\\.\\d+)?\\s?(?:[KMGTP]i?B?|bytes|B)\\b)","yes":["1.1G","212 GB","1500 bytes","512MiB"],"no":["1500","12 Gi1"]},
+ {"id":"time","label":"Time","group":"Common","src":"(?:\\d{1,2}:\\d{2}(?::\\d{2}(?:[.,]\\d+)?)?)","yes":["09:14","09:14:02.118"],"no":["0914"]},
+ {"id":"date","label":"Date","group":"Common","src":"(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}/\\d{4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) {1,2}\\d{1,2})","yes":["2026-12-24","12/24/2026","Dec 24","Dec  4"],"no":["24"]},
+ {"id":"path","label":"Path","group":"Common","src":"(?:(?:/[\\w.@+-]+)+/?|[A-Za-z]:\\\\[^\\s\"<>|]*)","yes":["/etc/ssl/web.pem","C:\\Windows\\System32"],"no":["web.pem"]},
+ {"id":"prompt","label":"Prompt at the end","group":"Common","src":"(?:[\\w.@:~/()\\[\\] \\\\-]*[#>$%] ?$)","yes":["core-sw-01#","root@web-02:~# ","PS C:\\Users>"],"no":["Password: "]}
+]
