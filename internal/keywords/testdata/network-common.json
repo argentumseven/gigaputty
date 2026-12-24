@@ -1,0 +1,7 @@
+[
+["inet 10.20.30.1/24 brd 10.20.30.255 mask 255.255.255.0 wildcard 0.0.0.255", {"10.20.30.1/24": "address", "255.255.255.0": "netmask", "0.0.0.255": "netmask"}],
+["2001:db8::1/64 via fe80::1%eth0 lladdr 00:1a:2b:3c:4d:5e or 001a.2b3c.4d5e", {"2001:db8::1/64": "address", "fe80::1%eth0": "netmask", "00:1a:2b:3c:4d:5e": "identity", "001a.2b3c.4d5e": "identity"}],
+["https://10.0.0.1:8443/login", {"https://10.0.0.1:8443/login": "info"}],
+["arp 00e0-fc12-3456 and 00e0fc-123456 or ff:ff:ff:ff:ff:ff", {"00e0-fc12-3456": "identity", "00e0fc-123456": "identity", "ff:ff:ff:ff:ff:ff": "muted"}],
+["169.254.18.4 then 0.0.0.0/0 then 224.0.0.5 then 203.0.113.9", {"169.254.18.4": "warn", "0.0.0.0/0": "route", "224.0.0.5": "vlan", "203.0.113.9": "info"}]
+]

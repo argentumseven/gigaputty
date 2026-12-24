@@ -23,18 +23,20 @@ var builtin embed.FS
 
 // Set is one .ini file.
 type Set struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Description  string   `json:"description,omitempty"`
-	Category     string   `json:"category,omitempty"`
-	Builtin      bool     `json:"builtin"`
-	WordMode     bool     `json:"wordMode,omitempty"` // patterns must match whole blank separated words
-	MatchCase    bool     `json:"matchCase,omitempty"`
-	Include      []string `json:"include,omitempty"`
-	Detect       string   `json:"detect,omitempty"`
-	DetectOutput string   `json:"detectOutput,omitempty"`
-	Rules        []Rule   `json:"rules"`
-	Samples      []string `json:"samples,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Category    string `json:"category,omitempty"`
+	Builtin     bool   `json:"builtin"`
+	WordMode    bool   `json:"wordMode,omitempty"` // patterns must match whole blank separated words
+	MatchCase   bool   `json:"matchCase,omitempty"`
+	// Include adds other sets below this one. A set without rules of its own
+	// that includes several others is a collection.
+	Include      []Include `json:"include,omitempty"`
+	Detect       string    `json:"detect,omitempty"`
+	DetectOutput string    `json:"detectOutput,omitempty"`
+	Rules        []Rule    `json:"rules"`
+	Samples      []string  `json:"samples,omitempty"`
 }
 
 // Rule colours the text matched by a regular expression.
@@ -50,9 +52,29 @@ type Rule struct {
 	Color       string `json:"color,omitempty"` // palette name or #rrggbb
 	Background  string `json:"background,omitempty"`
 	Style       string `json:"style,omitempty"` // bold, underline, reverse; comma separated
+	Topic       string `json:"topic,omitempty"` // heading in the rule list
+	Level       int    `json:"level,omitempty"` // thoroughness step from which the rule is shown, 1 to MaxLevel
 	Disabled    bool   `json:"disabled,omitempty"`
 	Set         string `json:"set,omitempty"`
 	Overridden  bool   `json:"overridden,omitempty"`
+
+	// Set by Resolve.
+	Layer  int  `json:"layer,omitempty"`  // index of the active set the rule came from
+	Silent bool `json:"silent,omitempty"` // above the chosen level, see Resolve
+}
+
+// Thoroughness steps: 1 problems, 2 states, 3 names and addresses, 4 detail,
+// 5 everything.
+const (
+	DefaultLevel = 3
+	MaxLevel     = 5
+)
+
+// Include refers to another set. Its rules are not shown below step From, so
+// that a file without levels of its own can take part in the scale.
+type Include struct {
+	ID   string `json:"id"`
+	From int    `json:"from,omitempty"`
 }
 
 // Override is a user change to a single rule. Nil fields are unchanged.
@@ -60,6 +82,7 @@ type Override struct {
 	Color      *string `json:"color,omitempty"`
 	Background *string `json:"background,omitempty"`
 	Style      *string `json:"style,omitempty"`
+	Level      *int    `json:"level,omitempty"`
 	Disabled   *bool   `json:"disabled,omitempty"`
 }
 
@@ -73,19 +96,28 @@ type PaletteColor struct {
 }
 
 var defaultPalette = []PaletteColor{
-	{Name: "good", Label: "Good, up, allowed", Dark: "#7ee787", Light: "#1a7f37"},
+	{Name: "critical", Label: "Failing now, dangerous", Dark: "#ff5470", Light: "#b0003a"},
 	{Name: "bad", Label: "Bad, down, denied", Dark: "#ff7b72", Light: "#c0261c"},
 	{Name: "warn", Label: "Warning, transitional", Dark: "#f2cc60", Light: "#8a5a00"},
+	{Name: "good", Label: "Good, up, allowed", Dark: "#7ee787", Light: "#1a7f37"},
+	{Name: "expected", Label: "Normal, nothing to do", Dark: "#a9cfa4", Light: "#3f7046"},
 	{Name: "info", Label: "Informational", Dark: "#79c0ff", Light: "#0550ae"},
+	{Name: "muted", Label: "Unimportant", Dark: "#8b949e", Light: "#667079"},
 	{Name: "address", Label: "Addresses, accounts", Dark: "#56d4dd", Light: "#0b6e75"},
+	{Name: "netmask", Label: "Netmasks, link-local", Dark: "#75a9b0", Light: "#44737a"},
 	{Name: "interface", Label: "Interfaces, zones", Dark: "#d2a8ff", Light: "#6639ba"},
+	{Name: "vlan", Label: "VLANs, areas, VRFs", Dark: "#9ad6c4", Light: "#2b6a59"},
+	{Name: "route", Label: "Route metrics, communities", Dark: "#ffcf9e", Light: "#8f4b12"},
 	{Name: "protocol", Label: "Protocols", Dark: "#ffa657", Light: "#a04100"},
-	{Name: "identity", Label: "MACs, serials, IDs", Dark: "#b6a4e8", Light: "#584a99"},
-	{Name: "number", Label: "Numbers, sizes", Dark: "#a5d6ff", Light: "#0a4a8a"},
-	{Name: "keyword", Label: "Keywords, resources", Dark: "#ff9bce", Light: "#a40e6e"},
+	{Name: "identity", Label: "MACs, serials, models", Dark: "#b6a4e8", Light: "#584a99"},
+	{Name: "user", Label: "User names", Dark: "#f5b8e0", Light: "#8e2f74"},
+	{Name: "number", Label: "Numbers, rates, sizes", Dark: "#a5d6ff", Light: "#0a4a8a"},
+	{Name: "time", Label: "Times, uptimes", Dark: "#93a7bd", Light: "#566a7e"},
+	{Name: "keyword", Label: "Keywords, sections", Dark: "#ff9bce", Light: "#a40e6e"},
+	{Name: "command", Label: "Commands, options", Dark: "#c3cdfb", Light: "#3b4a8f"},
 	{Name: "string", Label: "Paths, strings", Dark: "#c9d17a", Light: "#5b6300"},
+	{Name: "comment", Label: "Comments", Dark: "#86998a", Light: "#5c6b60"},
 	{Name: "prompt", Label: "Prompts", Dark: "#58a6ff", Light: "#0969da"},
-	{Name: "muted", Label: "Unimportant", Dark: "#8b949e", Light: "#6e7781"},
 }
 
 type customisation struct {
@@ -236,6 +268,9 @@ func applyOverrides(s *Set, o map[string]Override) Set {
 		if v.Style != nil {
 			r.Style = *v.Style
 		}
+		if v.Level != nil {
+			r.Level = clampLevel(*v.Level)
+		}
 		if v.Disabled != nil {
 			r.Disabled = *v.Disabled
 		}
@@ -243,15 +278,28 @@ func applyOverrides(s *Set, o map[string]Override) Set {
 	return out
 }
 
+// Ref is an active set. Several can be active at once; the first one wins
+// where their rules overlap. Level 0 means DefaultLevel.
+type Ref struct {
+	ID    string `json:"id"`
+	Level int    `json:"level,omitempty"`
+}
+
 // Resolve flattens sets and their includes into one priority ordered list.
-func (l *Library) Resolve(ids []string) []Rule {
+//
+// Rules above the chosen level are returned as Silent. A silent rule still
+// claims the text it matches, without colouring it: later rules of the same
+// layer may only paint that text in the same colour. Without this a lower
+// level would show wrong colours, for example the "down" in "administratively
+// down" as a fault because the rule that knows better is hidden.
+func (l *Library) Resolve(refs []Ref) []Rule {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	c := l.load()
 	rules := []Rule{}
 	seen := map[string]bool{}
-	var add func(id string)
-	add = func(id string) {
+	var add func(id string, layer, level, from int)
+	add = func(id string, layer, level, from int) {
 		if seen[id] {
 			return
 		}
@@ -261,17 +309,23 @@ func (l *Library) Resolve(ids []string) []Rule {
 			return
 		}
 		for _, r := range applyOverrides(s, c.Rules[id]).Rules {
-			if !r.Disabled {
-				r.Set = id
-				rules = append(rules, r)
+			if r.Disabled {
+				continue
 			}
+			r.Set, r.Layer = id, layer
+			r.Level = min(max(r.Level, from, 1), MaxLevel)
+			r.Silent = r.Level > level
+			rules = append(rules, r)
 		}
 		for _, inc := range s.Include {
-			add(inc)
+			add(inc.ID, layer, level, max(from, inc.From))
 		}
 	}
-	for _, id := range ids {
-		add(id)
+	for i, r := range refs {
+		if r.Level == 0 {
+			r.Level = DefaultLevel
+		}
+		add(r.ID, i, r.Level, 1)
 	}
 	return rules
 }
@@ -464,7 +518,7 @@ func (l *Library) Export(id, path, format string) error {
 	if format != "list" {
 		return os.WriteFile(path, Format(&c), 0o644)
 	}
-	c.Rules = l.Resolve([]string{id})
+	c.Rules = l.Resolve([]Ref{{id, MaxLevel}})
 	return os.WriteFile(path, formatList(&c, l.Palette()), 0o644)
 }
 
@@ -488,7 +542,7 @@ func (l *Library) Detect(version, output string) string {
 		n := 0
 		for len(s.Include) > 0 && n < 10 {
 			n++
-			next, err := l.get(s.Include[0])
+			next, err := l.get(s.Include[0].ID)
 			if err != nil {
 				break
 			}

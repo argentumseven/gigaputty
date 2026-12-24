@@ -19,7 +19,7 @@ func newLib(t *testing.T) *Library {
 func TestBuiltinSets(t *testing.T) {
 	l := newLib(t)
 	sets, problems := l.List()
-	if len(sets) != 14 || len(problems) != 0 {
+	if len(sets) != 24 || len(problems) != 0 {
 		t.Fatalf("%d sets, problems %v", len(sets), problems)
 	}
 	for _, s := range sets {
@@ -27,8 +27,8 @@ func TestBuiltinSets(t *testing.T) {
 			t.Errorf("%s: incomplete metadata", s.ID)
 		}
 		for _, inc := range s.Include {
-			if _, err := l.get(inc); err != nil {
-				t.Errorf("%s includes unknown set %s", s.ID, inc)
+			if _, err := l.get(inc.ID); err != nil {
+				t.Errorf("%s includes unknown set %s", s.ID, inc.ID)
 			}
 		}
 		for _, r := range s.Rules {
@@ -84,7 +84,7 @@ func TestImportExportAndOverrides(t *testing.T) {
 	if err != nil || id != "my-words" {
 		t.Fatalf("%q, %v", id, err)
 	}
-	if got, want := len(l.Resolve([]string{id})), len(l.Resolve([]string{"cisco-ios"})); got != want {
+	if got, want := len(l.Resolve([]Ref{{id, 5}})), len(l.Resolve([]Ref{{"cisco-ios", 5}})); got != want {
 		t.Errorf("%d rules after a round trip, want %d", got, want)
 	}
 
@@ -104,24 +104,41 @@ func TestImportExportAndOverrides(t *testing.T) {
 		return nil
 	}
 	// Overrides also reach sets that include the changed one.
-	rules := l.Resolve([]string{"cisco-nxos"})
+	rules := l.Resolve([]Ref{{"arista-eos", 5}})
 	if r := find(rules, "up"); r == nil || r.Color != red {
 		t.Errorf("override not applied: %+v", r)
 	}
 	if find(rules, "down") != nil {
 		t.Error("disabled rule still active")
 	}
+	shown := func(level int) (n int) {
+		for _, r := range l.Resolve([]Ref{{"cisco-ios", level}}) {
+			if !r.Silent {
+				n++
+			}
+		}
+		return n
+	}
+	for level := 2; level <= MaxLevel; level++ {
+		if shown(level) <= shown(level-1) {
+			t.Errorf("step %d shows no more than step %d", level, level-1)
+		}
+	}
+	both := l.Resolve([]Ref{{"cisco-ios", 5}, {"linux-admin", 2}})
+	if both[0].Set != "cisco-ios" || both[len(both)-1].Set != "linux-admin" {
+		t.Error("sets are not stacked in order")
+	}
 	dup, err := l.Duplicate("cisco-ios", "Mine")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := find(l.Resolve([]string{dup}), "up"); r == nil || r.Color != red {
+	if r := find(l.Resolve([]Ref{{dup, 5}}), "up"); r == nil || r.Color != red {
 		t.Error("duplicate lost the override")
 	}
 	if err := l.ResetSet("cisco-ios"); err != nil {
 		t.Fatal(err)
 	}
-	if r := find(l.Resolve([]string{"cisco-ios"}), "up"); r.Color != "good" {
+	if r := find(l.Resolve([]Ref{{"cisco-ios", 5}}), "up"); r.Color != "good" {
 		t.Error("reset did not restore the default")
 	}
 	if err := l.Delete("cisco-ios"); err == nil {
@@ -132,7 +149,7 @@ func TestImportExportAndOverrides(t *testing.T) {
 			t.Errorf("accepted set name %q", bad)
 		}
 	}
-	if err := l.SetPalette("good", "#00ff00", ""); err != nil {
+	if err := l.SetPalette("critical", "#00ff00", ""); err != nil {
 		t.Fatal(err)
 	}
 	if p := l.Palette(); !p[0].Changed || p[0].Dark != "#00ff00" || p[0].Light != defaultPalette[0].Light {
@@ -150,7 +167,7 @@ func TestDetect(t *testing.T) {
 		{"SSH-2.0-Cisco-1.25", "", "cisco-ios"},
 		{"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13", "", "linux-admin"},
 		{"SSH-2.0-OpenSSH_for_Windows_9.5", "", "windows-admin"},
-		{"SSH-2.0-OpenSSH_7.5", "Cisco Nexus Operating System (NX-OS) Software", "cisco-nxos"},
+		{"SSH-2.0-OpenSSH_7.5", "Cisco Nexus Operating System (NX-OS) Software", "cisco-ios"},
 		{"SSH-2.0-OpenSSH_7.5", "--- JUNOS 21.4R3 Kernel 64-bit", "juniper-junos"},
 		{"SSH-2.0-Cisco-1.25", "Type help or '?' for a list of available commands.", "cisco-asa"},
 		{"", "Microsoft Windows [Version 10.0.22631]", "windows-admin"},
@@ -159,5 +176,42 @@ func TestDetect(t *testing.T) {
 		if got := l.Detect(tc.version, tc.output); got != tc.want {
 			t.Errorf("Detect(%q, %q) = %q, want %q", tc.version, tc.output, got, tc.want)
 		}
+	}
+}
+
+// A collection scales files that have no levels of their own, and the text a
+// hidden rule claims must not be coloured by a later one.
+func TestCollection(t *testing.T) {
+	l := newLib(t)
+	os.MkdirAll(l.Dir(), 0o700)
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(l.Dir(), name+".ini"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("alarms", "[rule: alarm]\npattern = ALARM\ncolor = bad\n")
+	write("sites", "[rule: site]\npattern = AP-\\w+\ncolor = user\n\n[rule: rack]\npattern = RACK\\d+\ncolor = user\nlevel = 5\n")
+	write("campus", "[set]\nname = Campus\ninclude = alarms, sites:3, cisco-ios\n")
+	state := func(level int) map[string]bool {
+		m := map[string]bool{}
+		for _, r := range l.Resolve([]Ref{{"campus", level}, {"linux-admin", 5}}) {
+			m[r.ID] = !r.Silent
+			if want := 0; r.Set == "linux-admin" {
+				want = 1
+				if r.Layer != want {
+					t.Fatalf("layer %d", r.Layer)
+				}
+			}
+		}
+		return m
+	}
+	for level, want := range map[int][3]bool{1: {true, false, false}, 3: {true, true, false}, 5: {true, true, true}} {
+		if m := state(level); [3]bool{m["alarm"], m["site"], m["rack"]} != want {
+			t.Errorf("step %d: %v %v %v", level, m["alarm"], m["site"], m["rack"])
+		}
+	}
+	s, _ := l.get("campus")
+	if again, err := Parse("campus", Format(s)); err != nil || !reflect.DeepEqual(again.Include, s.Include) {
+		t.Errorf("includes after a round trip: %v %v", again, err)
 	}
 }

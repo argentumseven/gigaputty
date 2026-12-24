@@ -1,0 +1,17 @@
+[
+["leaf1#show mlag", {"leaf1#": "prompt", "show": "command"}],
+["state                              :              Active", {"state                              :              Active": "good"}],
+["config-sanity                      :        inconsistent", {"config-sanity                      :        inconsistent": "bad"}],
+["Active-partial                     :                   2", {"Active-partial                     :                   2": "bad"}],
+["Active-partial                     :                   0", {"Active-partial                     :                   0": "muted"}],
+["Et49/1    peer-link    connected    trunk    full   100G   100GBASE-SR4", {"Et49/1": "interface", "connected": "good", "100GBASE-SR4": "identity"}],
+["Et12      server-04    errdisabled  120      auto   auto   10GBASE-SR", {"errdisabled": "bad"}],
+["  10.255.0.1       4 65001         9120      9118    0    0   3w2d Estab   214    214", {"Estab": "good"}],
+["  10.255.0.3       4 65001          120       118    0    0 00:10:12 Active", {"Active": "bad"}],
+["  10.255.0.4       4 65001          120       118    0    0 00:10:12 Idle(Admin)", {"Idle(Admin)": "warn"}],
+[" * >     RD: 10.255.1.2:120 mac-ip 0050.56a1.7c2e", {"RD: 10.255.1.2:120 mac-ip": "protocol", "0050.56a1.7c2e": "identity"}],
+["Software image version: 4.29.3M", {"Software image version: 4.29.3M": "info"}],
+["Arista DCS-7280SR3-48YC8-F", {"DCS-7280SR3-48YC8-F": "identity"}],
+["2       PWR-500AC-F         500W    0.00A    0.00A     0.0W  Power Loss", {"Power Loss": "bad"}],
+["Dec 24 09:14:02 leaf1 Ebra: %LINEPROTO-5-UPDOWN: Line protocol on Interface Ethernet12, changed state to down", {"Ebra": "identity", "%LINEPROTO-5-UPDOWN:": "info", "Ethernet12": "interface", "down": "bad"}]
+]

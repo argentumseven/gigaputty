@@ -115,7 +115,11 @@ func parseNative(id, text string) (*Set, error) {
 			case "category":
 				s.Category = value
 			case "include":
-				s.Include = splitList(value)
+				for _, v := range splitList(value) {
+					name, from, _ := strings.Cut(v, ":")
+					n, _ := strconv.Atoi(strings.TrimSpace(from))
+					s.Include = append(s.Include, Include{strings.TrimSpace(name), clampLevel(n)})
+				}
 			case "detect":
 				s.Detect = value
 			case "detect-output":
@@ -149,6 +153,11 @@ func parseNative(id, text string) (*Set, error) {
 				rule.MatchCase = parseBool(value)
 			case "whole-words":
 				rule.WordMode = parseBool(value)
+			case "topic":
+				rule.Topic = value
+			case "level":
+				n, _ := strconv.Atoi(value)
+				rule.Level = clampLevel(n)
 			case "enabled":
 				rule.Disabled = !parseBool(value)
 			}
@@ -185,7 +194,15 @@ func Format(s *Set) []byte {
 	kv("category", s.Category)
 	kv("detect", s.Detect)
 	kv("detect-output", s.DetectOutput)
-	kv("include", strings.Join(s.Include, ", "))
+	var inc []string
+	for _, i := range s.Include {
+		if i.From > 1 {
+			inc = append(inc, i.ID+":"+strconv.Itoa(i.From))
+		} else {
+			inc = append(inc, i.ID)
+		}
+	}
+	kv("include", strings.Join(inc, ", "))
 	flag("match-case", s.MatchCase)
 	flag("whole-words", s.WordMode)
 	for _, r := range s.Rules {
@@ -194,6 +211,10 @@ func Format(s *Set) []byte {
 			name = r.ID
 		}
 		fmt.Fprintf(&b, "\n[rule: %s]\n", strings.NewReplacer("[", "(", "]", ")").Replace(oneLine(name)))
+		kv("topic", r.Topic)
+		if r.Level > 0 {
+			kv("level", strconv.Itoa(r.Level))
+		}
 		kv("description", r.Description)
 		if r.Literal {
 			kv("text", r.Pattern)
@@ -322,3 +343,6 @@ func formatList(s *Set, palette []PaletteColor) []byte {
 	}
 	return b.Bytes()
 }
+
+// clampLevel keeps 0 as "not given".
+func clampLevel(n int) int { return min(max(n, 0), MaxLevel) }

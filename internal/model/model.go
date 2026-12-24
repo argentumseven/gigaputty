@@ -146,8 +146,18 @@ type TerminalOptions struct {
 }
 
 type HighlightOptions struct {
-	Mode string   `json:"mode,omitempty"` // "" (auto), auto, sets, off
-	Sets []string `json:"sets,omitempty"`
+	Mode string `json:"mode,omitempty"` // "" (auto), auto, sets, off
+	// Sets are active together, the first one wins. In auto mode they are
+	// added below the detected set.
+	Sets []RuleSet `json:"sets,omitempty"`
+	// Level is the thoroughness of the detected set, 1 to 5. 0 is the default.
+	Level int `json:"level,omitempty"`
+}
+
+// RuleSet is an active highlight set with its thoroughness, 1 to 5.
+type RuleSet struct {
+	ID    string `json:"id"`
+	Level int    `json:"level,omitempty"`
 }
 
 type LogOptions struct {
