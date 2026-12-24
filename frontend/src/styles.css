@@ -47,3 +47,13 @@ html,body,#root{height:100%}body{overflow:hidden}
 .app .pop{background:var(--bg);isolation:isolate}.app .pop::before{content:'';position:absolute;inset:0;z-index:-1;background:var(--side);border-radius:inherit}
 .app .filepair{container-type:inline-size}.app .filepair>section{container-type:inline-size}@container (max-width:470px){.app .mode{display:none}}
 .overlay:focus{outline:none}
+.app .crit{flex:none;font-size:11.5px;font-weight:700;line-height:17px;white-space:nowrap;font-variant-numeric:tabular-nums;color:color-mix(in oklab,var(--lv) 66%,var(--ink))}
+.app .crit>span{font-weight:500;opacity:.78}
+.app .crit.full{padding:0 6px;border-radius:3px;background:color-mix(in srgb,var(--lv) 22%,transparent)}.app .crit.full>span{font-weight:600;opacity:1}
+.app button.crit:hover{background:color-mix(in srgb,var(--lv) 36%,transparent)}
+.app .levels{display:flex;height:31px}
+.app .levels button{flex:1;padding:0;justify-content:center;font-weight:600;font-variant-numeric:tabular-nums;color:var(--sub)}
+.app .levels button:first-child{flex:0 0 92px;font-weight:500}
+.app .levels button:hover{color:var(--ink);background:color-mix(in srgb,var(--lv,var(--sub)) 16%,transparent)}
+.app .levels button[aria-checked=true]{background:var(--lv);color:#14161a}
+.app .levels button:first-child[aria-checked=true]{background:color-mix(in srgb,var(--sub) 26%,transparent);color:var(--ink)}

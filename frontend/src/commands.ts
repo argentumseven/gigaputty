@@ -1,5 +1,5 @@
 // Everything that can be done from the command palette or with a shortcut.
-import { api, type TabInfo } from './api';
+import { api, type Session, type TabInfo } from './api';
 import { barFor } from './Buttons';
 import { chord } from './chord';
 import * as L from './layout';
@@ -70,6 +70,14 @@ export const startShell = (name?: string, side: L.Side = 'center') => {
   if (x) return openSession({ ...blank(), name: x.name, protocol: 'local', local: { command: x.command, args: x.args } }, side);
 };
 
+/** Asks how critical devices are. */
+export const askCriticality = (list: Session[], name: string) => {
+  const all = [...new Set(list.map((x) => x.criticality ?? 0))];
+  const saved = list.filter((x) => x.id);
+  if (!saved.length) return toast('Save the session first.');
+  set({ popup: { kind: 'criticality', title: `Criticality of ${name}`, ids: saved.map((x) => x.id), value: all.length === 1 ? all[0] : 0, note: all.length > 1 ? 'They have different levels now.' : undefined } });
+};
+
 const sides = ['Left', 'Right', 'Up', 'Down'] as const;
 export const commands: Command[] = [
   { id: 'palette', name: 'Command palette', group: 'Window', keys: 'Ctrl+Shift+P', run: () => set({ dialog: { kind: 'palette' } }) },
@@ -80,6 +88,7 @@ export const commands: Command[] = [
   { id: 'disconnect', name: 'Disconnect', group: 'Sessions', when: isOpen, run: (t) => attempt(api.Disconnect(t.id)) },
   { id: 'close', name: 'Close the tab', group: 'Sessions', keys: 'Ctrl+Shift+W', when: (t) => t, run: (t) => closeTab(t.id) },
   { id: 'session-settings', name: 'Settings of this session…', group: 'Sessions', when: (t) => t, run: (t) => set({ dialog: { kind: 'session', session: t.session } }) },
+  { id: 'criticality', name: 'Set the criticality of this device…', group: 'Sessions', when: (t) => t?.session.id, run: (t) => askCriticality([t.session], t.session.name) },
   { id: 'import', name: 'Import sessions…', group: 'Sessions', run: () => set({ dialog: { kind: 'import' } }) },
   { id: 'export', name: 'Export all sessions as CSV…', group: 'Sessions', when: (_, s) => s.cfg.sessions?.length, run: async (_, s) => {
     const p = await attempt(api.PickSave('Export sessions, without passwords', 'sessions.csv'));

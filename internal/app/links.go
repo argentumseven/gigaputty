@@ -360,6 +360,9 @@ func (a *App) SaveConnection(c model.Connection, secret *string) (model.Connecti
 		if _, err := automation.ParseFilter(f.Filter); err != nil {
 			return c, errors.New(f.Folder + ": " + err.Error())
 		}
+		if err := model.CheckCriticality(f.Criticality); err != nil {
+			return c, errors.New(f.Folder + ": " + err.Error())
+		}
 	}
 	for i := range c.Logins {
 		l := &c.Logins[i]
@@ -613,7 +616,7 @@ func sessionOf(l *link, h *automation.Host, f *model.Fill) model.Session {
 	s := model.Session{
 		ID: l.ID + "-" + h.ID, Name: h.Name, Folder: f.Folder, Tags: h.Tags, Notes: h.Notes, Source: l.ID,
 		Protocol: or(f.Protocol, model.ProtoSSH), Host: or(h.Addr[f.Address], h.Addr[""]), Port: orN(f.Port, port),
-		Username: or(f.Username, h.Addr["user"]), CredentialID: f.CredentialID, ButtonBar: f.ButtonBar, Production: f.Production,
+		Username: or(f.Username, h.Addr["user"]), CredentialID: f.CredentialID, ButtonBar: f.ButtonBar, Production: f.Production, Criticality: f.Criticality,
 	}
 	if s.Host == "" {
 		s.Host = h.Name

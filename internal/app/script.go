@@ -163,12 +163,12 @@ func (s *scriptAPI) call(ctx context.Context, name string, raw []json.RawMessage
 	case "session.info":
 		i := s.t.info()
 		return map[string]any{"name": i.Session.Name, "host": i.Session.Host, "port": i.Session.Port, "protocol": i.Session.Protocol, "username": i.Session.Username,
-			"folder": i.Session.Folder, "tags": i.Session.Tags, "notes": i.Session.Notes, "connected": i.State == "open", "info": i.Info}, nil
+			"folder": i.Session.Folder, "tags": i.Session.Tags, "notes": i.Session.Notes, "criticality": i.Session.Criticality, "connected": i.State == "open", "info": i.Info}, nil
 	case "session.list":
 		tree, err := s.a.store.Sessions()
 		out := []map[string]any{}
 		for _, x := range tree.Sessions {
-			out = append(out, map[string]any{"name": x.Name, "folder": x.Folder, "host": x.Host, "protocol": x.Protocol, "tags": x.Tags})
+			out = append(out, map[string]any{"name": x.Name, "folder": x.Folder, "host": x.Host, "protocol": x.Protocol, "tags": x.Tags, "criticality": x.Criticality})
 		}
 		return out, err
 	case "session.open":

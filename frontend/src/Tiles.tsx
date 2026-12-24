@@ -1,13 +1,13 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { TabInfo } from './api';
 import { copy } from './bridge';
-import { gets, share, startShell } from './commands';
+import { askCriticality, gets, share, startShell } from './commands';
 import { Files, filesOnly } from './Files';
 import * as L from './layout';
 import { attempt, closeTab, focusTab, focused, get, set, setSpace, spaceOf, useApp, type Workspace } from './state';
 import { Term, termOf } from './term';
 import { api } from './api';
-import { Btn, Ic, IconBtn, Led, Off, Production } from './ui';
+import { Btn, Criticality, Ic, IconBtn, Led, Off, Production } from './ui';
 
 export const stateLed = (t?: TabInfo) => (t?.state === 'open' ? <Led c="up" /> : t?.state === 'connecting' ? <Led c="alert" /> : t?.error ? <Led c="bad" /> : <Off />);
 
@@ -111,6 +111,7 @@ function Tile({ l, w }: { l: L.Leaf; w: Workspace }) {
           </span>
         )}
         {t?.session.production && <Production />}
+        {!!t?.session.criticality && <Criticality full n={t.session.criticality} onClick={() => askCriticality([t.session], t.session.name)} />}
         {!several && <span className="g hide" style={{ flex: '0 1000 auto', overflow: 'hidden', textOverflow: 'ellipsis' }}>{[t?.session.username, t?.session.host].filter(Boolean).join('@')}</span>}
         <span style={{ flex: 1 }} />
         {t && cast.length > 0 && gets(t) && (

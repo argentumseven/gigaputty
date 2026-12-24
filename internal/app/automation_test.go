@@ -596,6 +596,12 @@ func TestLocalAPI(t *testing.T) {
 	if n, _ := call("GET", "/", nil, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+old) }); n != 401 {
 		t.Error("the old token still works", n)
 	}
+	// Switching quickly does not trip over the port that was just in use.
+	for i := range 40 {
+		if a.SetLocalAPI(APIChange{Files: ptr(i%2 == 0)}); a.links.api.problem != "" {
+			t.Fatal(a.links.api.problem)
+		}
+	}
 	a.SetLocalAPI(APIChange{On: ptr(false)})
 	if c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
 		c.Close()

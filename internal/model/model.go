@@ -1,6 +1,8 @@
 // Package model holds the types that are stored on disk and shared with the UI.
 package model
 
+import "errors"
+
 // Protocols.
 const (
 	ProtoSSH     = "ssh"
@@ -53,7 +55,8 @@ type Session struct {
 	Tags         []string `json:"tags,omitempty"`
 	Notes        string   `json:"notes,omitempty"`
 	Color        string   `json:"color,omitempty"`
-	Production   bool     `json:"production,omitempty"` // extra confirmation before pasting or broadcasting
+	Production   bool     `json:"production,omitempty"`  // extra confirmation before pasting or broadcasting
+	Criticality  int      `json:"criticality,omitempty"` // 1 to 10, 0 = not set
 
 	SSH      SSHOptions      `json:"ssh"`
 	Telnet   TelnetOptions   `json:"telnet"`
@@ -74,6 +77,14 @@ type Session struct {
 	// Source is the connection that a session comes from. Such sessions are
 	// not in the session file and follow what the connection finds.
 	Source string `json:"source,omitempty"`
+}
+
+// CheckCriticality tells whether a level is one of 1 to 10, or 0 for none.
+func CheckCriticality(n int) error {
+	if n < 0 || n > 10 {
+		return errors.New("the criticality goes from 1 to 10")
+	}
+	return nil
 }
 
 type SSHOptions struct {

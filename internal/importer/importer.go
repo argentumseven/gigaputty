@@ -318,7 +318,7 @@ func expand(p string) string {
 }
 
 // CSV reads a table with a header row. Known columns are name, host, port,
-// protocol, username, folder, tags, notes, jump and key.
+// protocol, username, folder, tags, notes, criticality, jump and key.
 func CSV(data []byte) (Result, error) {
 	r := newResult()
 	t := text(data)
@@ -337,7 +337,7 @@ func CSV(data []byte) (Result, error) {
 	alias := map[string]string{
 		"hostname": "host", "address": "host", "ip": "host", "ip address": "host", "ipaddress": "host", "device": "name",
 		"label": "name", "user": "username", "login": "username", "group": "folder", "path": "folder", "site": "folder",
-		"description": "notes", "comment": "notes", "proto": "protocol", "type": "protocol", "identity": "key",
+		"description": "notes", "comment": "notes", "proto": "protocol", "type": "protocol", "identity": "key", "crit": "criticality",
 	}
 	col := map[string]int{}
 	for i, h := range head {
@@ -386,6 +386,14 @@ func CSV(data []byte) (Result, error) {
 		for _, tag := range strings.FieldsFunc(get("tags"), func(c rune) bool { return c == ' ' || c == ';' || c == '|' || c == ',' }) {
 			s.Tags = append(s.Tags, tag)
 		}
+		if v := get("criticality"); v != "" {
+			level, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(v, "/10")))
+			if err != nil || model.CheckCriticality(level) != nil {
+				r.warn("line %d: the criticality %q is not one of 1 to 10", n, v)
+			} else {
+				s.Criticality = level
+			}
+		}
 		if j := get("jump"); j != "" {
 			s.SSH.Jump = []string{j}
 		}
@@ -421,7 +429,7 @@ func protocol(p string) (string, bool) {
 // Export writes sessions as CSV.
 func Export(w io.Writer, sessions []model.Session) error {
 	c := csv.NewWriter(w)
-	c.Write([]string{"name", "host", "port", "protocol", "username", "folder", "tags", "notes"})
+	c.Write([]string{"name", "host", "port", "protocol", "username", "folder", "tags", "notes", "criticality"})
 	for _, s := range sessions {
 		host, port := s.Host, ""
 		if s.Port != 0 {
@@ -430,7 +438,11 @@ func Export(w io.Writer, sessions []model.Session) error {
 		if s.Protocol == model.ProtoSerial {
 			host = s.Serial.Device
 		}
-		c.Write([]string{s.Name, host, port, s.Protocol, s.Username, s.Folder, strings.Join(s.Tags, " "), s.Notes})
+		level := ""
+		if s.Criticality != 0 {
+			level = strconv.Itoa(s.Criticality)
+		}
+		c.Write([]string{s.Name, host, port, s.Protocol, s.Username, s.Folder, strings.Join(s.Tags, " "), s.Notes, level})
 	}
 	c.Flush()
 	return c.Error()

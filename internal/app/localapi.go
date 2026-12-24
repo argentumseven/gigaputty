@@ -30,10 +30,11 @@ import (
 const defaultAPIPort = 47822
 
 type localAPI struct {
-	mu      sync.Mutex
-	server  *http.Server
-	address string
-	problem string
+	mu       sync.Mutex
+	server   *http.Server
+	listener net.Listener
+	address  string
+	problem  string
 
 	saving sync.Mutex
 	asking sync.Mutex
@@ -130,6 +131,7 @@ func (a *App) stopAPI() {
 	defer l.mu.Unlock()
 	if l.server != nil {
 		l.server.Close()
+		l.listener.Close() // Serve may not have it yet
 	}
 	l.server, l.address, l.problem = nil, "", ""
 }
@@ -150,7 +152,7 @@ func (a *App) startAPI() {
 		return
 	}
 	s := &http.Server{Handler: a.apiHandler(v.API, port), ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 1 << 16}
-	l.server, l.address = s, "http://"+ln.Addr().String()+"/v1"
+	l.server, l.listener, l.address = s, ln, "http://"+ln.Addr().String()+"/v1"
 	go s.Serve(ln)
 }
 
@@ -298,14 +300,14 @@ func (c *apiCall) sessions() (any, error) {
 	tree, err := c.a.store.Sessions()
 	out := []map[string]any{}
 	for _, x := range tree.Sessions {
-		out = append(out, map[string]any{"id": x.ID, "name": x.Name, "folder": x.Folder, "host": x.Host, "port": x.Port, "protocol": x.Protocol, "tags": x.Tags, "production": x.Production})
+		out = append(out, map[string]any{"id": x.ID, "name": x.Name, "folder": x.Folder, "host": x.Host, "port": x.Port, "protocol": x.Protocol, "tags": x.Tags, "production": x.Production, "criticality": x.Criticality})
 	}
 	return out, err
 }
 
 func describe(t *Tab) map[string]any {
 	i := t.info()
-	return map[string]any{"id": t.ID, "name": i.Session.Name, "session": i.Session.ID, "host": i.Session.Host, "protocol": i.Session.Protocol, "state": i.State, "error": i.Error, "production": i.Session.Production}
+	return map[string]any{"id": t.ID, "name": i.Session.Name, "session": i.Session.ID, "host": i.Session.Host, "protocol": i.Session.Protocol, "state": i.State, "error": i.Error, "production": i.Session.Production, "criticality": i.Session.Criticality}
 }
 
 func (c *apiCall) tabs() (any, error) {

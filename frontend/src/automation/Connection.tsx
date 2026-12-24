@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, type Connection, type ConnectionView, type Explored, type Fill, type Login } from '../api';
 import { openURL } from '../bridge';
 import { attempt, set, toast, useApp } from '../state';
-import { Btn, Field, Ic, IconBtn, Select, Switch, Text } from '../ui';
+import { Btn, Criticality, Field, Ic, IconBtn, Scale, Select, Switch, Text } from '../ui';
 import { nameOf, ops, readFilter, sayFilter, writeFilter, type Condition } from './filter';
 import { ago, grid, Head, Prod } from './parts';
 
@@ -103,7 +103,7 @@ function Folders({ x, up, id, known, health }: { x: Connection; up: Up; id: stri
       {fills.map((f, i) => (
         <div key={i} style={{ borderBottom: '1px solid var(--line)' }}>
           <button type="button" aria-expanded={open === i} className="row" onClick={() => setOpen(open === i ? -1 : i)} style={{ ...grid(four), width: '100%', padding: '9px 14px' }}>
-            <span style={{ display: 'flex', gap: 8, alignItems: 'center', minWidth: 0 }}><Ic n="folder" s={14} /><span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{f.folder || 'New folder'}</span>{f.production && <Prod />}</span>
+            <span style={{ display: 'flex', gap: 8, alignItems: 'center', minWidth: 0 }}><Ic n="folder" s={14} /><span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{f.folder || 'New folder'}</span>{f.production && <Prod />}{!!f.criticality && <Criticality n={f.criticality} />}</span>
             <span>{sayFilter(f.filter, i === 0)}</span><span>{e?.counts?.[i] ?? known[i] ?? ''}</span><span>{look2(f)}</span><Ic n={open === i ? 'chev' : 'chevr'} s={12} />
           </button>
           {open === i && <FillEditor kind={x.kind} f={f} e={e} samples={e?.samples?.[i] ?? []} edit={(p) => edit(i, p)}>
@@ -163,6 +163,7 @@ function FillEditor({ kind, f, e, samples, edit, children }: { kind: string; f: 
         <Field label="Highlighting" style={wide}><Select value={f.ruleSet ?? ''} options={[['', 'Recognise the device'], ...(s.rules.sets ?? []).map((r): [string, string] => [r.id, r.name])]} onChange={(ruleSet) => edit({ ruleSet })} /></Field>
         <Field label="Button bar" style={{ flex: '1 1 150px' }}><Select value={f.buttonBar ?? ''} options={[['', 'Fits the device'], ...(s.cfg.bars ?? []).map((b): [string, string] => [b.id, b.name])]} onChange={(buttonBar) => edit({ buttonBar })} /></Field>
       </div>
+      <Scale value={f.criticality ?? 0} onChange={(n) => edit({ criticality: n || undefined })} />
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><Switch on={!!f.production} onChange={(production) => edit({ production })}>Production</Switch><span style={{ flex: 1 }} />{children}</div>
     </div>
   );

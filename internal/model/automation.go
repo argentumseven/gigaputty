@@ -48,6 +48,7 @@ type Fill struct {
 	RuleSet      string `json:"ruleSet,omitempty"`
 	ButtonBar    string `json:"buttonBar,omitempty"`
 	Production   bool   `json:"production,omitempty"`
+	Criticality  int    `json:"criticality,omitempty"`
 }
 
 // Login tells which sessions sign in with something from the vault server.

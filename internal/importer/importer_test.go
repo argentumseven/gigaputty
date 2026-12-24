@@ -76,6 +76,21 @@ func TestCSVAndINI(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(again.Sessions, r.Sessions) {
 		t.Errorf("round trip: %v\n%s", err, out.String())
 	}
+	r, err = CSV([]byte("host,criticality\na,9\nb, 4/10 \nc,\nd,11\ne,high\n"))
+	var levels []int
+	for _, x := range r.Sessions {
+		levels = append(levels, x.Criticality)
+	}
+	if err != nil || !reflect.DeepEqual(levels, []int{9, 4, 0, 0, 0}) || len(r.Warnings) != 2 {
+		t.Errorf("%v %v %q", err, levels, r.Warnings)
+	}
+	out.Reset()
+	if err := Export(&out, r.Sessions); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := CSV(out.Bytes()); err != nil || !reflect.DeepEqual(again.Sessions, r.Sessions) {
+		t.Errorf("levels round trip: %v\n%s", err, out.String())
+	}
 	if _, err := CSV([]byte("a,b\n1,2")); err == nil || !strings.Contains(err.Error(), "host") {
 		t.Error(err)
 	}

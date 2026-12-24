@@ -7,12 +7,12 @@ import { ImportDialog, proxyKinds } from './Import';
 import { Palette } from './Palette';
 import { RuleEditor } from './Rules';
 import { SettingsDialog } from './Settings';
-import { attempt, openSession, set, targets, useApp } from './state';
+import { attempt, openSession, set, targets, useApp, type Popup } from './state';
 import { Appearance } from './Appearance';
 import { Player } from './Player';
 import { Scripts } from './Scripts';
 import { pasteTo, termOf } from './term';
-import { Btn, Field, Modal, Seg, Select, Switch, Text } from './ui';
+import { Btn, Field, Modal, Scale, Seg, Select, Switch, Text } from './ui';
 
 export function Dialogs() {
   const d = useApp((s) => s.dialog);
@@ -36,9 +36,21 @@ export function Dialogs() {
           <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{q.text}</span>
         </Modal>
       )}
+      {q?.kind === 'criticality' && <CriticalityDialog key={q.title} q={q} />}
       {q?.kind === 'text' && <TextDialog title={q.title} label={q.label} value={q.value} run={q.run} />}
       {ask && <AskDialog key={ask.id} a={ask} />}
     </>
+  );
+}
+
+function CriticalityDialog({ q }: { q: Extract<Popup, { kind: 'criticality' }> }) {
+  const [n, setN] = useState(q.value);
+  const close = () => set({ popup: null });
+  return (
+    <Modal title={q.title} onClose={close} onSubmit={() => (close(), void attempt(api.EditSessions(q.ids, { criticality: n })))} foot={<><Btn onClick={close}>Cancel</Btn><Btn pri type="submit">{q.ids.length > 1 ? `Set for ${q.ids.length} sessions` : 'Set'}</Btn></>}>
+      <Scale value={n} onChange={setN} />
+      <span className="g">{q.note} Type crit:7 into the filter of the session list to see 7 and higher.</span>
+    </Modal>
   );
 }
 
@@ -251,6 +263,7 @@ function SessionDialog({ first }: { first: Session }) {
             {x.proxy.kind !== 'socks4' && x.proxy.username && <Field label="Proxy password" style={{ flex: '1 1 90px' }}><Text type="password" value={proxyPass ?? ''} placeholder={hasProxy && proxyPass === null ? 'Saved' : ''} onChange={setProxyPass} /></Field>}
           </>}
         </div>}
+        <Scale value={x.criticality ?? 0} onChange={(n) => up({ criticality: n || undefined })} />
         <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap' }}>
           <Switch on={!!x.production} onChange={(production) => up({ production })}>Production: mark it and ask before sending</Switch>
           <Switch on={!!x.autoReconnect} onChange={(autoReconnect) => up({ autoReconnect })}>Reconnect by itself</Switch>

@@ -29,6 +29,7 @@ export type Dialog =
 /** Small questions of the window itself. They lie on top of an open editor. */
 export type Popup =
   | { kind: 'confirm'; title: string; text: string; ok: string; danger?: boolean; run: () => void }
+  | { kind: 'criticality'; title: string; ids: string[]; value: number; note?: string }
   | { kind: 'text'; title: string; label: string; value: string; run: (v: string) => void };
 
 export interface Toast { id: string; text: string; bad: boolean }

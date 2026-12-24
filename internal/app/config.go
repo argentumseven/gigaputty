@@ -69,6 +69,9 @@ func checkSession(s *model.Session) error {
 	if s.Name == "" {
 		s.Name = or(s.Host, or(s.Serial.Device, or(s.Local.Command, "Local shell")))
 	}
+	if err := model.CheckCriticality(s.Criticality); err != nil {
+		return err
+	}
 	for i, l := range s.LoginSteps {
 		if _, err := rx.Compile(l.Expect, false); err != nil {
 			return errors.New("sign-in step " + itoa(i+1) + ": " + err.Error())
@@ -91,6 +94,7 @@ type SessionPatch struct {
 	Username     *string                 `json:"username,omitempty"`
 	CredentialID *string                 `json:"credentialId,omitempty"`
 	Production   *bool                   `json:"production,omitempty"`
+	Criticality  *int                    `json:"criticality,omitempty"`
 	ButtonBar    *string                 `json:"buttonBar,omitempty"`
 	Algorithms   *string                 `json:"algorithms,omitempty"`
 	Highlight    *model.HighlightOptions `json:"highlight,omitempty"`
@@ -104,6 +108,11 @@ func (a *App) EditSessions(ids []string, p SessionPatch) error {
 			*dst = *v
 		}
 	}
+	if p.Criticality != nil {
+		if err := model.CheckCriticality(*p.Criticality); err != nil {
+			return err
+		}
+	}
 	err := a.store.EditSessions(ids, func(s *model.Session) {
 		set(&s.Folder, p.Folder)
 		set(&s.Username, p.Username)
@@ -113,6 +122,9 @@ func (a *App) EditSessions(ids []string, p SessionPatch) error {
 		set(&s.Logging.Auto, p.AutoLog)
 		if p.Production != nil {
 			s.Production = *p.Production
+		}
+		if p.Criticality != nil {
+			s.Criticality = *p.Criticality
 		}
 		if p.Highlight != nil {
 			s.Highlight = *p.Highlight

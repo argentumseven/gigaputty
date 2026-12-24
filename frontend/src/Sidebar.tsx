@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { api, type Session } from './api';
+import { askCriticality } from './commands';
+import { level, matches } from './filter';
 import { attempt, blank, focusTab, openSession, parseAddress, set, toast, useApp } from './state';
-import { Btn, Ic, IconBtn, Led, Off, Text } from './ui';
+import { Btn, Criticality, Ic, IconBtn, Led, Off, Text } from './ui';
 
 interface Folder { name: string; path: string; folders: Folder[]; sessions: Session[] }
 export function treeOf(paths: string[], sessions: Session[]): Folder {
@@ -25,20 +27,22 @@ export function treeOf(paths: string[], sessions: Session[]): Folder {
   return root;
 }
 
+const inside = (f: Folder): Session[] => [...f.sessions, ...f.folders.flatMap(inside)];
+
 export function Sidebar() {
   const s = useApp((x) => x);
   const [find, setFind] = useState('');
   const [closed, setClosed] = useState<Record<string, boolean>>({});
   const sessions = s.cfg.sessions ?? [];
   const words = find.toLowerCase().split(/\s+/).filter(Boolean);
-  const hits = sessions.filter((x) => words.every((w) => [x.name, x.host, x.folder, x.username, ...(x.tags ?? [])].join(' ').toLowerCase().includes(w)));
+  const hits = sessions.filter((x) => matches(x, words));
+  const address = words.some((w) => level.test(w)) ? null : parseAddress(find);
   const tree = treeOf(words.length ? [] : (s.cfg.folders ?? []), words.length ? hits : sessions);
   const open = Object.values(s.tabs);
   const go = () => {
     if (hits.length === 1 && words.length) return void openSession(hits[0].id).then(() => setFind(''));
-    const a = parseAddress(find);
-    if (a) void openSession(a).then(() => setFind(''));
-    else toast(`"${find}" is no address and no saved session.`);
+    if (address) void openSession(address).then(() => setFind(''));
+    else toast(hits.length ? 'Several sessions fit. Choose one.' : `"${find}" is no address and no saved session.`);
   };
   const Row = ({ x, d }: { x: Session; d: number }) => {
     const tabs = open.filter((t) => t.session.id === x.id);
@@ -51,7 +55,8 @@ export function Sidebar() {
           style={{ display: 'flex', alignItems: 'center', gap: 9, flex: 1, minWidth: 0, height: 27, paddingLeft: 12 + d * 14, whiteSpace: 'nowrap', overflow: 'hidden' }}
         >
           {tabs.some((t) => t.state === 'open') ? <Led c="up" /> : <Off />}
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{x.name || x.host}</span>
+          <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis' }}>{x.name || x.host}</span>
+          {!!x.criticality && <span style={{ paddingRight: 6, display: 'flex' }}><Criticality n={x.criticality} /></span>}
         </button>
         <span className="rowtools"><IconBtn icon="edit" size={22} label={`Settings of ${x.name}`} onClick={() => set({ dialog: { kind: 'session', session: x } })} /><IconBtn icon="chevr" size={22} label={`Open ${x.name}`} onClick={() => void openSession(x.id)} /></span>
       </div>
@@ -61,11 +66,14 @@ export function Sidebar() {
     const shut = closed[f.path] && !words.length;
     return (
       <>
-        <button aria-expanded={!shut} onClick={() => setClosed({ ...closed, [f.path]: !shut })} style={{ display: 'flex', alignItems: 'center', gap: 7, width: '100%', height: 27, paddingLeft: 8 + d * 14, color: 'var(--sub)', whiteSpace: 'nowrap' }}>
-          <Ic n={shut ? 'chevr' : 'chev'} s={11} />
-          <Ic n="folder" s={14} />
-          {f.name}
-        </button>
+        <div className="row" style={{ display: 'flex', alignItems: 'center', borderRadius: 'min(var(--r),6px)' }}>
+          <button aria-expanded={!shut} onClick={() => setClosed({ ...closed, [f.path]: !shut })} style={{ display: 'flex', alignItems: 'center', gap: 7, flex: 1, minWidth: 0, height: 27, paddingLeft: 8 + d * 14, color: 'var(--sub)', whiteSpace: 'nowrap', overflow: 'hidden' }}>
+            <Ic n={shut ? 'chevr' : 'chev'} s={11} />
+            <Ic n="folder" s={14} />
+            {f.name}
+          </button>
+          {inside(f).length > 0 && <span className="rowtools"><IconBtn icon="gauge" size={22} label={`Set the criticality of everything in ${f.path}`} onClick={() => askCriticality(inside(f), f.path)} /></span>}
+        </div>
         {!shut && <Inside f={f} d={d + 1} />}
       </>
     );
@@ -83,7 +91,7 @@ export function Sidebar() {
         {Inside({ f: tree, d: 0 })}
         {!sessions.length && <p className="g" style={{ padding: '4px 8px' }}>Saved sessions appear here. Type an address above and press Enter to connect right away.</p>}
         {!sessions.length && <div style={{ padding: '0 8px' }}><Btn icon="folder" onClick={() => set({ dialog: { kind: 'import' } })}>Import sessions</Btn></div>}
-        {words.length > 0 && !hits.length && <p className="g" style={{ padding: '4px 8px' }}>{parseAddress(find) ? `Enter connects to ${find}.` : 'Nothing found.'}</p>}
+        {words.length > 0 && !hits.length && <p className="g" style={{ padding: '4px 8px' }}>{address ? `Enter connects to ${find}.` : 'Nothing found.'}</p>}
         {loose.length > 0 && (
           <>
             <div className="g" style={{ padding: '9px 8px 3px' }}>Not saved</div>
