@@ -8,10 +8,10 @@ import { api, type RuleSet, type TabInfo } from './api';
 import { clipboard, copy, on, openURL } from './bridge';
 import { Highlighter, type RuleList } from './highlight/client';
 import type { Rule } from './highlight/engine';
-import { Painter, parseColour, type Look } from './highlight/painter';
+import { Painter, parseColor, type Look } from './highlight/painter';
 import { get, set, subscribe, termModeOf, toast, type AppState, targets } from './state';
 import { fontStack, loadFont } from './fonts';
-import { clean, risksOf } from './risk';
+import { clean } from './clean';
 import { xtermTheme } from './themes';
 
 export const engine = new Highlighter();
@@ -50,8 +50,8 @@ function rulesFor(s: AppState, stack: Active[]): Promise<RuleList> {
 
 function looksOf(s: AppState, rules: Rule[]): Look[] {
   const mode = termModeOf(s);
-  const colour = (c?: string) => (c ? parseColour(s.rules.palette?.find((p) => p.name === c)?.[mode] ?? c) : undefined);
-  return rules.map((r) => ({ fg: colour(r.color), bg: colour(r.background), bold: !!r.style?.includes('bold'), underline: !!r.style?.includes('underline'), reverse: !!r.style?.includes('reverse') }));
+  const color = (c?: string) => (c ? parseColor(s.rules.palette?.find((p) => p.name === c)?.[mode] ?? c) : undefined);
+  return rules.map((r) => ({ fg: color(r.color), bg: color(r.background), bold: !!r.style?.includes('bold'), underline: !!r.style?.includes('underline'), reverse: !!r.style?.includes('reverse') }));
 }
 
 // ---- terminals
@@ -72,7 +72,7 @@ export class Term {
   private ackN = 0;
   private lookKey = '';
   private rulesKey = '';
-  /** Colour counts of what is on screen, for the pane. */
+  /** Color counts of what is on screen, for the pane. */
   counts = new Map<string, number>();
   onCounts: (() => void) | null = null;
   private list: RuleList | null = null;
@@ -308,15 +308,14 @@ export class Term {
   }
 }
 
-/** Whether a text is shown before it goes to these tabs. */
+/** Whether a text is shown before it goes to these tabs. This goes by what can be known, never by what a text may mean. */
 export function needsLook(t: string, to: string[]): boolean {
   const s = get();
   const guard = s.cfg.settings.pasteGuard;
   const c = clean(t);
   if (guard === 'always' || c.controls || c.hidden) return true;
-  const enters = /\n/.test(c.text);
-  if (enters && to.some((x) => s.tabs[x]?.session.production)) return true;
-  return guard !== 'never' && (/\n./.test(c.text.trimEnd()) || (enters && risksOf(c.text).length > 0));
+  // A line break runs what is before it.
+  return c.text.includes('\n') && (guard !== 'production' || to.some((x) => s.tabs[x]?.session.production));
 }
 
 /** Pastes into several terminals, each in the way its program wants it. */

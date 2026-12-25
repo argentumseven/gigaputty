@@ -270,7 +270,7 @@ type Health struct {
 
 func (a *App) setHealth(id string, text string, err error) {
 	h := Health{"ok", text}
-	if errors.Is(err, transport.ErrCancelled) || errors.Is(err, context.Canceled) {
+	if errors.Is(err, transport.ErrCanceled) || errors.Is(err, context.Canceled) {
 		return
 	}
 	if err != nil {

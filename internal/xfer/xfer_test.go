@@ -220,7 +220,7 @@ func TestSelfAndCancel(t *testing.T) {
 
 	p := NewPort(io.Discard)
 	p.Feed([]byte("\x18\x18\x18\x18\x18\x18\x18\x18\b\b\b"))
-	if err := ReceiveZ(ctx, p, sink); !errors.Is(err, ErrCancelled) {
+	if err := ReceiveZ(ctx, p, sink); !errors.Is(err, ErrCanceled) {
 		t.Errorf("cancel: %v", err)
 	}
 	p.Feed([]byte("$ "))

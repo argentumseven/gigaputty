@@ -12,7 +12,7 @@ import (
 )
 
 // Parse reads a rule set. Two formats are supported: the native one written by
-// Format, and flat keyword lists with BGR colours:
+// Format, and flat keyword lists with BGR colors:
 //
 //	D:"Match Case"=00000000
 //	D:"Regex Line Mode"=00000001

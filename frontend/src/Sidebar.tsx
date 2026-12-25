@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { api, type Session } from './api';
-import { colourOf } from './colours';
-import { askColour } from './ColourPick';
+import { colorOf } from './colors';
+import { askColor } from './ColorPick';
 import { askCriticality, newSession } from './commands';
 import { copy } from './bridge';
 import { level, matches } from './filter';
@@ -55,6 +55,12 @@ function askDelete(list: Session[]) {
 }
 const newFolder = (under = '') => askText('New folder', 'Name, with / for one inside another', under && `${under}/`, (v) => clean(v) && attempt(api.AddFolder(clean(v))));
 
+/** The same connection for a shell. Names from an import could hold anything, so whatever is unusual gets quotes. */
+export const sshCommand = (x: Pick<Session, 'host' | 'port' | 'username'>) => {
+  const to = `${x.username ? `${x.username}@` : ''}${x.host}`;
+  return `ssh ${x.port && x.port !== 22 ? `-p ${x.port} ` : ''}${/^[\w.@%+-]+$/.test(to) && !to.startsWith('-') ? to : `-- '${to.replace(/'/g, `'\\''`)}'`}`;
+};
+
 export function sessionMenu(at: HTMLElement | { clientX: number; clientY: number }, list: Session[]) {
   const s = get();
   const [x] = list;
@@ -73,12 +79,12 @@ export function sessionMenu(at: HTMLElement | { clientX: number; clientY: number
     line,
     one && { name: 'Settings…', icon: 'gear', run: () => set({ dialog: { kind: 'session', session: x } }) },
     one && { name: 'Copy as a new session…', icon: 'copy', run: () => set({ dialog: { kind: 'session', session: { ...x, id: '', source: undefined, name: `${x.name} copy` } } }) },
-    { name: 'Colour…', mark: <i className="mark" style={{ background: x.color ? colourOf(x.color) : 'var(--line)' }} />, run: () => askColour(one ? `Colour of ${x.name}` : `Colour of ${list.length} sessions`, x.color ?? '', (color) => void attempt(api.EditSessions(ids, { color }))) },
+    { name: 'Color…', mark: <i className="mark" style={{ background: x.color ? colorOf(x.color) : 'var(--line)' }} />, run: () => askColor(one ? `Color of ${x.name}` : `Color of ${list.length} sessions`, x.color ?? '', (color) => void attempt(api.EditSessions(ids, { color }))) },
     { name: 'Criticality…', icon: 'gauge', run: () => askCriticality(list, one ? x.name : `${list.length} sessions`) },
     !fixed && { name: 'Move to a folder…', icon: 'folder', run: () => askText('Move to a folder', 'Folder, empty for none', x.folder ?? '', (v) => attempt(api.EditSessions(ids, { folder: clean(v) }))) },
     line,
     one && x.host && { name: 'Copy the address', run: () => copy(x.host!) },
-    one && x.host && { name: 'Copy as an SSH command', off: !['ssh', 'sftp'].includes(x.protocol), run: () => copy(`ssh ${x.port && x.port !== 22 ? `-p ${x.port} ` : ''}${x.username ? `${x.username}@` : ''}${x.host}`) },
+    one && x.host && { name: 'Copy as an SSH command', off: !['ssh', 'sftp'].includes(x.protocol), run: () => copy(sshCommand(x)) },
     line,
     !fixed && { name: 'Delete…', icon: 'trash', keys: 'Delete', danger: true, run: () => askDelete(list) },
   ]);
@@ -92,7 +98,7 @@ function folderMenu(at: { clientX: number; clientY: number }, f: Folder) {
     line, { name: 'New session here…', icon: 'plus', run: () => newSession(f.path) }, { name: 'New folder here…', icon: 'folder', run: () => newFolder(f.path) },
     line, { name: 'Rename or move…', icon: 'edit', keys: 'F2', run: () => rename(f) },
     all.length > 0 && { name: 'Criticality of everything in it…', icon: 'gauge', run: () => askCriticality(all, f.path) },
-    all.length > 0 && { name: 'Colour of everything in it…', run: () => askColour(`Colour of ${f.path}`, '', (color) => void attempt(api.EditSessions(all.map((x) => x.id), { color }))) },
+    all.length > 0 && { name: 'Color of everything in it…', run: () => askColor(`Color of ${f.path}`, '', (color) => void attempt(api.EditSessions(all.map((x) => x.id), { color }))) },
     line, { name: 'Delete…', icon: 'trash', danger: true, run: () => dropFolder(f) },
   ]);
 }
@@ -182,7 +188,7 @@ export function Sidebar() {
     },
   });
   const add = (e: React.MouseEvent<HTMLButtonElement>) => openMenu(e.currentTarget, 'New', [
-    { name: 'New session…', icon: 'plus', keys: 'Ctrl+Shift+N', run: () => newSession() }, { name: 'New folder…', icon: 'folder', run: () => newFolder() }, line, { name: 'Import sessions…', icon: 'files', run: () => set({ dialog: { kind: 'import' } }) },
+    { name: 'New session…', icon: 'plus', run: () => newSession() }, { name: 'New folder…', icon: 'folder', run: () => newFolder() }, line, { name: 'Import sessions…', icon: 'files', run: () => set({ dialog: { kind: 'import' } }) },
   ] satisfies MenuItem[]);
   const loose = open.filter((t) => !t.session.id);
   return (
@@ -216,7 +222,7 @@ export function Sidebar() {
               onDragStart={(e) => (e.dataTransfer.setData('text/plain', x.name), (e.dataTransfer.effectAllowed = 'copyMove'), setTimeout(() => set({ carry: chosen(x).map((y) => y.id) })))} onDragEnd={() => (set({ carry: null }), setOver(null))}
             >
               {tabs.some((t) => t.state === 'open') ? <Led c="up" /> : <Off />}
-              {x.color && <i className="mark" style={{ background: colourOf(x.color) }} />}
+              {x.color && <i className="mark" style={{ background: colorOf(x.color) }} />}
               <span>{x.name || x.host}</span>
               {!!x.criticality && <Criticality n={x.criticality} />}
             </button>

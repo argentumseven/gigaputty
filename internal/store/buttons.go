@@ -24,7 +24,9 @@ func bar(id, name string, buttons ...model.Button) model.ButtonBar {
 }
 
 func b(label, value, color, tip string) model.Button {
-	return model.Button{Label: label, Value: value, Color: color, Tooltip: tip, Confirm: color == cDanger}
+	// These texts are fixed, so it is known which of them only look at something.
+	ask := map[string]string{cSafe: "many", cNav: "many", cDanger: "always"}[color]
+	return model.Button{Label: label, Value: value, Color: color, Tooltip: tip, Ask: ask}
 }
 
 // c makes a button for something the program does itself. The names are those of
@@ -37,7 +39,7 @@ func c(label, command, tip string) model.Button {
 func BuiltinBars() []model.ButtonBar {
 	return []model.ButtonBar{
 		bar("general", "General",
-			c("Connect…", "open", "Open a session, a shell or an address in an empty tile"),
+			c("Connect…", "open", "Type an address, or pick a session or a shell"),
 			c("Reconnect", "connect", "Connect again after the session has ended"),
 			c("Duplicate", "duplicate", "Open the same session a second time"),
 			c("Split right", "split-right", ""),
@@ -76,7 +78,7 @@ func BuiltinBars() []model.ButtonBar {
 			b("Int config…", `show running-config interface {{?Interface|Gi1/0/1}}\r`, cSafe, ""),
 			b("Config diff", `show archive config differences nvram:startup-config system:running-config\r`, cSafe, "Unsaved changes"),
 			b("Conf t", `configure terminal\r`, cChange, ""),
-			b("Safety reload", `reload in {{?Minutes until reload|10}}\r`, cDanger, "Reload unless cancelled, in case a change locks you out"),
+			b("Safety reload", `reload in {{?Minutes until reload|10}}\r`, cDanger, "Reload unless canceled, in case a change locks you out"),
 			b("Cancel reload", `reload cancel\r`, cNav, ""),
 			b("Access VLAN…", `configure terminal\r{{for port:{{?Ports|Gi1/0/1-4}}}}interface {{$port}}\rswitchport mode access\rswitchport access vlan {{?VLAN /\d{1,4}/|10}}\r{{end}}end\r`, cChange, "Put a range of ports into a VLAN"),
 			b("Bounce port…", `configure terminal\rinterface {{?Interface /[a-z-]+ ?\d+([\/.:]\d+)*/}}\rshutdown\r{{sleep:3000}}no shutdown\rend\r`, cDanger, "Shut and re-enable an interface"),

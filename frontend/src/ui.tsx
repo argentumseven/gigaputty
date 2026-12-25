@@ -110,8 +110,8 @@ export function Modal({ title, children, onClose, width = 460, foot, onSubmit }:
 }
 /** How critical a device is, 1 to 10. */
 export const levelName = (n: number) => (n > 8 ? 'critical' : n > 6 ? 'high' : n > 3 ? 'medium' : 'low');
-const levelColour = (n: number) => `var(--crit${n > 8 ? 4 : n > 6 ? 3 : n > 3 ? 2 : 1})`;
-const levelStyle = (n: number) => ({ '--lv': levelColour(n) }) as CSSProperties;
+const levelColor = (n: number) => `var(--crit${n > 8 ? 4 : n > 6 ? 3 : n > 3 ? 2 : 1})`;
+const levelStyle = (n: number) => ({ '--lv': levelColor(n) }) as CSSProperties;
 
 /** Says "crit 9" in lists. A number alone would look like a count of something. */
 export const Criticality = ({ n, full, onClick }: { n: number; full?: boolean; onClick?: () => void }) => {

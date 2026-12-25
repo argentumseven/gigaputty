@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { newMenu } from './commands';
+import { keysFor, newMenu } from './commands';
 import * as L from './layout';
 import { line, openMenu } from './menu';
 import { addSpace, closeSpace, renameSpace, saveSettings, sendTo, set, setSpace, showSpace, spaceOf, termModeOf, useApp, type Workspace } from './state';
@@ -29,11 +29,11 @@ export function TopBar({ mode }: { mode: Mode }) {
     at.preventDefault();
     const others = s.spaces.filter((y) => y !== x);
     openMenu(at, 'Workspace', [
-      { name: 'Rename…', icon: 'edit', run: () => renameSpace(x.id) }, { name: 'New workspace', icon: 'plus', keys: 'Alt+Shift+N', run: addSpace },
-      line, { name: 'Close', icon: 'x', keys: x === w ? 'Alt+Shift+W' : '', run: () => closeSpace(x.id) }, others.some((y) => !y.root) && { name: 'Close the empty ones', run: () => others.filter((y) => !y.root).forEach((y) => closeSpace(y.id)) },
+      { name: 'Rename…', icon: 'edit', run: () => renameSpace(x.id) }, { name: 'New workspace', icon: 'plus', keys: keysFor('new-space', s), run: addSpace },
+      line, { name: 'Close', icon: 'x', keys: x === w ? keysFor('close-space', s) : '', run: () => closeSpace(x.id) }, others.some((y) => !y.root) && { name: 'Close the empty ones', run: () => others.filter((y) => !y.root).forEach((y) => closeSpace(y.id)) },
     ]);
   };
-  return (
+  return (<>
     <header className="bar" style={{ display: 'flex', alignItems: 'center', gap: 8, height: 47, flex: 'none', padding: '0 9px', borderRadius: 'var(--r)', position: 'relative', zIndex: 30 }}>
       <Btn pri icon="plus" label="Open a session, a shell or a workspace" style={{ height: 31, flex: 'none' }} onClick={(e) => openMenu(e.currentTarget, 'New', newMenu('window'))}>New<Ic n="chev" s={11} /></Btn>
       <span className="upright" />
@@ -46,13 +46,13 @@ export function TopBar({ mode }: { mode: Mode }) {
               key={x.id} className={'space' + (on ? ' y' : '') + (over === x.id ? ' over' : '')} onAuxClick={(e) => e.button === 1 && closeSpace(x.id)} onContextMenu={(e) => spaceMenu(e, x)} onDoubleClick={() => renameSpace(x.id)}
               onDragOver={(e) => s.drag && (e.preventDefault(), setOver(x.id))} onDragLeave={() => setOver('')} onDrop={() => (setOver(''), s.drag && sendTo(s.drag, x.id))}
             >
-              <button aria-pressed={on} title={i < 9 ? `Alt+${i + 1}` : undefined} onClick={() => showSpace(x.id)}>{alert && <Led c="alert" s={7} />}<span>{x.name}</span></button>
+              <button aria-pressed={on} title={i < 9 ? keysFor(`space-${i + 1}`, s) : undefined} onClick={() => showSpace(x.id)}>{alert && <Led c="alert" s={7} />}<span>{x.name}</span></button>
               {(s.spaces.length > 1 || x.root) && <IconBtn icon="x" size={18} label={`Close ${x.name}`} onClick={() => closeSpace(x.id)} />}
             </span>
           );
         })}
       </div>
-      <IconBtn icon="plus" size={26} label="New workspace" keys="Alt+Shift+N" onClick={addSpace} />
+      <IconBtn icon="plus" size={26} label="New workspace" keys={keysFor('new-space', s)} onClick={addSpace} />
       <span style={{ flex: 1 }} />
       <div className="seg hide" role="group" aria-label="Tiling layout" style={{ flex: 'none' }}>
         {drawings.map(([k, n, p]) => (
@@ -66,33 +66,33 @@ export function TopBar({ mode }: { mode: Mode }) {
         Theme<Ic n="chev" s={11} />
       </button>
       <span style={{ flex: 'none', display: 'flex' }}><Seg label="Appearance" value={mode} onChange={(appearance) => saveSettings({ appearance })} options={[['light', <><Sun />Light</>], ['dark', <><Moon />Dark</>]]} /></span>
-      {pop && (
-        <div className="under" style={{ zIndex: 29 }} onPointerDown={(e) => e.target === e.currentTarget && setPop(false)} onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), setPop(false))}>
-          <div className="popover pop" role="group" aria-label="Window theme" style={{ right: 18, top: 62 }}>
-            <strong style={{ fontWeight: 600, fontSize: 16 }}>Window theme</strong>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 10 }}>
-              {[...themes.map((t) => [t[0], t[1]]), ...s.look.custom.map((c) => [c.id, c.name])].map(([id, n]) => {
-                const v = themeStyle(id, s.look.custom, mode, termModeOf(s), []);
-                return (
-                  <button key={id} aria-pressed={id === s.look.theme} onClick={() => look({ theme: id })} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <span className="app" aria-hidden="true" style={{ ...v, display: 'flex', flexDirection: 'column', gap: 3, height: 70, width: '100%', padding: 5, borderRadius: 6, outline: `2px solid ${id === s.look.theme ? style('--acc') : 'transparent'}`, outlineOffset: 2 } as React.CSSProperties}>
-                      <span className="bar" style={{ height: 11, borderRadius: 'min(var(--r),4px)', display: 'flex', alignItems: 'center', padding: '0 3px' }}><span style={{ width: 16, height: 6, borderRadius: 'min(var(--r),2px)', background: 'var(--fill)' }} /></span>
-                      <span style={{ flex: 1, display: 'flex', gap: 4 }}>{[1.5, 1].map((f, i) => <span key={f} className={'tile' + (i ? '' : ' on')} style={{ flex: f, borderRadius: 'min(var(--r),4px)' }}><span style={{ height: 9, background: i ? 'var(--th)' : 'var(--thf)' }} /><span style={{ flex: 1, background: 'var(--term)' }} /></span>)}</span>
-                    </span>
-                    <span>{n}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
-              <span style={{ flex: 1 }}>Terminal colours</span>
-              <Seg label="Terminal colours" value={s.look.term} onChange={(term) => look({ term })} options={[['follow', 'Follow'], ['dark', 'Always dark'], ['light', 'Always light']]} />
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}><Btn icon="edit" onClick={() => (setPop(false), set({ dialog: { kind: 'appearance' } }))}>Change every colour</Btn><Btn pri onClick={() => setPop(false)}>Done</Btn></div>
-          </div>
-        </div>
-      )}
     </header>
-  );
+    {pop && (
+      <div className="under" style={{ zIndex: 29 }} onPointerDown={(e) => e.target === e.currentTarget && setPop(false)} onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), setPop(false))}>
+        <div className="popover pop" role="group" aria-label="Window theme" style={{ right: 18, top: 62 }}>
+          <strong style={{ fontWeight: 600, fontSize: 16 }}>Window theme</strong>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 10 }}>
+            {[...themes.map((t) => [t[0], t[1]]), ...s.look.custom.map((c) => [c.id, c.name])].map(([id, n]) => {
+              const v = themeStyle(id, s.look.custom, mode, termModeOf(s), []);
+              return (
+                <button key={id} aria-pressed={id === s.look.theme} onClick={() => look({ theme: id })} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <span className="app" aria-hidden="true" style={{ ...v, display: 'flex', flexDirection: 'column', gap: 3, height: 70, width: '100%', padding: 5, borderRadius: 6, outline: `2px solid ${id === s.look.theme ? style('--acc') : 'transparent'}`, outlineOffset: 2 } as React.CSSProperties}>
+                    <span className="bar" style={{ height: 11, borderRadius: 'min(var(--r),4px)', display: 'flex', alignItems: 'center', padding: '0 3px' }}><span style={{ width: 16, height: 6, borderRadius: 'min(var(--r),2px)', background: 'var(--fill)' }} /></span>
+                    <span style={{ flex: 1, display: 'flex', gap: 4 }}>{[1.5, 1].map((f, i) => <span key={f} className={'tile' + (i ? '' : ' on')} style={{ flex: f, borderRadius: 'min(var(--r),4px)' }}><span style={{ height: 9, background: i ? 'var(--th)' : 'var(--thf)' }} /><span style={{ flex: 1, background: 'var(--term)' }} /></span>)}</span>
+                  </span>
+                  <span>{n}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+            <span style={{ flex: 1 }}>Terminal colors</span>
+            <Seg label="Terminal colors" value={s.look.term} onChange={(term) => look({ term })} options={[['follow', 'Follow'], ['dark', 'Always dark'], ['light', 'Always light']]} />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}><Btn icon="edit" onClick={() => (setPop(false), set({ dialog: { kind: 'appearance' } }))}>Change every color</Btn><Btn pri onClick={() => setPop(false)}>Done</Btn></div>
+        </div>
+      </div>
+    )}
+  </>);
 }
 const style = (name: string) => getComputedStyle(document.querySelector('.app') ?? document.body).getPropertyValue(name);

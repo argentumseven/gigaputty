@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Bar, barFor, press } from './Buttons';
 import { chord } from './chord';
-import { broadcastHere, commands, keysOf, runKeys, stopRecording } from './commands';
+import { broadcastHere, commands, keysFor, keysOf, runKeys, stopRecording } from './commands';
 import { Dialogs } from './Dialogs';
 import { FilesPane } from './Files';
 import { HighlightPane } from './Highlighting';
@@ -73,7 +73,7 @@ export function App() {
         {logs > 0 && <span className="g hide">Logging {logs}</span>}
         {s.jobs.map((j) => <span key={j.id} style={foot}><Led c="alert" s={7} />{j.name}{j.size ? ` ${Math.round(((j.done ?? 0) / j.size) * 100)} %` : ''}<button onClick={() => void api.StopJob(j.id)} className="g">Stop</button></span>)}
         <span style={{ flex: 1 }} />
-        {['palette', 'find', 'broadcast', 'fill'].map((id) => commands.find((c) => c.id === id)!).map((c) => <button key={c.id} className="g hide" onClick={() => void c.run(focused(s)!, s)} disabled={!!c.when && !c.when(focused(s), s)}>{keysOf(c, s)} {c.name.toLowerCase()}</button>)}
+        {['open', 'palette', 'find', 'broadcast', 'fill'].map((id) => commands.find((c) => c.id === id)!).map((c) => <button key={c.id} className="g hide" onClick={() => void c.run(focused(s)!, s)} disabled={!!c.when && !c.when(focused(s), s)}>{keysOf(c, s)} {c.name.toLowerCase()}</button>)}
       </footer>
       <div aria-live="polite" style={{ position: 'absolute', right: 60, bottom: 50, zIndex: 60, display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 460 }}>
         {s.toasts.map((t) => (
@@ -88,7 +88,7 @@ export function App() {
   );
 }
 const panes = [['eye', 'eye', 'Highlighting'], ['files', 'files', 'Files'], ['tunnels', 'tunnel', 'Tunnels'], ['servers', 'server', 'Servers on this computer']] as const;
-const paneKeys = (k: string, s: AppState) => keysOf(commands.find((c) => c.id === (k === 'eye' ? 'highlighting' : k))!, s);
+const paneKeys = (k: string, s: AppState) => keysFor(k === 'eye' ? 'highlighting' : k, s);
 const foot = { display: 'flex', gap: 6, alignItems: 'center' } as const;
 
 /** Shortcuts. They are looked at before the terminal gets the key. */

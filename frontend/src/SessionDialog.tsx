@@ -1,7 +1,7 @@
 // The settings of one session.
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { api, type AlgorithmCatalog, type AlgorithmSet, type CodePreview, type Passwords, type Session, type StoreCertificate } from './api';
-import { ColourPick } from './ColourPick';
+import { ColorPick } from './ColorPick';
 import { protocolNames, protocolPorts } from './commands';
 import { FontPick } from './FontPick';
 import { proxyKinds } from './Import';
@@ -156,6 +156,8 @@ export function SessionDialog({ first }: { first: Session }) {
   const serial = (p: Partial<Session['serial']>) => setX((o) => ({ ...o, serial: { ...o.serial, ...p } }));
   const secret = (p: Partial<Passwords>) => setSecrets((o) => ({ ...o, ...p }));
   const close = () => set({ dialog: null });
+  const [begun] = useState(() => JSON.stringify(x));
+  const leave = () => (JSON.stringify(x) === begun && !Object.keys(secrets).length ? close() : set({ popup: { kind: 'confirm', title: 'Discard the changes?', text: `What you changed here${first.id ? ` for ${first.name}` : ''} is not saved.`, ok: 'Discard', danger: true, run: close } }));
   const ready = { ...x, name: x.name.trim() || x.host || x.serial.device || 'Session', host: x.host?.trim() };
   const net = !['serial', 'local'].includes(x.protocol);
   const isSSH = ['ssh', 'sftp'].includes(x.protocol);
@@ -180,10 +182,10 @@ export function SessionDialog({ first }: { first: Session }) {
   const sessions = (cfg.sessions ?? []).filter((s) => s.protocol === 'ssh' && s.id !== x.id);
   const jumpName = (j: string) => cfg.sessions?.find((s) => s.id === j)?.name ?? j;
   return (
-    <Modal width={900} title={first.id ? first.name : 'New session'} onClose={close} onSubmit={() => void save(true)}
+    <Modal width={900} title={first.id ? first.name : 'New session'} onClose={leave} onSubmit={() => void save(true)}
       foot={<>
         {first.id && !first.source && <Btn onClick={() => set({ popup: { kind: 'confirm', title: `Delete ${first.name}?`, text: 'Its saved password is removed too.', ok: 'Delete', danger: true, run: () => (close(), void attempt(api.DeleteSessions([first.id]))) } })}>Delete…</Btn>}
-        <span className="warn" style={{ flex: 1 }}>{missing && page !== 'main' ? missing : ''}</span><Btn onClick={close}>Cancel</Btn>
+        <span className="warn" style={{ flex: 1 }}>{missing && page !== 'main' ? missing : ''}</span><Btn onClick={leave}>Cancel</Btn>
         {!first.id && <Btn onClick={once}>Connect without saving</Btn>}
         <Btn onClick={() => void save(false)}>Save</Btn><Btn pri type="submit">Save and connect</Btn>
       </>}>
@@ -216,7 +218,7 @@ export function SessionDialog({ first }: { first: Session }) {
             <div style={row}>
               <Field label="Name" style={{ flex: '1 1 180px' }}><Text value={x.name} placeholder={x.host} onChange={(name) => up({ name })} /></Field>
               <Field label="Folder" style={{ flex: '1 1 180px' }}><Text list="folders" value={x.folder ?? ''} placeholder="Campus/Core" onChange={(folder) => up({ folder })} /><datalist id="folders">{cfg.folders?.map((f) => <option key={f} value={f} />)}</datalist></Field>
-              <Field label="Colour" style={{ flex: '0 0 122px' }}><ColourPick label="Colour" value={x.color ?? ''} onChange={(color) => up({ color })} /></Field>
+              <Field label="Colour" style={{ flex: '0 0 122px' }}><ColorPick label="Colour" value={x.color ?? ''} onChange={(color) => up({ color })} /></Field>
             </div>
             <Scale value={x.criticality ?? 0} onChange={(n) => up({ criticality: n || undefined })} />
             <Switch on={!!x.production} onChange={(production) => up({ production })}>Production: mark it, and ask before a button or a paste changes something</Switch>
@@ -307,7 +309,7 @@ export function SessionDialog({ first }: { first: Session }) {
           {now === 'look' && <>
             {!files && <>
               <div style={row}>
-                <Field label="Highlighting" style={{ flex: '1 1 220px' }}><Select label="Highlighting" value={x.highlight.mode === 'sets' ? (x.highlight.sets?.[0]?.id ?? '') : x.highlight.mode === 'off' ? 'off' : ''} options={[['', 'Recognise the device'], ['off', 'Off'], ...sets.map((s): [string, string] => [s.id, s.name])]} onChange={(v) => up({ highlight: v === '' ? {} : v === 'off' ? { mode: 'off' } : { mode: 'sets', sets: [{ id: v, level: 3 }] } })} /></Field>
+                <Field label="Highlighting" style={{ flex: '1 1 220px' }}><Select label="Highlighting" value={x.highlight.mode === 'sets' ? (x.highlight.sets?.[0]?.id ?? '') : x.highlight.mode === 'off' ? 'off' : ''} options={[['', 'Recognize the device'], ['off', 'Off'], ...sets.map((s): [string, string] => [s.id, s.name])]} onChange={(v) => up({ highlight: v === '' ? {} : v === 'off' ? { mode: 'off' } : { mode: 'sets', sets: [{ id: v, level: 3 }] } })} /></Field>
                 <Field label="Button bar" style={{ flex: '1 1 160px' }}><Select label="Button bar" value={x.buttonBar ?? ''} options={[['', 'Fits the device'], ...(cfg.bars ?? []).map((b): [string, string] => [b.id, b.name])]} onChange={(buttonBar) => up({ buttonBar })} /></Field>
               </div>
               <div style={row}>

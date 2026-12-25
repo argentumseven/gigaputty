@@ -104,7 +104,7 @@ export function rects(n: Node | null, x = 0, y = 0, w = 1, h = 1): Rect[] {
 }
 
 /** The tile next to another one, the one with the longest common edge. */
-export function neighbour(root: Node | null, id: string, side: Exclude<Side, 'center'>): string | null {
+export function neighbor(root: Node | null, id: string, side: Exclude<Side, 'center'>): string | null {
   const all = rects(root);
   const a = all.find((r) => r.id === id);
   if (!a) return null;

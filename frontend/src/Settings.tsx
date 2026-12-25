@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Logins, SSHKeys } from './Access';
 import { api, type KnownHost, type LogFile, type Logs, type Settings as Values, type Trigger } from './api';
 import { chord } from './chord';
@@ -61,7 +61,7 @@ export function SettingsDialog({ first }: { first: string }) {
             <Row>
               <Field label="Font of the window" style={{ flex: '0 1 300px' }}><Select label="Font of the window" value={look.font ?? ''} options={windowFonts.map(([id, name, css]) => [id, name, { look: { fontFamily: css } }])} onChange={(font) => set({ look: { ...look, font } })} /></Field>
             </Row>
-            <Switch on={v.overAnsi} onChange={(overAnsi) => put({ overAnsi })}>Highlight text that the server coloured itself, too</Switch>
+            <Switch on={v.overAnsi} onChange={(overAnsi) => put({ overAnsi })}>Highlight text that the server colored itself, too</Switch>
             <Switch on={v.restoreTabs} onChange={(restoreTabs) => put({ restoreTabs })}>Open the sessions and workspaces of last time when the program starts</Switch>
           </>}
           {page === 'mouse' && <>
@@ -70,7 +70,7 @@ export function SettingsDialog({ first }: { first: string }) {
               <Field label="Middle click" style={{ flex: '1 1 150px' }}><Select label="Middle click" value={v.middleClick} options={[['paste', 'Pastes'], ['none', 'Does nothing']]} onChange={(middleClick) => put({ middleClick })} /></Field>
             </Row>
             <span className="g">{v.rightClick === 'paste' ? 'Ctrl + right click shows the menu.' : 'Shift + right click pastes. The menu has a switch for this too.'}</span>
-            <Field label="Look at a text before it is pasted" style={{ maxWidth: 360 }}><Select label="Look at a text before it is pasted" value={v.pasteGuard} options={[['multiline', 'When it has several lines or could do harm'], ['always', 'Always'], ['never', 'Never, except in production']]} onChange={(pasteGuard) => put({ pasteGuard })} /></Field>
+            <Field label="Look at a text before it is pasted" style={{ maxWidth: 360 }}><Select label="Look at a text before it is pasted" value={v.pasteGuard} options={[['multiline', 'When it has a line break, which runs it'], ['always', 'Always'], ['production', 'When it has a line break, only in production']]} onChange={(pasteGuard) => put({ pasteGuard })} /></Field>
             <Field label="Characters that end a word on double click" style={{ maxWidth: 360 }}><Text mono value={v.wordChars} onChange={(wordChars) => put({ wordChars })} /></Field>
             <Switch on={v.copyOnSelect} onChange={(copyOnSelect) => put({ copyOnSelect })}>Copy as soon as a text is selected</Switch>
           </>}
@@ -214,25 +214,31 @@ function Keys() {
     saveSettings({ keymap: next });
   };
   const owner = (k: string, id: string) => k && commands.find((c) => c.id !== id && keysOf(c, s) === k);
+  const [find, setFind] = useState('');
+  const words = find.toLowerCase().split(/\s+/).filter(Boolean);
+  const order = ['Sessions', 'Terminal', 'Tiles', 'Window'];
+  const hits = [...commands].sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group)).filter((c) => words.every((w) => `${c.name} ${keysOf(c, s)}`.toLowerCase().includes(w)));
   return (
     <div>
-      <p className="g" style={{ margin: '0 0 8px' }}>Click a shortcut and press the new keys. Delete removes it. Buttons have their own hotkeys.</p>
-      {commands.map((c) => {
+      <p className="g" style={{ margin: '0 0 8px' }}>Click a shortcut and press the new keys. Delete removes it. A key that is used here does not reach the server: press Esc and then the letter when a program there needs Alt with that letter. Alt+B, Alt+F and Alt+D stay free, because shells move and delete by words with them.</p>
+      <Text label="Find a shortcut" placeholder="Find a command or a key" value={find} onChange={setFind} />
+      {!hits.length && <p className="g">Nothing found.</p>}
+      {hits.map((c, n) => {
         const k = keysOf(c, s);
         const other = owner(k, c.id);
         return (
-          <div key={c.id} style={line}>
-            <span style={{ flex: 1 }}>{c.name}{other && <span className="warn"> also used by {other.name}</span>}</span>
+          <Fragment key={c.id}>{c.group !== hits[n - 1]?.group && <h3 className="h" style={{ margin: '16px 0 2px' }}>{c.group}</h3>}<div style={line}>
+            <span style={{ flex: 1 }}>{c.name}{c.also && !(c.id in map) && <span className="g"> also {c.also.join(', ')}</span>}{other && <span className="warn"> also used by {other.name}</span>}</span>
             {c.id in map && <Btn onClick={() => change(c.id, null)}>Reset</Btn>}
             <input className="f m" readOnly aria-label={`Shortcut for ${c.name}`} value={k} placeholder="None" onKeyDown={(e) => {
-              if (e.key === 'Tab' || e.key === 'Escape') return;
+              if ((e.key === 'Tab' && !e.ctrlKey) || e.key === 'Escape') return;
               e.preventDefault();
               e.stopPropagation();
               if (e.key === 'Delete' || e.key === 'Backspace') return change(c.id, '');
               const n = chord(e.nativeEvent);
               if (n) change(c.id, n === c.keys ? null : n);
             }} style={{ width: 190, height: 28, fontSize: 12 }} />
-          </div>
+          </div></Fragment>
         );
       })}
     </div>

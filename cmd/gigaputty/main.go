@@ -115,7 +115,7 @@ func run(dir string) error {
 	}
 	frame := app.WindowFrame(a)
 	state := options.Normal
-	if frame.Maximised {
+	if frame.Maximized {
 		state = options.Maximised
 	}
 	return wails.Run(&options.App{
@@ -136,7 +136,7 @@ func run(dir string) error {
 					return true
 				}
 			}
-			f := app.Frame{Maximised: runtime.WindowIsMaximised(ctx)}
+			f := app.Frame{Maximized: runtime.WindowIsMaximised(ctx)}
 			f.Width, f.Height = runtime.WindowGetSize(ctx)
 			app.SaveWindowFrame(a, f)
 			return false

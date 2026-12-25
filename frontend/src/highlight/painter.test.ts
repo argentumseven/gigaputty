@@ -30,7 +30,7 @@ function setup(cols = 40) {
   const p = new Painter(term, engine);
   p.use(list, looks);
   const write = (s: string) => new Promise<void>((r) => term.write(s, r)).then(() => p.update());
-  /** One letter per cell: r, g, b for the rules, a for a server colour, . for none. */
+  /** One letter per cell: r, g, b for the rules, a for a server color, . for none. */
   const look = (y: number) => {
     const l = term.buffer.active.getLine(y)!;
     let s = '';
@@ -44,7 +44,7 @@ function setup(cols = 40) {
   return { term, p, list, write, look };
 }
 
-test('colours text and follows changes on screen', async () => {
+test('colors text and follows changes on screen', async () => {
   const { write, look } = setup();
   await write('link down 42');
   expect(look(0)).toBe('.....rrrr.gg');
@@ -56,7 +56,7 @@ test('colours text and follows changes on screen', async () => {
   expect(look(0)).toBe('rrrr........gg');
 });
 
-test('leaves colours of the server alone', async () => {
+test('leaves colors of the server alone', async () => {
   const { write, look, p, list } = setup();
   await write('\x1b[34mdown\x1b[0m 7');
   expect(look(0)).toBe('aaaa.g');

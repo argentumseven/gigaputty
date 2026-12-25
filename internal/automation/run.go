@@ -102,7 +102,7 @@ func plural(n int, one, many string) string {
 // File is a file with its beginning.
 type File struct{ Name, Head string }
 
-// lines passes on whole lines without colours. Output and errors of a program
+// lines passes on whole lines without colors. Output and errors of a program
 // may arrive at the same time only if the runner does not mix them.
 type lines struct {
 	fn   func(string)

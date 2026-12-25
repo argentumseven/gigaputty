@@ -47,7 +47,7 @@ func (p *fakePrompter) Login(_ context.Context, q LoginQuestion) (LoginAnswer, e
 	defer p.mu.Unlock()
 	p.logins = append(p.logins, q)
 	if p.cancel {
-		return LoginAnswer{}, ErrCancelled
+		return LoginAnswer{}, ErrCanceled
 	}
 	return p.login, nil
 }
@@ -63,7 +63,7 @@ func (p *fakePrompter) Secret(_ context.Context, q SecretQuestion) (string, bool
 	defer p.mu.Unlock()
 	p.secrets = append(p.secrets, q)
 	if p.cancel {
-		return "", false, ErrCancelled
+		return "", false, ErrCanceled
 	}
 	return p.secret, false, nil
 }
@@ -72,7 +72,7 @@ func (p *fakePrompter) Challenge(_ context.Context, q ChallengeQuestion) ([]stri
 	defer p.mu.Unlock()
 	p.challenges = append(p.challenges, q)
 	if p.challenge == nil {
-		return nil, ErrCancelled
+		return nil, ErrCanceled
 	}
 	return p.challenge(q)
 }

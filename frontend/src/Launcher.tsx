@@ -1,14 +1,48 @@
-// What an empty tile shows: the way to open anything in it.
+// The way to open anything: what an empty tile shows, and the quick connect window.
 import { useEffect, useRef, useState } from 'react';
 import { api, type Session } from './api';
-import { newSession, protocolPorts, protocolNames, startShell } from './commands';
+import { chord } from './chord';
+import { keysFor, newSession, protocolPorts, protocolNames, startShell } from './commands';
 import { matches } from './filter';
-import { blank, focusTab, openSession, parseAddress, set, spaceOf, useApp } from './state';
+import type { Side } from './layout';
+import { addSpace, blank, focusTab, get, openSession, parseAddress, set, spaceOf, useApp } from './state';
 import { Btn, Criticality, Ic, Led, Off, Select } from './ui';
 
 const speeds = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
 
-export function Launcher({ tab, active }: { tab?: string; active: boolean }) {
+const places: [Side | 'space' | '', string][] = [['', 'Where there is room'], ['center', 'As a tab'], ['right', 'To the right'], ['down', 'Below'], ['space', 'New workspace']];
+/** Connects from anywhere, over what is on screen. Escape leaves everything as it was. */
+export function QuickConnect() {
+  const [to, setTo] = useState<Side | 'space' | ''>('');
+  const box = useRef<HTMLDivElement>(null);
+  const before = useRef(document.activeElement as HTMLElement | null);
+  const close = () => (set({ dialog: null }), before.current?.focus?.());
+  const place = (): Side | undefined => {
+    set({ dialog: null });
+    if (to === 'space') addSpace();
+    return to === 'space' || !to ? undefined : to;
+  };
+  return (
+    <div
+      onMouseDown={(e) => e.target === e.currentTarget && close()} style={{ position: 'fixed', inset: 0, zIndex: 40, background: 'rgba(0,0,0,.3)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', padding: '9vh 20px' }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape' || chord(e.nativeEvent) === keysFor('open', get())) (e.preventDefault(), close());
+      }}
+    >
+      <div ref={box} role="dialog" aria-modal="true" aria-label="Quick connect" className="tile pop" style={{ width: 660, maxWidth: '100%', maxHeight: '80vh', position: 'relative', boxShadow: '0 24px 70px rgba(0,0,0,.6),var(--edge)' }}>
+        <Launcher active place={place} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 22px', borderTop: '1px solid var(--line)', flex: 'none' }}>
+          <span className="g">Opens</span>
+          <span className="seg" role="group" aria-label="Where it opens">{places.map(([k, n]) => <button type="button" key={k} className={to === k ? 'y' : ''} aria-pressed={to === k} onClick={() => (setTo(k), box.current?.querySelector('input')?.focus())} style={{ padding: '0 9px' }}>{n}</button>)}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** place closes the window around it and tells where the new tab goes. */
+export function Launcher({ tab, active, place }: { tab?: string; active: boolean; place?: () => Side | undefined }) {
   const s = useApp((x) => x);
   const [text, setText] = useState('');
   const [protocol, setProtocol] = useState('ssh');
@@ -18,10 +52,16 @@ export function Launcher({ tab, active }: { tab?: string; active: boolean }) {
   const [baud, setBaud] = useState('9600');
   const box = useRef<HTMLInputElement>(null);
   const serial = protocol === 'serial';
-  const here = () => tab && spaceOf(s).focus !== tab && focusTab(tab);
-  const open = (x: Session | string) => (here(), openSession(x));
+  const here = (): Side | undefined => {
+    if (place) return place();
+    if (tab && spaceOf(s).focus !== tab) focusTab(tab);
+  };
+  const open = (x: Session | string) => {
+    const side = here();
+    return openSession(x, side);
+  };
   useEffect(() => {
-    if (active && !document.querySelector('[role=dialog],[role=menu]')) box.current?.focus();
+    if (active && (place || !document.querySelector('[role=dialog],[role=menu]'))) box.current?.focus();
   }, [active]);
   const look = () => void api.SerialPorts().then((l) => {
     const names = (l ?? []).map((p) => p.name);
@@ -49,8 +89,8 @@ export function Launcher({ tab, active }: { tab?: string; active: boolean }) {
   return (
     <div className="launch" onMouseDown={(e) => e.target === e.currentTarget && setTimeout(() => box.current?.focus())}>
       <form aria-label="Connect" onSubmit={(e) => (e.preventDefault(), go())}>
-        <div style={{ display: 'flex', gap: 7 }}>
-          <Select label="Protocol" value={protocol} options={protocolNames.filter(([k]) => k !== 'local')} onChange={(p) => (setProtocol(p), setTimeout(() => box.current?.focus()))} style={{ width: 128, flex: 'none', height: 33 }} />
+        <div className="ask">
+          <Select label="Protocol" value={protocol} options={protocolNames.filter(([k]) => k !== 'local')} onChange={(p) => (setProtocol(p), setTimeout(() => box.current?.focus()))} style={{ height: 33 }} />
           {!serial && <input
             ref={box} className="f m" style={{ height: 33, flex: 1, minWidth: 0 }} aria-label="Address or name of a session" placeholder={protocolPorts[protocol] ? `user@host or host:${protocolPorts[protocol]}` : 'host:port'} value={text} spellCheck={false} autoComplete="off"
             onChange={(e) => (setText(e.target.value), setAt(0))}
@@ -83,7 +123,7 @@ export function Launcher({ tab, active }: { tab?: string; active: boolean }) {
       </form>
       {shells.length > 0 && <div className="rows">
         <span className="g head">On this computer</span>
-        <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', padding: '2px 0' }}>{shells.map((x) => <Btn key={x.name} icon="script" onClick={() => (here(), void startShell(x.name))}>{x.name}</Btn>)}</div>
+        <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', padding: '2px 0' }}>{shells.map((x) => <Btn key={x.name} icon="script" onClick={() => { const side = here(); void startShell(x.name, side); }}>{x.name}</Btn>)}</div>
       </div>}
       <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
         <Btn icon="plus" onClick={() => (here(), newSession())}>New session…</Btn>

@@ -53,10 +53,10 @@ type HostKey struct {
 	Line string `json:"line"` // for a known_hosts file
 }
 
-// Theme holds terminal colours: term, tink, cur, curt and a0 to a15.
+// Theme holds terminal colors: term, tink, cur, curt and a0 to a15.
 type Theme struct {
-	Name    string            `json:"name"`
-	Colours map[string]string `json:"colours"`
+	Name   string            `json:"name"`
+	Colors map[string]string `json:"colors"`
 }
 
 // Proxy is a proxy that sessions use by its name.

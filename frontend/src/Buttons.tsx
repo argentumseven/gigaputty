@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, type Button, type ButtonBar, type HelpSection, type Item, type MacroPreview, type TabInfo } from './api';
 import { chord } from './chord';
-import { colourOf } from './colours';
-import { ColourPick } from './ColourPick';
+import { colorOf } from './colors';
+import { ColorPick } from './ColorPick';
 import { commands, gets, keysOf, usable } from './commands';
 import { MacroEditor } from './macro/MacroEditor';
-import { readAsk, readFor, readIf, readPause, readWait, tokenise, writeAsk, writeFor, writeIf, writePause, writeWait, type Token } from './macro/tokens';
+import { readAsk, readFor, readIf, readPause, readWait, tokenize, writeAsk, writeFor, writeIf, writePause, writeWait, type Token } from './macro/tokens';
 import { line, openMenu, type MenuItem } from './menu';
-import { onlyReads, readable, risksOf } from './risk';
+import { readable } from './clean';
 import { captured, PatternEditor, patternWords, Sample } from './regex/PatternEditor';
 import { attempt, focused, get, openSession, saveAndOpen, set, targets, toast, useApp, type AppState } from './state';
 import { stackOf, termOf } from './term';
@@ -46,7 +46,7 @@ export async function press(b: Button) {
     return usable(c, s) ? void c.run(t!, s) : toast(t ? `${c.name.replace(/…$/, '')} is not possible right now.` : 'Open a session first.');
   }
   if (b.action === 'session') return void openSession(b.value);
-  if (b.action === 'request') return void request(b.value, t?.id ?? '', b.confirm && !s.automation?.requests?.find((r) => r.id === b.value)?.confirm ? b.label : '');
+  if (b.action === 'request') return void request(b.value, t?.id ?? '', b.ask === 'always' && !s.automation?.requests?.find((r) => r.id === b.value)?.confirm ? b.label : '');
   const tabs = b.target === 'all' ? Object.values(s.tabs).filter((x) => gets(x)).map((x) => x.id) : t ? targets(t.id) : [];
   if (!tabs.length) return toast(b.target === 'all' ? 'No session is connected.' : 'Open a session first.');
   if (b.action !== 'script' && t && b.target !== 'all' && !gets(t)) return toast(`${t.session.name} is not connected.`);
@@ -55,18 +55,17 @@ export async function press(b: Button) {
     if (t) termOf(t.id)?.term.focus();
   };
   if (b.action === 'script' && !t) return toast('Open a session first.');
-  if (asks(b, tabs, s)) set({ popup: { kind: 'send', title: b.label.replace(/…$/, ''), text: b.action === 'script' ? '' : b.value, tabs: b.action === 'script' ? [t!.id] : tabs, ok: b.action === 'script' ? 'Run the script' : undefined, danger: ['bad', 'red'].includes(b.color ?? ''), run } });
+  if (asks(b, tabs, s)) set({ popup: { kind: 'send', title: b.label.replace(/…$/, ''), text: b.action === 'script' ? '' : b.value, tabs: b.action === 'script' ? [t!.id] : tabs, ok: b.action === 'script' ? 'Run the script' : undefined, danger: tabs.some((id) => s.tabs[id]?.session.production), run } });
   else run();
 }
 
-/** Whether a button is worth a question: it was set to ask, or it can do harm, or it changes something in many sessions or in production. */
+/** Whether a button asks before it runs. This goes by where it goes and by what the user chose, never by a guess about the commands in it. */
 export function asks(b: Button, tabs: string[], s: AppState): boolean {
-  if (b.confirm) return true;
-  const reads = b.action !== 'script' && onlyReads(b.value);
-  if (!reads && tabs.some((id) => s.tabs[id]?.session.production)) return true;
-  if (b.noAsk) return false;
-  return (b.target === 'all' && tabs.length > 1) || (tabs.length > 1 && !reads) || (b.action !== 'script' && risksOf(b.value).length > 0);
+  if (b.ask === 'always') return true;
+  if (b.ask === 'never') return false;
+  return tabs.length > 1 || (b.ask !== 'many' && tabs.some((id) => s.tabs[id]?.session.production));
 }
+export const askChoices: [string, string][] = [['', 'In production and for several sessions'], ['many', 'Only for several sessions'], ['always', 'Always'], ['never', 'Never']];
 
 /** The menu that switches between the bars. */
 export function barMenu(at: HTMLElement) {
@@ -139,7 +138,7 @@ export function Ribbon({ bar, unlocked, selected, onSelect, onChange }: RibbonPr
           style={{ cursor: unlocked ? 'grab' : 'pointer', ...(unlocked && i === selected && { borderColor: 'var(--acc)', background: 'var(--sel)' }), opacity: drag === i ? 0.45 : 1 }}
         >
           {unlocked && <span className="g" style={{ display: 'flex', marginLeft: -6 }}><Ic n="drag" s={13} /></span>}
-          {b.color && <i aria-hidden="true" className="mark tall" style={{ marginLeft: unlocked ? 0 : -4, background: colourOf(b.color) }} />}
+          {b.color && <i aria-hidden="true" className="mark tall" style={{ marginLeft: unlocked ? 0 : -4, background: colorOf(b.color) }} />}
           {c?.icon && <Ic n={c.icon} s={13} />}
           {b.label}
         </button>
@@ -233,7 +232,7 @@ const samples: Record<string, string[]> = {
 samples['active-directory'] = samples.windows;
 samples.general = samples.linux;
 
-const stepColour: Record<string, string> = { ask: 'info', wait: 'warn', if: 'keyword', else: 'keyword', for: 'route', sleep: 'muted', break: 'muted' };
+const stepColor: Record<string, string> = { ask: 'info', wait: 'warn', if: 'keyword', else: 'keyword', for: 'route', sleep: 'muted', break: 'muted' };
 
 /** What a button does, and with what. */
 function Does({ b, edit }: { b: Button; edit: (p: Partial<Button>) => void }) {
@@ -283,7 +282,7 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
   const change = (buttons: Button[], at = sel) => (setBar({ ...bar, buttons }), setSel(at), setDirty(true));
   const edit = (p: Partial<Button>) => change(list.map((x, i) => (i === sel ? { ...x, ...p } : x)));
   const pickButton = (i: number) => (setSel(i), setToken(null), setPiece(0));
-  const tokens = useMemo(() => tokenise(b?.value ?? ''), [b?.value]);
+  const tokens = useMemo(() => tokenize(b?.value ?? ''), [b?.value]);
   const cur = token !== null ? tokens[token] : undefined;
   const setSrc = (src: string) => edit({ value: tokens.map((t, i) => (i === token ? src : t.src)).join('') });
   const insert = (src: string) => {
@@ -295,8 +294,8 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
     caret.current = at + src.length;
     // Select what was inserted, so that it can be filled in.
     let n = 0;
-    const i = tokenise(value).findIndex((t) => (n += t.src.length) > at);
-    setToken(i >= 0 && ['ask', 'wait', 'if', 'for', 'pause', 'captured'].includes(tokenise(value)[i].kind) ? i : null);
+    const i = tokenize(value).findIndex((t) => (n += t.src.length) > at);
+    setToken(i >= 0 && ['ask', 'wait', 'if', 'for', 'pause', 'captured'].includes(tokenize(value)[i].kind) ? i : null);
     setPiece(0);
   };
   const close = () => {
@@ -361,7 +360,7 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
                   <Field label="Label" style={{ flex: '1 1 130px' }}><Text value={b.label} onChange={(label) => edit({ label })} /></Field>
                   <Field label="Tooltip" style={{ flex: '2 1 200px' }}><Text value={b.tooltip ?? ''} onChange={(tooltip) => edit({ tooltip })} /></Field>
                   <Field label="Hotkey" style={{ flex: '0 1 130px' }}><Hotkey value={b.hotkey ?? ''} onChange={(hotkey) => edit({ hotkey })} /></Field>
-                  <Field label="Marker" style={{ flex: '0 1 122px' }}><ColourPick value={b.color ?? ''} onChange={(color) => edit({ color })} /></Field>
+                  <Field label="Marker" style={{ flex: '0 1 122px' }}><ColorPick value={b.color ?? ''} onChange={(color) => edit({ color })} /></Field>
                 </div>
                 <Does b={b} edit={(p) => (edit(p), setToken(null))} />
                 {b.action === 'send' && <><div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
@@ -388,7 +387,7 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
                   )}
                 </div></>}
                 <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-                  {!['command', 'session'].includes(b.action) && <Field label="Ask before it runs" style={{ width: 300 }}><Select value={b.confirm ? 'always' : b.noAsk ? 'never' : ''} options={[['', 'When it can do harm or reaches many'], ['always', 'Always'], ['never', 'Never, except in production']]} onChange={(v) => edit({ confirm: v === 'always', noAsk: v === 'never' })} /></Field>}
+                  {!['command', 'session'].includes(b.action) && <Field label="Ask before it runs" style={{ width: 300 }}><Select label="Ask before it runs" value={b.ask ?? ''} options={askChoices} onChange={(ask) => edit({ ask })} /></Field>}
                   {b.action === 'send' && <Switch on={b.target === 'all'} onChange={(on) => edit({ target: on ? 'all' : '' })}>Send to all connected sessions</Switch>}
                 </div>
               </main>
@@ -418,7 +417,7 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
                     <section className="tile" style={{ flex: 0.8 }}>
                       <div className="hd" style={{ height: 38 }}><strong style={{ fontWeight: 600 }}>What it does, step by step</strong></div>
                       <div className="m" style={{ padding: '10px 13px', fontSize: 12, overflow: 'auto' }}>
-                        {(preview.questions ?? []).map((q) => <Step key={q.label} name="Ask" colour="info">{q.label}</Step>)}
+                        {(preview.questions ?? []).map((q) => <Step key={q.label} name="Ask" color="info">{q.label}</Step>)}
                         {(preview.steps ?? []).map((x, i) => <PreviewStep key={i} x={x} />)}
                       </div>
                     </section>
@@ -433,9 +432,9 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
   );
 }
 
-const Step = ({ name, colour, children, depth = 0 }: { name: string; colour?: string; children: ReactNode; depth?: number }) => (
+const Step = ({ name, color, children, depth = 0 }: { name: string; color?: string; children: ReactNode; depth?: number }) => (
   <div style={{ display: 'flex', gap: 10, padding: '3px 0' }}>
-    <span className={colour} style={{ width: 62, flex: 'none' }}>{name}</span>
+    <span className={color} style={{ width: 62, flex: 'none' }}>{name}</span>
     <span style={{ paddingLeft: depth * 14, overflowWrap: 'anywhere' }}>{children}</span>
   </div>
 );
@@ -444,7 +443,7 @@ const ifWords = (t: string) => {
   return !m ? `the output has ${patternWords(t)}` : m[2] === '.' ? `${m[1]} was found` : `${m[1]} is ${patternWords(m[2])}`;
 };
 const PreviewStep = ({ x }: { x: Item }) => (
-  <Step name={x.kind[0].toUpperCase() + x.kind.slice(1)} colour={stepColour[x.kind]} depth={x.depth}>
+  <Step name={x.kind[0].toUpperCase() + x.kind.slice(1)} color={stepColor[x.kind]} depth={x.depth}>
     {x.kind === 'wait' ? `up to ${(x.ms ?? 0) / 1000} s for ${patternWords(x.text ?? '')}${x.soft ? ', then carry on' : ''}` : x.kind === 'sleep' ? `${(x.ms ?? 0) / 1000} s` : x.kind === 'if' ? ifWords(x.text ?? '') : x.text}
   </Step>
 );
@@ -515,7 +514,7 @@ function Hotkey({ value, onChange }: { value: string; onChange: (v: string) => v
     <input
       className="f" readOnly value={value} placeholder="Press keys" aria-label="Hotkey, press the keys"
       onKeyDown={(e) => {
-        if (e.key === 'Tab' || e.key === 'Escape') return;
+        if ((e.key === 'Tab' && !e.ctrlKey) || e.key === 'Escape') return;
         e.preventDefault();
         if (e.key === 'Backspace' || e.key === 'Delete') return onChange('');
         const c = chord(e.nativeEvent);

@@ -1,16 +1,16 @@
 import { execFileSync } from 'node:child_process';
 import { expect, test } from 'vitest';
 import { parse } from '../regex/pieces';
-import { readAsk, readFor, readIf, readWait, tokenise, tokenLabel, writeAsk, writeFor, writeIf, writeWait } from './tokens';
+import { readAsk, readFor, readIf, readWait, tokenize, tokenLabel, writeAsk, writeFor, writeIf, writeWait } from './tokens';
 
 const root = new URL('../../../', import.meta.url).pathname;
 const list: string[] = JSON.parse(execFileSync('go', ['run', './internal/keywords/dump', 'macros'], { cwd: root }).toString());
-const words = (s: string) => tokenise(s).map((t) => (t.kind === 'text' ? t.src : `[${tokenLabel(t, (p) => p)}]`)).join('');
+const words = (s: string) => tokenize(s).map((t) => (t.kind === 'text' ? t.src : `[${tokenLabel(t, (p) => p)}]`)).join('');
 
 test('built-in buttons and help examples survive unchanged', () => {
   expect(list.length).toBeGreaterThan(100);
   for (const m of list) {
-    const tokens = tokenise(m);
+    const tokens = tokenize(m);
     expect(tokens.map((t) => t.src).join('')).toBe(m);
     for (const t of tokens) {
       expect(tokenLabel(t, (p) => p), m).toBeTruthy();

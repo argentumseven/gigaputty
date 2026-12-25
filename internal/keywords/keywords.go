@@ -41,7 +41,7 @@ type Set struct {
 	Samples      []string  `json:"samples,omitempty"`
 }
 
-// Rule colours the text matched by a regular expression.
+// Rule colors the text matched by a regular expression.
 type Rule struct {
 	ID          string `json:"id"`
 	Name        string `json:"name,omitempty"`
@@ -50,7 +50,7 @@ type Rule struct {
 	Literal     bool   `json:"literal,omitempty"`
 	MatchCase   bool   `json:"matchCase,omitempty"`
 	WordMode    bool   `json:"wordMode,omitempty"`
-	Group       int    `json:"group,omitempty"` // colour only this capture group
+	Group       int    `json:"group,omitempty"` // color only this capture group
 	Color       string `json:"color,omitempty"` // palette name or #rrggbb
 	Background  string `json:"background,omitempty"`
 	Style       string `json:"style,omitempty"` // bold, underline, reverse; comma separated
@@ -107,7 +107,7 @@ func pick[T any](dst *T, v *T) {
 	}
 }
 
-// PaletteColor is a named colour with a value for dark and light terminals.
+// PaletteColor is a named color with a value for dark and light terminals.
 type PaletteColor struct {
 	Name    string `json:"name"`
 	Label   string `json:"label"`
@@ -141,7 +141,7 @@ var defaultPalette = []PaletteColor{
 	{Name: "prompt", Label: "Prompts", Dark: "#58a6ff", Light: "#0969da"},
 }
 
-type customisation struct {
+type customization struct {
 	Palette map[string]PaletteColor      `json:"palette,omitempty"`
 	Rules   map[string]map[string]change `json:"rules,omitempty"`
 	Added   map[string][]Rule            `json:"added,omitempty"` // rules of the user in built-in sets
@@ -150,7 +150,7 @@ type customisation struct {
 // Library gives access to all sets.
 type Library struct {
 	dir     string // user .ini files
-	cfg     string // customisation file
+	cfg     string // customization file
 	mu      sync.Mutex
 	builtin map[string]*Set
 }
@@ -181,8 +181,8 @@ func NewLibrary(dir string) (*Library, error) {
 // Dir is where user sets are stored.
 func (l *Library) Dir() string { return l.dir }
 
-func (l *Library) load() customisation {
-	var c customisation
+func (l *Library) load() customization {
+	var c customization
 	if data, err := os.ReadFile(l.cfg); err == nil {
 		json.Unmarshal(data, &c)
 	}
@@ -192,13 +192,21 @@ func (l *Library) load() customisation {
 	if c.Rules == nil {
 		c.Rules = map[string]map[string]change{}
 	}
+	for _, set := range c.Rules { // two rules had another spelling at first
+		for _, id := range []string{"bad", "ok"} {
+			if v, ok := set["neighbour-"+id]; ok {
+				set["neighbor-"+id] = v
+				delete(set, "neighbour-"+id)
+			}
+		}
+	}
 	if c.Added == nil {
 		c.Added = map[string][]Rule{}
 	}
 	return c
 }
 
-func (l *Library) store(c customisation) error {
+func (l *Library) store(c customization) error {
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
@@ -276,7 +284,7 @@ func (l *Library) List() (sets []Set, problems []string) {
 
 // apply returns the set with the changes of the user. Their own rules come
 // first, so that they win.
-func (c customisation) apply(s *Set) Set {
+func (c customization) apply(s *Set) Set {
 	out := *s
 	out.Rules = slices.Clone(s.Rules)
 	for i := range out.Rules {
@@ -315,9 +323,9 @@ type Ref struct {
 // Resolve flattens sets and their includes into one priority ordered list.
 //
 // Rules above the chosen level are returned as Silent. A silent rule still
-// claims the text it matches, without colouring it: later rules of the same
-// layer may only paint that text in the same colour. Without this a lower
-// level would show wrong colours, for example the "down" in "administratively
+// claims the text it matches, without coloring it: later rules of the same
+// layer may only paint that text in the same color. Without this a lower
+// level would show wrong colors, for example the "down" in "administratively
 // down" as a fault because the rule that knows better is hidden.
 func (l *Library) Resolve(refs []Ref) []Rule {
 	l.mu.Lock()
@@ -371,7 +379,7 @@ func (l *Library) SaveRule(set string, r Rule) (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.validColor(r.Color) || !l.validColor(r.Background) {
-		return "", errors.New("invalid colour")
+		return "", errors.New("invalid color")
 	}
 	s, err := l.get(set)
 	if err != nil {
@@ -462,7 +470,7 @@ func (l *Library) validColor(c string) bool {
 	return c == "" || hexColor.MatchString(c) || slices.ContainsFunc(defaultPalette, func(p PaletteColor) bool { return p.Name == c })
 }
 
-// Palette returns the named colours with user changes applied.
+// Palette returns the named colors with user changes applied.
 func (l *Library) Palette() []PaletteColor {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -476,11 +484,11 @@ func (l *Library) Palette() []PaletteColor {
 	return out
 }
 
-// SetPalette changes a named colour; empty values restore the default.
+// SetPalette changes a named color; empty values restore the default.
 func (l *Library) SetPalette(name, dark, light string) error {
 	i := slices.IndexFunc(defaultPalette, func(p PaletteColor) bool { return p.Name == name })
 	if i < 0 {
-		return fmt.Errorf("unknown colour %q", name)
+		return fmt.Errorf("unknown color %q", name)
 	}
 	def := defaultPalette[i]
 	if dark == "" {
@@ -490,7 +498,7 @@ func (l *Library) SetPalette(name, dark, light string) error {
 		light = def.Light
 	}
 	if !hexColor.MatchString(dark) || !hexColor.MatchString(light) {
-		return errors.New("colours must look like #rrggbb")
+		return errors.New("colors must look like #rrggbb")
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -587,7 +595,7 @@ func (l *Library) Import(path string) (string, error) {
 }
 
 // Export writes a set to path. The list format is understood by other
-// terminal emulators but only carries patterns and colours.
+// terminal emulators but only carries patterns and colors.
 func (l *Library) Export(id, path, format string) error {
 	l.mu.Lock()
 	s, err := l.get(id)

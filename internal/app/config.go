@@ -702,7 +702,7 @@ func (a *App) known(r *importer.Result) error {
 	return nil
 }
 
-// Themes reads window themes and terminal colours from a file. SaveTheme writes one.
+// Themes reads window themes and terminal colors from a file. SaveTheme writes one.
 func (a *App) Themes(path string) ([]importer.Look, error)  { return importer.Looks(path) }
 func (a *App) SaveTheme(path string, l importer.Look) error { return importer.WriteLook(path, l) }
 

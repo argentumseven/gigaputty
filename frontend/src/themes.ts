@@ -1,5 +1,5 @@
-// The built-in window themes and the colour model of custom ones.
-import { markers } from './colours';
+// The built-in window themes and the color model of custom ones.
+import { markers } from './colors';
 
 /** id, name, description */
 export const themes: [string, string, string][] = [
@@ -41,17 +41,17 @@ contrast:[`--bg:#000;--tex:none;--bar:#000;--side:#000;--th:#000;--thf:#ffe600;-
 
 export type Mode = 'dark' | 'light';
 type Named = [key: string, label: string];
-type Coloured = [key: string, label: string, dark: string, light: string];
+type Colored = [key: string, label: string, dark: string, light: string];
 
-export const windowColours: Named[] = [['bg','Backdrop'],['bar','Top and status bar'],['side','Panels'],['th','Title bar'],['thf','Title bar, focused'],['thi','Title text, focused'],['raise','Buttons'],['field','Input fields'],['fill','Main button, active tab'],['on','Text on main button'],['sel','Selected row'],['ink','Text'],['sub','Secondary text'],['line','Lines'],['edge','Tile border'],['focus','Focused tile border'],['acc','Accent']];
-export const terminalColours: Coloured[] = [['term','Background','#0b0d0f','#fdfdfb'],['tink','Text','#e6e8ea','#1a1d20'],['cur','Cursor','#62c6ee','#0c6f98'],['curt','Text under cursor','#0b0d0f','#ffffff'],['selb','Selection','#264f6b','#b9dcec'],['find','Search match','#6b5200','#ffe28a']];
-export const ansiColours: Coloured[] = ([['Black','#1c2126','#24292e'],['Red','#ff7b72','#c0261c'],['Green','#7ee787','#1a7f37'],['Yellow','#f2cc60','#8a5a00'],['Blue','#79c0ff','#0550ae'],['Magenta','#d2a8ff','#6639ba'],['Cyan','#56d4dd','#0b6e75'],['White','#c9d1d9','#57606a'],['Bright black','#6e7681','#6e7781'],['Bright red','#ffa198','#a40e26'],['Bright green','#a5f0ac','#116329'],['Bright yellow','#ffe08a','#6b4500'],['Bright blue','#a5d6ff','#033d8b'],['Bright magenta','#e2c5ff','#512a97'],['Bright cyan','#8eeaf0','#064f55'],['Bright white','#ffffff','#0d1117']] as [string, string, string][]).map(([n, d, l], i) => ['a' + i, n, d, l]);
-export const markerColours: Coloured[] = [['prod','Production marker','#c4232f','#c4232f'],['crit1','Criticality, low','#58b4cc','#3fa9c4'],['crit2','Criticality, medium','#e3bd4e','#e0ae22'],['crit3','Criticality, high','#f0963a','#ec8a26'],['crit4','Criticality, critical','#f1613f','#e8552f'],['bcast','Broadcast marker','#e0a100','#b87a00'],['up','Connected','#7ee787','#1a7f37'],['alert','Needs attention','#f2cc60','#8a5a00']];
+export const windowColors: Named[] = [['bg','Backdrop'],['bar','Top and status bar'],['side','Panels'],['th','Title bar'],['thf','Title bar, focused'],['thi','Title text, focused'],['raise','Buttons'],['field','Input fields'],['fill','Main button, active tab'],['on','Text on main button'],['sel','Selected row'],['ink','Text'],['sub','Secondary text'],['line','Lines'],['edge','Tile border'],['focus','Focused tile border'],['acc','Accent']];
+export const terminalColors: Colored[] = [['term','Background','#0b0d0f','#fdfdfb'],['tink','Text','#e6e8ea','#1a1d20'],['cur','Cursor','#62c6ee','#0c6f98'],['curt','Text under cursor','#0b0d0f','#ffffff'],['selb','Selection','#264f6b','#b9dcec'],['find','Search match','#6b5200','#ffe28a']];
+export const ansiColors: Colored[] = ([['Black','#1c2126','#24292e'],['Red','#ff7b72','#c0261c'],['Green','#7ee787','#1a7f37'],['Yellow','#f2cc60','#8a5a00'],['Blue','#79c0ff','#0550ae'],['Magenta','#d2a8ff','#6639ba'],['Cyan','#56d4dd','#0b6e75'],['White','#c9d1d9','#57606a'],['Bright black','#6e7681','#6e7781'],['Bright red','#ffa198','#a40e26'],['Bright green','#a5f0ac','#116329'],['Bright yellow','#ffe08a','#6b4500'],['Bright blue','#a5d6ff','#033d8b'],['Bright magenta','#e2c5ff','#512a97'],['Bright cyan','#8eeaf0','#064f55'],['Bright white','#ffffff','#0d1117']] as [string, string, string][]).map(([n, d, l], i) => ['a' + i, n, d, l]);
+export const markerColors: Colored[] = [['prod','Production marker','#c4232f','#c4232f'],['crit1','Criticality, low','#58b4cc','#3fa9c4'],['crit2','Criticality, medium','#e3bd4e','#e0ae22'],['crit3','Criticality, high','#f0963a','#ec8a26'],['crit4','Criticality, critical','#f1613f','#e8552f'],['bcast','Broadcast marker','#e0a100','#b87a00'],['up','Connected','#7ee787','#1a7f37'],['alert','Needs attention','#f2cc60','#8a5a00']];
 
 const split = (s: string) =>
   Object.fromEntries(s.split(/;(?=--)/).map((x) => [x.slice(2, x.indexOf(':')), x.slice(x.indexOf(':') + 1)] as const));
 
-/** The average colour of a surface, which may be a gradient. */
+/** The average color of a surface, which may be a gradient. */
 function base(v: string): string {
   const m = [...v.matchAll(/#([0-9a-f]{6}|[0-9a-f]{3})\b/gi)].map((x) => (x[1].length === 3 ? [...x[1]].map((c) => c + c).join('') : x[1]));
   const hex = (n: number) => Math.round(n).toString(16).padStart(2, '0');
@@ -70,19 +70,19 @@ export const shapeRange: [keyof Shape, string, number, number, string][] = [
   ['r', 'Corners', 0, 16, 'px'], ['gap', 'Gaps', 0, 18, 'px'], ['bw', 'Border', 0, 4, 'px'], ['fw', 'Focused border', 1, 5, 'px'], ['sh', 'Shading', 0, 16, '%'],
 ];
 
-/** A theme made in the appearance editor. Colours are [dark, light]. */
+/** A theme made in the appearance editor. Colors are [dark, light]. */
 export interface CustomTheme {
   id: string;
   name: string;
   from: string;
-  colours: Record<string, [string, string]>;
+  colors: Record<string, [string, string]>;
   shape: Partial<Shape>;
   backdrop?: 'none' | 'dots' | 'grid' | 'scan';
   glow?: boolean;
 }
 
-/** The starting point of the editor: one plain colour per surface of a built-in theme. */
-export function plainOf(id: string): { colours: Record<string, [string, string]>; shape: Shape; backdrop: 'none' | 'dots' | 'grid' | 'scan'; glow: boolean } {
+/** The starting point of the editor: one plain color per surface of a built-in theme. */
+export function plainOf(id: string): { colors: Record<string, [string, string]>; shape: Shape; backdrop: 'none' | 'dots' | 'grid' | 'scan'; glow: boolean } {
   const T = themeVars[id] ?? themeVars.faceplate;
   const both = split(T[2]);
   const modes = [split(T[0]), split(T[1])];
@@ -91,10 +91,10 @@ export function plainOf(id: string): { colours: Record<string, [string, string]>
     const ring = o[k].match(/0 0 0 [\d.]+px ([^,]+(?:\([^)]*\))?)/);
     return base(ring ? ring[1] : o[k]);
   };
-  const colours = Object.fromEntries(windowColours.map(([k]) => [k, [get(modes[0], k), get(modes[1], k)] as [string, string]]));
-  for (const [k, , d, l] of [...terminalColours, ...ansiColours, ...markerColours]) colours[k] = [d, l];
+  const colors = Object.fromEntries(windowColors.map(([k]) => [k, [get(modes[0], k), get(modes[1], k)] as [string, string]]));
+  for (const [k, , d, l] of [...terminalColors, ...ansiColors, ...markerColors]) colors[k] = [d, l];
   return {
-    colours,
+    colors,
     shape: { r: parseInt(both.r), gap: parseInt(both.gap), bw: 1, fw: 2, sh: /gradient/.test(modes[0].bar) ? 8 : 0 },
     backdrop: ({ faceplate: 'dots', blueprint: 'grid', phosphor: 'scan' } as const)[id as 'faceplate'] ?? 'none',
     glow: ['faceplate', 'phosphor', 'copper'].includes(id),
@@ -110,14 +110,14 @@ export function themeStyle(id: string, custom: CustomTheme[], mode: Mode, term: 
   const i = mode === 'dark' ? 0 : 1;
   const t = term === 'dark' ? 0 : 1;
   const plain = plainOf(from);
-  const colours = { ...plain.colours, ...own?.colours };
+  const colors = { ...plain.colors, ...own?.colors };
   const v: Record<string, string> = {};
   if (!own) {
     for (const [k, x] of Object.entries({ ...split(themeVars[from][2]), ...split(themeVars[from][i]) })) v['--' + k] = x;
   } else {
     const s = { ...plain.shape, ...own.shape };
-    const c = (k: string) => colours[k][i];
-    for (const [k] of windowColours) v['--' + k] = c(k);
+    const c = (k: string) => colors[k][i];
+    for (const [k] of windowColors) v['--' + k] = c(k);
     if (s.sh) for (const k of surfaces) v['--' + k] = `linear-gradient(color-mix(in srgb,${c(k)},white ${s.sh}%),color-mix(in srgb,${c(k)},black ${s.sh}%))`;
     const o = mode === 'dark' ? 'rgba(255,255,255,.08)' : 'rgba(20,30,34,.2)';
     v['--tex'] = {
@@ -132,18 +132,18 @@ export function themeStyle(id: string, custom: CustomTheme[], mode: Mode, term: 
     v['--focus'] = `0 0 0 ${s.fw}px ${c('focus')}` + (own.glow ?? plain.glow ? `,0 0 22px color-mix(in srgb,${c('focus')} 45%,transparent)` : '');
     v['--sh'] = 'none';
   }
-  for (const [k] of [...terminalColours, ...ansiColours]) v['--' + k] = colours[k][t];
-  for (const [k] of markerColours) v['--' + k] = colours[k][i];
+  for (const [k] of [...terminalColors, ...ansiColors]) v['--' + k] = colors[k][t];
+  for (const [k] of markerColors) v['--' + k] = colors[k][i];
   for (const [k, , dark, light] of markers) v['--m-' + k] = mode === 'dark' ? dark : light;
   for (const p of palette) v['--' + p.name] = p[term];
   return v;
 }
 
-/** Colours for the terminal itself. */
+/** Colors for the terminal itself. */
 export function xtermTheme(id: string, custom: CustomTheme[], term: Mode) {
   const own = custom.find((c) => c.id === id);
-  const colours = { ...plainOf(own?.from ?? id).colours, ...own?.colours };
-  const c = (k: string) => colours[k][term === 'dark' ? 0 : 1];
+  const colors = { ...plainOf(own?.from ?? id).colors, ...own?.colors };
+  const c = (k: string) => colors[k][term === 'dark' ? 0 : 1];
   const names = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white', 'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'];
   return {
     background: c('term'), foreground: c('tink'), cursor: c('cur'), cursorAccent: c('curt'), selectionBackground: c('selb'), selectionInactiveBackground: c('selb'),

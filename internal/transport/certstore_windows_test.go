@@ -51,7 +51,7 @@ func TestStoreCertificates(t *testing.T) {
 		good := ""
 		d := startDevice(t, ssh.ServerConfig{PublicKeyCallback: func(m ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) {
 			if string(k.Marshal()) != string(want.Marshal()) {
-				return nil, ErrCancelled
+				return nil, ErrCanceled
 			}
 			good = m.User()
 			return nil, nil

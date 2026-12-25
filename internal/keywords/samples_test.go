@@ -10,10 +10,10 @@ import (
 	"github.com/dlclark/regexp2/v2"
 )
 
-// Every file in testdata lists terminal lines with the colour expected for
+// Every file in testdata lists terminal lines with the color expected for
 // parts of them; null means "neither good nor bad". Each rule of the set has to
 // win somewhere.
-func TestSampleColours(t *testing.T) {
+func TestSampleColors(t *testing.T) {
 	files, _ := filepath.Glob("testdata/*.json")
 	if len(files) == 0 {
 		t.Fatal("no samples")

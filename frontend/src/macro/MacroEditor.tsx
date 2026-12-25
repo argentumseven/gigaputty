@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { patternWords } from '../regex/PatternEditor';
-import { tokenColour, tokenise, tokenLabel, type Token } from './tokens';
+import { tokenColor, tokenize, tokenLabel, type Token } from './tokens';
 
 /** Source of what is in the editor. */
 function read(root: Node): string {
@@ -58,7 +58,7 @@ export function MacroEditor({ value, onChange, selected, onSelect, caretRef }: P
   const history = useRef<{ list: string[]; at: number }>({ list: [value], at: 0 });
   const wanted = useRef<number | null>(null);
 
-  const tokens = tokenise(value);
+  const tokens = tokenize(value);
   const key = JSON.stringify([value, selected]);
   useLayoutEffect(() => {
     const el = box.current!;
@@ -75,7 +75,7 @@ export function MacroEditor({ value, onChange, selected, onSelect, caretRef }: P
         b.dataset.index = String(i);
         b.className = 'bubble small';
         b.title = t.src;
-        b.style.background = `var(--${tokenColour[t.kind]})`;
+        b.style.background = `var(--${tokenColor[t.kind]})`;
         if (i === selected) b.style.outline = '2px solid var(--tink)';
         b.textContent = tokenLabel(t, patternWords);
         const out: Node[] = [b];

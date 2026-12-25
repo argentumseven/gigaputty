@@ -11,7 +11,7 @@ export const lookOf = (r?: Rule): CSSProperties => {
   return { color: fg, background: bg, fontWeight: st.includes('bold') ? 700 : undefined, textDecoration: st.includes('underline') ? 'underline' : undefined };
 };
 
-/** Text painted with rule sets, each up to a step. The last colours stay until new ones are ready. */
+/** Text painted with rule sets, each up to a step. The last colors stay until new ones are ready. */
 export function usePainted(sets: [id: string, step: number][], lines: string[], version: number) {
   const [, draw] = useReducer((n: number) => n + 1, 0);
   const list = useRef<RuleList | null>(null);

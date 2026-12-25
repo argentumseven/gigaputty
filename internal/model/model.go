@@ -231,8 +231,8 @@ type Button struct {
 	Value   string `json:"value"`
 	Target  string `json:"target,omitempty"` // "", all, broadcast
 	Hotkey  string `json:"hotkey,omitempty"`
-	Confirm bool   `json:"confirm,omitempty"` // always ask first
-	NoAsk   bool   `json:"noAsk,omitempty"`   // not even when it looks risky
+	Ask     string `json:"ask,omitempty"`     // when to ask first: "" = for several sessions and in production, always, many = for several sessions, never
+	Confirm bool   `json:"confirm,omitempty"` // older files: always ask first
 }
 
 type ButtonBar struct {
@@ -269,7 +269,7 @@ type Settings struct {
 	Accent       string            `json:"accent,omitempty"`
 	Terminal     TerminalOptions   `json:"terminal"`
 	Highlight    HighlightOptions  `json:"highlight"`
-	OverANSI     bool              `json:"overAnsi"` // highlight text the server already coloured
+	OverANSI     bool              `json:"overAnsi"` // highlight text the server already colored
 	Logging      LogOptions        `json:"logging"`
 	Algorithms   string            `json:"algorithms"`
 	KeepAlive    KeepAlive         `json:"keepAlive"`
@@ -277,7 +277,7 @@ type Settings struct {
 	CopyOnSelect bool              `json:"copyOnSelect"`
 	RightClick   string            `json:"rightClick"`  // menu, paste
 	MiddleClick  string            `json:"middleClick"` // paste, none
-	PasteGuard   string            `json:"pasteGuard"`  // multiline, always, never
+	PasteGuard   string            `json:"pasteGuard"`  // multiline, always, production
 	BellStyle    string            `json:"bellStyle"`   // visual, sound, none
 	ConfirmClose bool              `json:"confirmClose"`
 	OnEnd        string            `json:"onEnd"` // what a tile does when its session ends: auto, close, stay

@@ -11,7 +11,7 @@
 //     the others.
 //
 // Everything is sealed with XChaCha20-Poly1305 and a random nonce of 192
-// bits, long enough to use one key for any number of things. Each is labelled
+// bits, long enough to use one key for any number of things. Each is labeled
 // with what it is, so that none can take the place of another. The
 // parameters in the file are part of what is sealed, so nobody can weaken or
 // mix them unnoticed. Sizes are padded, so the length of a password cannot be

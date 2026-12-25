@@ -96,7 +96,7 @@ function Folders({ x, up, id, known, health }: { x: Connection; up: Up; id: stri
     l.splice(i + by, 0, l.splice(i, 1)[0]);
     (up({ fills: l }), setOpen(i + by));
   };
-  const look2 = (f: Fill) => [f.ruleSet ? s.rules.sets?.find((r) => r.id === f.ruleSet)?.name ?? f.ruleSet : 'Recognised', f.buttonBar && s.cfg.bars?.find((b) => b.id === f.buttonBar)?.name].filter(Boolean).join(', ');
+  const look2 = (f: Fill) => [f.ruleSet ? s.rules.sets?.find((r) => r.id === f.ruleSet)?.name ?? f.ruleSet : 'Recognized', f.buttonBar && s.cfg.bars?.find((b) => b.id === f.buttonBar)?.name].filter(Boolean).join(', ');
   return (
     <section className="tile" aria-label="Folders" style={{ flex: 1, display: 'block', overflow: 'auto' }}>
       <div className="g" style={{ ...grid(four), padding: '9px 14px', borderBottom: '1px solid var(--line)' }}><span>Folder</span><span>Filled with devices where</span><span>Sessions</span><span>Rules and buttons</span></div>
@@ -160,7 +160,7 @@ function FillEditor({ kind, f, e, samples, edit, children }: { kind: string; f: 
           {(s.cfg.credentials?.length ?? 0) > 0 && <Field label="Login" style={wide}><Select value={f.credentialId ?? ''} options={[['', 'Asked, or from a vault rule'], ...s.cfg.credentials!.map((c): [string, string] => [c.id, `${c.name}, ${c.username}`])]} onChange={(id) => edit({ credentialId: id || undefined })} /></Field>}
           {!f.credentialId && <Field label="User name" style={{ flex: '1 1 130px' }}><Text mono value={f.username ?? ''} onChange={(username) => edit({ username })} /></Field>}
         </>}
-        <Field label="Highlighting" style={wide}><Select value={f.ruleSet ?? ''} options={[['', 'Recognise the device'], ...(s.rules.sets ?? []).map((r): [string, string] => [r.id, r.name])]} onChange={(ruleSet) => edit({ ruleSet })} /></Field>
+        <Field label="Highlighting" style={wide}><Select value={f.ruleSet ?? ''} options={[['', 'Recognize the device'], ...(s.rules.sets ?? []).map((r): [string, string] => [r.id, r.name])]} onChange={(ruleSet) => edit({ ruleSet })} /></Field>
         <Field label="Button bar" style={{ flex: '1 1 150px' }}><Select value={f.buttonBar ?? ''} options={[['', 'Fits the device'], ...(s.cfg.bars ?? []).map((b): [string, string] => [b.id, b.name])]} onChange={(buttonBar) => edit({ buttonBar })} /></Field>
       </div>
       <Scale value={f.criticality ?? 0} onChange={(n) => edit({ criticality: n || undefined })} />

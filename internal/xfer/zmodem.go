@@ -208,7 +208,7 @@ func (z *zmodem) read(timeout time.Duration) (int, error) {
 			}
 			if c == zDLE {
 				if cans++; cans >= 5 {
-					return 0, ErrCancelled
+					return 0, ErrCanceled
 				}
 				continue
 			}
@@ -242,7 +242,7 @@ func (z *zmodem) header(timeout time.Duration) (header, error) {
 		}
 		if c == zDLE {
 			if cans++; cans >= 5 {
-				return header{}, ErrCancelled
+				return header{}, ErrCanceled
 			}
 			continue
 		}
@@ -368,7 +368,7 @@ func (z *zmodem) subpacket(fc32 bool) (data []byte, end byte, err error) {
 func ReceiveZ(ctx context.Context, p *Port, sink Sink) (err error) {
 	z := newZ(ctx, p)
 	defer func() {
-		if err != nil && !errors.Is(err, ErrCancelled) {
+		if err != nil && !errors.Is(err, ErrCanceled) {
 			p.Cancel()
 		}
 	}()
@@ -420,7 +420,7 @@ func ReceiveZ(ctx context.Context, p *Port, sink Sink) (err error) {
 			}
 			return nil
 		case zABORT, zCAN, zFERR:
-			return ErrCancelled
+			return ErrCanceled
 		case zFILE:
 			info, _, err := z.subpacket(h.crc32)
 			if errors.Is(err, errGarbled) || errors.Is(err, errTimeout) {
@@ -500,7 +500,7 @@ func (z *zmodem) receive(w io.Writer, name string, size int64) error {
 		case zSKIP:
 			return nil
 		case zFIN, zABORT, zCAN, zFERR:
-			return ErrCancelled
+			return ErrCanceled
 		case zDATA:
 			if h.pos() != pos&0xffffffff {
 				if err := resume(); err != nil {
@@ -541,7 +541,7 @@ func (z *zmodem) receive(w io.Writer, name string, size int64) error {
 func SendZ(ctx context.Context, p *Port, files []File) (err error) {
 	z := newZ(ctx, p)
 	defer func() {
-		if err != nil && !errors.Is(err, ErrCancelled) {
+		if err != nil && !errors.Is(err, ErrCanceled) {
 			p.Cancel()
 		}
 	}()
@@ -594,7 +594,7 @@ func (z *zmodem) start() error {
 				return err
 			}
 		case zFIN, zABORT, zCAN, zFERR:
-			return ErrCancelled
+			return ErrCanceled
 		}
 	}
 	return errTimeout
@@ -647,7 +647,7 @@ func (z *zmodem) send(f File) error {
 				return err
 			}
 		case zFIN, zABORT, zCAN, zFERR:
-			return ErrCancelled
+			return ErrCanceled
 		}
 	}
 
@@ -732,7 +732,7 @@ func (z *zmodem) stream(f File, r io.ReadSeeker, pos int64, block []byte) (int64
 				z.sendData(nil, zCRCE)
 				return -1, z.out.Flush()
 			case zFIN, zABORT, zCAN, zFERR:
-				return 0, ErrCancelled
+				return 0, ErrCanceled
 			}
 		}
 	}
@@ -758,7 +758,7 @@ func (z *zmodem) stream(f File, r io.ReadSeeker, pos int64, block []byte) (int64
 		case zRPOS:
 			return h.pos(), nil
 		case zFIN, zABORT, zCAN, zFERR:
-			return 0, ErrCancelled
+			return 0, ErrCanceled
 		}
 	}
 	return 0, errTimeout

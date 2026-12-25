@@ -50,7 +50,7 @@ func (p *Port) readBlock(ctx context.Context, crc bool, first time.Duration) (nu
 		}
 		if c == can {
 			if cans++; cans >= 2 {
-				return 0, nil, ErrCancelled
+				return 0, nil, ErrCanceled
 			}
 			continue
 		}
@@ -260,7 +260,7 @@ func (p *Port) waitStart(ctx context.Context) (crc bool, err error) {
 			return false, nil
 		case can:
 			if cans++; cans >= 2 {
-				return false, ErrCancelled
+				return false, ErrCanceled
 			}
 		}
 	}
@@ -306,7 +306,7 @@ func (p *Port) sendAcked(ctx context.Context, b []byte) error {
 				break reply
 			case can:
 				if cans++; cans >= 2 {
-					return ErrCancelled
+					return ErrCanceled
 				}
 				continue
 			}

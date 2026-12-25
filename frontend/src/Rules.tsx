@@ -2,6 +2,7 @@
 // the changes are kept apart from them.
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { api, type Rule, type Set as RuleSet } from './api';
+import { Swatch } from './ColorPick';
 import { steps } from './Highlighting';
 import { lookOf, Painted, usePainted } from './Painted';
 import { PatternEditor } from './regex/PatternEditor';
@@ -31,7 +32,7 @@ export function RuleEditor({ first }: { first: string }) {
   const [step, setStep] = useState(5);
   const [own, setOwn] = useState<string[] | null>(null);
   const [typing, setTyping] = useState(false);
-  const [right, setRight] = useState<'rule' | 'colours'>('rule');
+  const [right, setRight] = useState<'rule' | 'colors'>('rule');
   const [words, setWords] = useState(false);
   const x = sets.find((y) => y.id === id) ?? sets[0];
   const collection = isCollection(x);
@@ -87,11 +88,11 @@ export function RuleEditor({ first }: { first: string }) {
     <div ref={root} tabIndex={-1} role="dialog" aria-label="Highlighting rules" className="overlay" onKeyDown={(e) => e.key === 'Escape' && !typing && !s.popup && (e.stopPropagation(), set({ dialog: null }))}>
       <header className="bar top">
         <h1>Highlighting</h1>
-        <span className="g" style={{ flex: 1 }}>Rule sets, colours and patterns</span>
+        <span className="g" style={{ flex: 1 }}>Rule sets, colors and patterns</span>
         <Btn onClick={() => void attempt(api.PickSave('Export as .ini', `${x.id}.ini`)).then(async (p) => {
           if (p && (await attempt(api.ExportRuleSet(x.id, p, '').then(() => true)))) toast(`Saved as ${p}`);
         })}>Export .ini</Btn>
-        <Btn pri={right === 'colours'} onClick={() => setRight(right === 'colours' ? 'rule' : 'colours')}>Colours</Btn>
+        <Btn pri={right === 'colors'} onClick={() => setRight(right === 'colors' ? 'rule' : 'colors')}>Colors</Btn>
         <Seg label="Appearance" value={mode} onChange={(appearance) => saveSettings({ appearance })} options={[['light', <><Sun />Light</>], ['dark', <><Moon />Dark</>]]} />
         <Btn onClick={() => set({ dialog: null })}>Close</Btn>
       </header>
@@ -167,9 +168,9 @@ export function RuleEditor({ first }: { first: string }) {
               : <Painted list={painted} lines={lines} selected={`${x.id}/${rule}`} onRule={(a, b) => (a === x.id ? (setTopic(''), setRule(b), setRight('rule')) : go(a, b))} onWord={words && cur ? (w) => void save({ ...cur, literal: false, pattern: (cur.pattern === 'text' ? '' : cur.pattern + '\\s+') + fromWord(w) }) : undefined} />}
           </section>
         </div>
-        {(right === 'colours' || !collection) && (
+        {(right === 'colors' || !collection) && (
           <aside className="tile" style={{ width: 'min(31%,430px)', flex: 'none', overflow: 'auto', padding: 14, gap: 13 }}>
-            {right === 'colours' ? <Colours /> : cur ? <RuleForm key={`${x.id}/${cur.id}`} set={x} r={cur} save={save} words={words} setWords={setWords} gone={() => setRule('')} /> : <p className="g" style={{ margin: 0 }}>Choose a rule in the list, or click a coloured word in the preview to see which rule did it.</p>}
+            {right === 'colors' ? <Colors /> : cur ? <RuleForm key={`${x.id}/${cur.id}`} set={x} r={cur} save={save} words={words} setWords={setWords} gone={() => setRule('')} /> : <p className="g" style={{ margin: 0 }}>Choose a rule in the list, or click a colored word in the preview to see which rule did it.</p>}
           </aside>
         )}
       </div>
@@ -232,15 +233,12 @@ function RuleForm({ set: x, r, save, words, setWords, gone }: { set: RuleSet; r:
       {groups > 0 && <Field label="Colour"><Select value={String(d.group ?? 0)} options={[['0', 'Everything that matches'], ...Array.from({ length: groups }, (_, i) => [String(i + 1), `Only the part in bracket ${i + 1}`] as [string, string])]} onChange={(g) => edit({ group: +g || undefined })} /></Field>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--line)', paddingTop: 13 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Seg label="What to colour" value={back ? 'b' : 't'} onChange={(v) => setBack(v === 'b')} options={[['t', 'Text'], ['b', 'Background']]} />
+          <Seg label="What to color" value={back ? 'b' : 't'} onChange={(v) => setBack(v === 'b')} options={[['t', 'Text'], ['b', 'Background']]} />
           <span className="g">{palette.find((c) => c.name === now)?.label ?? (now || 'None')}</span>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
           {palette.map((c) => <button key={c.name} aria-label={c.label} title={c.label} aria-pressed={now === c.name} onClick={() => edit(back ? { background: c.name } : { color: c.name })} style={{ ...swatch, background: `var(--${c.name})`, ...(now === c.name && ring) }} />)}
-          <label title="Any colour" style={{ ...swatch, display: 'grid', placeItems: 'center', border: '1px dashed var(--sub)', position: 'relative', ...(now?.[0] === '#' && { background: now, ...ring }) }}>
-            {now?.[0] !== '#' && '+'}
-            <input type="color" aria-label="Any colour" value={now?.[0] === '#' ? now : '#ff8800'} onChange={(e) => edit(back ? { background: e.target.value } : { color: e.target.value })} style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }} />
-          </label>
+          <Swatch className="any" label="Any color" value={now?.[0] === '#' ? now : '#ff8800'} onChange={(c) => edit(back ? { background: c } : { color: c })} style={{ ...swatch, display: 'grid', placeItems: 'center', ...(now?.[0] === '#' ? ring : { background: 'none', border: '1px dashed var(--sub)' }) }}>{now?.[0] !== '#' && '+'}</Swatch>
           {back && <Btn style={{ height: 27 }} onClick={() => edit({ background: '' })}>None</Btn>}
         </div>
         <div style={{ display: 'flex', gap: 7 }}>
@@ -283,17 +281,13 @@ function Collection({ x, sets, step, open }: { x: RuleSet; sets: RuleSet[]; step
   );
 }
 
-function Colours() {
+function Colors() {
   const palette = useApp((s) => s.rules.palette) ?? [];
-  const box = (name: string, value: string, run: (v: string) => void) => (
-    <label title={value} style={{ width: 34, height: 23, borderRadius: 5, background: value, border: '1px solid var(--line)', position: 'relative', cursor: 'pointer' }}>
-      <input type="color" aria-label={name} defaultValue={value} onBlur={(e) => e.target.value !== value && run(e.target.value)} onChange={(e) => { const v = e.target.value; const el = e.target; window.clearTimeout(+(el.dataset.t ?? 0)); el.dataset.t = String(window.setTimeout(() => run(v), 250)); }} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer' }} />
-    </label>
-  );
+  const box = (name: string, value: string, run: (v: string) => void) => <Swatch settle label={name} value={value} onChange={run} />;
   return (
     <>
-      <strong style={{ fontWeight: 600, fontSize: 15 }}>Colours of the rules</strong>
-      <span className="g">Every rule that uses a colour follows. The left one is for dark terminals, the right one for light.</span>
+      <strong style={{ fontWeight: 600, fontSize: 15 }}>Colors of the rules</strong>
+      <span className="g">Every rule that uses a color follows. The left one is for dark terminals, the right one for light.</span>
       <div>
         {palette.map((c) => (
           <div key={c.name} style={{ display: 'flex', alignItems: 'center', gap: 8, height: 33, borderBottom: '1px solid var(--line)' }}>

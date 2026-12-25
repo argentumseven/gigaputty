@@ -6,7 +6,7 @@ import "encoding/json"
 type Frame struct {
 	Width     int  `json:"width"`
 	Height    int  `json:"height"`
-	Maximised bool `json:"maximised,omitempty"`
+	Maximized bool `json:"maximized,omitempty"`
 }
 
 // WindowFrame returns the size the window had last.
@@ -21,10 +21,10 @@ func WindowFrame(a *App) Frame {
 	return f
 }
 
-// SaveWindowFrame remembers the size. A maximised window keeps the size it
+// SaveWindowFrame remembers the size. A maximized window keeps the size it
 // has when it is restored.
 func SaveWindowFrame(a *App, f Frame) {
-	if f.Maximised {
+	if f.Maximized {
 		old := WindowFrame(a)
 		f.Width, f.Height = old.Width, old.Height
 	}

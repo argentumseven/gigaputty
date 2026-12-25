@@ -198,7 +198,7 @@ func (r *tfRun) state() Result {
 	case "discarded":
 		return Result{"stopped", "Discarded"}
 	case "canceled", "force_canceled":
-		return Result{"stopped", "Cancelled"}
+		return Result{"stopped", "Canceled"}
 	case "":
 		return Result{}
 	case "pending":
@@ -528,7 +528,7 @@ func (t *TFE) Start(ctx context.Context, workspace string, w Watch) (Result, err
 				t.Discard(ctx, workspace, v.Data.ID)
 			}
 		}
-		return Result{"stopped", "Cancelled"}, ctx.Err()
+		return Result{"stopped", "Canceled"}, ctx.Err()
 	}
 	return r, err
 }

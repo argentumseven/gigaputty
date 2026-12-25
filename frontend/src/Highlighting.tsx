@@ -74,7 +74,7 @@ export function HighlightPane() {
                 </div>
               );
             })}
-            {!off && !stack.length && <span className="g">No set in use yet. The right one is picked when the device is recognised, or add one here.</span>}
+            {!off && !stack.length && <span className="g">No set in use yet. The right one is picked when the device is recognized, or add one here.</span>}
             {!off && (
               <div style={{ display: 'flex', gap: 6 }}>
                 <Select label="Add a set" value="" options={[['', 'Add a set…'], ...free.map((x) => [x.id, x.name] as [string, string])]} onChange={(id) => id && put([...stack, { id, level: 3 }])} style={{ height: 29 }} />

@@ -47,7 +47,7 @@ func openSSH1(ctx context.Context, o *Options) (Conn, error) {
 		Challenge: func(p string) (string, error) {
 			a, err := o.Prompter.Challenge(ctx, ChallengeQuestion{Title: "Sign in to " + o.Session.Host, Prompts: []ChallengePrompt{{Text: p}}})
 			if err != nil || len(a) == 0 {
-				return "", errors.Join(ErrCancelled, err)
+				return "", errors.Join(ErrCanceled, err)
 			}
 			return a[0], nil
 		},

@@ -217,7 +217,7 @@ func (a *App) send(r *model.Request, tab string) (*automation.Answer, error) {
 	answers := map[string]string{}
 	if len(qs) > 0 {
 		if err := a.ask(a.ctx, tab, "macro", qs, &answers); err != nil {
-			return nil, transport.ErrCancelled
+			return nil, transport.ErrCanceled
 		}
 	}
 	secret := ""
@@ -239,12 +239,11 @@ func (a *App) send(r *model.Request, tab string) (*automation.Answer, error) {
 	if err != nil {
 		return nil, err
 	}
-	reads := r.Method == http.MethodGet || r.Method == http.MethodHead
-	if r.Confirm || production && !reads {
+	if r.Confirm || production {
 		ok := false
 		text := r.Method + " " + req.URL.String()
 		if err := a.ask(a.ctx, tab, "confirm", map[string]any{"title": "Send " + r.Name + where + "?", "text": text, "code": body, "ok": "Send", "danger": production}, &ok); err != nil || !ok {
-			return nil, transport.ErrCancelled
+			return nil, transport.ErrCanceled
 		}
 	}
 	answer, err := automation.Send(a.ctx, a.links.http, req)

@@ -21,7 +21,7 @@ type Ansible interface {
 	Templates(ctx context.Context) ([]Template, error)
 	Template(ctx context.Context, id string) (*TemplateDetail, error)
 	// Launch runs a template and passes on its output until it ends. When ctx
-	// ends, the job is cancelled.
+	// ends, the job is canceled.
 	Launch(ctx context.Context, l Launch, w Watch) (Result, error)
 }
 
@@ -292,7 +292,7 @@ type awxTemplate struct {
 
 var awxStates = map[string]Result{
 	"new": {"running", "Waiting"}, "pending": {"running", "Waiting"}, "waiting": {"running", "Waiting"}, "running": {"running", "Running"},
-	"successful": {"ok", "OK"}, "failed": {"failed", "Failed"}, "error": {"failed", "Failed"}, "canceled": {"stopped", "Cancelled"},
+	"successful": {"ok", "OK"}, "failed": {"failed", "Failed"}, "error": {"failed", "Failed"}, "canceled": {"stopped", "Canceled"},
 }
 
 func (a *AWX) page(kind string, id string) string {
@@ -557,7 +557,7 @@ func (a *AWX) Launch(ctx context.Context, l Launch, w Watch) (Result, error) {
 	_, a2 := job.Ignored["job_type"]
 	if a1 || a2 || l.DryRun && job.JobType != "" && job.JobType != "check" || limit != "" && job.Limit != "" && job.Limit != limit {
 		cancel()
-		return Result{}, fmt.Errorf("the controller did not take over the dry run or the choice of hosts. Job %s was cancelled right away, look at it in the controller", id)
+		return Result{}, fmt.Errorf("the controller did not take over the dry run or the choice of hosts. Job %s was canceled right away, look at it in the controller", id)
 	}
 	w.Note("Job " + id)
 	if kinds == "workflow_jobs" {
@@ -587,7 +587,7 @@ func (a *AWX) follow(ctx context.Context, id string, cancel func(), w Watch) (Re
 		}
 		if ctx.Err() != nil {
 			cancel()
-			return Result{"stopped", "Cancelled"}, ctx.Err()
+			return Result{"stopped", "Canceled"}, ctx.Err()
 		}
 		if err != nil {
 			if patience--; patience < 0 || isStatus(err, 401, 403, 404) {

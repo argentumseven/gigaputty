@@ -23,6 +23,7 @@ export type Dialog =
   | { kind: 'rules'; set: string }
   | { kind: 'paste'; tab: string; text: string }
   | { kind: 'palette' }
+  | { kind: 'quick' }
   | { kind: 'import' }
   | { kind: 'appearance' }
   | { kind: 'scripts'; path?: string }
@@ -31,12 +32,12 @@ export type Dialog =
   | { kind: 'settings'; page: string };
 /** Small questions of the window itself. They lie on top of an open editor. */
 export type Popup =
-  | { kind: 'confirm'; title: string; text: string; ok: string; danger?: boolean; run: () => void }
+  | { kind: 'confirm'; title: string; text: string; /** Shown below in a box, one item in each line. */ code?: string; ok: string; danger?: boolean; run: () => void }
   | { kind: 'criticality'; title: string; ids: string[]; value: number; note?: string }
   | { kind: 'unlock'; problem?: string }
   /** A text that goes to these tabs. */
   | { kind: 'send'; title: string; text: string; tabs: string[]; danger?: boolean; ok?: string; run: () => void }
-  | { kind: 'colour'; title: string; value: string; run: (c: string) => void }
+  | { kind: 'color'; title: string; value: string; run: (c: string) => void }
   | { kind: 'text'; title: string; label: string; value: string; run: (v: string) => void };
 
 export interface Toast { id: string; text: string; bad: boolean }
@@ -122,7 +123,7 @@ export async function attempt<T>(p: Promise<T>): Promise<T | undefined> {
     return await p;
   } catch (e) {
     // Whoever says no to a question knows it.
-    if ((e as Error).message !== 'cancelled') toast((e as Error).message, true);
+    if ((e as Error).message !== 'canceled') toast((e as Error).message, true);
     return undefined;
   }
 }
@@ -274,7 +275,7 @@ export function closeTab(tab: string, sure = false) {
 /** Saves a button bar and opens one of its buttons. */
 export async function saveAndOpen(bar: ButtonBar, at: number) {
   const b = await attempt(api.SaveBar(bar));
-  if (b) set((s) => ({ cfg: { ...s.cfg, bars: (s.cfg.bars ?? []).map((x) => (x.id === b.id ? b : x)) }, dialog: { kind: 'buttons', bar: b.id, button: b.buttons?.at(at)?.id } }));
+  if (b) set((s) => ({ cfg: { ...s.cfg, bars: (s.cfg.bars ?? []).some((x) => x.id === b.id) ? s.cfg.bars!.map((x) => (x.id === b.id ? b : x)) : [...(s.cfg.bars ?? []), b] }, dialog: { kind: 'buttons', bar: b.id, button: b.buttons?.at(at)?.id } }));
 }
 
 // ---- appearance
@@ -348,6 +349,7 @@ export async function boot() {
     await connect();
     const [cfg, rules, saved, open] = await Promise.all([api.State(), api.RuleSets(), api.UIState('window'), api.UIState('open')]);
     const w = (saved ?? {}) as { look?: Look; panels?: Panels };
+    for (const c of (w.look?.custom ?? []) as (CustomTheme & { colours?: CustomTheme['colors'] })[]) c.colors ??= c.colours ?? {}; // the name in the first versions
     on('tab', (t) => {
       if (!state.tabs[t.id]) return;
       const over = t.state === 'closed' && t.ended && state.tabs[t.id].state !== 'closed';

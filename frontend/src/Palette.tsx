@@ -40,7 +40,7 @@ export function Palette() {
     ...(s.cfg.sessions ?? []).map((x): Row => ({ key: x.id, icon: 'folder', name: x.name || x.host || '', note: [x.folder, [x.username, x.host].filter(Boolean).join('@')].filter(Boolean).join('  '), run: () => openSession(x.id) })),
     ...commands.filter((c) => c.id !== 'palette' && usable(c, s)).map((c): Row => ({ key: c.id, icon: 'chevr', name: c.name, note: c.group, keys: keysOf(c, s), run: () => c.run(t!, s) })),
     ...(t ? (barFor(s, t)?.buttons ?? []).map((b): Row => ({ key: 'b' + b.id, icon: 'script', name: b.label, note: b.tooltip || 'Button', keys: b.hotkey, run: () => press(b) })) : []),
-    ...(t ? (s.cfg.snippets ?? []).map((x): Row => ({ key: 's' + x.id, icon: 'note', name: x.name, note: 'Snippet', run: () => attempt(api.RunMacro([t.id], x.name, x.body, termOf(t.id)?.term.getSelection() ?? '')) })) : []),
+    ...(t ? (s.cfg.snippets ?? []).map((x): Row => ({ key: 's' + x.id, icon: 'note', name: x.name, note: 'Snippet', run: () => press({ id: '', label: x.name, action: 'send', value: x.body }) })) : []),
     ...(t ? scripts.map((x): Row => ({ key: x.path, icon: 'script', name: x.name, note: x.about || `Script, ${x.language}`, run: () => attempt(api.RunScript(t.id, x.path, [])) })) : []),
     ...(s.cfg.shells ?? []).map((x): Row => ({ key: 'l' + x.name, icon: 'script', name: x.name, note: 'Local shell', run: () => startShell(x.name) })),
     ...s.spaces.map((x): Row => ({ key: x.id, icon: 'split', name: x.name, note: 'Workspace', run: () => showSpace(x.id) })),

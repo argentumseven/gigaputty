@@ -190,7 +190,7 @@ func (a *App) settings() model.Settings {
 }
 
 // ask shows a question in the user interface and waits for the answer. It
-// returns transport.ErrCancelled when the question is dismissed.
+// returns transport.ErrCanceled when the question is dismissed.
 func (a *App) ask(ctx context.Context, tab, kind string, q, answer any) error {
 	id, ch := store.NewID(), make(chan json.RawMessage, 1)
 	a.mu.Lock()
@@ -206,13 +206,13 @@ func (a *App) ask(ctx context.Context, tab, kind string, q, answer any) error {
 	select {
 	case raw := <-ch:
 		if len(raw) == 0 || string(raw) == "null" {
-			return transport.ErrCancelled
+			return transport.ErrCanceled
 		}
 		return json.Unmarshal(raw, answer)
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-a.ctx.Done():
-		return transport.ErrCancelled
+		return transport.ErrCanceled
 	}
 }
 
@@ -263,7 +263,7 @@ func (a *App) start(ctx context.Context, tab, kind, name string, fn func(ctx con
 		switch {
 		case err == nil:
 			j.State = "done"
-		case ctx.Err() != nil || errors.Is(err, transport.ErrCancelled):
+		case ctx.Err() != nil || errors.Is(err, transport.ErrCanceled):
 			j.State = "stopped"
 		default:
 			j.State, j.Error = "failed", err.Error()

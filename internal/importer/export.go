@@ -93,7 +93,7 @@ func Settings(data []byte) (Result, error) {
 		}
 	}
 	if k := top.child("Color Schemes"); k != nil {
-		a.colours(k.entries())
+		a.colors(k.entries())
 	}
 	var walk func(n node, folder string)
 	walk = func(n node, folder string) {

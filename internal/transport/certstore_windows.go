@@ -200,8 +200,8 @@ func (k *storeKey) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]b
 		uintptr(unsafe.Pointer(&sig[0])), uintptr(len(sig)), uintptr(unsafe.Pointer(&n)), flags)
 	if r != 0 {
 		switch uint32(r) {
-		case 0x8010006E, 0x800704C7: // cancelled at the PIN
-			return nil, ErrCancelled
+		case 0x8010006E, 0x800704C7: // canceled at the PIN
+			return nil, ErrCanceled
 		}
 		return nil, fmt.Errorf("signing with the certificate failed: %w", syscall.Errno(r))
 	}

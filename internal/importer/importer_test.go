@@ -169,7 +169,7 @@ func TestPuTTYOptions(t *testing.T) {
 	if p := by["plain"]; p.SSH.Algorithms != "" || !reflect.DeepEqual(p.Terminal, model.TerminalOptions{}) || p.Logging != (model.LogOptions{}) {
 		t.Errorf("%+v", p)
 	}
-	if len(r.Themes) != 1 || r.Themes[0].Colours["tink"] != "#010203" || r.Themes[0].Colours["term"] != "#ffffff" || r.Themes[0].Colours["a1"] != "#c80000" || len(r.Themes[0].Colours) != 20 {
+	if len(r.Themes) != 1 || r.Themes[0].Colors["tink"] != "#010203" || r.Themes[0].Colors["term"] != "#ffffff" || r.Themes[0].Colors["a1"] != "#c80000" || len(r.Themes[0].Colors) != 20 {
 		t.Errorf("%+v", r.Themes)
 	}
 }
@@ -323,7 +323,7 @@ B:"Unused"=00000044
 	if want := []Proxy{{Name: "office", Sessions: []string{px.ID, by["px2"].ID}}}; !reflect.DeepEqual(r.Proxies, want) || !reflect.DeepEqual(r.Logins, []string{con.ID}) {
 		t.Errorf("%+v %v", r.Proxies, r.Logins)
 	}
-	if len(r.Themes) != 1 || r.Themes[0].Name != "Yellow / Teal" || r.Themes[0].Colours["tink"] != "#ffff00" || r.Themes[0].Colours["term"] != "#008081" || r.Themes[0].Colours["a0"] != "#010203" {
+	if len(r.Themes) != 1 || r.Themes[0].Name != "Yellow / Teal" || r.Themes[0].Colors["tink"] != "#ffff00" || r.Themes[0].Colors["term"] != "#008081" || r.Themes[0].Colors["a0"] != "#010203" {
 		t.Errorf("%+v", r.Themes)
 	}
 	all := strings.Join(r.Warnings, "\n")

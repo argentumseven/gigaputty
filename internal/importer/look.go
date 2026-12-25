@@ -14,17 +14,18 @@ import (
 	"strings"
 )
 
-// Look is a window theme in a file of its own. Colours are [dark, light], or a
+// Look is a window theme in a file of its own. Colors are [dark, light], or a
 // single one when they come from a terminal that has only one set.
 type Look struct {
 	Format   string              `json:"format"`
 	Name     string              `json:"name"`
 	From     string              `json:"from,omitempty"` // the theme it is based on
-	Colours  map[string][]string `json:"colours"`
+	Colors   map[string][]string `json:"colors"`
+	Old      map[string][]string `json:"colours,omitempty"` // the name of Colors in files of the first versions
 	Shape    map[string]int      `json:"shape,omitempty"`
 	Backdrop string              `json:"backdrop,omitempty"`
 	Glow     *bool               `json:"glow,omitempty"`
-	Rules    map[string][]string `json:"rules,omitempty"` // colours of the highlighting
+	Rules    map[string][]string `json:"rules,omitempty"` // colors of the highlighting
 }
 
 const lookFormat = "gigaputty-theme"
@@ -40,7 +41,7 @@ func WriteLook(path string, l Look) error {
 }
 
 // Looks reads theme files: the program's own, Windows Terminal schemes,
-// .itermcolors and lists of colours as in Xresources and Kitty.
+// .itermcolors and lists of colors as in Xresources and Kitty.
 func Looks(path string) ([]Look, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -71,25 +72,25 @@ func Looks(path string) ([]Look, error) {
 		if l.Name == "" {
 			l.Name = name
 		}
-		if len(l.Colours) > 0 {
+		if len(l.Colors) > 0 {
 			keep = append(keep, l)
 		}
 	}
 	if len(keep) == 0 {
-		return nil, fmt.Errorf("%s holds no colours that can be read", filepath.Base(path))
+		return nil, fmt.Errorf("%s holds no colors that can be read", filepath.Base(path))
 	}
 	return keep, nil
 }
 
 var (
-	hexColour = regexp.MustCompile(`^#[0-9a-f]{6}$`)
-	lookKey   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
+	hexColor = regexp.MustCompile(`^#[0-9a-f]{6}$`)
+	lookKey  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
 )
 
-// clean drops everything that is not a plain colour or number, because the
+// clean drops everything that is not a plain color or number, because the
 // values end up in style sheets.
 func (l *Look) clean() {
-	for _, m := range []map[string][]string{l.Colours, l.Rules} {
+	for _, m := range []map[string][]string{l.Colors, l.Rules} {
 		for k, v := range m {
 			ok := lookKey.MatchString(k) && (len(v) == 1 || len(v) == 2)
 			for i := range v {
@@ -100,7 +101,7 @@ func (l *Look) clean() {
 				if len(v[i]) == 4 {
 					v[i] = string([]byte{'#', v[i][1], v[i][1], v[i][2], v[i][2], v[i][3], v[i][3]})
 				}
-				ok = ok && hexColour.MatchString(v[i])
+				ok = ok && hexColor.MatchString(v[i])
 			}
 			if !ok {
 				delete(m, k)
@@ -121,7 +122,7 @@ func (l *Look) clean() {
 	}
 }
 
-// Names of the colours in Windows Terminal and, with other spelling, in lists.
+// Names of the colors in Windows Terminal and, with other spelling, in lists.
 var schemeKeys = map[string]string{
 	"background": "term", "foreground": "tink", "cursorcolor": "cur", "cursor": "cur", "cursor_text_color": "curt", "selectionbackground": "selb", "selection_background": "selb",
 	"black": "a0", "red": "a1", "green": "a2", "yellow": "a3", "blue": "a4", "purple": "a5", "cyan": "a6", "white": "a7",
@@ -131,6 +132,10 @@ var schemeKeys = map[string]string{
 func jsonLooks(b []byte) ([]Look, error) {
 	var own Look
 	if json.Unmarshal(b, &own) == nil && own.Format == lookFormat {
+		if own.Colors == nil {
+			own.Colors = own.Old
+		}
+		own.Old = nil
 		return []Look{own}, nil
 	}
 	// Either one scheme or the whole settings file.
@@ -150,12 +155,12 @@ func jsonLooks(b []byte) ([]Look, error) {
 	}
 	var out []Look
 	for _, s := range file.Schemes {
-		l := Look{Colours: map[string][]string{}}
+		l := Look{Colors: map[string][]string{}}
 		l.Name, _ = s["name"].(string)
 		for k, v := range s {
 			c, _ := v.(string)
 			if id := schemeKeys[strings.ToLower(k)]; id != "" && c != "" {
-				l.Colours[id] = []string{c}
+				l.Colors[id] = []string{c}
 			}
 		}
 		out = append(out, l)
@@ -205,7 +210,7 @@ func itermLook(b []byte) ([]Look, error) {
 	for i := range 16 {
 		keys[fmt.Sprintf("Ansi %d Color", i)] = "a" + strconv.Itoa(i)
 	}
-	l := Look{Colours: map[string][]string{}}
+	l := Look{Colors: map[string][]string{}}
 	d := xml.NewDecoder(bytes.NewReader(b))
 	var depth int
 	var name, part, text string
@@ -241,7 +246,7 @@ func itermLook(b []byte) ([]Look, error) {
 			case "dict":
 				if id := keys[name]; depth == 2 && id != "" {
 					n := func(k string) int { return int(min(max(rgb[k+" Component"], 0), 1)*255 + 0.5) }
-					l.Colours[id] = []string{fmt.Sprintf("#%02x%02x%02x", n("Red"), n("Green"), n("Blue"))}
+					l.Colors[id] = []string{fmt.Sprintf("#%02x%02x%02x", n("Red"), n("Green"), n("Blue"))}
 				}
 				depth--
 			}
@@ -252,7 +257,7 @@ func itermLook(b []byte) ([]Look, error) {
 var listLine = regexp.MustCompile(`(?im)^\s*(?:[\w*.?-]*[*.])?(color\d+|background|foreground|cursorcolor|cursor|cursor_text_color|selection_background)\s*[:=\s]\s*["']?(#[0-9a-f]{6}|#[0-9a-f]{3})\b`)
 
 func listLook(s string) Look {
-	l := Look{Colours: map[string][]string{}}
+	l := Look{Colors: map[string][]string{}}
 	for _, m := range listLine.FindAllStringSubmatch(s, -1) {
 		k := strings.ToLower(m[1])
 		id := schemeKeys[k]
@@ -262,7 +267,7 @@ func listLook(s string) Look {
 			}
 		}
 		if id != "" {
-			l.Colours[id] = []string{m[2]}
+			l.Colors[id] = []string{m[2]}
 		}
 	}
 	return l

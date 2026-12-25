@@ -11,7 +11,7 @@ export interface Answer { status: number; text: string; ms: number; type: string
 export interface Attribute { name: string; values: string[] | null; }
 export interface AutomationQuestion { variable: string; label: string; about?: string; kind: string; choices?: string[]; default?: string; required?: boolean; password?: boolean; }
 export interface AutomationView { connections: ConnectionView[] | null; requests: RequestView[] | null; api: APIView; wsl: boolean; problem?: string; }
-export interface Button { id: string; label: string; tooltip?: string; color?: string; action: string; value: string; target?: string; hotkey?: string; confirm?: boolean; noAsk?: boolean; }
+export interface Button { id: string; label: string; tooltip?: string; color?: string; action: string; value: string; target?: string; hotkey?: string; ask?: string; confirm?: boolean; }
 export interface ButtonBar { id: string; name: string; builtin?: boolean; buttons: Button[] | null; }
 export interface CodePreview { code: string; until: number; name?: string; issuer?: string; }
 export interface Connection { id: string; kind: string; name: string; url?: string; username?: string; method?: string; org?: string; namespace?: string; regions?: string; profile?: string; dir?: string; inventory?: string; tool?: string; on?: string; refreshMin?: number; fills?: Fill[]; logins?: Login[]; }
@@ -46,7 +46,7 @@ export interface LogOptions { auto?: string; path?: string; format?: string; tim
 export interface Login { folder: string; kind: string; path: string; field?: string; username?: string; keepMin?: number; valid?: string; }
 export interface LoginStep { expect: string; send: string; timeoutSec?: number; optional?: boolean; }
 export interface Logs { files: LogFile[] | null; activity: number; folder: string; }
-export interface Look { format: string; name: string; from?: string; colours: Record<string, string[]> | null; shape?: Record<string, number>; backdrop?: string; glow?: boolean; rules?: Record<string, string[]>; }
+export interface Look { format: string; name: string; from?: string; colors: Record<string, string[]> | null; colours?: Record<string, string[]>; shape?: Record<string, number>; backdrop?: string; glow?: boolean; rules?: Record<string, string[]>; }
 export interface MacroPreview { error?: string; questions: Question[] | null; steps: Item[] | null; }
 export interface Options { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; minutes?: number; }
 export interface Output { name: string; secret?: boolean; hosts: Known[] | null; }
@@ -91,7 +91,7 @@ export interface TelnetOptions { passive?: boolean; noTlsAuth?: boolean; breakIa
 export interface Template { id: string; name: string; about?: string; playbook?: string; state?: string; text?: string; at?: string; url?: string; dryRun: boolean; limit: boolean; diff: boolean; always?: string; checks?: boolean; }
 export interface TemplateDetail { id: string; name: string; about?: string; playbook?: string; state?: string; text?: string; at?: string; url?: string; dryRun: boolean; limit: boolean; diff: boolean; always?: string; checks?: boolean;  questions: AutomationQuestion[] | null; hosts: Known[] | null; }
 export interface TerminalOptions { type?: string; encoding?: string; scrollback?: number; fontFamily?: string; fontSize?: number; lineHeight?: number; letterSpacing?: number; theme?: string; cursorStyle?: string; cursorBlink?: string; backspace?: string; enterSends?: string; localEcho?: string; implicitCr?: string; charDelayMs?: number; lineDelayMs?: number; promptPattern?: string; timestamps?: string; }
-export interface Theme { name: string; colours: Record<string, string> | null; }
+export interface Theme { name: string; colors: Record<string, string> | null; }
 export interface Trigger { id: string; name: string; pattern: string; matchCase?: boolean; action: string; value?: string; cooldownSec?: number; disabled?: boolean; }
 export interface Workspace { id: string; name: string; state: string; text: string; at?: string; url?: string; }
 

@@ -62,11 +62,11 @@ type authenticator struct {
 	save     bool
 	typed    bool
 
-	coded     bool     // a code was sent without asking
-	allowed   []string // methods that the server accepts
-	cancelled bool
-	methods   []method
-	notes     []string // why keys were left out
+	coded    bool     // a code was sent without asking
+	allowed  []string // methods that the server accepts
+	canceled bool
+	methods  []method
+	notes    []string // why keys were left out
 }
 
 type method struct {
@@ -82,7 +82,7 @@ func (a *authenticator) close() {
 
 // begin starts over for a new connection.
 func (a *authenticator) begin() {
-	a.tries, a.allowed, a.cancelled, a.coded, a.methods, a.notes = 0, nil, false, false, nil, nil
+	a.tries, a.allowed, a.canceled, a.coded, a.methods, a.notes = 0, nil, false, false, nil, nil
 }
 
 // note tells the user something that explains the next question.
@@ -107,7 +107,7 @@ func (a *authenticator) user() (string, error) {
 // stop remembers that the user does not want to go on, so that no other way to
 // sign in is tried.
 func (a *authenticator) stop(err error) error {
-	a.cancelled = a.cancelled || errors.Is(err, ErrCancelled) || a.ctx.Err() != nil
+	a.canceled = a.canceled || errors.Is(err, ErrCanceled) || a.ctx.Err() != nil
 	return err
 }
 
@@ -135,8 +135,8 @@ func (a *authenticator) order() []method {
 
 // next chooses how to go on signing in.
 func (a *authenticator) next(c *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
-	if a.cancelled {
-		return nil, ErrCancelled
+	if a.canceled {
+		return nil, ErrCanceled
 	}
 	a.allowed = c.AllowedMethods
 	if a.methods == nil {
@@ -345,7 +345,7 @@ func (a *authenticator) challenge(name, instruction string, questions []string, 
 		return nil, a.stop(err)
 	}
 	if len(out) != len(questions) {
-		return nil, a.stop(ErrCancelled)
+		return nil, a.stop(ErrCanceled)
 	}
 	for i, p := range q.Prompts {
 		if p.Value != "" && out[i] == p.Value && time.Now().Unix() >= p.Until {

@@ -33,7 +33,7 @@ func TestBuiltinSets(t *testing.T) {
 		}
 		for _, r := range s.Rules {
 			if r.Color == "" || !l.validColor(r.Color) {
-				t.Errorf("%s/%s: bad colour %q", s.ID, r.ID, r.Color)
+				t.Errorf("%s/%s: bad color %q", s.ID, r.ID, r.Color)
 			}
 		}
 		again, err := Parse(s.ID, Format(&s))
@@ -212,7 +212,7 @@ func TestDetect(t *testing.T) {
 }
 
 // A collection scales files that have no levels of their own, and the text a
-// hidden rule claims must not be coloured by a later one.
+// hidden rule claims must not be colored by a later one.
 func TestCollection(t *testing.T) {
 	l := newLib(t)
 	os.MkdirAll(l.Dir(), 0o700)

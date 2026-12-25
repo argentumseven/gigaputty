@@ -28,7 +28,7 @@ function tagKind(tag: string): TokenKind {
   return values.includes(name) ? 'value' : 'text';
 }
 
-export function tokenise(text: string): Token[] {
+export function tokenize(text: string): Token[] {
   const out: Token[] = [];
   const add = (kind: TokenKind, src: string) => {
     const last = out[out.length - 1];
@@ -126,8 +126,8 @@ export const readCaptured = (src: string) => body(src).trim().slice(1);
 
 const valueNames: Record<string, string> = { '\\v': 'Clipboard', username: 'Username', password: 'Password', enable: 'Enable password', host: 'Host', port: 'Port', name: 'Session name', date: 'Date', time: 'Time', clipboard: 'Clipboard', selection: 'Selection' };
 
-/** The colour of a kind of bubble, a name of the palette. */
-export const tokenColour: Record<TokenKind, string> = {
+/** The color of a kind of bubble, a name of the palette. */
+export const tokenColor: Record<TokenKind, string> = {
   text: 'tink', key: 'muted', pause: 'muted', break: 'muted', value: 'address', captured: 'good', ask: 'info', wait: 'warn', if: 'keyword', else: 'keyword', end: 'keyword', for: 'route', snippet: 'user',
 };
 

@@ -10,11 +10,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
@@ -389,8 +391,8 @@ func (t *Tab) connect(tries int) {
 	}
 	if err != nil {
 		t.state, t.status, t.err = "closed", "", err.Error()
-		if errors.Is(err, transport.ErrCancelled) || ctx.Err() != nil {
-			t.err = "Cancelled"
+		if errors.Is(err, transport.ErrCanceled) || ctx.Err() != nil {
+			t.err = "Canceled"
 		}
 		again := t.session.AutoReconnect && tries > 0 && ctx.Err() == nil
 		t.mu.Unlock()
@@ -798,6 +800,20 @@ func (t *Tab) send(ctx context.Context, text string) error {
 	return nil
 }
 
+var escapes = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]*[0-~])?`)
+
+// plainText takes escape sequences and control characters out of a text from
+// the clipboard. A page can hide them there, to end a marked paste early or to
+// press keys such as Ctrl+C.
+func plainText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\t' && r != '\n' && r != '\r' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, escapes.ReplaceAllString(s, ""))
+}
+
 // Paste sends text from the clipboard. bracketed is set when the application
 // asked for marked pastes.
 func (a *App) Paste(tab, text string, bracketed bool) error {
@@ -805,9 +821,9 @@ func (a *App) Paste(tab, text string, bracketed bool) error {
 	if err != nil {
 		return err
 	}
-	text = strings.NewReplacer("\r\n", "\r", "\n", "\r").Replace(text)
+	text = strings.NewReplacer("\r\n", "\r", "\n", "\r").Replace(plainText(text))
 	if bracketed {
-		text = "\x1b[200~" + strings.ReplaceAll(text, "\x1b", "") + "\x1b[201~"
+		text = "\x1b[200~" + text + "\x1b[201~"
 	}
 	t.app.start(t.app.ctx, t.ID, "paste", "Paste", func(ctx context.Context, _ *job) error { return t.send(ctx, text) })
 	return nil
@@ -870,7 +886,7 @@ func (t *Tab) keepAlive(ctx context.Context, conn transport.Conn) {
 }
 
 // detect picks a rule set from the first output. A set that fits in general
-// is used until, or unless, the device is recognised.
+// is used until, or unless, the device is recognized.
 func (t *Tab) detect(ctx context.Context) {
 	set := func(id string) {
 		t.mu.Lock()

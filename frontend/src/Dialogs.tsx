@@ -4,12 +4,13 @@ import { api, type Question } from './api';
 import type { Ask } from './bridge';
 import { ButtonEditor } from './Buttons';
 import { ImportDialog } from './Import';
+import { QuickConnect } from './Launcher';
 import { Palette } from './Palette';
 import { RuleEditor } from './Rules';
 import { SettingsDialog } from './Settings';
 import { attempt, set, useApp, type Popup } from './state';
 import { Appearance } from './Appearance';
-import { Swatches } from './ColourPick';
+import { Swatches } from './ColorPick';
 import { Player } from './Player';
 import { Scripts } from './Scripts';
 import { PasteDialog, SendDialog } from './Send';
@@ -29,6 +30,7 @@ export function Dialogs() {
       {d?.kind === 'rules' && <RuleEditor first={d.set} />}
       {d?.kind === 'paste' && <PasteDialog tab={d.tab} text={d.text} />}
       {d?.kind === 'palette' && <Palette />}
+      {d?.kind === 'quick' && <QuickConnect />}
       {d?.kind === 'settings' && <SettingsDialog first={d.page} />}
       {d?.kind === 'import' && <ImportDialog />}
       {d?.kind === 'appearance' && <Appearance />}
@@ -38,17 +40,20 @@ export function Dialogs() {
       {q?.kind === 'confirm' && (
         <Modal title={q.title} onClose={() => set({ popup: null })} onSubmit={() => (set({ popup: null }), q.run())} foot={<><Btn onClick={() => set({ popup: null })}>Cancel</Btn><Btn pri type="submit" style={q.danger ? { background: 'var(--prod)', color: '#fff' } : undefined}>{q.ok}</Btn></>}>
           <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{q.text}</span>
+          {q.code && <Code>{q.code}</Code>}
         </Modal>
       )}
       {q?.kind === 'unlock' && <UnlockPopup key={q.problem} problem={q.problem} />}
       {q?.kind === 'criticality' && <CriticalityDialog key={q.title} q={q} />}
       {q?.kind === 'send' && <SendDialog q={q} />}
-      {q?.kind === 'colour' && <ColourDialog q={q} />}
+      {q?.kind === 'color' && <ColorDialog q={q} />}
       {q?.kind === 'text' && <TextDialog title={q.title} label={q.label} value={q.value} run={q.run} />}
       {ask && <AskDialog key={ask.id} a={ask} />}
     </>
   );
 }
+
+const Code = ({ children }: { children: string }) => <pre className="scr m" tabIndex={0} style={{ margin: 0, padding: '9px 13px', maxHeight: 260, overflow: 'auto', fontSize: 12.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', borderRadius: 'min(var(--r),7px)' }}>{children}</pre>;
 
 function CriticalityDialog({ q }: { q: Extract<Popup, { kind: 'criticality' }> }) {
   const [n, setN] = useState(q.value);
@@ -61,7 +66,7 @@ function CriticalityDialog({ q }: { q: Extract<Popup, { kind: 'criticality' }> }
   );
 }
 
-function ColourDialog({ q }: { q: Extract<Popup, { kind: 'colour' }> }) {
+function ColorDialog({ q }: { q: Extract<Popup, { kind: 'color' }> }) {
   const [c, setC] = useState(q.value);
   const close = () => set({ popup: null });
   return (
@@ -189,7 +194,7 @@ function AskDialog({ a }: { a: Ask }) {
       return (
         <Modal width={q.code ? 560 : undefined} title={q.title || name} onClose={() => answer(false)} onSubmit={() => answer(true)} foot={<><Btn onClick={() => answer(false)}>No</Btn><Btn pri type="submit" style={q.danger ? { background: 'var(--prod)', color: '#fff' } : undefined}>{q.ok || 'Yes'}</Btn></>}>
           <span style={{ overflowWrap: 'anywhere' }}>{q.text}</span>
-          {q.code && <pre className="scr m" style={{ margin: 0, padding: '9px 13px', maxHeight: 260, overflow: 'auto', fontSize: 12.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', borderRadius: 'min(var(--r),7px)' }}>{q.code}</pre>}
+          {q.code && <Code>{q.code}</Code>}
         </Modal>
       );
     case 'receive':

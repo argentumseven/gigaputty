@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { add, arrange, arrangementOf, isEmpty, leafOf, leaves, move, neighbour, rects, remove, resize, swap, tabsOf, withoutEmpty, type Arrangement, type Node } from './layout';
+import { add, arrange, arrangementOf, isEmpty, leafOf, leaves, move, neighbor, rects, remove, resize, swap, tabsOf, withoutEmpty, type Arrangement, type Node } from './layout';
 
 const show = (n: Node | null): string => (!n ? '-' : n.kind === 'leaf' ? n.tabs.map((t) => (isEmpty(t) ? '_' : t === n.active ? t.toUpperCase() : t)).join('+') : `${n.dir}(${n.children.map(show).join(' ')})`);
 const id = (n: Node, tab: string) => leafOf(n, tab)!.id;
@@ -22,15 +22,15 @@ test('tiles split, stack and close', () => {
   expect(remove(add(null, 'x', null, 'right'), 'x')).toBeNull();
 });
 
-test('finds neighbours and arranges', () => {
+test('finds neighbors and arranges', () => {
   let r: Node = add(null, 'a', null, 'right');
   for (const t of ['b', 'c', 'd']) r = add(r, t, null, 'right');
   const m = arrange(r, 'main', 'c');
   expect(show(m)).toBe('col(C row(A B D))');
-  expect(neighbour(m, id(m, 'c'), 'down')).toBe(id(m, 'a'));
-  expect(neighbour(m, id(m, 'b'), 'up')).toBe(id(m, 'c'));
-  expect(neighbour(m, id(m, 'b'), 'right')).toBe(id(m, 'd'));
-  expect(neighbour(m, id(m, 'a'), 'left')).toBeNull();
+  expect(neighbor(m, id(m, 'c'), 'down')).toBe(id(m, 'a'));
+  expect(neighbor(m, id(m, 'b'), 'up')).toBe(id(m, 'c'));
+  expect(neighbor(m, id(m, 'b'), 'right')).toBe(id(m, 'd'));
+  expect(neighbor(m, id(m, 'a'), 'left')).toBeNull();
   expect(show(arrange(r, 'grid'))).toBe('col(row(A B) row(C D))');
   let stack: Node = add(null, 'a', null, 'right');
   for (const t of ['b', 'c']) stack = add(stack, t, null, 'center');

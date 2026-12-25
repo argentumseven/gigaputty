@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { TabInfo } from './api';
 import { copy } from './bridge';
 import { askCriticality, commands, gets, keysOf, newMenu, share, usable } from './commands';
-import { colourOf } from './colours';
+import { colorOf } from './colors';
 import { Files, filesOnly } from './Files';
 import * as L from './layout';
 import { Launcher } from './Launcher';
@@ -171,12 +171,12 @@ function Tile({ l, w }: { l: L.Leaf; w: Workspace }) {
       onMouseDownCapture={() => l.active !== get().spaces.find((x) => x.id === w.id)?.focus && focusTab(l.active)}
     >
       <div className={'hd tilehd' + (several ? ' many' : '')} onDoubleClick={(e) => (e.target as HTMLElement).closest('.icon') || L.leaves(w.root).length < 2 || fill()} onContextMenu={(e) => (e.preventDefault(), tileMenu(e, ((e.target as HTMLElement).closest('[data-tab]') as HTMLElement | null)?.dataset.tab ?? l.active))}>
-        {t?.session.color && !several && <i className="flag" style={{ background: colourOf(t.session.color) }} />}
+        {t?.session.color && !several && <i className="flag" style={{ background: colorOf(t.session.color) }} />}
         {several ? (
           <div role="tablist" className="strip">
             {l.tabs.map((id) => (
               <span key={id} data-tab={id} className={'tab' + (id === l.active ? ' y' : '')} {...handle(id)} onAuxClick={(e) => e.button === 1 && closeTab(id)}>
-                {tabs[id]?.session.color && <i className="flag" style={{ background: colourOf(tabs[id].session.color!) }} />}
+                {tabs[id]?.session.color && <i className="flag" style={{ background: colorOf(tabs[id].session.color!) }} />}
                 <button role="tab" aria-selected={id === l.active} onClick={() => focusTab(id)}>
                   {alert[id] ? <Led c="alert" /> : L.isEmpty(id) ? <Off /> : stateLed(tabs[id])}
                   <span>{nameOf(tabs[id], id)}</span>

@@ -36,6 +36,7 @@ type macroEnv struct {
 	t         *Tab
 	selection string
 	answers   map[string]string
+	looked    *looked
 
 	from textstream.Pos // output since the last text sent
 	next textstream.Pos // where the next wait looks
@@ -179,11 +180,45 @@ func (e *macroEnv) Var(ctx context.Context, name string) (string, error) {
 	case "name", "session":
 		return s.Name, nil
 	case "selection":
-		return e.selection, nil
+		return e.outside(ctx, "selected text", e.selection)
 	case "clipboard":
-		return t.app.shell.Clipboard()
+		text, err := t.app.shell.Clipboard()
+		if err != nil {
+			return "", err
+		}
+		return e.outside(ctx, "clipboard", text)
 	}
 	return "", errors.New("unknown value " + name)
+}
+
+// looked remembers what the user agreed to send, for all sessions of a macro.
+type looked struct {
+	mu     sync.Mutex
+	agreed string
+}
+
+// outside prepares text that comes from the clipboard or from the output of a
+// server for a macro. It has no control characters, and it is shown first when
+// it has several lines, because each of them runs as a command.
+func (e *macroEnv) outside(ctx context.Context, what, text string) (string, error) {
+	text = strings.TrimRight(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(plainText(text)), "\n")
+	if !strings.Contains(text, "\n") {
+		return text, nil
+	}
+	if e.looked == nil {
+		e.looked = &looked{}
+	}
+	e.looked.mu.Lock()
+	defer e.looked.mu.Unlock()
+	if e.looked.agreed != text {
+		ok := false
+		q := map[string]any{"title": "Send the " + what + "?", "text": fmt.Sprintf("This macro sends the %s, which has %d lines. Each line runs as a command.", what, strings.Count(text, "\n")+1), "code": text, "ok": "Send"}
+		if err := e.t.app.ask(ctx, e.t.ID, "confirm", q, &ok); err != nil || !ok {
+			return "", transport.ErrCanceled
+		}
+		e.looked.agreed = text
+	}
+	return strings.ReplaceAll(text, "\n", "\r"), nil
 }
 
 func (e *macroEnv) Ask(ctx context.Context, q []macro.Question) (map[string]string, error) {
@@ -283,9 +318,10 @@ func (a *App) RunMacro(tabs []string, name, text, selection string) error {
 				return
 			}
 		}
+		seen := &looked{}
 		for _, t := range list {
 			a.start(a.ctx, t.ID, "macro", or(name, "Macro"), func(ctx context.Context, _ *job) error {
-				return t.runMacro(ctx, text, &macroEnv{selection: selection, answers: answers})
+				return t.runMacro(ctx, text, &macroEnv{selection: selection, answers: answers, looked: seen})
 			})
 		}
 	}()

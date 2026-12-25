@@ -85,9 +85,9 @@ func puttyResult(d puttyData) Result {
 	themes := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(d.sessions)) {
 		v := d.sessions[name]
-		if t, ok := puttyColours(v); ok && themes[fmt.Sprint(t)] == "" {
+		if t, ok := puttyColors(v); ok && themes[fmt.Sprint(t)] == "" {
 			themes[fmt.Sprint(t)] = name
-			r.Themes = append(r.Themes, Theme{Name: name, Colours: t})
+			r.Themes = append(r.Themes, Theme{Name: name, Colors: t})
 		}
 		num := func(k string) int { n, _ := strconv.Atoi(v[k]); return n }
 		s := model.Session{ID: store.NewID(), Name: name, Folder: "PuTTY", Host: v["HostName"], Port: num("PortNumber"), Username: v["UserName"]}
@@ -312,8 +312,8 @@ func puttyMap(s string) (out [][2]string) {
 	return out
 }
 
-// puttyColours reads the 22 colours, unless they are the ones of a fresh PuTTY.
-func puttyColours(v map[string]string) (map[string]string, bool) {
+// puttyColors reads the 22 colors, unless they are the ones of a fresh PuTTY.
+func puttyColors(v map[string]string) (map[string]string, bool) {
 	fresh := strings.Split("187,187,187 255,255,255 0,0,0 85,85,85 0,0,0 0,255,0 0,0,0 85,85,85 187,0,0 255,85,85 0,187,0 85,255,85 187,187,0 255,255,85 0,0,187 85,85,255 187,0,187 255,85,255 0,187,187 85,255,255 187,187,187 255,255,255", " ")
 	names := strings.Fields("tink - term - curt cur a0 a8 a1 a9 a2 a10 a3 a11 a4 a12 a5 a13 a6 a14 a7 a15")
 	out := map[string]string{}

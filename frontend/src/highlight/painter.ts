@@ -2,8 +2,8 @@ import type { Terminal } from '@xterm/xterm';
 import type { Highlighter, RuleList } from './client';
 import { maxLength, type Span } from './engine';
 
-// Colours are written into the cells of the terminal buffer. That is the only
-// way to get bold and underlined text, and it keeps colours in the scrollback
+// Colors are written into the cells of the terminal buffer. That is the only
+// way to get bold and underlined text, and it keeps colors in the scrollback
 // at no cost. It relies on the cell layout of xterm.js, whose version is
 // pinned; painter.test.ts fails when the layout changes.
 //
@@ -13,7 +13,7 @@ import { maxLength, type Span } from './engine';
 
 const cells = 3; // CONTENT, FG, BG
 const rgb = 0x3000000;
-const colourMask = 0x3ffffff;
+const colorMask = 0x3ffffff;
 const bold = 0x8000000;
 const underline = 0x10000000;
 const inverse = 0x4000000;
@@ -23,7 +23,7 @@ interface InternalLine { _data: Uint32Array; length: number; isWrapped: boolean 
 
 export interface Look { fg?: number; bg?: number; bold: boolean; underline: boolean; reverse: boolean }
 
-export function parseColour(c: string): number | undefined {
+export function parseColor(c: string): number | undefined {
   const m = /^#([0-9a-f]{6})$/i.exec(c);
   return m ? parseInt(m[1], 16) : undefined;
 }
@@ -31,7 +31,7 @@ export function parseColour(c: string): number | undefined {
 export class Painter {
   /** What was painted where, to skip lines that are up to date. */
   private done = new WeakMap<object, { text: string; generation: number }>();
-  /** Colours of the server under painted cells, only kept with overAnsi. */
+  /** Colors of the server under painted cells, only kept with overAnsi. */
   private original = new WeakMap<object, Map<number, [number, number]>>();
   private generation = 0;
   private list: RuleList | null = null;
@@ -43,7 +43,7 @@ export class Painter {
 
   constructor(private term: Terminal, private engine: Highlighter) {}
 
-  /** Changes rules or colours and repaints. */
+  /** Changes rules or colors and repaints. */
   use(list: RuleList | null, looks: Look[]) {
     this.list = list;
     this.looks = looks;
@@ -120,7 +120,7 @@ export class Painter {
     return changed ? 'changed' : 'same';
   }
 
-  /** A server can write the same text again, which removes the colours. */
+  /** A server can write the same text again, which removes the colors. */
   private intact(y: number, spans: Span[]): boolean {
     const cols = this.term.cols;
     for (const [s] of spans) {
@@ -134,7 +134,7 @@ export class Painter {
   }
 
   private plain(fg: number, bg: number): boolean {
-    return (fg & (colourMask | bold | underline | inverse)) === 0 && (bg & colourMask) === 0;
+    return (fg & (colorMask | bold | underline | inverse)) === 0 && (bg & colorMask) === 0;
   }
 
   /** Restores the cells of one row. */
@@ -152,8 +152,8 @@ export class Painter {
         d[i + 1] = o[0];
         d[i + 2] = o[1];
       } else {
-        d[i + 1] = d[i + 1] & ~(colourMask | bold | underline | inverse);
-        d[i + 2] = d[i + 2] & ~(colourMask | mark);
+        d[i + 1] = d[i + 1] & ~(colorMask | bold | underline | inverse);
+        d[i + 2] = d[i + 2] & ~(colorMask | mark);
       }
       changed = true;
     }
@@ -196,24 +196,24 @@ export class Painter {
     const fg = l._data[i + 1];
     const bg = l._data[i + 2];
     if (!this.plain(fg, bg)) {
-      // Text the server already coloured is left alone, unless asked for.
+      // Text the server already colored is left alone, unless asked for.
       if (!this.overAnsi) return false;
       let o = this.original.get(l);
       if (!o) this.original.set(l, (o = new Map()));
       o.set(x, [fg, bg]);
     }
-    let f = look.fg === undefined ? fg : (fg & ~colourMask) | rgb | look.fg;
+    let f = look.fg === undefined ? fg : (fg & ~colorMask) | rgb | look.fg;
     if (look.bold) f |= bold;
     if (look.underline) f |= underline;
     if (look.reverse) f ^= inverse;
     l._data[i + 1] = f;
-    l._data[i + 2] = (look.bg === undefined ? bg : (bg & ~colourMask) | rgb | look.bg) | mark;
+    l._data[i + 2] = (look.bg === undefined ? bg : (bg & ~colorMask) | rgb | look.bg) | mark;
     return true;
   }
 
   /** To be called before lines are wrapped to a new width. */
   reset() {
-    // Marked cells find their way by themselves; saved colours do not.
+    // Marked cells find their way by themselves; saved colors do not.
     const n = this.term.buffer.active.length;
     for (let y = 0; y < n; y++) {
       const l = this.line(y);

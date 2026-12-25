@@ -59,8 +59,8 @@ func (a *App) fetchLogin(ctx context.Context, o *transport.Options, got *sync.Ma
 	user := or(rule.Username, s.Username)
 	o.Prompter.Status("Asking the vault server for " + rule.Path)
 	l, err := a.login(ctx, id, rule, user, s)
-	if ctx.Err() != nil || errors.Is(err, transport.ErrCancelled) {
-		return transport.ErrCancelled
+	if ctx.Err() != nil || errors.Is(err, transport.ErrCanceled) {
+		return transport.ErrCanceled
 	}
 	if err != nil {
 		a.shell.Emit("notice", map[string]any{"tab": "", "text": or(s.Name, s.Host) + ": " + err.Error()})

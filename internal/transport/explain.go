@@ -71,8 +71,8 @@ func reach(ctx context.Context, o *Options, dial dialFunc, addr string) (net.Con
 		if err == nil {
 			return c, nil
 		}
-		if ctx.Err() != nil || errors.Is(err, ErrCancelled) {
-			return nil, ErrCancelled
+		if ctx.Err() != nil || errors.Is(err, ErrCanceled) {
+			return nil, ErrCanceled
 		}
 		down := noAnswer(err) || limit == forever && (refused(err) || unreachable(err) || reset(err))
 		if dctx.Err() != nil || !down {

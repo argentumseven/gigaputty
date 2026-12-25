@@ -167,3 +167,26 @@ func TestFoundSessions(t *testing.T) {
 		t.Errorf("%+v", tree)
 	}
 }
+
+// Files of the first versions have other names for a few things.
+func TestOlderFiles(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(s.Dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(fileButtons, `{"items":[{"id":"mine","name":"Mine","buttons":[{"id":"a","label":"Reload","value":"reload\\r","confirm":true},{"id":"b","label":"x","value":"x"}]}]}`)
+	write(fileSettings, `{"pasteGuard":"never","connectSec":20}`)
+	bars, err := s.ButtonBars()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := bars[len(bars)-1].Buttons
+	if b[0].Ask != "always" || b[0].Confirm || b[1].Ask != "" {
+		t.Errorf("%+v", b)
+	}
+	if v, _ := s.Settings(); v.PasteGuard != "production" || v.ConnectSec != model.ConnectSec {
+		t.Errorf("%+v", v)
+	}
+}

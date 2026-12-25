@@ -113,6 +113,9 @@ func (s *Store) Settings() (model.Settings, error) {
 	if v.ConnectSec == 20 || v.ConnectSec == 0 { // the first versions wrote this and offered no way to choose it
 		v.ConnectSec = model.ConnectSec
 	}
+	if v.PasteGuard == "never" {
+		v.PasteGuard = "production"
+	}
 	return v, err
 }
 
@@ -383,6 +386,11 @@ func (s *Store) ButtonBars() ([]model.ButtonBar, error) {
 	user, err := items[model.ButtonBar](s, fileButtons)
 	out := BuiltinBars()
 	for _, u := range user {
+		for i := range u.Buttons {
+			if b := &u.Buttons[i]; b.Confirm { // from the first versions
+				b.Confirm, b.Ask = false, "always"
+			}
+		}
 		if i := slices.IndexFunc(out, func(b model.ButtonBar) bool { return b.ID == u.ID }); i >= 0 {
 			u.Builtin = true
 			out[i] = u

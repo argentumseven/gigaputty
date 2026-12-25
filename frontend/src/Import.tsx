@@ -7,24 +7,24 @@ import { Btn, Field, Modal, Select, Switch, Text } from './ui';
 
 type Source = [id: string, name: string, text: string, pick: '' | 'file' | 'dir'];
 const sources: Source[] = [
-  ['putty', 'PuTTY', 'Sessions, host keys and colours that PuTTY stored on this computer.', ''],
+  ['putty', 'PuTTY', 'Sessions, host keys and colors that PuTTY stored on this computer.', ''],
   ['reg', 'PuTTY, exported', 'A .reg file from another computer.', 'file'],
-  ['ini', 'Configuration folder', 'The settings folder of a terminal that keeps one .ini file per session. Takes sessions, jump hosts, tunnels, buttons, colours, highlighting sets and host keys.', 'dir'],
+  ['ini', 'Configuration folder', 'The settings folder of a terminal that keeps one .ini file per session. Takes sessions, jump hosts, tunnels, buttons, colors, highlighting sets and host keys.', 'dir'],
   ['xml', 'Exported settings', 'The .xml file such a terminal writes when it exports its settings.', 'file'],
   ['openssh', 'OpenSSH', 'The hosts in ~/.ssh/config.', ''],
   ['csv', 'Table', 'A .csv file with the columns name, host, port, username, folder and protocol.', 'file'],
 ];
 
-const themeName = (t: Theme) => `Colours of ${t.name}`;
+const themeName = (t: Theme) => `Colors of ${t.name}`;
 
-/** Stored terminal colours as a window theme. They go to the dark or the light side, whichever they fit. */
+/** Stored terminal colors as a window theme. They go to the dark or the light side, whichever they fit. */
 export function themeFrom(t: Theme, base: string): CustomTheme {
-  const c = t.colours ?? {};
+  const c = t.colors ?? {};
   const [r, g, b] = [1, 3, 5].map((i) => parseInt((c.term ?? '#000000').slice(i, i + 2), 16));
   const light = 0.299 * r + 0.587 * g + 0.114 * b > 140;
   const from = themeVars[base] ? base : 'faceplate';
-  const plain = plainOf(from).colours;
-  return { id: newId(), name: themeName(t), from, shape: {}, colours: Object.fromEntries(Object.entries(c).map(([k, v]) => [k, light ? [plain[k][0], v] : [v, plain[k][1]]])) };
+  const plain = plainOf(from).colors;
+  return { id: newId(), name: themeName(t), from, shape: {}, colors: Object.fromEntries(Object.entries(c).map(([k, v]) => [k, light ? [plain[k][0], v] : [v, plain[k][1]]])) };
 }
 
 /** Answers the prompts of a device that has no login of its own, as Telnet and serial lines. */
@@ -121,7 +121,7 @@ export function ImportDialog() {
     const all = await attempt(api.AddImport(list, sessions.filter((x) => off.has(x.id)).map((x) => x.id), folder).then(() => true));
     const looks = themes.filter((_, i) => !off.has(`t${i}`)).map((t) => themeFrom(t, get().look.theme));
     if (looks.length) set((s) => ({ look: { ...s.look, custom: [...s.look.custom, ...looks] } }));
-    if (all) toast(`Imported.${looks.length ? ' The colours are under Window theme.' : ''}`);
+    if (all) toast(`Imported.${looks.length ? ' The colors are under Window theme.' : ''}`);
     close();
   };
 
@@ -167,7 +167,7 @@ export function ImportDialog() {
       {bars.length > 0 && <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}><span className="g" style={{ flex: 1 }}>The name of each button is on the left, the text it sends on the right.</span><Btn onClick={swap}>Swap them</Btn></div>}
       {Group('Highlighting sets', rules.map((x) => x.path), rules.map((x) => <label key={x.path} style={row}>{Check([x.path], x.name)}<span style={{ flex: 1 }}>{x.name}</span>{there(`file:${x.path}`) && <span className="g">already here</span>}</label>))}
       {Group('Host keys', hosts.map((x) => x.line), hosts.map((x) => <label key={x.line} style={row}>{Check([x.line], x.host)}<span style={{ flex: 1 }}>{x.host}</span><span className="g">{x.type}</span></label>))}
-      {Group('Terminal colours', themes.map((_, i) => `t${i}`), themes.map((x, i) => <label key={i} style={row}>{Check([`t${i}`], x.name)}<span style={{ ...cut, flex: 1 }}>{x.name}</span><span aria-hidden="true" style={{ display: 'flex' }}>{['term', 'tink', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6'].map((k) => <span key={k} style={{ width: 18, height: 15, background: x.colours?.[k] }} />)}</span></label>))}
+      {Group('Terminal colors', themes.map((_, i) => `t${i}`), themes.map((x, i) => <label key={i} style={row}>{Check([`t${i}`], x.name)}<span style={{ ...cut, flex: 1 }}>{x.name}</span><span aria-hidden="true" style={{ display: 'flex' }}>{['term', 'tink', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6'].map((k) => <span key={k} style={{ width: 18, height: 15, background: x.colors?.[k] }} />)}</span></label>))}
       {(r.warnings?.length ?? 0) > 0 && <details style={box}><summary className="warn" style={{ padding: '8px 10px', cursor: 'pointer' }}>{r.warnings!.length} {r.warnings!.length === 1 ? 'thing needs' : 'things need'} a look</summary><div style={{ maxHeight: 170, overflow: 'auto' }}>{r.warnings!.map((w, i) => <div key={i} style={{ ...row, overflowWrap: 'anywhere' }}>{w}</div>)}</div></details>}
     </Modal>
   );

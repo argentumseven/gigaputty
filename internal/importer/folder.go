@@ -59,8 +59,8 @@ func stem(name string) string {
 type archive struct {
 	*Result
 	global  map[string]string            // options for all sessions
-	ansi    map[string]string            // their 16 colours, when changed
-	schemes map[string]map[string]string // colours by the name of the scheme
+	ansi    map[string]string            // their 16 colors, when changed
+	schemes map[string]map[string]string // colors by the name of the scheme
 	used    []string                     // schemes of sessions, in order
 	via     map[int]string               // jump hosts by the position of a session
 	notes   []note
@@ -102,7 +102,7 @@ func (a *archive) finish() {
 		if c := a.schemes[name]; c != nil {
 			c = maps.Clone(c)
 			maps.Copy(c, a.ansi)
-			a.Themes = append(a.Themes, Theme{Name: name, Colours: c})
+			a.Themes = append(a.Themes, Theme{Name: name, Colors: c})
 		}
 	}
 }
@@ -111,19 +111,19 @@ func (a *archive) finish() {
 func (a *archive) options(list []entry) {
 	for _, e := range list {
 		if e.kind == "B" && e.key == "ANSI Color RGB" {
-			a.ansi = ansiColours(e.bytes())
+			a.ansi = ansiColors(e.bytes())
 		} else if e.value != "" {
 			a.global[e.key] = e.value
 		}
 	}
 }
 
-func (a *archive) colours(list []entry) {
+func (a *archive) colors(list []entry) {
 	for _, e := range list {
 		if e.kind != "B" {
 			continue
 		}
-		if c, ok := schemeColours(e.bytes()); ok {
+		if c, ok := schemeColors(e.bytes()); ok {
 			a.schemes[e.key] = c
 		}
 	}
@@ -134,9 +134,9 @@ func (e entry) bytes() []byte {
 	return b
 }
 
-// schemeColours reads a scheme: four bytes, eight text colours and eight
-// background colours, from the plain one to the one of reversed bold text.
-func schemeColours(b []byte) (map[string]string, bool) {
+// schemeColors reads a scheme: four bytes, eight text colors and eight
+// background colors, from the plain one to the one of reversed bold text.
+func schemeColors(b []byte) (map[string]string, bool) {
 	if len(b) != 68 {
 		return nil, false
 	}
@@ -144,8 +144,8 @@ func schemeColours(b []byte) (map[string]string, bool) {
 	return map[string]string{"tink": ink, "term": back, "cur": ink, "curt": back}, ink != back
 }
 
-// ansiColours reads 16 colours, unless they are the ones of a new installation.
-func ansiColours(b []byte) map[string]string {
+// ansiColors reads 16 colors, unless they are the ones of a new installation.
+func ansiColors(b []byte) map[string]string {
 	const fresh = "000000a0000000a000a0a0000000a0a000a000a0a0c0c0c0808080ff000000ff00ffff000000ffff00ff00ffffffffff"
 	if len(b) != 64 {
 		return nil
@@ -204,7 +204,7 @@ func INIFolder(dir string) (Result, error) {
 			r.hostKeyFiles(k)
 		}
 		r.buttonFiles(dir)
-		for name, read := range map[string]func([]entry){"Global.ini": a.options, "SSH2.ini": a.options, "Color Schemes.ini": a.colours} {
+		for name, read := range map[string]func([]entry){"Global.ini": a.options, "SSH2.ini": a.options, "Color Schemes.ini": a.colors} {
 			if data, err := os.ReadFile(filepath.Join(dir, name)); err == nil {
 				read(entries(data))
 			}
@@ -213,7 +213,7 @@ func INIFolder(dir string) (Result, error) {
 			files, _ := filepath.Glob(filepath.Join(k, "*.ini"))
 			for _, f := range files {
 				if data, err := os.ReadFile(f); err == nil {
-					a.colours(entries(data))
+					a.colors(entries(data))
 				}
 			}
 		}

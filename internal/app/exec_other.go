@@ -10,7 +10,7 @@ import (
 func hideWindow(*exec.Cmd) {}
 func hasWSL() bool         { return false }
 
-// interruptible makes cancelling a program work like Ctrl+C in a terminal,
+// interruptible makes canceling a program work like Ctrl+C in a terminal,
 // which also reaches the programs that it has started. finish removes what is
 // left of them.
 func interruptible(c *exec.Cmd) (finish func()) {

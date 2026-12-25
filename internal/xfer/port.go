@@ -13,8 +13,8 @@ import (
 )
 
 var (
-	// ErrCancelled means the other side gave up.
-	ErrCancelled = errors.New("the remote side cancelled the transfer")
+	// ErrCanceled means the other side gave up.
+	ErrCanceled = errors.New("the remote side canceled the transfer")
 	// ErrSkip is returned by Sink.Create to decline a file.
 	ErrSkip    = errors.New("skipped")
 	errTimeout = errors.New("the remote side does not answer")

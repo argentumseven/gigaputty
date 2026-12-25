@@ -85,8 +85,8 @@ func dialSSH(ctx context.Context, o *Options, dial dialFunc) (*SSHClient, error)
 		if err == nil {
 			return client, nil
 		}
-		if ctx.Err() != nil || errors.Is(err, ErrCancelled) {
-			return nil, ErrCancelled
+		if ctx.Err() != nil || errors.Is(err, ErrCanceled) {
+			return nil, ErrCanceled
 		}
 		q := WeakQuestion{Host: addr}
 		var neg *ssh.AlgorithmNegotiationError
@@ -188,8 +188,8 @@ func connectSSH(ctx context.Context, o *Options, dial dialFunc, addr, preset str
 	conn, chans, reqs, err := ssh.NewClientConn(nc, addr, cfg)
 	if err != nil {
 		nc.Close()
-		if auth.cancelled || errors.Is(err, ErrCancelled) {
-			return nil, ErrCancelled
+		if auth.canceled || errors.Is(err, ErrCanceled) {
+			return nil, ErrCanceled
 		}
 		if timedOut.Load() {
 			err = errSilent

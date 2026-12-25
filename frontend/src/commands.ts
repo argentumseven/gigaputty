@@ -1,7 +1,7 @@
 // Everything that can be done from the command palette or with a shortcut.
 import { api, type Session, type TabInfo } from './api';
 import { barFor, stepBar } from './Buttons';
-import { chord } from './chord';
+import { chord, mac } from './chord';
 import * as L from './layout';
 import type { Icon } from './icons';
 import { head, line, type MenuItem } from './menu';
@@ -9,13 +9,19 @@ import { addSpace, attempt, blank, closeSpace, closeTab, cut, focusTab, focused,
 import { copy } from './bridge';
 import { termOf } from './term';
 
-export interface Command { id: string; name: string; group: string; icon?: Icon; keys?: string; /** What a button shows as pressed. */ on?: (t: TabInfo | null, s: AppState) => unknown; when?: (t: TabInfo | null, s: AppState) => unknown; run: (t: TabInfo, s: AppState) => unknown }
+export interface Command { id: string; name: string; group: string; icon?: Icon; keys?: string; /** Usual shortcuts of other terminals that work too, until the shortcut is changed. */ also?: string[]; /** What a button shows as pressed. */ on?: (t: TabInfo | null, s: AppState) => unknown; when?: (t: TabInfo | null, s: AppState) => unknown; run: (t: TabInfo, s: AppState) => unknown }
 
 const isOpen = (t: TabInfo | null) => t?.state === 'open';
 const terminal = (t: TabInfo | null) => isOpen(t) && !['sftp', 'ftp', 'ftps'].includes(t!.session.protocol);
 /** Whether a tab can take part in broadcasting. */
 export const gets = (t: TabInfo) => !!terminal(t);
 const pane = (k: string) => () => set((s) => ({ panels: { ...s.panels, pane: s.panels.pane === k ? null : k } }));
+/** Goes round the tiles in the order they are on screen. */
+const nextTile = () => {
+  const w = spaceOf(get());
+  const all = L.leaves(w.root);
+  if (all.length) focusTab(all[(all.findIndex((l) => w.focus && l.tabs.includes(w.focus)) + 1) % all.length].active);
+};
 const step = (by: number) => {
   const w = spaceOf(get());
   const l = w.focus && L.leafOf(w.root, w.focus);
@@ -24,7 +30,7 @@ const step = (by: number) => {
 function go(side: Exclude<L.Side, 'center'>, carry: boolean) {
   const w = spaceOf(get());
   const here = w.focus ? L.leafOf(w.root, w.focus) : undefined;
-  const to = here && L.neighbour(w.root, here.id, side);
+  const to = here && L.neighbor(w.root, here.id, side);
   if (!here || !to) return;
   const l = L.leaves(w.root).find((x) => x.id === to)!;
   if (!carry) return focusTab(l.active);
@@ -54,8 +60,8 @@ export function broadcastHere() {
   const on = L.leaves(spaceOf(s).root).map((l) => l.active).filter((id) => terminal(s.tabs[id]));
   const tabs = on.filter((id) => !s.tabs[id].session.production);
   if (tabs.length < 2) return toast('Broadcasting needs at least two connected tiles.');
-  set({ broadcast: tabs });
-  if (tabs.length < on.length) toast('Production sessions are left out. Turn them on in their title bar.');
+  const left = on.length - tabs.length;
+  set({ popup: { kind: 'confirm', title: `Type into ${tabs.length} sessions at once?`, text: `Every key goes to all of them until you turn it off again.${left ? ` ${left === 1 ? 'One production session is' : `${left} production sessions are`} left out, turn them on in their title bar.` : ''}`, code: tabs.map((id) => s.tabs[id].session.name || s.tabs[id].session.host).join('\n'), ok: 'Type into all', run: () => set({ broadcast: tabs }) } });
 }
 
 /** Adds a tab to those that share their keys, or takes it out. */
@@ -73,16 +79,10 @@ export const protocolPorts: Record<string, number> = { ssh: 22, ssh1: 22, sftp: 
 
 export const newSession = (folder?: string) => set({ dialog: { kind: 'session', session: { ...blank(), folder } } });
 
-/** Shows an empty tile to open something in: the one there is, or a new one. */
+/** Quick connect. An empty tile in front has the address field already, everywhere else a small window has it. */
 export function openAnything() {
   const w = spaceOf(get());
-  const spare = L.tabsOf(w.root).find((t) => L.isEmpty(t));
-  if (!w.root) set({}); // the whole workspace is one
-  else if (spare) focusTab(spare);
-  else {
-    const n = L.leaves(w.root).length;
-    split(n >= 4 ? 'center' : n % 2 ? 'right' : 'down');
-  }
+  if (w.root && !(w.focus && L.isEmpty(w.focus))) return set({ dialog: { kind: 'quick' } });
   setTimeout(() => (document.querySelector('.on .launch input, .launch input') as HTMLElement | null)?.focus());
 }
 
@@ -120,14 +120,14 @@ export const askCriticality = (list: Session[], name: string) => {
 
 const sides = ['Left', 'Right', 'Up', 'Down'] as const;
 export const commands: Command[] = [
-  { id: 'palette', name: 'Command palette', icon: 'search', group: 'Window', keys: 'Ctrl+Shift+P', run: () => set({ dialog: { kind: 'palette' } }) },
-  { id: 'open', name: 'Connect to…', icon: 'link', group: 'Sessions', keys: 'Ctrl+Shift+O', run: openAnything },
-  { id: 'new-session', name: 'New session…', icon: 'plus', group: 'Sessions', keys: 'Ctrl+Shift+N', run: () => newSession() },
-  { id: 'local-shell', name: 'New local shell', icon: 'script', group: 'Sessions', when: (_, s) => s.cfg.shells?.length, keys: 'Ctrl+Shift+T', run: () => startShell() },
-  { id: 'duplicate', name: 'Open the same session again', icon: 'copy', group: 'Sessions', keys: 'Ctrl+Shift+D', when: (t) => t, run: (t) => openSession(t.session.id || t.session) },
-  { id: 'connect', name: 'Connect again', icon: 'again', group: 'Sessions', keys: 'Ctrl+Shift+K', when: (t) => t && !isOpen(t), run: (t) => termOf(t.id)?.start() },
+  { id: 'palette', name: 'Command palette', icon: 'search', group: 'Window', keys: 'Alt+X', run: () => set({ dialog: { kind: 'palette' } }) },
+  { id: 'open', name: 'Quick connect…', icon: 'link', group: 'Sessions', keys: 'Alt+Q', run: openAnything },
+  { id: 'new-session', name: 'New session…', icon: 'plus', group: 'Sessions', run: () => newSession() },
+  { id: 'local-shell', name: 'New local shell', icon: 'script', group: 'Sessions', when: (_, s) => s.cfg.shells?.length, keys: 'Alt+T', run: () => startShell() },
+  { id: 'duplicate', name: 'Open the same session again', icon: 'copy', group: 'Sessions', keys: 'Alt+A', when: (t) => t, run: (t) => openSession(t.session.id || t.session) },
+  { id: 'connect', name: 'Connect again', icon: 'again', group: 'Sessions', keys: 'Alt+R', when: (t) => t && !isOpen(t), run: (t) => termOf(t.id)?.start() },
   { id: 'disconnect', name: 'Disconnect', icon: 'x', group: 'Sessions', when: isOpen, run: (t) => attempt(api.Disconnect(t.id)) },
-  { id: 'close', name: 'Close the tab', icon: 'x', group: 'Sessions', keys: 'Ctrl+Shift+W', when: (_, s) => spaceOf(s).focus, run: (_, s) => closeTab(spaceOf(s).focus!) },
+  { id: 'close', name: 'Close the tab', icon: 'x', group: 'Sessions', keys: 'Alt+W', when: (_, s) => spaceOf(s).focus, run: (_, s) => closeTab(spaceOf(s).focus!) },
   { id: 'close-others', name: 'Close all other tabs of the workspace…', group: 'Sessions', when: (_, s) => L.tabsOf(spaceOf(s).root).length > 1, run: closeOthers },
   { id: 'session-settings', name: 'Settings of this session…', icon: 'gear', group: 'Sessions', when: (t) => t, run: (t) => set({ dialog: { kind: 'session', session: t.session } }) },
   { id: 'criticality', name: 'Set the criticality of this device…', icon: 'gauge', group: 'Sessions', when: (t) => t?.session.id, run: (t) => askCriticality([t.session], t.session.name) },
@@ -136,42 +136,43 @@ export const commands: Command[] = [
     const p = await attempt(api.PickSave('Export sessions, without passwords', 'sessions.csv'));
     if (p && (await attempt(api.ExportSessions(p, s.cfg.sessions!.map((x) => x.id)).then(() => true)))) toast(`Saved as ${p}`);
   } },
-  { id: 'copy', name: 'Copy', icon: 'copy', group: 'Terminal', keys: 'Ctrl+Shift+C', when: (t) => t, run: (t) => termOf(t.id)?.copy() },
+  { id: 'copy', name: 'Copy', icon: 'copy', group: 'Terminal', keys: 'Alt+C', also: ['Ctrl+Shift+C', 'Ctrl+Insert'], when: (t) => t && termOf(t.id)?.term.hasSelection(), run: (t) => termOf(t.id)?.copy() },
   { id: 'select-all', name: 'Select everything', group: 'Terminal', when: (t) => t, run: (t) => termOf(t.id)?.term.selectAll() },
   { id: 'copy-all', name: 'Copy all of the output', icon: 'copy', group: 'Terminal', when: (t) => t, run: (t) => { const x = termOf(t.id)?.everything(); if (x) void copy(x).then(() => toast('All of the output is in the clipboard')); } },
-  { id: 'paste', name: 'Paste', icon: 'note', group: 'Terminal', keys: 'Ctrl+Shift+V', when: (t) => t, run: (t) => termOf(t.id)?.paste() },
-  { id: 'find', name: 'Find in the output', icon: 'search', group: 'Terminal', keys: 'Ctrl+Shift+F', when: (t) => t, run: (t) => set({ find: t.id }) },
-  { id: 'clear', name: 'Clear the screen and the history', icon: 'trash', group: 'Terminal', keys: 'Ctrl+Shift+X', when: (t) => t, run: (t) => termOf(t.id)?.term.clear() },
+  { id: 'paste', name: 'Paste', icon: 'note', group: 'Terminal', keys: 'Alt+V', also: ['Ctrl+Shift+V', 'Shift+Insert'], when: (t) => t, run: (t) => termOf(t.id)?.paste() },
+  { id: 'find', name: 'Find in the output', icon: 'search', group: 'Terminal', keys: 'Alt+E', when: (t) => t, run: (t) => set({ find: t.id }) },
+  { id: 'clear', name: 'Clear the screen and the history', icon: 'trash', group: 'Terminal', when: (t) => t, run: (t) => termOf(t.id)?.term.clear() },
   { id: 'reset', name: 'Reset the terminal', icon: 'again', group: 'Terminal', when: (t) => t, run: (t) => termOf(t.id)?.term.reset() },
   { id: 'bigger', name: 'Larger text', group: 'Terminal', keys: 'Ctrl+=', run: () => zoom(1) },
   { id: 'smaller', name: 'Smaller text', group: 'Terminal', keys: 'Ctrl+-', run: () => zoom(-1) },
   { id: 'break', name: 'Send a break', icon: 'script', group: 'Terminal', keys: 'Ctrl+Pause', when: terminal, run: (t) => attempt(api.SendBreak(t.id)) },
-  { id: 'log', name: 'Log to a file, on or off', icon: 'note', group: 'Terminal', keys: 'Ctrl+Shift+G', on: (t) => t?.logging, when: terminal, run: (t) => attempt(t.logging ? api.StopLog(t.id) : api.StartLog(t.id, '', '')) },
+  { id: 'log', name: 'Log to a file, on or off', icon: 'note', group: 'Terminal', keys: 'Ctrl+F3', on: (t) => t?.logging, when: terminal, run: (t) => attempt(t.logging ? api.StopLog(t.id) : api.StartLog(t.id, '', '')) },
   { id: 'log-start', name: 'Start logging to a file', icon: 'note', group: 'Terminal', when: (t) => terminal(t) && !t!.logging, run: (t) => attempt(api.StartLog(t.id, '', '')) },
   { id: 'log-stop', name: 'Stop logging', icon: 'note', group: 'Terminal', when: (t) => t?.logging, run: (t) => attempt(api.StopLog(t.id)) },
   { id: 'record', name: 'Record what I type as a button', icon: 'edit', group: 'Terminal', on: (t) => t?.recording, when: terminal, run: (t) => (t.recording ? stopRecording(t) : attempt(api.Record(t.id, true))) },
   { id: 'record-stop', name: 'Stop recording', group: 'Terminal', when: (t) => t?.recording, run: stopRecording },
-  { id: 'broadcast', name: 'Type into all tiles', icon: 'all', group: 'Terminal', on: (_, s) => s.broadcast.length, keys: 'Ctrl+Shift+B', when: (t, s) => t || s.broadcast.length, run: broadcastHere },
+  { id: 'broadcast', name: 'Type into all tiles', icon: 'all', group: 'Terminal', on: (_, s) => s.broadcast.length, keys: 'Alt+G', when: (t, s) => t || s.broadcast.length, run: broadcastHere },
   ...sides.map((d): Command => ({ id: `focus-${d.toLowerCase()}`, name: `Go to the tile ${where(d)}`, group: 'Tiles', keys: `Alt+${d}`, run: () => go(d.toLowerCase() as 'left', false) })),
-  ...sides.map((d): Command => ({ id: `move-${d.toLowerCase()}`, name: `Move the tile ${where(d)}`, group: 'Tiles', keys: `Alt+Shift+${d}`, run: () => go(d.toLowerCase() as 'left', true) })),
-  { id: 'split-right', name: 'Split to the right', icon: 'right2', group: 'Tiles', keys: 'Alt+Shift+Plus', run: () => split('right') },
-  { id: 'split-below', name: 'Split below', icon: 'below2', group: 'Tiles', keys: 'Alt+Shift+Minus', run: () => split('down') },
-  { id: 'new-tab', name: 'New tab in this tile', icon: 'plus', group: 'Tiles', keys: 'Ctrl+Shift+Enter', run: () => split('center') },
-  { id: 'fill', name: 'Fill the workspace, or show all tiles', icon: 'fill', group: 'Tiles', keys: 'Alt+Enter', on: (_, s) => spaceOf(s).full, when: (_, s) => L.leaves(spaceOf(s).root).length > 1, run: () => setSpace((x) => ({ ...x, full: !x.full })) },
-  { id: 'next-tab', name: 'Next tab of the tile', group: 'Tiles', keys: 'Ctrl+Shift+PageDown', run: () => step(1) },
-  { id: 'previous-tab', name: 'Previous tab of the tile', group: 'Tiles', keys: 'Ctrl+Shift+PageUp', run: () => step(-1) },
-  { id: 'new-space', name: 'New workspace', icon: 'split', group: 'Tiles', keys: 'Alt+Shift+N', run: addSpace },
-  { id: 'close-space', name: 'Close the workspace', icon: 'x', group: 'Tiles', keys: 'Alt+Shift+W', run: (_, s) => closeSpace(s.space) },
+  ...sides.map((d): Command => ({ id: `move-${d.toLowerCase()}`, name: `Move the tile ${where(d)}`, group: 'Tiles', run: () => go(d.toLowerCase() as 'left', true) })),
+  { id: 'next-tile', name: 'Next tile', group: 'Tiles', keys: 'Alt+`', when: (_, s) => L.leaves(spaceOf(s).root).length > 1, run: nextTile },
+  { id: 'split-right', name: 'Split to the right', icon: 'right2', group: 'Tiles', keys: 'Ctrl+1', run: () => split('right') },
+  { id: 'split-below', name: 'Split below', icon: 'below2', group: 'Tiles', keys: 'Ctrl+2', run: () => split('down') },
+  { id: 'new-tab', name: 'New tab in this tile', icon: 'plus', group: 'Tiles', keys: 'Ctrl+3', run: () => split('center') },
+  { id: 'fill', name: 'Fill the workspace, or show all tiles', icon: 'fill', group: 'Tiles', keys: 'Alt+Z', on: (_, s) => spaceOf(s).full, when: (_, s) => L.leaves(spaceOf(s).root).length > 1, run: () => setSpace((x) => ({ ...x, full: !x.full })) },
+  { id: 'next-tab', name: 'Next tab of the tile', group: 'Tiles', keys: 'Ctrl+Tab', run: () => step(1) },
+  { id: 'previous-tab', name: 'Previous tab of the tile', group: 'Tiles', also: ['Ctrl+Shift+Tab'], run: () => step(-1) },
+  { id: 'new-space', name: 'New workspace', icon: 'split', group: 'Tiles', keys: 'Ctrl+4', run: addSpace },
+  { id: 'close-space', name: 'Close the workspace', icon: 'x', group: 'Tiles', run: (_, s) => closeSpace(s.space) },
   { id: 'rename-space', name: 'Rename the workspace…', icon: 'edit', group: 'Tiles', run: (_, s) => renameSpace(s.space) },
-  { id: 'next-space', name: 'Next workspace', group: 'Tiles', keys: 'Alt+PageDown', when: (_, s) => s.spaces.length > 1, run: () => stepSpace(1) },
-  { id: 'previous-space', name: 'Previous workspace', group: 'Tiles', keys: 'Alt+PageUp', when: (_, s) => s.spaces.length > 1, run: () => stepSpace(-1) },
-  { id: 'next-bar', name: 'Next button bar', group: 'Tiles', keys: 'Ctrl+Shift+.', run: () => stepBar(1) },
-  { id: 'previous-bar', name: 'Previous button bar', group: 'Tiles', keys: 'Ctrl+Shift+,', run: () => stepBar(-1) },
+  { id: 'next-space', name: 'Next workspace', group: 'Tiles', keys: 'Ctrl+`', when: (_, s) => s.spaces.length > 1, run: () => stepSpace(1) },
+  { id: 'previous-space', name: 'Previous workspace', group: 'Tiles', when: (_, s) => s.spaces.length > 1, run: () => stepSpace(-1) },
+  { id: 'next-bar', name: 'Next button bar', group: 'Tiles', run: () => stepBar(1) },
+  { id: 'previous-bar', name: 'Previous button bar', group: 'Tiles', run: () => stepBar(-1) },
   ...Array.from({ length: 9 }, (_, i): Command => ({ id: `space-${i + 1}`, name: `Workspace ${i + 1}`, group: 'Tiles', keys: `Alt+${i + 1}`, when: (_, s) => s.spaces[i], run: (_, s) => showSpace(s.spaces[i].id) })),
-  { id: 'sidebar', name: 'Show or hide the session list', group: 'Window', keys: 'Ctrl+Shift+S', run: () => set((s) => ({ panels: { ...s.panels, side: !s.panels.side } })) },
+  { id: 'sidebar', name: 'Show or hide the session list', group: 'Window', keys: 'Alt+S', run: () => set((s) => ({ panels: { ...s.panels, side: !s.panels.side } })) },
   { id: 'bar', name: 'Show or hide the button bar', group: 'Window', run: () => set((s) => ({ panels: { ...s.panels, bar: !s.panels.bar } })) },
-  { id: 'highlighting', name: 'Highlighting pane', icon: 'eye', on: (_, s) => s.panels.pane === 'eye', group: 'Window', keys: 'Ctrl+Shift+H', run: pane('eye') },
-  { id: 'files', name: 'Files pane', icon: 'files', on: (_, s) => s.panels.pane === 'files', group: 'Window', keys: 'Ctrl+Shift+E', run: pane('files') },
+  { id: 'highlighting', name: 'Highlighting pane', icon: 'eye', on: (_, s) => s.panels.pane === 'eye', group: 'Window', keys: 'Ctrl+F2', run: pane('eye') },
+  { id: 'files', name: 'Files pane', icon: 'files', on: (_, s) => s.panels.pane === 'files', group: 'Window', keys: 'Ctrl+F1', run: pane('files') },
   { id: 'tunnels', name: 'Tunnels pane', icon: 'tunnel', on: (_, s) => s.panels.pane === 'tunnels', group: 'Window', run: pane('tunnels') },
   { id: 'servers', name: 'Servers on this computer', icon: 'server', on: (_, s) => s.panels.pane === 'servers', group: 'Window', run: pane('servers') },
   { id: 'scripts', name: 'Scripts…', group: 'Window', run: () => set({ dialog: { kind: 'scripts' } }) },
@@ -179,8 +180,8 @@ export const commands: Command[] = [
   { id: 'play', name: 'Play a recorded session…', group: 'Window', run: async () => { const p = (await attempt(api.PickFiles('Recordings, .cast', false)))?.[0]; if (p) set({ dialog: { kind: 'play', path: p } }); } },
   { id: 'buttons', name: 'Edit buttons and macros…', group: 'Window', run: (t, s) => set({ dialog: { kind: 'buttons', bar: (t && s.barOf[t.id]) || 'general' } }) },
   { id: 'rules', name: 'Edit highlighting rules…', group: 'Window', run: (t) => set({ dialog: { kind: 'rules', set: t?.detected || 'cisco-ios' } }) },
-  { id: 'mode', name: 'Switch between light and dark', group: 'Window', keys: 'Ctrl+Shift+L', run: (_, s) => saveSettings({ appearance: modeOf(s) === 'dark' ? 'light' : 'dark' }) },
-  { id: 'appearance', name: 'Edit themes and colours…', group: 'Window', run: () => set({ dialog: { kind: 'appearance' } }) },
+  { id: 'mode', name: 'Switch between light and dark', group: 'Window', run: (_, s) => saveSettings({ appearance: modeOf(s) === 'dark' ? 'light' : 'dark' }) },
+  { id: 'appearance', name: 'Edit themes and colors…', group: 'Window', run: () => set({ dialog: { kind: 'appearance' } }) },
   { id: 'settings', name: 'Settings…', group: 'Window', keys: 'Ctrl+,', run: () => set({ dialog: { kind: 'settings', page: 'terminal' } }) },
   { id: 'vault-lock', name: 'Lock the vault', group: 'Window', when: (_, s) => s.cfg.vault.mode === 'passphrase' && !s.cfg.vault.locked, run: () => attempt(api.VaultLock()) },
 ];
@@ -201,7 +202,11 @@ function zoom(by: number) {
   saveSettings({ terminal: { ...t, fontSize: Math.min(40, Math.max(7, (t.fontSize ?? 13) + by)) } });
 }
 
-export const keysOf = (c: Command, s: AppState) => s.cfg.settings.keymap?.[c.id] ?? c.keys ?? '';
+/** On a Mac, Option types characters, so Command takes the place of Alt. Command+Q quits there and stays free. */
+const here = (k: string) => (mac ? k.replace(/^Alt\+(?!Q$)/, 'Cmd+') : k);
+/** The shortcut of a command as it is shown. */
+export const keysOf = (c: Command, s: AppState) => s.cfg.settings.keymap?.[c.id] ?? here(c.keys ?? '');
+export const keysFor = (id: string, s: AppState) => keysOf(commands.find((c) => c.id === id)!, s);
 export const usable = (c: Command, s: AppState) => !c.when || !!c.when(focused(s), s);
 
 /** Looks for a command with this shortcut and runs it. */
@@ -209,8 +214,9 @@ export function runKeys(e: KeyboardEvent): boolean {
   const s = get();
   const k = chord(e);
   if (!k) return false;
-  const c = commands.find((x) => keysOf(x, s) === k);
+  const c = commands.find((x) => keysOf(x, s) === k) ?? commands.find((x) => x.also?.includes(k) && !(x.id in (s.cfg.settings.keymap ?? {})));
   if (!c || !usable(c, s)) return false;
-  void c.run(focused(s)!, s);
+  // A key that is held down must not close one tab after the other.
+  if (!e.repeat || ['bigger', 'smaller', 'next-tab', 'next-tile'].includes(c.id)) void c.run(focused(s)!, s);
   return true;
 }

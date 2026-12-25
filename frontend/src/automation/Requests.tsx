@@ -10,7 +10,7 @@ const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'];
 const insert: [string, string][] = [['Session', '{{session}}'], ['Address', '{{host}}'], ['Selection', '{{selection}}'], ['Date', '{{date}}'], ['Ask…', '{{?Reason}}'], ['Choose…', '{{?Minutes|15|60|240}}']];
 const blank: Request = { id: '', name: 'New request', method: 'POST', url: '', body: '{ "host": "{{session}}", "note": "{{?Reason}}" }', confirm: true };
 
-/** Plain text with its tags in colour. The text area lies on top of a painted copy. */
+/** Plain text with its tags in color. The text area lies on top of a painted copy. */
 function Tags({ value, onChange, label, area }: { value: string; onChange: (v: string) => void; label: string; area: React.RefObject<HTMLTextAreaElement | null> }) {
   const back = useRef<HTMLPreElement>(null);
   const font = { margin: 0, padding: '10px 13px', fontSize: 12.5, lineHeight: 1.7, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', letterSpacing: 0 } as const;

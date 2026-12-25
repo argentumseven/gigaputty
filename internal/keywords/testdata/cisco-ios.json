@@ -117,7 +117,7 @@
 ["hostname core-sw-01", {"hostname": "keyword", "core-sw-01": "prompt"}],
 [" no ip address", {"no": "warn"}],
 [" ip address 10.20.10.1 255.255.255.0", {"ip address": "command", "10.20.10.1": "address", "255.255.255.0": "netmask"}],
-["banner motd \"Authorised use only\"", {"\"Authorised use only\"": "string"}],
+["banner motd \"Authorized use only\"", {"\"Authorized use only\"": "string"}],
 ["bootflash:  11353194496 bytes total, 97% used", {"97%": "warn"}],
 [" All    ffff.ffff.ffff    STATIC      CPU", {"ffff.ffff.ffff": "muted", "STATIC": "muted"}],
 ["Internet address is 169.254.18.4/16", {"169.254.18.4/16": "warn"}],

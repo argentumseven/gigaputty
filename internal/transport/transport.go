@@ -175,8 +175,8 @@ const (
 	Always Decision = "always"
 )
 
-// ErrCancelled is returned when the user dismisses a prompt.
-var ErrCancelled = errors.New("cancelled")
+// ErrCanceled is returned when the user dismisses a prompt.
+var ErrCanceled = errors.New("canceled")
 
 // Prompter asks the user questions while connecting.
 type Prompter interface {

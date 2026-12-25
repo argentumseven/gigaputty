@@ -2,9 +2,9 @@ import { useState, type ReactNode } from 'react';
 import { Btn, Field, Ic, Seg, Select, Text } from '../ui';
 import { choices, describe, escapeText, fromExample, knownPieces, locate, parse, plainText, print, printPiece, repeatOf, rewrap, unwrap, withName, withRepeat, type Pattern, type Piece } from './pieces';
 
-/** Bubble colours in order. The sample uses the same ones. */
-const colours = ['info', 'good', 'warn', 'keyword', 'address', 'user', 'route'];
-const colour = (i: number) => `var(--${colours[i % colours.length]})`;
+/** Bubble colors in order. The sample uses the same ones. */
+const colors = ['info', 'good', 'warn', 'keyword', 'address', 'user', 'route'];
+const color = (i: number) => `var(--${colors[i % colors.length]})`;
 
 export const tryParse = (text: string): { ok: Pattern; error: string } => {
   try {
@@ -130,9 +130,9 @@ export function PatternEditor({ value, onChange, names = true, head, selected, o
                   onDragOver={(e) => e.preventDefault()}
                   onDragEnd={() => setDrag(null)}
                   onKeyDown={(e) => (e.key === 'Delete' || e.key === 'Backspace') && put(list.filter((_, k) => k !== i), i - 1)}
-                  className="bubble" style={{ background: colour(i), outline: i === at ? '2px solid var(--ink)' : 'none', opacity: drag === i ? 0.5 : 1, cursor: 'grab' }}
+                  className="bubble" style={{ background: color(i), outline: i === at ? '2px solid var(--ink)' : 'none', opacity: drag === i ? 0.5 : 1, cursor: 'grab' }}
                 >
-                  {x.name && <span style={{ padding: '1px 7px', marginLeft: -6, borderRadius: 9, background: 'var(--field)', color: colour(i) }}>{x.name}</span>}
+                  {x.name && <span style={{ padding: '1px 7px', marginLeft: -6, borderRadius: 9, background: 'var(--field)', color: color(i) }}>{x.name}</span>}
                   <span style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis' }}>{d.label}</span>
                   {d.note && <span style={{ fontWeight: 500 }}>{d.note}</span>}
                 </button>
@@ -141,7 +141,7 @@ export function PatternEditor({ value, onChange, names = true, head, selected, o
             {!list.length && <span className="g">Click a piece below, or a word in the sample.</span>}
           </div>
           {cur && inner && (
-            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', border: '1px solid var(--line)', borderLeft: `4px solid ${colour(at)}`, borderRadius: 'min(var(--r),8px)', background: 'var(--raise)', padding: '10px 12px' }}>
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', border: '1px solid var(--line)', borderLeft: `4px solid ${color(at)}`, borderRadius: 'min(var(--r),8px)', background: 'var(--raise)', padding: '10px 12px' }}>
               <Field label="This bubble matches" style={{ width: 172 }}>
                 <Select
                   value={same?.src ?? ''}
@@ -260,7 +260,7 @@ export function captured(value: string, lines: string[]): { found: boolean; name
   return { found: false, names: [] };
 }
 
-/** Sample output. Matches carry the colour of their bubble; clicking a word adds a bubble for text like it. */
+/** Sample output. Matches carry the color of their bubble; clicking a word adds a bubble for text like it. */
 export function Sample({ lines, value, onAdd }: { lines: string[]; value: string; onAdd: (src: string) => void }) {
   const [last, setLast] = useState<[number, number] | null>(null);
   const { ok, error } = tryParse(value);
@@ -283,7 +283,7 @@ export function Sample({ lines, value, onAdd }: { lines: string[]; value: string
             let j = i + 1;
             while (j < end && own[j] === own[i]) j++;
             out.push(
-              <span key={i} onClick={pick} style={{ cursor: 'pointer', borderRadius: 3, ...(own[i] >= 0 && { background: colour(own[i]), color: 'var(--term)' }) }}>
+              <span key={i} onClick={pick} style={{ cursor: 'pointer', borderRadius: 3, ...(own[i] >= 0 && { background: color(own[i]), color: 'var(--term)' }) }}>
                 {line.slice(i, j)}
               </span>,
             );

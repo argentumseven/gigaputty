@@ -1,4 +1,4 @@
-// Finds what to colour in one line of text. Runs in a worker, see worker.ts.
+// Finds what to color in one line of text. Runs in a worker, see worker.ts.
 
 export interface Rule {
   id: string;
@@ -13,7 +13,7 @@ export interface Rule {
   background?: string;
   style?: string;
   layer?: number;
-  /** Above the chosen thoroughness: claims its text without colouring it. */
+  /** Above the chosen thoroughness: claims its text without coloring it. */
   silent?: boolean;
 }
 
@@ -50,9 +50,9 @@ export function compile(rules: Rule[]): { ok: Compiled[]; bad: { index: number; 
 export const maxLength = 4000;
 
 /**
- * The first rule that matches a character colours it. Silent rules keep their
+ * The first rule that matches a character colors it. Silent rules keep their
  * claim within their layer: later rules of the layer may only paint the same
- * text in the same colour.
+ * text in the same color.
  */
 export function paint(rules: Compiled[], line: string): Span[] {
   const n = Math.min(line.length, maxLength);

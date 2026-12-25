@@ -13,9 +13,9 @@ export const Head = ({ title, sub, children }: { title: string; sub: ReactNode; 
   </div>
 );
 
-const colours: Record<string, string> = { ok: 'good', changed: 'warn', waiting: 'warn', drifted: 'warn', failed: 'bad', running: 'alert', stopped: 'muted' };
+const colors: Record<string, string> = { ok: 'good', changed: 'warn', waiting: 'warn', drifted: 'warn', failed: 'bad', running: 'alert', stopped: 'muted' };
 /** Red is for what went wrong. Amber is for what somebody should look at. */
-export const StateLed = ({ state }: { state?: string }) => (state && colours[state] ? <Led c={colours[state]} s={7} /> : <Off />);
+export const StateLed = ({ state }: { state?: string }) => (state && colors[state] ? <Led c={colors[state]} s={7} /> : <Off />);
 
 export function ago(time?: string): string {
   if (!time || time.startsWith('0001')) return '';

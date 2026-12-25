@@ -168,13 +168,13 @@ func TestNameIsAsked(t *testing.T) {
 	// Whoever cancels is not asked anything else.
 	o, p = quick(t, d, "")
 	p.cancel = true
-	if _, err = Open(context.Background(), o); !errors.Is(err, ErrCancelled) || len(p.logins) != 1 || len(p.secrets) != 0 {
-		t.Error("cancelled name:", err, len(p.logins), len(p.secrets))
+	if _, err = Open(context.Background(), o); !errors.Is(err, ErrCanceled) || len(p.logins) != 1 || len(p.secrets) != 0 {
+		t.Error("canceled name:", err, len(p.logins), len(p.secrets))
 	}
 	o, p = quick(t, d, "admin")
 	p.cancel = true
-	if _, err = Open(context.Background(), o); !errors.Is(err, ErrCancelled) || len(p.secrets) != 1 {
-		t.Error("cancelled password:", err, len(p.secrets))
+	if _, err = Open(context.Background(), o); !errors.Is(err, ErrCanceled) || len(p.secrets) != 1 {
+		t.Error("canceled password:", err, len(p.secrets))
 	}
 }
 
@@ -237,7 +237,7 @@ func TestWaitForServer(t *testing.T) {
 	cancel()
 	select {
 	case err := <-stopped:
-		if !errors.Is(err, ErrCancelled) {
+		if !errors.Is(err, ErrCanceled) {
 			t.Error(err)
 		}
 	case <-time.After(3 * time.Second):
