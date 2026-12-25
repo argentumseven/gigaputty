@@ -99,6 +99,11 @@ export function Modal({ title, children, onClose, width = 460, foot, onSubmit }:
     if (!box.current?.contains(document.activeElement)) (box.current?.querySelector('input,select,textarea,button.pri') as HTMLElement | null)?.focus();
     return () => before.current?.focus?.();
   }, []);
+  // When what had the keyboard is gone, Escape and Tab must still work here.
+  useEffect(() => {
+    const now = document.activeElement as HTMLButtonElement | null;
+    if (!now || now === document.body || now.disabled) (box.current?.querySelector('button.pri:not(:disabled),button.btn:not(:disabled)') as HTMLElement | null)?.focus();
+  });
   return (
     <div onMouseDown={(e) => e.target === e.currentTarget && onClose()} style={{ position: 'fixed', inset: 0, zIndex: 40, display: 'grid', gridTemplate: 'minmax(0,1fr) / minmax(0,1fr)', placeItems: 'center', background: 'rgba(0,0,0,.38)', padding: 'min(20px,2.4vw)' }}>
       <form

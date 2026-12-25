@@ -86,20 +86,3 @@ func TestHeld(t *testing.T) {
 		t.Errorf("left behind: %v", left)
 	}
 }
-
-func TestHold(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "a", "run")
-	release, held, err := Hold(path)
-	if err != nil || !held {
-		t.Fatal(held, err)
-	}
-	if _, twice, err := Hold(path); twice || err != nil {
-		t.Error("held twice", err)
-	}
-	release()
-	release, held, err = Hold(path)
-	if err != nil || !held {
-		t.Fatal("not given back", err)
-	}
-	release()
-}

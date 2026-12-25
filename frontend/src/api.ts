@@ -16,6 +16,8 @@ export interface AutomationView { connections: ConnectionView[] | null; requests
 export interface Button { id: string; label: string; tooltip?: string; color?: string; action: string; value: string; target?: string; hotkey?: string; ask?: string; confirm?: boolean; }
 export interface ButtonBar { id: string; name: string; builtin?: boolean; buttons: Button[] | null; }
 export interface CodePreview { code: string; until: number; name?: string; issuer?: string; }
+export interface ConfigPlan { commands: string; path: string; exists: string; last?: string; }
+export interface ConfigSaved { path: string; lines: number; text: string; before?: string; beforePath?: string; beforeAt?: string; ignore: string; }
 export interface Connection { id: string; kind: string; name: string; url?: string; username?: string; method?: string; org?: string; namespace?: string; regions?: string; profile?: string; dir?: string; inventory?: string; tool?: string; on?: string; refreshMin?: number; fills?: Fill[]; logins?: Login[]; }
 export interface ConnectionView { id: string; kind: string; name: string; url?: string; username?: string; method?: string; org?: string; namespace?: string; regions?: string; profile?: string; dir?: string; inventory?: string; tool?: string; on?: string; refreshMin?: number; fills?: Fill[]; logins?: Login[];  secret: boolean; health: Health; found: number; looked?: string; counts: number[] | null; }
 export interface Credential { id: string; name: string; username: string; identityFile?: string; storeKey?: string; }
@@ -184,6 +186,7 @@ export const api = {
   PickFiles: (title: string, multiple: boolean) => call<string[]>('PickFiles', [title, multiple]),
   PickSave: (title: string, name: string) => call<string>('PickSave', [title, name]),
   Plan: (id: string, workspace: string) => call<Plan | null>('Plan', [id, workspace]),
+  PlanConfig: (tab: string) => call<ConfigPlan>('PlanConfig', [tab]),
   PlanLibraries: (folder: string) => call<LibraryPlan | null>('PlanLibraries', [folder]),
   PreviewMacro: (text: string, answers: Record<string, string>) => call<MacroPreview>('PreviewMacro', [text, answers]),
   PublicKey: (path: string) => call<string>('PublicKey', [path]),
@@ -208,6 +211,7 @@ export const api = {
   RunScript: (tab: string, path: string, args: string[]) => call<void>('RunScript', [tab, path, args]),
   RunTemplate: (id: string, name: string, launch: Launch) => call<string>('RunTemplate', [id, name, launch]),
   SaveBar: (b: ButtonBar) => call<ButtonBar>('SaveBar', [b]),
+  SaveConfig: (tab: string, p: ConfigPlan) => call<ConfigSaved | null>('SaveConfig', [tab, p]),
   SaveConnection: (c: Connection, secret: string | null) => call<Connection>('SaveConnection', [c, secret]),
   SaveCredential: (c: Credential, password: string | null) => call<Credential>('SaveCredential', [c, password]),
   SaveRequest: (r: Request, secret: string | null) => call<Request>('SaveRequest', [r, secret]),

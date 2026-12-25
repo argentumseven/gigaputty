@@ -23,7 +23,7 @@ export type Dialog =
   | { kind: 'rules'; set: string }
   | { kind: 'paste'; tab: string; text: string }
   | { kind: 'palette' }
-  | { kind: 'quick' } | { kind: 'compare' }
+  | { kind: 'quick' } | { kind: 'compare'; sides?: [Sample, Sample]; /** What is left out. */ pattern?: string }
   | { kind: 'import' }
   | { kind: 'appearance' }
   | { kind: 'scripts'; path?: string }
@@ -41,6 +41,8 @@ export type Popup =
   | { kind: 'share'; tabs: string[] }
   /** Where the output of a tab is written to. */
   | { kind: 'log'; tab: string }
+  /** The configuration of its device, to a file. */
+  | { kind: 'config'; tab: string }
   | { kind: 'color'; title: string; value: string; run: (c: string) => void }
   | { kind: 'text'; title: string; label: string; value: string; run: (v: string) => void };
 
@@ -399,7 +401,8 @@ export async function boot() {
     on('job', (j) => {
       set((s) => ({ jobs: j.state === 'running' ? [...s.jobs.filter((x) => x.id !== j.id), j] : s.jobs.filter((x) => x.id !== j.id) }));
       if (j.state !== 'running' && j.kind === 'transfer') set((s) => ({ history: [j, ...s.history].slice(0, 50) }));
-      if (j.state === 'failed') toast(`${j.name}: ${j.error}`, true);
+      if (j.state === 'failed' && j.kind !== 'config') // its dialog says so
+        toast(`${j.name}: ${j.error}`, true);
       if (j.state === 'done' && j.kind === 'transfer') toast(`${j.name}: done`);
     });
     set((s) => ({ ready: true, cfg, rules, look: { ...s.look, ...w.look }, panels: { ...s.panels, ...w.panels, locked: true } }));

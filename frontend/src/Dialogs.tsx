@@ -13,6 +13,7 @@ import { attempt, get, set, useApp, type Popup } from './state';
 import { Appearance } from './Appearance';
 import { Swatches } from './ColorPick';
 import { Player } from './Player';
+import { SaveConfig } from './SaveConfig';
 import { Scripts } from './Scripts';
 import { CompareDialog } from './Compare';
 import { PasteDialog, SendDialog, ShareDialog } from './Send';
@@ -33,7 +34,7 @@ export function Dialogs() {
       {d?.kind === 'paste' && <PasteDialog tab={d.tab} text={d.text} />}
       {d?.kind === 'palette' && <Palette />}
       {d?.kind === 'quick' && <QuickConnect />}
-      {d?.kind === 'compare' && <CompareDialog />}
+      {d?.kind === 'compare' && <CompareDialog first={d.sides} ignore={d.pattern} />}
       {d?.kind === 'settings' && <SettingsDialog first={d.page} />}
       {d?.kind === 'import' && <ImportDialog />}
       {d?.kind === 'appearance' && <Appearance />}
@@ -51,6 +52,7 @@ export function Dialogs() {
       {q?.kind === 'send' && <SendDialog q={q} />}
       {q?.kind === 'share' && <ShareDialog ids={q.tabs} />}
       {q?.kind === 'color' && <ColorDialog q={q} />}
+      {q?.kind === 'config' && <SaveConfig key={q.tab} tab={q.tab} />}
       {q?.kind === 'log' && <LogDialog tab={q.tab} />}
       {q?.kind === 'text' && <TextDialog title={q.title} label={q.label} value={q.value} run={q.run} />}
       {ask && <AskDialog key={ask.id} a={ask} />}
@@ -58,7 +60,7 @@ export function Dialogs() {
   );
 }
 
-const Code = ({ children }: { children: string }) => <pre className="scr m" tabIndex={0} style={{ margin: 0, padding: '9px 13px', maxHeight: 260, overflow: 'auto', fontSize: 12.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', borderRadius: 'min(var(--r),7px)' }}>{children}</pre>;
+export const Code = ({ children }: { children: string }) => <pre className="scr m" tabIndex={0} style={{ margin: 0, padding: '9px 13px', maxHeight: 260, overflow: 'auto', fontSize: 12.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', borderRadius: 'min(var(--r),7px)' }}>{children}</pre>;
 
 function CriticalityDialog({ q }: { q: Extract<Popup, { kind: 'criticality' }> }) {
   const [n, setN] = useState(q.value);

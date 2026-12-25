@@ -59,6 +59,7 @@ Settings, *Storage* lists all that is kept, with its size and how long it stays:
 | What | Limit |
 | --- | --- |
 | Logs of sessions | none, or deleted after a time that you choose in *Logs* |
+| Saved configurations | they are yours, in the folder that you choose |
 | Activity log of other tools | 4 MB, then the oldest goes |
 | Reports of crashes | the last five |
 | Recently opened | the last 30 sessions, and 30 addresses that are not saved, without passwords |

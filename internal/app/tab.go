@@ -22,6 +22,7 @@ import (
 	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/text/encoding/htmlindex"
 
+	"github.com/argentumseven/gigaputty/internal/capture"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/store"
 	"github.com/argentumseven/gigaputty/internal/termlog"
@@ -68,7 +69,10 @@ type Tab struct {
 	ended    bool   // the program or the server ended it in the usual way
 	port     *xfer.Port
 	recorder *recorder
-	got      sync.Map // user name and passwords from a vault server
+	reader   *capture.Terminal // reads along while a configuration is saved
+	begun    string            // typed, but not sent off with Enter
+	onTyped  func()            // called when somebody types meanwhile
+	got      sync.Map          // user name and passwords from a vault server
 
 	sendMu sync.Mutex // one writer at a time
 	stream textstream.Stream
@@ -418,7 +422,7 @@ func (t *Tab) connect(tries int) {
 		return
 	}
 	t.conn, t.connInfo, t.state, t.status, t.since, t.lastSent = conn, conn.Info(), "open", "", time.Now(), time.Now()
-	t.detected, t.bar = "", ""
+	t.detected, t.bar, t.begun = "", "", ""
 	cols, rows, logging := t.cols, t.rows, or(t.session.Logging.Auto, t.settings.Logging.Auto) == "on" && t.log == nil
 	steps, made := t.session.LoginSteps, t.session
 	t.mu.Unlock()
@@ -444,6 +448,11 @@ func (t *Tab) connect(tries int) {
 	err = t.read(ctx, conn)
 	stopped := ctx.Err() != nil
 	conn.Close()
+	t.mu.Lock()
+	if t.reader != nil {
+		t.reader.Close(nil)
+	}
+	t.mu.Unlock()
 	cancel()
 	t.stream.Flush()
 	t.flush()
@@ -548,8 +557,11 @@ func (t *Tab) read(ctx context.Context, conn transport.Conn) error {
 // output passes text to the log, the line stream and the window.
 func (t *Tab) output(raw, text []byte) {
 	t.mu.Lock()
-	log := t.log
+	log, reader := t.log, t.reader
 	t.mu.Unlock()
+	if reader != nil {
+		reader.Write(text)
+	}
 	if log != nil {
 		if err := log.Write(raw, text); err != nil {
 			t.stopLog()
@@ -703,7 +715,7 @@ func (t *Tab) write(text string) error {
 			echo = !e.RemoteEcho()
 		}
 	}
-	t.lastSent = time.Now()
+	t.lastSent, t.begun = time.Now(), begun(t.begun, text)
 	t.mu.Unlock()
 	if conn == nil {
 		return errNotConnected
@@ -734,8 +746,11 @@ func (a *App) Input(tab, data string) error {
 		return err
 	}
 	t.mu.Lock()
-	rec := t.recorder
+	rec, typed := t.recorder, t.onTyped
 	t.mu.Unlock()
+	if typed != nil && reports.ReplaceAllString(data, "") != "" {
+		typed()
+	}
 	if rec != nil {
 		rec.typed(data, t.stream.Current())
 	}

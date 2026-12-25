@@ -36,7 +36,7 @@ export function keepOutput(tab: string) {
   toast(`Kept ${n === 1 ? 'one line' : `${n.toLocaleString()} lines`} of ${x.name}. "Compare outputs" shows what is different later.`);
 }
 
-export function CompareDialog() {
+export function CompareDialog({ first, ignore = '' }: { first?: [Sample, Sample]; ignore?: string }) {
   const kept = useApp((s) => s.kept);
   const tabs = useApp((s) => s.tabs);
   const [own, setOwn] = useState<Sample[]>([]);
@@ -48,10 +48,10 @@ export function CompareDialog() {
     const left = s.kept[0] ?? (others[0] ? sampleOf(others[0]) : null);
     return { left, right };
   }, []);
-  const [sides, setSides] = useState<[Sample | null, Sample | null]>([here.left, here.right]);
+  const [sides, setSides] = useState<[Sample | null, Sample | null]>(first ?? [here.left, here.right]);
   const [few, setFew] = useState(true);
-  const [spaces, setSpaces] = useState(true);
-  const [pattern, setPattern] = useState('');
+  const [spaces, setSpaces] = useState(!first);
+  const [pattern, setPattern] = useState(ignore);
   const [open, setOpen] = useState<number[]>([]);
   const [rows, setRows] = useState(2000);
   const box = useRef<HTMLDivElement>(null);

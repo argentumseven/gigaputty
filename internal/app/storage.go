@@ -49,6 +49,12 @@ func (a *App) Kept() ([]Kept, error) {
 	}
 	add("logs", logs.Folder, len(logs.Files), size)
 	entries, _ := a.ActivityLog(1 << 30)
+	configs := a.configFiles()
+	size = 0
+	for _, p := range configs {
+		size += sizeOf(p)
+	}
+	add("configs", a.configFolder(), len(configs), size)
 	add("activity", a.logFile(), len(entries), logs.Activity)
 	crashes := a.crashes()
 	size = 0
@@ -65,7 +71,7 @@ func (a *App) Kept() ([]Kept, error) {
 	tree, _ := a.store.Sessions()
 	add("sessions", filepath.Join(dir, "sessions.json"), len(tree.Sessions), in("sessions.json", "credentials.json"))
 	add("recent", filepath.Join(dir, "state.json"), len(a.store.Recent()), in("state.json"))
-	add("other", dir, 0, in("settings.json", "buttons.json", "snippets.json", "triggers.json", "automation.json", "found.json", "logs.json", "highlight"))
+	add("other", dir, 0, in("settings.json", "buttons.json", "snippets.json", "triggers.json", "automation.json", "found.json", "logs.json", "configs.json", "highlight"))
 	if p := a.pythonDir(); isFile(venvPython(p)) {
 		n, _ := filepath.Glob(filepath.Join(p, "*", "*", "site-packages", "*.dist-info"))
 		m, _ := filepath.Glob(filepath.Join(p, "Lib", "site-packages", "*.dist-info"))

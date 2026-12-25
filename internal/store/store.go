@@ -28,6 +28,7 @@ const (
 	fileState       = "state.json"
 	fileAutomation  = "automation.json"
 	fileFound       = "found.json"
+	fileConfigs     = "configs.json"
 )
 
 // Store is the configuration directory.
