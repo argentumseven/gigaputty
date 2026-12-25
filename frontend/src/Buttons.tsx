@@ -21,7 +21,7 @@ const families: [RegExp, string][] = [
 export function barFor(s: AppState, t: TabInfo | null): ButtonBar | undefined {
   const bars = s.cfg.bars ?? [];
   const kind = t && (t.detected || stackOf(s, t).find((x) => !x.off)?.id);
-  const id = s.barOf[t?.id ?? ''] || t?.session.buttonBar || families.find(([re]) => kind && re.test(kind))?.[1] || 'general';
+  const id = s.barOf[t?.id ?? ''] || t?.session.buttonBar || (kind === t?.detected && t?.bar) || families.find(([re]) => kind && re.test(kind))?.[1] || 'general';
   return bars.find((b) => b.id === id) ?? bars[0];
 }
 
@@ -284,6 +284,8 @@ const insertions: [string, [string, string][]][] = [
 ];
 const samples: Record<string, string[]> = {
   'cisco-ios': ['sw#show mac address-table | include 7c2e', '  10  0050.56a1.7c2e  DYNAMIC  Gi1/0/14', '  20  0050.56a1.9f07  DYNAMIC  Te1/1/1', 'sw#show interfaces Gi1/0/14 | include line', 'GigabitEthernet1/0/14 is up, line protocol is up (connected)', 'sw#'],
+  'cisco-nxos': ['nx-01# show mac address-table | include 7c2e', '*   10     0050.56a1.7c2e   dynamic  0         F      F    Eth1/14', 'nx-01# show interface Eth1/14 brief', 'Eth1/14       10      eth  access up      none                       10G(D) --', 'nx-01#'],
+  'cisco-iosxr': ['RP/0/RP0/CPU0:pe-01#show ipv4 interface brief', 'Interface                      IP-Address      Status          Protocol Vrf-Name', 'TenGigE0/0/0/0                 10.0.0.1        Up              Up       default', 'RP/0/RP0/CPU0:pe-01#'],
   juniper: ['admin@fw> show interfaces terse ge-0/0/2', 'Interface               Admin Link Proto    Local', 'ge-0/0/2.0              up    down inet     10.0.2.1/24', 'admin@fw>'],
   linux: ['root@web-02:~# systemctl is-active nginx', 'failed', 'root@web-02:~# ss -tln', 'LISTEN  0  511  127.0.0.1:8080  0.0.0.0:*', 'root@web-02:~#'],
   windows: ['PS C:\\Users\\svc-admin> Get-Service Spooler,MSSQLSERVER', 'Running  Spooler            Print Spooler', 'Stopped  MSSQLSERVER        SQL Server (MSSQLSERVER)', 'PS C:\\Users\\svc-admin>'],

@@ -56,6 +56,7 @@ type Tab struct {
 	cols     int
 	rows     int
 	detected string
+	bar      string // the buttons that fit, when the rules do not tell
 	log      *termlog.Log
 	since    time.Time
 	lastSent time.Time
@@ -89,6 +90,7 @@ type TabInfo struct {
 	Error     string                `json:"error,omitempty"`
 	Info      transport.Info        `json:"info"`
 	Detected  string                `json:"detected,omitempty"`
+	Bar       string                `json:"bar,omitempty"`       // the buttons that fit, when the rules do not tell
 	Logging   string                `json:"logging,omitempty"`   // path of the log
 	Since     int64                 `json:"since,omitempty"`     // ms
 	Files     bool                  `json:"files"`               // has a file browser
@@ -99,7 +101,7 @@ type TabInfo struct {
 func (t *Tab) info() TabInfo {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	i := TabInfo{ID: t.ID, Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Hint: t.hint && t.state == "connecting", Error: t.err, Info: t.connInfo, Detected: t.detected, Recording: t.recorder != nil, Ended: t.ended}
+	i := TabInfo{ID: t.ID, Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Hint: t.hint && t.state == "connecting", Error: t.err, Info: t.connInfo, Detected: t.detected, Bar: t.bar, Recording: t.recorder != nil, Ended: t.ended}
 	if t.log != nil {
 		i.Logging = t.log.Path
 	}
@@ -410,7 +412,7 @@ func (t *Tab) connect(tries int) {
 		return
 	}
 	t.conn, t.connInfo, t.state, t.status, t.since, t.lastSent = conn, conn.Info(), "open", "", time.Now(), time.Now()
-	t.detected = ""
+	t.detected, t.bar = "", ""
 	cols, rows, logging := t.cols, t.rows, or(t.session.Logging.Auto, t.settings.Logging.Auto) == "on" && t.log == nil
 	steps := t.session.LoginSteps
 	t.mu.Unlock()
@@ -891,13 +893,14 @@ func (t *Tab) keepAlive(ctx context.Context, conn transport.Conn) {
 	}
 }
 
-// detect picks a rule set from the first output. A set that fits in general
-// is used until, or unless, the device is recognized.
+// detect picks the rules and the buttons from the first output. What a device
+// says about itself counts more than the name of its SSH server: many devices
+// use the same one as Linux does.
 func (t *Tab) detect(ctx context.Context) {
-	set := func(id string) {
+	set := func(id, bar string) {
 		t.mu.Lock()
-		changed := t.detected != id
-		t.detected = id
+		changed := t.detected != id || t.bar != bar
+		t.detected, t.bar = id, bar
 		t.mu.Unlock()
 		if changed {
 			t.emit()
@@ -909,20 +912,28 @@ func (t *Tab) detect(ctx context.Context) {
 	t.mu.Unlock()
 	if local {
 		if runtime.GOOS == "windows" && !strings.Contains(command, "wsl") && !strings.Contains(command, "bash") {
-			set("windows-admin")
+			set("windows-admin", "")
 		} else {
-			set("linux-admin")
+			set("linux-admin", "")
 		}
 		return
 	}
+	guess := t.app.rules.Detect(version, "")
 	for i := range 40 {
 		tail := t.stream.Tail(200)
-		if id := t.app.rules.Detect(version, tail); id != "" {
-			set(id)
-			return
-		}
-		if i == 5 && strings.TrimSpace(tail) != "" {
-			set("network-generic")
+		id := t.app.rules.Detect("", tail)
+		if id != "" {
+			bar := ciscoBar(id, version, tail)
+			set(id, bar)
+			if id != "cisco-ios" || bar != "" {
+				return
+			}
+		} else if guess == "linux-admin" && i < 3 {
+			// The next lines may tell more.
+		} else if guess != "" {
+			set(guess, ciscoBar(guess, version, tail))
+		} else if i == 5 && strings.TrimSpace(tail) != "" {
+			set("network-generic", "")
 		}
 		select {
 		case <-ctx.Done():
@@ -930,6 +941,25 @@ func (t *Tab) detect(ctx context.Context) {
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+}
+
+var (
+	nexus = regexp.MustCompile(`(?i)NX-?OS|Cisco Nexus`)
+	xr    = regexp.MustCompile(`(?im)IOS[- ]XR|^RP/\d+/\w+/CPU\d:`)
+)
+
+// ciscoBar tells the systems of Cisco apart, which share their rules but not
+// their commands. It is empty as long as nothing speaks for one of the others.
+func ciscoBar(id, version, output string) string {
+	switch {
+	case id != "cisco-ios":
+		return ""
+	case strings.Contains(version, "-Cisco-2.") || xr.MatchString(output):
+		return "cisco-iosxr"
+	case nexus.MatchString(output):
+		return "cisco-nxos"
+	}
+	return ""
 }
 
 func (t *Tab) startLog(path, format string, appendTo bool) error {

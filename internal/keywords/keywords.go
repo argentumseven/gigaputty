@@ -653,7 +653,7 @@ func (l *Library) Detect(version, output string) string {
 			}
 			pattern = pattern[:i] + pattern[end+1:]
 		}
-		re, err := regexp.Compile("(?i)" + pattern)
+		re, err := regexp.Compile("(?im)" + pattern)
 		return err == nil && re.MatchString(text)
 	}
 	for _, s := range sets {

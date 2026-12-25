@@ -202,7 +202,7 @@ func TestBarsDoNoHarm(t *testing.T) {
 			if b.Action == "command" {
 				continue
 			}
-			text := strings.NewReplacer("commit check", "", "netdom query fsmo", "").Replace(b.Value)
+			text := strings.NewReplacer("commit check", "", "show configuration commit", "", "netdom query fsmo", "").Replace(b.Value)
 			if bad.MatchString(text) || strings.Contains(text, "commit") {
 				t.Errorf("%s, %s: %s", bar.Name, b.Label, b.Value)
 			}
