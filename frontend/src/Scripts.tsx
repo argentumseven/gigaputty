@@ -94,7 +94,7 @@ export function Scripts({ first }: { first?: string }) {
         {running.map((j) => <Btn key={j.id} onClick={() => void attempt(api.StopJob(j.id))}>Stop {j.name}</Btn>)}
         <Btn onClick={close}>Close</Btn>
         <Btn disabled={!dirty} onClick={() => void save()}>Save</Btn>
-        <Btn pri disabled={!t || t.state !== 'open' || !name} onClick={() => void run()}>{t ? `Run on ${t.session.name || t.session.host}` : 'No session to run on'}</Btn>
+        <Btn pri why={!t ? 'Open a session first, a script runs on one.' : t.state !== 'open' ? `${t.session.name || t.session.host} is not connected.` : !name && 'Choose a script first.'} onClick={() => void run()}>{t ? `Run on ${t.session.name || t.session.host}` : 'No session to run on'}</Btn>
       </header>
       <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 'var(--gap)' }}>
         <nav className="tile" aria-label="Scripts" style={{ width: 220, flex: 'none', padding: 8, overflow: 'auto' }}>

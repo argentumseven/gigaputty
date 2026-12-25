@@ -4,6 +4,7 @@ import { call } from './bridge';
 export interface APIChange { on?: boolean; port?: number; open?: boolean; read?: boolean; send?: boolean; files?: boolean; }
 export interface APIView { on: boolean; port?: number; open: boolean; read: boolean; send: boolean; files: boolean; hash?: string;  token: boolean; address: string; problem?: string; }
 export interface Activity { time: string; source: string; what: string; target?: string; result?: string; failed?: boolean; }
+export interface Address { ip: string; name: string; }
 export interface AlgorithmCatalog { kex: AlgorithmInfo[] | null; ciphers: AlgorithmInfo[] | null; macs: AlgorithmInfo[] | null; hostKeys: AlgorithmInfo[] | null; }
 export interface AlgorithmInfo { name: string; weak: boolean; pq?: boolean; }
 export interface AlgorithmSet { kex?: string[]; ciphers?: string[]; macs?: string[]; hostKeys?: string[]; }
@@ -84,7 +85,7 @@ export interface SerialOptions { device?: string; baud?: number; dataBits?: numb
 export interface SerialPort { name: string; product?: string; usb?: string; }
 export interface ServeEvent { time: number; kind: string; peer: string; action: string; name?: string; size?: number; error?: string; }
 export interface ServerStatus { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; minutes?: number;  listening: string; ends?: number; }
-export interface ServerView { running: ServerStatus[] | null; log: ServeEvent[] | null; addresses: string[] | null; dir: string; }
+export interface ServerView { running: ServerStatus[] | null; log: ServeEvent[] | null; addresses: Address[] | null; dir: string; }
 export interface Session { id: string; name: string; folder?: string; protocol: string; host?: string; port?: number; username?: string; credentialId?: string; tags?: string[]; notes?: string; color?: string; production?: boolean; criticality?: number; ssh: SSHOptions; telnet: TelnetOptions; serial: SerialOptions; local: LocalOptions; proxy: ProxyOptions; terminal: TerminalOptions; highlight: HighlightOptions; logging: LogOptions; loginSteps?: LoginStep[]; keepAlive: KeepAlive; autoReconnect?: boolean; buttonBar?: string; triggers?: string[]; source?: string; }
 export interface SessionPatch { folder?: string; username?: string; credentialId?: string; production?: boolean; color?: string; criticality?: number; buttonBar?: string; algorithms?: string; highlight?: HighlightOptions; autoLog?: string; }
 export interface Set { id: string; name: string; description?: string; category?: string; builtin: boolean; wordMode?: boolean; matchCase?: boolean; include?: Include[]; detect?: string; detectOutput?: string; rules: Rule[] | null; samples?: string[]; }

@@ -146,8 +146,8 @@ export function Files({ tab }: { tab: TabInfo }) {
           : <div style={{ flex: 1, padding: 14 }} className="g">{tab.state !== 'open' ? 'Not connected.' : 'This connection has no file access of its own. Use the transfers below.'}</div>}
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '9px 10px', borderTop: '1px solid var(--line)', alignItems: 'center' }}>
-        <Btn pri disabled={!can || !local.picked.length} onClick={() => void upload()}>Upload</Btn>
-        <Btn pri disabled={!can || !remote.picked.length} onClick={() => void download()}>Download</Btn>
+        <Btn pri why={!can ? 'There is no connection with file access.' : !local.picked.length && 'Choose files under This computer first.'} onClick={() => void upload()}>Upload</Btn>
+        <Btn pri why={!can ? 'There is no connection with file access.' : !remote.picked.length && `Choose files under ${tab.session.name} first.`} onClick={() => void download()}>Download</Btn>
         <Select label="When a file exists" value={policy} options={[['rename', 'Keep both'], ['overwrite', 'Replace'], ['skip', 'Skip']]} onChange={setPolicy} style={{ width: 108, height: 29 }} />
         <Btn disabled={!can} onClick={() => ask(`New folder on ${tab.session.name}`, 'Name', '', (n) => void attempt(api.MakeRemoteDir(tab.id, join(remote.list!.path, n))).then(again))}>New folder</Btn>
         <Btn disabled={!one} onClick={() => ask(`Rename ${one!.name}`, 'New name', one!.name, (n) => void attempt(api.RenameRemote(tab.id, there()[0], join(remote.list!.path, n))).then(again))}>Rename</Btn>
@@ -222,7 +222,7 @@ function Other({ tab }: { tab: TabInfo }) {
     <>
       <Select label="Other ways to copy a file" value="" options={[['', 'Other ways…'], ...pairs.flatMap(([k, n]) => [[`${k} put`, `Send with ${n}`], [`${k} get`, `Fetch with ${n}`]] as [string, string][])]} onChange={(v) => v && void start(v)} style={{ width: 128, height: 29 }} />
       {form && (
-        <Modal title={`${form.get ? 'Fetch' : 'Send'} with ${form.kind.toUpperCase()}`} onClose={() => setForm(null)} onSubmit={() => void run()} foot={<><Btn onClick={() => setForm(null)}>Cancel</Btn><Btn pri type="submit" disabled={form.get && !remote}>{form.get ? 'Save as…' : 'Choose file…'}</Btn></>}>
+        <Modal title={`${form.get ? 'Fetch' : 'Send'} with ${form.kind.toUpperCase()}`} onClose={() => setForm(null)} onSubmit={() => void run()} foot={<><Btn onClick={() => setForm(null)}>Cancel</Btn><Btn pri type="submit" why={form.get && !remote && 'Enter the file on the device first.'}>{form.get ? 'Save as…' : 'Choose file…'}</Btn></>}>
           {form.kind === 'tftp' && <Field label="Address of the device"><Text mono value={host} onChange={setHost} /></Field>}
           <Field label={form.get ? 'File on the device' : 'Name on the device, empty keeps the name'}><Text mono auto placeholder={form.kind === 'scp' ? 'flash:image.bin' : 'startup-config'} value={remote} onChange={setRemote} /></Field>
         </Modal>

@@ -225,3 +225,34 @@ func TestSyslog(t *testing.T) {
 		t.Errorf("file: %q", b)
 	}
 }
+
+func TestAddresses(t *testing.T) {
+	list := Addresses()
+	for _, a := range list {
+		if ip := net.ParseIP(a.IP); ip == nil || ip.IsLoopback() || a.Name == "" {
+			t.Error(a)
+		}
+	}
+	if usual := wayOut(); usual != "" && (len(list) == 0 || list[0].IP != usual) {
+		t.Error(usual, "is not the first of", list)
+	}
+}
+
+func TestReasons(t *testing.T) {
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	port := other.Addr().(*net.TCPAddr).Port
+	for host, want := range map[string]string{"127.0.0.1": "is in use by another program", "192.0.2.77": "does not have the address 192.0.2.77"} {
+		s, err := Start(Options{Kind: HTTP, Dir: t.TempDir(), Host: host, Port: port}, func(Event) {})
+		if err == nil {
+			s.Close()
+			t.Fatal(host, "was given")
+		}
+		if !strings.Contains(err.Error(), want) {
+			t.Error(err)
+		}
+	}
+}

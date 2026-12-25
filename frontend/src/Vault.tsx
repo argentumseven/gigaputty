@@ -24,8 +24,9 @@ function useProtection() {
   const clear = () => (setKind('passphrase'), setPass(''), setAgain(''), setMade(false), setBound(false));
   const suggest = () => void api.SuggestPassphrase().then((s) => (setPass(s), setAgain(''), setMade(true)));
   const ok = kind === 'keyring' ? !!store?.works : !!pass && !!rating?.ok && pass === again;
+  const missing = !ok && (kind === 'keyring' ? 'The credential store does not work here.' : !pass ? 'Enter a passphrase first, or let one be made.' : !rating?.ok ? 'The passphrase is not strong enough yet.' : 'Type the same passphrase once more.');
   const value: Protection = kind === 'keyring' ? { passphrase: '', bound: false } : { passphrase: pass, bound: bound && !!store?.works };
-  return { kind, setKind, pass, setPass, again, setAgain, made, setMade, bound, setBound, store, rating, clear, suggest, ok, value };
+  return { kind, setKind, pass, setPass, again, setAgain, made, setMade, bound, setBound, store, rating, clear, suggest, ok, missing, value };
 }
 
 function Choice({ c }: { c: ReturnType<typeof useProtection> }) {
@@ -63,7 +64,7 @@ export function NewVault({ a, answer }: { a: Ask; answer: (v: unknown) => void }
   const c = useProtection();
   const no = () => answer(null);
   return (
-    <Modal width={520} title="What protects saved passwords?" onClose={no} onSubmit={() => c.ok && answer(c.value)} foot={<><Btn onClick={() => answer({ no: true })}>Do not save the password</Btn><Btn pri type="submit" disabled={!c.ok}>Create the vault</Btn></>}>
+    <Modal width={520} title="What protects saved passwords?" onClose={no} onSubmit={() => c.ok && answer(c.value)} foot={<><Btn onClick={() => answer({ no: true })}>Do not save the password</Btn><Btn pri type="submit" why={c.missing}>Create the vault</Btn></>}>
       {a.question.problem && <span className="bad">{a.question.problem}</span>}
       <Choice c={c} />
     </Modal>
@@ -166,7 +167,7 @@ export function Passwords({ minutes, setMinutes }: { minutes: number; setMinutes
         <div role="group" aria-label="Protection" style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 560 }}>
           {v.mode === 'passphrase' && <Field label="Passphrase in use now"><Text auto type="password" value={now} onChange={setNow} /></Field>}
           <Choice c={c} />
-          <div style={{ display: 'flex', gap: 8 }}><Btn pri disabled={!c.ok || (v.mode === 'passphrase' && !now)} onClick={save}>Use this</Btn><Btn onClick={() => (setNow(''), c.clear(), setOpen(false))}>Cancel</Btn></div>
+          <div style={{ display: 'flex', gap: 8 }}><Btn pri why={v.mode === 'passphrase' && !now ? 'Enter the passphrase that is in use now first.' : c.missing} onClick={save}>Use this</Btn><Btn onClick={() => (setNow(''), c.clear(), setOpen(false))}>Cancel</Btn></div>
         </div>
       )}
       {v.mode === 'passphrase' && <Field label="Lock it when the program is not used" style={{ width: 240 }}><Select label="Lock it when the program is not used" value={String(minutes)} options={[['1', 'After 1 minute'], ['5', 'After 5 minutes'], ['15', 'After 15 minutes'], ['30', 'After 30 minutes'], ['60', 'After an hour'], ['0', 'Never']]} onChange={(n) => setMinutes(+n)} /></Field>}

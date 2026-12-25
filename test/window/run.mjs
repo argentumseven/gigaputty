@@ -236,6 +236,39 @@ try {
   await sleep(1500);
   ok('the program runs after closing a workspace full of shells', p.alive(), `it ended with ${p.exitCode}`);
   await shot('13-empty');
+
+  // Each file server starts with nothing but its button, also with several networks.
+  await page.getByRole('navigation', { name: 'Tools' }).getByRole('button', { name: 'Servers' }).click();
+  const pane = page.getByRole('complementary', { name: 'Servers' });
+  for (const n of ['TFTP', 'FTP', 'SCP and SFTP', 'HTTP', 'Syslog']) {
+    const s = pane.getByRole('region', { name: n, exact: true });
+    await s.getByRole('button', { name: /^Start/ }).click();
+    const go = s.getByRole('button', { name: 'Start', exact: true });
+    await go.waitFor();
+    const where = s.getByRole('combobox', { name: 'Listen on' });
+    if (n === 'TFTP') {
+      await where.click();
+      console.log('     addresses:', (await page.getByRole('menu').innerText()).split('\n').filter(Boolean).join(' | '));
+      await page.keyboard.press('Escape');
+    }
+    const on = await where.innerText();
+    await go.click();
+    const runs = await until(async () => (await s.getByRole('button', { name: 'Stop', exact: true }).count()) === 1, 5000);
+    const why = runs ? '' : await s.getByRole('alert').innerText().catch(() => 'and it says nothing');
+    ok(`${n} starts on ${on}`, runs || /in use|does not give port/.test(why), why);
+    if (why) console.log('     it says:', why);
+    if (n === 'HTTP' && runs) {
+      fs.writeFileSync(path.join(dir, 'shared', 'image.bin'), 'it works');
+      const got = await fetch(`http://${on.split(',')[0]}:8080/image.bin`).then((r) => r.text(), (e) => e.message);
+      ok('a file comes from it', got === 'it works', got);
+    }
+  }
+  await shot('13-servers');
+  const stop = pane.getByRole('button', { name: 'Stop', exact: true });
+  while (await stop.count()) {
+    await stop.first().click();
+    await sleep(400);
+  }
   powershell(`(Get-Process -Id ${p.pid}).CloseMainWindow()`);
   ok('the window closes', await until(() => !p.alive(), 15000));
   ok('without an error', p.exitCode === 0, `code ${p.exitCode}`);

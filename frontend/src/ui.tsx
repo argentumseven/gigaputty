@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Ic, type Icon } from './icons';
+import { toast } from './state';
 export { Select } from './menu';
 
 export { Ic, type Icon };
@@ -18,9 +19,10 @@ export const Moon = () => (
 export const Led = ({ c, s = 8 }: { c: string; s?: number }) => <span aria-hidden="true" style={{ flex: 'none', width: s, height: s, borderRadius: '50%', background: `var(--${c})`, boxShadow: `0 0 7px var(--${c})` }} />;
 export const Off = () => <span aria-hidden="true" style={{ flex: 'none', width: 8, height: 8, borderRadius: '50%', border: '1.5px solid var(--sub)', opacity: 0.6 }} />;
 
-interface BtnProps { children?: ReactNode; onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void; pri?: boolean; icon?: Icon; label?: string; style?: CSSProperties; disabled?: boolean; type?: 'button' | 'submit' }
-export const Btn = ({ children, onClick, pri, icon, label, style, disabled, type = 'button' }: BtnProps) => (
-  <button type={type} className={'btn' + (pri ? ' pri' : '')} onClick={onClick} aria-label={label} title={label} disabled={disabled} style={style}>
+interface BtnProps { children?: ReactNode; onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void; pri?: boolean; icon?: Icon; label?: string; style?: CSSProperties; disabled?: boolean; why?: string | false; type?: 'button' | 'submit' }
+/** why says what is still missing. Such a button looks disabled and tells it when it is clicked. */
+export const Btn = ({ children, onClick, pri, icon, label, style, disabled, why, type = 'button' }: BtnProps) => (
+  <button type={type} className={'btn' + (pri ? ' pri' : '')} onClick={why ? (e) => (e.preventDefault(), toast(why)) : onClick} aria-label={label} title={why || label} disabled={disabled} aria-disabled={!!why || undefined} style={style}>
     {icon && <Ic n={icon} s={12} />}
     {children}
   </button>

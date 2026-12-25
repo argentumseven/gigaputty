@@ -80,7 +80,7 @@ export function Requests({ dirty }: { dirty: (v: boolean) => void }) {
             <Text label="Name" value={x.name} onChange={(name) => up({ name })} style={{ width: 170 }} />
             <Select label="Method" value={x.method} options={methods.map((m) => [m, m])} onChange={(method) => up({ method })} style={{ width: 96 }} />
             <Text label="Address" mono value={x.url} placeholder="https://monitor.example.net/api/maintenance" onChange={(url) => up({ url })} style={{ flex: 1 }} />
-            <Btn pri type="submit" disabled={busy || !x.url} style={{ height: 31 }}>Send</Btn>
+            <Btn pri type="submit" disabled={busy} why={!x.url && 'Enter an address first.'} style={{ height: 31 }}>Send</Btn>
           </div>
           {body && <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><span className="g" style={{ flex: 1 }}>Body</span>{insert.map(([n, src]) => <Btn key={n} onClick={() => put(src)} style={{ height: 25 }}>{n}</Btn>)}</span>

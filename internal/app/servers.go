@@ -29,17 +29,17 @@ type ServerStatus struct {
 
 // ServerView is the content of the servers panel.
 type ServerView struct {
-	Running   []ServerStatus `json:"running"`
-	Log       []serve.Event  `json:"log"`
-	Addresses []string       `json:"addresses"`
-	Dir       string         `json:"dir"` // suggested folder
+	Running   []ServerStatus  `json:"running"`
+	Log       []serve.Event   `json:"log"`
+	Addresses []serve.Address `json:"addresses"`
+	Dir       string          `json:"dir"` // suggested folder
 }
 
 // Servers describes the file servers.
 func (a *App) Servers() ServerView {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	v := ServerView{Running: []ServerStatus{}, Log: append([]serve.Event{}, a.serverLog...), Addresses: serve.Addresses(), Dir: filepath.Join(a.store.Dir, "shared")}
+	v := ServerView{Running: []ServerStatus{}, Log: append([]serve.Event{}, a.serverLog...), Addresses: append([]serve.Address{}, serve.Addresses()...), Dir: filepath.Join(a.store.Dir, "shared")}
 	for _, k := range []string{serve.TFTP, serve.FTP, serve.SCP, serve.HTTP, serve.Syslog} {
 		if s := a.servers[k]; s != nil {
 			st := ServerStatus{Options: s.Options, Listening: s.Listening}
@@ -131,6 +131,10 @@ func (a *App) DeviceCommands(kind, tab, host, file string) ([]DeviceCommand, err
 	if s == nil {
 		return nil, errors.New("the server is not running")
 	}
+	// A server that listens on one address is only found there.
+	if s.Host != "" {
+		host = s.Host
+	}
 	set, name := "", "device"
 	if t, err := a.tab(tab); err == nil {
 		i := t.info()
@@ -141,7 +145,7 @@ func (a *App) DeviceCommands(kind, tab, host, file string) ([]DeviceCommand, err
 	}
 	if host == "" {
 		if list := serve.Addresses(); len(list) > 0 {
-			host = list[0]
+			host = list[0].IP
 		} else {
 			host = "127.0.0.1"
 		}

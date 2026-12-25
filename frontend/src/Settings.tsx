@@ -179,7 +179,7 @@ function Triggers() {
       </div>
       {t.action !== 'mark' && t.action !== 'bell' && <Field label={t.action === 'send' ? 'Macro to send' : 'Message, empty shows the line'}><Text mono={t.action === 'send'} value={t.value ?? ''} onChange={(value) => setT({ ...t, value })} /></Field>}
       <PatternEditor value={t.pattern} onChange={(pattern) => setT({ ...t, pattern })} selected={piece} onSelect={setPiece} head={<strong style={{ fontWeight: 600 }}>When a line has</strong>} />
-      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}><Btn onClick={() => setT(null)}>Cancel</Btn><Btn pri disabled={!t.pattern || !t.name} onClick={() => void attempt(api.SaveTrigger(t)).then((ok) => ok && setT(null))}>Save trigger</Btn></div>
+      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}><Btn onClick={() => setT(null)}>Cancel</Btn><Btn pri why={!t.name ? 'Enter a name first.' : !t.pattern && 'Enter the text to wait for first.'} onClick={() => void attempt(api.SaveTrigger(t)).then((ok) => ok && setT(null))}>Save trigger</Btn></div>
     </>
   );
   return (
@@ -208,7 +208,7 @@ function Snippets() {
     <>
       <Field label="Name"><Text auto value={x.name} onChange={(name) => setX({ ...x, name })} /></Field>
       <Field label="Text. The same tags as in buttons work here"><textarea className="f m" value={x.body} onChange={(e) => setX({ ...x, body: e.target.value })} spellCheck={false} style={{ height: 230, padding: '8px 10px', fontSize: 12.5, resize: 'vertical' }} /></Field>
-      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}><Btn onClick={() => setX(null)}>Cancel</Btn><Btn pri disabled={!x.name || !x.body} onClick={() => void attempt(api.SaveSnippet({ ...x, body: x.body })).then((ok) => ok && setX(null))}>Save snippet</Btn></div>
+      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}><Btn onClick={() => setX(null)}>Cancel</Btn><Btn pri why={!x.name ? 'Enter a name first.' : !x.body && 'Enter the text to send first.'} onClick={() => void attempt(api.SaveSnippet({ ...x, body: x.body })).then((ok) => ok && setX(null))}>Save snippet</Btn></div>
     </>
   );
   return (
@@ -356,7 +356,7 @@ function Hosts() {
           <span className="g">An SSH authority signs the keys of servers. Trust it once and its servers need no question of their own.</span>
           <Field label="Servers it may vouch for"><Text auto mono value={own.hosts} placeholder="*.example.com,10.20.*" onChange={(hosts) => setOwn({ ...own, hosts })} /></Field>
           <Field label="Its public key"><Text mono value={own.key} placeholder="ssh-ed25519 AAAA…" onChange={(key) => setOwn({ ...own, key })} /></Field>
-          <div style={{ display: 'flex', gap: 8 }}><Btn pri disabled={!own.hosts.trim() || !own.key.trim()} onClick={() => void attempt(api.AddAuthority(own.hosts.trim(), own.key.trim()).then(() => true)).then((ok) => ok && (setOwn(null), read()))}>Trust it</Btn><Btn onClick={() => setOwn(null)}>Cancel</Btn></div>
+          <div style={{ display: 'flex', gap: 8 }}><Btn pri why={!own.hosts.trim() ? 'Enter the servers it vouches for first.' : !own.key.trim() && 'Paste its public key first.'} onClick={() => void attempt(api.AddAuthority(own.hosts.trim(), own.key.trim()).then(() => true)).then((ok) => ok && (setOwn(null), read()))}>Trust it</Btn><Btn onClick={() => setOwn(null)}>Cancel</Btn></div>
         </div>
       )}
       {list.length > 0 && <Table

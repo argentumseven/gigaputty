@@ -25,7 +25,7 @@ export function Logins() {
         <Field label="Password"><Text type="password" value={pass ?? ''} placeholder={x.id ? 'Unchanged' : 'Asked when needed'} onChange={setPass} /></Field>
         <div style={row}><Field label="Key file" style={{ flex: 1 }}><Text mono value={x.identityFile ?? ''} placeholder="The usual ones and the key agent" onChange={(identityFile) => setX({ ...x, identityFile })} /></Field><Btn style={{ height: 31 }} onClick={() => void pick('Key file').then((identityFile) => identityFile && setX({ ...x, identityFile }))}>Browse</Btn></div>
         <Certificates value={x.storeKey ?? ''} onChange={(storeKey) => setX({ ...x, storeKey: storeKey || undefined })} />
-        <div style={{ display: 'flex', gap: 8 }}><Btn pri disabled={!x.username} onClick={() => void save()}>Save login</Btn><Btn onClick={() => setX(null)}>Cancel</Btn></div>
+        <div style={{ display: 'flex', gap: 8 }}><Btn pri why={!x.username && 'Enter a user name first.'} onClick={() => void save()}>Save login</Btn><Btn onClick={() => setX(null)}>Cancel</Btn></div>
       </>
     );
   }
@@ -108,7 +108,7 @@ export function SSHKeys() {
       <div style={row}>
         <Field label="Passphrase, empty for none" style={{ flex: '1 1 180px' }}><Text type="password" value={pass} onChange={setPass} /></Field>
         <Field label="Passphrase again" style={{ flex: '1 1 180px' }}><Text type="password" value={again} onChange={setAgain} /></Field>
-        <Btn pri style={{ height: 31 }} disabled={busy || !path || pass !== again} onClick={() => void run(device ? api.GenerateSecurityKey(path, kind, comment, pass, pin) : api.GenerateKey(path, kind, comment, pass))}>Make the key</Btn>
+        <Btn pri style={{ height: 31 }} disabled={busy} why={!path ? 'Enter a file for the key first.' : pass !== again && 'The two passphrases are not the same.'} onClick={() => void run(device ? api.GenerateSecurityKey(path, kind, comment, pass, pin) : api.GenerateKey(path, kind, comment, pass))}>Make the key</Btn>
       </div>
       {device && <>
         <Switch on={pin} onChange={setPin}>Ask for the PIN of the security key at every use</Switch>

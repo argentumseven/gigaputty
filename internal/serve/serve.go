@@ -6,6 +6,7 @@
 package serve
 
 import (
+	"cmp"
 	"crypto/subtle"
 	"errors"
 	"fmt"
@@ -121,7 +122,7 @@ func Start(o Options, log func(Event)) (*Server, error) {
 		if s.root != nil {
 			s.root.Close()
 		}
-		return nil, explain(err, o.Port)
+		return nil, explain(err, o)
 	}
 	s.event("", "started", s.Listening, 0, nil)
 	if o.Minutes > 0 {
@@ -130,15 +131,22 @@ func Start(o Options, log func(Event)) (*Server, error) {
 	return s, nil
 }
 
-func explain(err error, port int) error {
+func explain(err error, o Options) error {
+	port := o.Port
+	var code syscall.Errno
+	windows := runtime.GOOS == "windows" && errors.As(err, &code)
 	switch {
+	case windows && code == 10048, errors.Is(err, syscall.EADDRINUSE):
+		return fmt.Errorf("port %d is in use by another program", port)
+	case windows && code == 10013:
+		return fmt.Errorf("Windows does not give port %d to this program: another one holds it, or it is reserved. Choose another port", port)
+	case windows && code == 10049, errors.Is(err, syscall.EADDRNOTAVAIL):
+		return fmt.Errorf("this computer does not have the address %s at the moment", o.Host)
 	case errors.Is(err, os.ErrPermission) && port < 1024:
 		if runtime.GOOS == "linux" {
 			return fmt.Errorf("port %d needs administrator rights: choose a port above 1023, or allow it once with: sudo sysctl net.ipv4.ip_unprivileged_port_start=%d", port, port)
 		}
 		return fmt.Errorf("port %d needs administrator rights, choose a port above 1023", port)
-	case errors.Is(err, syscall.EADDRINUSE), strings.Contains(err.Error(), "Only one usage of each socket"):
-		return fmt.Errorf("port %d is in use by another program", port)
 	}
 	return err
 }
@@ -333,21 +341,52 @@ func plain(err error) error {
 	return err
 }
 
-// Addresses lists the addresses devices could reach this computer at.
-func Addresses() []string {
-	var v4, v6 []string
-	list, _ := net.InterfaceAddrs()
-	for _, a := range list {
-		n, ok := a.(*net.IPNet)
-		if !ok || n.IP.IsLoopback() || n.IP.IsLinkLocalUnicast() {
+// Address is one at which devices could reach this computer.
+type Address struct {
+	IP   string `json:"ip"`
+	Name string `json:"name"` // of the network adapter, as the system calls it
+}
+
+// Addresses lists the addresses devices could reach this computer at. The one
+// that the system would use for a way out of its own networks comes first.
+func Addresses() []Address {
+	var out []Address
+	adapters, _ := net.Interfaces()
+	for _, i := range adapters {
+		if i.Flags&net.FlagUp == 0 {
 			continue
 		}
-		if n.IP.To4() != nil {
-			v4 = append(v4, n.IP.String())
-		} else {
-			v6 = append(v6, n.IP.String())
+		list, _ := i.Addrs()
+		for _, a := range list {
+			if n, ok := a.(*net.IPNet); ok && !n.IP.IsLoopback() && !n.IP.IsLinkLocalUnicast() {
+				out = append(out, Address{n.IP.String(), i.Name})
+			}
 		}
 	}
-	slices.Sort(v4)
-	return append(v4, v6...)
+	usual := wayOut()
+	rank := func(a Address) int {
+		switch {
+		case a.IP == usual:
+			return 0
+		case !strings.Contains(a.IP, ":"):
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(out, func(a, b Address) int {
+		return cmp.Or(rank(a)-rank(b), strings.Compare(a.Name, b.Name), strings.Compare(a.IP, b.IP))
+	})
+	return out
+}
+
+// wayOut asks the routing table of the system. For UDP this sends nothing, and
+// the address is one that is reserved for documentation.
+func wayOut() string {
+	c, err := net.Dial("udp4", "198.51.100.1:9")
+	if err != nil {
+		return "" // no way out, as on a network of its own
+	}
+	defer c.Close()
+	host, _, _ := net.SplitHostPort(c.LocalAddr().String())
+	return host
 }
