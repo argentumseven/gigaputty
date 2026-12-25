@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -126,6 +127,7 @@ type SessionPatch struct {
 	Username     *string                 `json:"username,omitempty"`
 	CredentialID *string                 `json:"credentialId,omitempty"`
 	Production   *bool                   `json:"production,omitempty"`
+	Color        *string                 `json:"color,omitempty"`
 	Criticality  *int                    `json:"criticality,omitempty"`
 	ButtonBar    *string                 `json:"buttonBar,omitempty"`
 	Algorithms   *string                 `json:"algorithms,omitempty"`
@@ -150,6 +152,7 @@ func (a *App) EditSessions(ids []string, p SessionPatch) error {
 		set(&s.Username, p.Username)
 		set(&s.CredentialID, p.CredentialID)
 		set(&s.ButtonBar, p.ButtonBar)
+		set(&s.Color, p.Color)
 		set(&s.SSH.Algorithms, p.Algorithms)
 		set(&s.Logging.Auto, p.AutoLog)
 		if p.Production != nil {
@@ -321,8 +324,91 @@ func (a *App) VaultProtect(now string, p vault.Protection) error {
 	return a.changed("vault", a.vault.Protect(now, p))
 }
 
-// VaultStore tells whether the credential store of the system works.
-func (a *App) VaultStore() bool { return a.vault.CanUseStore() }
+// CredentialStore is where the system keeps secrets of programs.
+type CredentialStore struct {
+	Name    string `json:"name"`
+	Works   bool   `json:"works"`
+	Problem string `json:"problem,omitempty"`
+}
+
+var storeNames = map[string]string{"windows": "Windows Credential Manager", "darwin": "macOS Keychain"}
+
+// VaultStore tries the credential store of the system.
+func (a *App) VaultStore() CredentialStore {
+	s := CredentialStore{Name: or(storeNames[runtime.GOOS], "keyring of the desktop, Secret Service")}
+	if err := a.vault.CheckStore(); err != nil {
+		s.Problem = err.Error()
+	}
+	s.Works = s.Problem == ""
+	return s
+}
+
+// SavedSecret is an entry of the vault, without what it holds.
+type SavedSecret struct {
+	Key  string `json:"key"`
+	Kind string `json:"kind"`
+	For  string `json:"for"`
+	Gone bool   `json:"gone"` // what it was for does not exist any more
+}
+
+// SavedSecrets lists what is in the vault. A locked vault has to be opened first.
+func (a *App) SavedSecrets() ([]SavedSecret, error) {
+	names, err := a.vault.Names()
+	if err != nil {
+		return nil, err
+	}
+	of := map[string]string{}
+	if t, err := a.store.Sessions(); err == nil {
+		for _, s := range t.Sessions {
+			of["session:"+s.ID] = s.Name
+		}
+	}
+	if cs, err := a.store.Credentials(); err == nil {
+		for _, c := range cs {
+			of["cred:"+c.ID] = c.Name
+		}
+	}
+	if x, err := a.store.Automation(); err == nil {
+		for _, c := range x.Connections {
+			of["connection:"+c.ID] = c.Name
+		}
+		for _, r := range x.Requests {
+			of["request:"+r.ID] = r.Name
+		}
+	}
+	kinds := map[string]string{"password": "Password", "enable": "Enable password", "proxy": "Password of the proxy", "totp": "Secret for one-time codes", "secret": "Token or password"}
+	out := []SavedSecret{}
+	for _, key := range names {
+		x := SavedSecret{Key: key, Kind: "Something else", For: key}
+		if path, ok := strings.CutPrefix(key, "key:"); ok {
+			x.Kind, x.For = "Passphrase of a key", path
+		} else if i := strings.LastIndex(key, ":"); i > 0 {
+			x.Kind = or(kinds[key[i+1:]], x.Kind)
+			x.For = key[:i]
+			if name, ok := of[x.For]; ok {
+				x.For = name
+			} else if s, ok := strings.CutPrefix(x.For, "server:"); ok {
+				x.For = s
+			} else if s, ok := strings.CutPrefix(x.For, "session:jump:"); ok {
+				x.For = s
+			} else {
+				x.For, x.Gone = "Deleted", true
+			}
+		}
+		out = append(out, x)
+	}
+	return out, nil
+}
+
+// DeleteSecrets removes entries of the vault.
+func (a *App) DeleteSecrets(keys []string) error {
+	for _, k := range keys {
+		if err := a.vault.Delete(k); err != nil {
+			return err
+		}
+	}
+	return a.changed("vault", nil)
+}
 
 // RatePassphrase tells how well a passphrase withstands guessing.
 func (a *App) RatePassphrase(pass string) vault.Rating { return vault.Rate(pass) }

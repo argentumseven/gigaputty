@@ -1,0 +1,94 @@
+// What an empty tile shows: the way to open anything in it.
+import { useEffect, useRef, useState } from 'react';
+import { api, type Session } from './api';
+import { newSession, protocolPorts, protocolNames, startShell } from './commands';
+import { matches } from './filter';
+import { blank, focusTab, openSession, parseAddress, set, spaceOf, useApp } from './state';
+import { Btn, Criticality, Ic, Led, Off, Select } from './ui';
+
+const speeds = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
+
+export function Launcher({ tab, active }: { tab?: string; active: boolean }) {
+  const s = useApp((x) => x);
+  const [text, setText] = useState('');
+  const [protocol, setProtocol] = useState('ssh');
+  const [at, setAt] = useState(0);
+  const [ports, setPorts] = useState<string[] | null>(null);
+  const [port, setPort] = useState('');
+  const [baud, setBaud] = useState('9600');
+  const box = useRef<HTMLInputElement>(null);
+  const serial = protocol === 'serial';
+  const here = () => tab && spaceOf(s).focus !== tab && focusTab(tab);
+  const open = (x: Session | string) => (here(), openSession(x));
+  useEffect(() => {
+    if (active && !document.querySelector('[role=dialog],[role=menu]')) box.current?.focus();
+  }, [active]);
+  const look = () => void api.SerialPorts().then((l) => {
+    const names = (l ?? []).map((p) => p.name);
+    setPorts(names);
+    setPort((p) => (names.includes(p) ? p : names[0] ?? ''));
+  }).catch(() => setPorts([]));
+  useEffect(() => { if (serial) look(); }, [serial]);
+
+  const sessions = s.cfg.sessions ?? [];
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  const recent = (s.cfg.recent ?? []).map((id) => sessions.find((x) => x.id === id)).filter((x): x is Session => !!x);
+  const hits = words.length ? sessions.filter((x) => matches(x, words)).slice(0, 8) : [...recent, ...sessions.filter((x) => !recent.includes(x))].slice(0, 8);
+  const parsed = parseAddress(text);
+  const address = parsed && { ...parsed, protocol: /^\w+:\/\//.test(text.trim()) ? parsed.protocol : protocol };
+  // An address goes first when it looks like one, or when no session fits.
+  const first = address && (/[.@:]/.test(text) || !hits.length);
+  const rows: { key: string; run: () => unknown; x?: Session }[] = [...(first ? [{ key: 'address', run: () => open(address) }] : []), ...hits.map((x) => ({ key: x.id, x, run: () => open(x.id) })), ...(address && !first ? [{ key: 'address', run: () => open(address) }] : [])];
+  const i = Math.min(at, rows.length - 1);
+  const go = () => {
+    if (serial) return port && void open({ ...blank('serial'), name: port, serial: { device: port, baud: +baud } });
+    if (text.trim()) void rows[i]?.run();
+  };
+  const note = (x: Session) => [x.folder, [x.username, x.host].filter(Boolean).join('@')].filter(Boolean).join('  ');
+  const shells = s.cfg.shells ?? [];
+  return (
+    <div className="launch" onMouseDown={(e) => e.target === e.currentTarget && setTimeout(() => box.current?.focus())}>
+      <form aria-label="Connect" onSubmit={(e) => (e.preventDefault(), go())}>
+        <div style={{ display: 'flex', gap: 7 }}>
+          <Select label="Protocol" value={protocol} options={protocolNames.filter(([k]) => k !== 'local')} onChange={(p) => (setProtocol(p), setTimeout(() => box.current?.focus()))} style={{ width: 128, flex: 'none', height: 33 }} />
+          {!serial && <input
+            ref={box} className="f m" style={{ height: 33, flex: 1, minWidth: 0 }} aria-label="Address or name of a session" placeholder={protocolPorts[protocol] ? `user@host or host:${protocolPorts[protocol]}` : 'host:port'} value={text} spellCheck={false} autoComplete="off"
+            onChange={(e) => (setText(e.target.value), setAt(0))}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') (e.preventDefault(), rows.length && setAt((i + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length));
+            }}
+          />}
+          {serial && <>
+            <Select label="Port" value={port} options={(ports ?? []).map((p) => [p, p])} onChange={setPort} style={{ flex: 1, height: 33 }} disabled={!ports?.length} />
+            <Select label="Speed" value={baud} options={speeds.map((b) => [String(b), String(b)])} onChange={setBaud} style={{ width: 92, height: 33 }} />
+          </>}
+          <Btn pri type="submit" style={{ height: 33 }} disabled={serial ? !port : !text.trim() || !rows.length}>Connect</Btn>
+        </div>
+        {serial && ports && !ports.length && <span className="g" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>No serial port found. Plug the adapter in and <button type="button" onClick={look} style={{ textDecoration: 'underline' }}>look again</button></span>}
+        {!serial && !!rows.length && <div role="listbox" aria-label="Sessions" className="rows">
+          {!words.length && <span className="g head">{recent.length ? 'Recent' : 'Saved sessions'}</span>}
+          {rows.map((r, k) => {
+            const up = r.x && Object.values(s.tabs).some((t) => t.session.id === r.x!.id && t.state === 'open');
+            return (
+              <button type="button" key={r.key} role="option" aria-selected={!!words.length && k === i} className="nav" style={{ height: 30, background: words.length && k === i ? 'var(--sel)' : undefined }} onClick={() => void r.run()}>
+                {r.x ? up ? <Led c="up" /> : <Off /> : <Ic n="plus" s={12} />}
+                <span style={{ flex: '0 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.x ? r.x.name || r.x.host : `Connect to ${text.trim()} with ${protocolNames.find((p) => p[0] === address!.protocol)?.[1]}`}</span>
+                {r.x && <span className="g m" style={{ flex: '1 10 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12 }}>{note(r.x)}</span>}
+                {!!r.x?.criticality && <Criticality n={r.x.criticality} />}
+              </button>
+            );
+          })}
+        </div>}
+        {!serial && words.length > 0 && !rows.length && <span className="g">No session fits, and this is no address.</span>}
+      </form>
+      {shells.length > 0 && <div className="rows">
+        <span className="g head">On this computer</span>
+        <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', padding: '2px 0' }}>{shells.map((x) => <Btn key={x.name} icon="script" onClick={() => (here(), void startShell(x.name))}>{x.name}</Btn>)}</div>
+      </div>}
+      <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+        <Btn icon="plus" onClick={() => (here(), newSession())}>New session…</Btn>
+        {!sessions.length && <Btn icon="folder" onClick={() => set({ dialog: { kind: 'import' } })}>Import sessions…</Btn>}
+      </div>
+    </div>
+  );
+}

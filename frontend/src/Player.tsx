@@ -1,6 +1,7 @@
 // Plays a recorded session.
 import { Terminal } from '@xterm/xterm';
 import { useEffect, useRef, useState } from 'react';
+import { fontStack } from './fonts';
 import { api, type Recording } from './api';
 import { attempt, get, set, termModeOf } from './state';
 import { xtermTheme } from './themes';
@@ -27,7 +28,7 @@ export function Player({ path }: { path: string }) {
   useEffect(() => {
     if (!r || !box.current) return;
     const s = get();
-    const t = new Terminal({ cols: r.width || 80, rows: r.height || 24, disableStdin: true, scrollback: 5000, fontSize: Math.min(13, Math.max(7, Math.floor(900 / (r.width || 80) / 0.6))), fontFamily: '"JetBrains Mono", ui-monospace, monospace', theme: xtermTheme(s.look.theme, s.look.custom, termModeOf(s)) });
+    const t = new Terminal({ cols: r.width || 80, rows: r.height || 24, disableStdin: true, scrollback: 5000, fontSize: Math.min(13, Math.max(7, Math.floor(900 / (r.width || 80) / 0.6))), fontFamily: fontStack(s.cfg.settings.terminal.fontFamily), theme: xtermTheme(s.look.theme, s.look.custom, termModeOf(s)) });
     t.open(box.current);
     term.current = t;
     return () => t.dispose();

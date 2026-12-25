@@ -130,6 +130,7 @@ func (a *App) NewTab(id string, s *model.Session) (TabInfo, error) {
 		}
 		s = found
 		a.store.Touch(id)
+		a.changed("recent", nil)
 	}
 	if s == nil {
 		return TabInfo{}, errors.New("no session given")
@@ -174,7 +175,7 @@ func orN[T int | float64](a, b T) T {
 func mergeTerminal(s, d model.TerminalOptions) model.TerminalOptions {
 	return model.TerminalOptions{
 		Type: or(s.Type, d.Type), Encoding: or(s.Encoding, d.Encoding), Scrollback: orN(s.Scrollback, d.Scrollback),
-		FontFamily: or(s.FontFamily, d.FontFamily), FontSize: orN(s.FontSize, d.FontSize), LineHeight: orN(s.LineHeight, d.LineHeight),
+		FontFamily: or(s.FontFamily, d.FontFamily), FontSize: orN(s.FontSize, d.FontSize), LineHeight: orN(s.LineHeight, d.LineHeight), LetterSpacing: orN(s.LetterSpacing, d.LetterSpacing),
 		Theme: or(s.Theme, d.Theme), CursorStyle: or(s.CursorStyle, d.CursorStyle), CursorBlink: or(s.CursorBlink, d.CursorBlink),
 		Backspace: or(s.Backspace, d.Backspace), EnterSends: or(s.EnterSends, d.EnterSends), LocalEcho: or(s.LocalEcho, d.LocalEcho),
 		ImplicitCR: or(s.ImplicitCR, d.ImplicitCR), CharDelayMs: orN(s.CharDelayMs, d.CharDelayMs), LineDelayMs: orN(s.LineDelayMs, d.LineDelayMs),
@@ -919,11 +920,7 @@ func (t *Tab) startLog(path, format string, appendTo bool) error {
 	if path == "" {
 		path = termlog.Expand(or(o.Path, g.Path), &t.session, time.Now())
 		if !filepath.IsAbs(path) {
-			base := filepath.Join(t.app.store.Dir, "logs")
-			if home, err := os.UserHomeDir(); err == nil && os.Getenv("GIGAPUTTY_HOME") == "" {
-				base = filepath.Join(home, "GigaPuTTY logs")
-			}
-			path = filepath.Join(base, path)
+			path = filepath.Join(t.app.logFolder(), path)
 		}
 	}
 	l, err := termlog.Open(termlog.Options{
@@ -934,6 +931,7 @@ func (t *Tab) startLog(path, format string, appendTo bool) error {
 		return err
 	}
 	t.log = l
+	t.app.store.AddLogFile(path, t.session.Name)
 	return nil
 }
 

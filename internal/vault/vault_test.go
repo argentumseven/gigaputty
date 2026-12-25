@@ -203,8 +203,8 @@ func TestNoStore(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "vault.json")
 	v := Open(path, noRing{})
-	if v.CanUseStore() || !Open(path, ring()).CanUseStore() {
-		t.Error("CanUseStore")
+	if v.CheckStore() == nil || Open(path, ring()).CheckStore() != nil {
+		t.Error("CheckStore")
 	}
 	if err := v.Protect("", Protection{}); err == nil {
 		t.Error("used a store that does not work")
@@ -469,7 +469,7 @@ func TestSystemStore(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "vault.json")
 	v := Open(path, nil)
-	if !v.CanUseStore() {
+	if v.CheckStore() != nil {
 		t.Fatal("it cannot be used")
 	}
 	must(t, v.Protect("", Protection{}))

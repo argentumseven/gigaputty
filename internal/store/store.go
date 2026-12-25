@@ -430,6 +430,20 @@ func (s *Store) SetUIState(key string, v json.RawMessage) error {
 	})
 }
 
+// Recent returns the sessions that were opened last, newest first.
+func (s *Store) Recent() []string {
+	raw, _ := s.UIState("recent")
+	var r []struct {
+		ID string `json:"id"`
+	}
+	json.Unmarshal(raw, &r)
+	out := make([]string, 0, len(r))
+	for _, x := range r {
+		out = append(out, x.ID)
+	}
+	return out
+}
+
 // Touch records that a session was opened, newest first.
 func (s *Store) Touch(id string) error {
 	m := map[string]json.RawMessage{}

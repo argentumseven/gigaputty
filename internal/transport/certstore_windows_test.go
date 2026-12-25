@@ -2,7 +2,9 @@ package transport
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,18 +12,22 @@ import (
 	ssh "github.com/argentumseven/gigaputty/internal/xssh"
 )
 
+func powershell(command string) (string, error) {
+	c := exec.Command("powershell", "-NoProfile", "-Command", command)
+	// PowerShell 7 leaves a path to its own modules behind, which version 5 cannot load.
+	c.Env = slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(strings.ToUpper(v), "PSMODULEPATH=") })
+	out, err := c.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
 // The keys cannot be exported, like those on a card.
 func TestStoreCertificates(t *testing.T) {
 	for _, kind := range []string{"RSA", "ECDSA_nistP256"} {
-		out, err := exec.Command("powershell", "-NoProfile", "-Command",
-			"(New-SelfSignedCertificate -Subject 'CN=gp test "+kind+"' -CertStoreLocation Cert:\\CurrentUser\\My -KeyAlgorithm "+kind+" -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1)).Thumbprint").Output()
+		thumb, err := powershell("(New-SelfSignedCertificate -Subject 'CN=gp test " + kind + "' -CertStoreLocation Cert:\\CurrentUser\\My -KeyAlgorithm " + kind + " -KeyExportPolicy NonExportable -NotAfter (Get-Date).AddDays(1)).Thumbprint")
 		if err != nil {
-			t.Fatal(err)
+			t.Fatal(err, thumb)
 		}
-		thumb := strings.TrimSpace(string(out))
-		t.Cleanup(func() {
-			exec.Command("powershell", "-NoProfile", "-Command", "Remove-Item -DeleteKey Cert:\\CurrentUser\\My\\"+thumb).Run()
-		})
+		t.Cleanup(func() { powershell("Remove-Item -DeleteKey Cert:\\CurrentUser\\My\\" + thumb) })
 		list, err := StoreCertificates()
 		if err != nil {
 			t.Fatal(err)

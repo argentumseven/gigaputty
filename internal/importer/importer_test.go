@@ -105,6 +105,9 @@ func TestCSVAndINI(t *testing.T) {
 }
 
 func TestPuTTYHome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("PuTTY keeps nothing in files there")
+	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	write(t, home+"/.putty/sessions/my%20box", "HostName=box\nProtocol=telnet\nPortNumber=23\n")

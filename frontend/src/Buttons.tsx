@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, type Button, type ButtonBar, type HelpSection, type Item, type MacroPreview, type TabInfo } from './api';
 import { chord } from './chord';
+import { colourOf } from './colours';
+import { ColourPick } from './ColourPick';
+import { commands, gets, keysOf, usable } from './commands';
 import { MacroEditor } from './macro/MacroEditor';
 import { readAsk, readFor, readIf, readPause, readWait, tokenise, writeAsk, writeFor, writeIf, writePause, writeWait, type Token } from './macro/tokens';
+import { line, openMenu, type MenuItem } from './menu';
+import { onlyReads, readable, risksOf } from './risk';
 import { captured, PatternEditor, patternWords, Sample } from './regex/PatternEditor';
 import { attempt, focused, get, openSession, saveAndOpen, set, targets, toast, useApp, type AppState } from './state';
 import { stackOf, termOf } from './term';
@@ -16,7 +21,7 @@ const families: [RegExp, string][] = [
 export function barFor(s: AppState, t: TabInfo | null): ButtonBar | undefined {
   const bars = s.cfg.bars ?? [];
   const kind = t && (t.detected || stackOf(s, t).find((x) => !x.off)?.id);
-  const id = (t && (s.barOf[t.id] || t.session.buttonBar)) || families.find(([re]) => kind && re.test(kind))?.[1] || 'general';
+  const id = s.barOf[t?.id ?? ''] || t?.session.buttonBar || families.find(([re]) => kind && re.test(kind))?.[1] || 'general';
   return bars.find((b) => b.id === id) ?? bars[0];
 }
 
@@ -31,35 +36,95 @@ export async function request(id: string, tab: string, ask = '') {
   else await go();
 }
 
+/** What a button does on its own, without asking. */
 export async function press(b: Button) {
   const s = get();
   const t = focused(s);
+  if (b.action === 'command') {
+    const c = commands.find((x) => x.id === b.value);
+    if (!c) return toast('This button does something that does not exist any more.');
+    return usable(c, s) ? void c.run(t!, s) : toast(t ? `${c.name.replace(/…$/, '')} is not possible right now.` : 'Open a session first.');
+  }
   if (b.action === 'session') return void openSession(b.value);
   if (b.action === 'request') return void request(b.value, t?.id ?? '', b.confirm && !s.automation?.requests?.find((r) => r.id === b.value)?.confirm ? b.label : '');
-  if (!t) return toast('Open a session first.');
-  const tabs = b.target === 'all' ? Object.values(s.tabs).filter((x) => x.state === 'open').map((x) => x.id) : targets(t.id);
+  const tabs = b.target === 'all' ? Object.values(s.tabs).filter((x) => gets(x)).map((x) => x.id) : t ? targets(t.id) : [];
+  if (!tabs.length) return toast(b.target === 'all' ? 'No session is connected.' : 'Open a session first.');
+  if (b.action !== 'script' && t && b.target !== 'all' && !gets(t)) return toast(`${t.session.name} is not connected.`);
   const run = () => {
-    if (b.action === 'script') return attempt(api.RunScript(t.id, b.value, []));
-    return attempt(api.RunMacro(tabs, b.label, b.value, termOf(t.id)?.term.getSelection() ?? ''));
+    void attempt(b.action === 'script' ? api.RunScript(t!.id, b.value, []) : api.RunMacro(tabs, b.label, b.value, t ? (termOf(t.id)?.term.getSelection() ?? '') : ''));
+    if (t) termOf(t.id)?.term.focus();
   };
-  const production = tabs.filter((id) => s.tabs[id].session.production).length;
-  if (b.confirm || (tabs.length > 1 && production)) {
-    set({ popup: { kind: 'confirm', title: `${b.label.replace(/…$/, '')}?`, text: `Sends to ${tabs.length > 1 ? `${tabs.length} sessions` : t.session.name}${production ? ', production' : ''}:\n${b.value}`, ok: 'Send', danger: b.color === 'bad', run } });
-  } else await run();
-  termOf(t.id)?.term.focus();
+  if (b.action === 'script' && !t) return toast('Open a session first.');
+  if (asks(b, tabs, s)) set({ popup: { kind: 'send', title: b.label.replace(/…$/, ''), text: b.action === 'script' ? '' : b.value, tabs: b.action === 'script' ? [t!.id] : tabs, ok: b.action === 'script' ? 'Run the script' : undefined, danger: ['bad', 'red'].includes(b.color ?? ''), run } });
+  else run();
+}
+
+/** Whether a button is worth a question: it was set to ask, or it can do harm, or it changes something in many sessions or in production. */
+export function asks(b: Button, tabs: string[], s: AppState): boolean {
+  if (b.confirm) return true;
+  const reads = b.action !== 'script' && onlyReads(b.value);
+  if (!reads && tabs.some((id) => s.tabs[id]?.session.production)) return true;
+  if (b.noAsk) return false;
+  return (b.target === 'all' && tabs.length > 1) || (tabs.length > 1 && !reads) || (b.action !== 'script' && risksOf(b.value).length > 0);
+}
+
+/** The menu that switches between the bars. */
+export function barMenu(at: HTMLElement) {
+  const s = get();
+  const t = focused(s);
+  const key = t?.id ?? '';
+  const now = barFor(s, t);
+  const own = s.barOf[key];
+  const { [key]: _, ...rest } = s.barOf;
+  const fits = barFor({ ...s, barOf: rest }, t);
+  const bars = s.cfg.bars ?? [];
+  const pick = (b: ButtonBar): MenuItem => ({ name: b.name, on: b.id === now?.id && !!own, run: () => set({ barOf: { ...rest, [key]: b.id } }) });
+  const mine = bars.filter((b) => !b.builtin);
+  openMenu(at, 'Button bar', [
+    { name: t ? 'Fits the device' : 'General', note: t ? fits?.name : '', on: !own, run: () => set({ barOf: rest }) },
+    line, ...bars.filter((b) => b.builtin).map(pick), mine.length > 0 && line, ...mine.map(pick),
+    line, own && t?.session.id && { name: `Always use it for ${t.session.name}`, icon: 'check', run: () => attempt(api.EditSessions([t.session.id], { buttonBar: own }).then(() => toast(`${t.session.name} always opens with ${now?.name}`))) },
+    now && { name: `Edit ${now.name}…`, icon: 'edit', run: () => set({ dialog: { kind: 'buttons', bar: now.id } }) }, { name: 'New bar…', icon: 'plus', run: () => newBar() },
+  ]);
+}
+export const newBar = () => set({ popup: { kind: 'text', title: 'New button bar', label: 'Name', value: '', run: (name) => name.trim() && void saveAndOpen({ id: '', name: name.trim(), buttons: [freshButton()] }, 0) } });
+/** The next bar, or the one before. */
+export function stepBar(by: number) {
+  const s = get();
+  const bars = s.cfg.bars ?? [];
+  const i = bars.findIndex((b) => b.id === barFor(s, focused(s))?.id);
+  if (bars.length) set({ barOf: { ...s.barOf, [focused(s)?.id ?? '']: bars[(i + by + bars.length) % bars.length].id } });
 }
 
 // ---- the ribbon, used in the bar and in the editor
 
 interface RibbonProps { bar: ButtonBar; unlocked: boolean; selected: number; onSelect: (i: number) => void; onChange: (b: Button[], sel: number) => void }
 export function Ribbon({ bar, unlocked, selected, onSelect, onChange }: RibbonProps) {
+  const s = useApp((x) => x);
   const [drag, setDrag] = useState<number | null>(null);
   const list = bar.buttons ?? [];
+  const t = focused(s);
   return (
     <div role="toolbar" aria-label={`${bar.name} buttons`} style={{ display: 'flex', flexWrap: 'wrap', gap: 6, flex: 1, minWidth: 0, alignContent: 'flex-start' }}>
-      {list.map((b, i) => (
+      {list.map((b, i) => {
+        const c = b.action === 'command' ? commands.find((x) => x.id === b.value) : undefined;
+        const on = !unlocked && !!c?.on?.(t, s);
+        const off = !unlocked && !!c && !usable(c, s);
+        const keys = b.hotkey || (c ? keysOf(c, s) : '');
+        const tip = [b.tooltip || c?.name || (b.action === 'send' ? readable(b.value) : ''), keys].filter(Boolean).join('  ');
+        return (
         <button
-          type="button" key={b.id || i} className="btn" title={unlocked ? undefined : [b.tooltip, b.hotkey].filter(Boolean).join(', ') || b.value} draggable={unlocked} aria-pressed={unlocked ? i === selected : undefined}
+          type="button" key={b.id || i} className={'btn' + (on ? ' lit' : '') + (off ? ' dim' : '')} title={unlocked ? undefined : tip} draggable={unlocked} aria-pressed={unlocked ? i === selected : c?.on ? on : undefined} aria-disabled={off || undefined}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            onSelect(i);
+            openMenu(e, b.label, [
+              { name: 'Edit…', icon: 'edit', run: () => set({ dialog: { kind: 'buttons', bar: bar.id, button: b.id } }) },
+              { name: 'Duplicate', icon: 'copy', run: () => onChange([...list.slice(0, i + 1), { ...b, id: '', hotkey: undefined, label: `${b.label} copy` }, ...list.slice(i + 1)], i + 1) },
+              { name: 'Remove', icon: 'trash', run: () => onChange(list.filter((_, k) => k !== i), Math.max(0, i - 1)) },
+              line, { name: 'Add a button here…', icon: 'plus', run: () => void saveAndOpen({ ...bar, buttons: [...list.slice(0, i + 1), freshButton(), ...list.slice(i + 1)] }, i + 1) },
+            ]);
+          }}
           onClick={() => (unlocked ? onSelect(i) : void press(b))}
           onDoubleClick={() => unlocked && set({ dialog: { kind: 'buttons', bar: bar.id, button: b.id } })}
           onDragStart={(e) => (e.dataTransfer.setData('text/plain', b.label), (e.dataTransfer.effectAllowed = 'move'), setDrag(i), onSelect(i))}
@@ -74,10 +139,12 @@ export function Ribbon({ bar, unlocked, selected, onSelect, onChange }: RibbonPr
           style={{ cursor: unlocked ? 'grab' : 'pointer', ...(unlocked && i === selected && { borderColor: 'var(--acc)', background: 'var(--sel)' }), opacity: drag === i ? 0.45 : 1 }}
         >
           {unlocked && <span className="g" style={{ display: 'flex', marginLeft: -6 }}><Ic n="drag" s={13} /></span>}
-          {b.color && <span aria-hidden="true" style={{ width: 4, height: 15, borderRadius: 2, marginLeft: unlocked ? 0 : -4, background: `var(--${b.color})` }} />}
+          {b.color && <i aria-hidden="true" className="mark tall" style={{ marginLeft: unlocked ? 0 : -4, background: colourOf(b.color) }} />}
+          {c?.icon && <Ic n={c.icon} s={13} />}
           {b.label}
         </button>
-      ))}
+        );
+      })}
       {!list.length && <span className="g" style={{ lineHeight: '29px' }}>This bar is empty.</span>}
     </div>
   );
@@ -115,7 +182,7 @@ export function Bar() {
     <section className="tile" aria-label="Button bar" style={{ flex: 'none', padding: 9, gap: 9, maxHeight: '38%', overflow: 'auto', ...(open && { boxShadow: 'var(--focus)' }) }}>
       <div style={{ display: 'flex', gap: 9 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 'none', width: 136 }}>
-          <Select label="Button bar" value={bar.id} options={(s.cfg.bars ?? []).map((b) => [b.id, b.name])} onChange={(id) => t && set({ barOf: { ...s.barOf, [t.id]: id } })} style={{ height: 29, fontWeight: 600 }} />
+          <button type="button" className="f pick" aria-haspopup="menu" aria-label={`Button bar: ${bar.name}`} title="Switch to another bar" onClick={(e) => barMenu(e.currentTarget)} style={{ height: 29, fontWeight: 600 }}><span>{bar.name}</span><Ic n="chev" s={11} /></button>
           <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
             <Btn pri={open} label={open ? 'Lock the bar' : 'Unlock to move, add or edit buttons'} onClick={() => set({ panels: { ...s.panels, locked: open } })}>
               <Ic n={open ? 'unlock' : 'lock'} s={14} />
@@ -178,12 +245,13 @@ function Does({ b, edit }: { b: Button; edit: (p: Partial<Button>) => void }) {
   const what: Record<string, [label: string, options: [string, string][], none: string]> = {
     session: ['Session', (s.cfg.sessions ?? []).map((x) => [x.id, [x.folder, x.name].filter(Boolean).join('/')]), 'Save a session first.'],
     script: ['Script', scripts, 'Write a script first.'],
+    command: ['Command', commands.filter((c) => !/^(space-\d|log-start|log-stop|record-stop)$/.test(c.id)).map((c) => [c.id, `${c.group}: ${c.name}`]), ''],
     request: ['Web request', (s.automation?.requests ?? []).map((r) => [r.id, r.name]), 'Make one under Automation, Web requests.'],
   };
   const x = what[b.action];
   return (
     <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-      <Field label="What it does" style={{ flex: '0 0 210px' }}><Select value={b.action || 'send'} options={[['send', 'Sends text or a macro'], ['session', 'Opens a session'], ['script', 'Runs a script'], ['request', 'Sends a web request']]} onChange={(action) => edit({ action, value: action === 'send' ? '\\r' : '' })} /></Field>
+      <Field label="What it does" style={{ flex: '0 0 210px' }}><Select value={b.action || 'send'} options={[['send', 'Sends text or a macro'], ['session', 'Opens a session'], ['script', 'Runs a script'], ['command', 'Does something in this program'], ['request', 'Sends a web request']]} onChange={(action) => edit({ action, value: action === 'send' ? '\\r' : '' })} /></Field>
       {x && (x[1].length ? <Field label={x[0]} style={{ flex: '1 1 220px' }}><Select value={b.value} options={[...(x[1].some(([id]) => id === b.value) ? [] : [[b.value, b.value ? 'Does not exist any more' : 'Choose one'] as [string, string]]), ...x[1]]} onChange={(value) => edit({ value })} /></Field> : <span className="g" style={{ lineHeight: '31px' }}>{x[2]}</span>)}
     </div>
   );
@@ -293,7 +361,7 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
                   <Field label="Label" style={{ flex: '1 1 130px' }}><Text value={b.label} onChange={(label) => edit({ label })} /></Field>
                   <Field label="Tooltip" style={{ flex: '2 1 200px' }}><Text value={b.tooltip ?? ''} onChange={(tooltip) => edit({ tooltip })} /></Field>
                   <Field label="Hotkey" style={{ flex: '0 1 130px' }}><Hotkey value={b.hotkey ?? ''} onChange={(hotkey) => edit({ hotkey })} /></Field>
-                  <Field label="Marker" style={{ flex: '0 1 116px' }}><Select value={b.color ?? ''} options={[['', 'None'], ['info', 'Blue'], ['good', 'Green'], ['warn', 'Yellow'], ['bad', 'Red'], ['keyword', 'Pink']]} onChange={(color) => edit({ color })} /></Field>
+                  <Field label="Marker" style={{ flex: '0 1 122px' }}><ColourPick value={b.color ?? ''} onChange={(color) => edit({ color })} /></Field>
                 </div>
                 <Does b={b} edit={(p) => (edit(p), setToken(null))} />
                 {b.action === 'send' && <><div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
@@ -319,8 +387,8 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
                     </div>
                   )}
                 </div></>}
-                <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap' }}>
-                  <Switch on={!!b.confirm} onChange={(confirm) => edit({ confirm })}>Ask before sending</Switch>
+                <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                  {!['command', 'session'].includes(b.action) && <Field label="Ask before it runs" style={{ width: 300 }}><Select value={b.confirm ? 'always' : b.noAsk ? 'never' : ''} options={[['', 'When it can do harm or reaches many'], ['always', 'Always'], ['never', 'Never, except in production']]} onChange={(v) => edit({ confirm: v === 'always', noAsk: v === 'never' })} /></Field>}
                   {b.action === 'send' && <Switch on={b.target === 'all'} onChange={(on) => edit({ target: on ? 'all' : '' })}>Send to all connected sessions</Switch>}
                 </div>
               </main>

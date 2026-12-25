@@ -13,6 +13,19 @@ export const leaves = (n: Node | null): Leaf[] => (!n ? [] : n.kind === 'leaf' ?
 export const tabsOf = (n: Node | null) => leaves(n).flatMap((l) => l.tabs);
 export const leafOf = (n: Node | null, tab: string) => leaves(n).find((l) => l.tabs.includes(tab));
 
+/** A tile without a session holds a tab of this kind. */
+export const newEmpty = () => `empty:${newId()}`;
+export const isEmpty = (tab: string | null | undefined) => !!tab?.startsWith('empty:');
+export function replace(root: Node, tab: string, by: string): Node {
+  return map(root, (l) => (l.tabs.includes(tab) ? { ...l, tabs: l.tabs.map((t) => (t === tab ? by : t)), active: l.active === tab ? by : l.active } : l));
+}
+/** Exchanges two tiles. */
+export function swap(root: Node, a: string, b: string): Node {
+  const all = leaves(root);
+  const [x, y] = [all.find((l) => l.id === a), all.find((l) => l.id === b)];
+  return x && y ? map(root, (l) => (l === x ? y : l === y ? x : l)) : root;
+}
+
 const even = (n: number) => Array<number>(n).fill(1 / n);
 
 /** Removes empty leaves and needless splits. */
@@ -107,17 +120,10 @@ export function neighbour(root: Node | null, id: string, side: Exclude<Side, 'ce
   return best?.id ?? null;
 }
 
-export type Arrangement = 'main' | 'left' | 'cols' | 'grid';
-/** Lays all tiles out anew, the focused one first. A lone stack of tabs is spread out. */
-export function arrange(root: Node | null, how: Arrangement, first?: string): Node | null {
-  if (root?.kind === 'leaf' && root.tabs.length > 1) {
-    const [lead, ...rest] = [root.active, ...root.tabs.filter((t) => t !== root.active)];
-    return arrange(rest.reduce<Node | null>((r, t) => add(r, t, null, 'right'), add(null, lead, null, 'center')), how);
-  }
-  const all = leaves(root);
-  const lead = all.find((l) => l.id === first) ?? all[0];
-  const list = lead ? [lead, ...all.filter((l) => l !== lead)] : [];
-  if (list.length < 2) return root;
+export type Arrangement = 'cols' | 'main' | 'left' | 'grid';
+const least: Record<Arrangement, number> = { cols: 2, main: 3, left: 3, grid: 4 };
+
+function lay(list: Leaf[], how: Arrangement): Node {
   const line = (dir: 'row' | 'col', l: Node[]): Node => (l.length === 1 ? l[0] : { kind: 'split', dir, children: l, sizes: even(l.length) });
   if (how === 'cols') return line('row', list);
   if (how === 'grid') {
@@ -127,7 +133,30 @@ export function arrange(root: Node | null, how: Arrangement, first?: string): No
     return line('col', rows);
   }
   const rest = line(how === 'main' ? 'row' : 'col', list.slice(1));
-  return tidy({ kind: 'split', dir: how === 'main' ? 'col' : 'row', children: [list[0], rest], sizes: how === 'main' ? [0.64, 0.36] : [0.6, 0.4] });
+  return tidy({ kind: 'split', dir: how === 'main' ? 'col' : 'row', children: [list[0], rest], sizes: how === 'main' ? [0.64, 0.36] : [0.6, 0.4] })!;
+}
+
+/** Lays all tiles out anew, the focused one first. A lone stack of tabs is spread out, and empty tiles fill up what the picture of the layout shows. */
+export function arrange(root: Node | null, how: Arrangement, focus?: string | null): Node {
+  root = withoutEmpty(root);
+  const all = root?.kind === 'leaf' ? root.tabs.map((t) => leaf(t)) : leaves(root);
+  const lead = all.find((l) => l.tabs.includes(focus ?? '')) ?? all[0];
+  const list = lead ? [lead, ...all.filter((l) => l !== lead)] : [];
+  while (list.length < least[how]) list.push(leaf(newEmpty()));
+  return lay(list, how);
+}
+
+/** The layout that the tiles have now, if it is one of ours. */
+export function arrangementOf(root: Node | null): Arrangement | null {
+  const shape = (n: Node): string => (n.kind === 'leaf' ? '.' : `${n.dir}(${n.children.map(shape).join('')})`);
+  const all = leaves(root);
+  return (Object.keys(least) as Arrangement[]).find((h) => all.length >= least[h] && shape(lay(all, h)) === shape(root!)) ?? null;
+}
+
+/** Whatever is left when all empty tiles are gone. */
+export function withoutEmpty(root: Node | null): Node | null {
+  for (const t of tabsOf(root)) if (isEmpty(t)) root = remove(root, t);
+  return root;
 }
 
 /** Moves the border after child i of the split at path. */

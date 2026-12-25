@@ -31,6 +31,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sync"
@@ -455,14 +456,39 @@ type Protection struct {
 	Bound      bool   `json:"bound"`      // the credential store as well, so that a copy of the file is of no use elsewhere
 }
 
-// CanUseStore tells whether the system has a credential store that works.
-func (v *Vault) CanUseStore() bool {
+// CheckStore writes something into the credential store of the system, reads it
+// and deletes it again. It returns what went wrong.
+func (v *Vault) CheckStore() error {
 	id, value := "test-"+store.NewID(), store.NewID()
-	if v.ring.Set(service, id, value) != nil {
-		return false
+	if err := v.ring.Set(service, id, value); err != nil {
+		return fmt.Errorf("writing to it failed: %w", err)
 	}
 	got, err := v.ring.Get(service, id)
-	return v.ring.Delete(service, id) == nil && err == nil && got == value
+	if gone := v.ring.Delete(service, id); gone != nil {
+		return fmt.Errorf("deleting from it failed: %w", gone)
+	}
+	if err != nil {
+		return fmt.Errorf("reading from it failed: %w", err)
+	}
+	if got != value {
+		return errors.New("it gave back something else than was written")
+	}
+	return nil
+}
+
+// Names lists what is in the vault, without decrypting any of it.
+func (v *Vault) Names() ([]string, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	f, err := v.load()
+	if err != nil || f.Mode == ModeNone {
+		return nil, err
+	}
+	m, err := v.entries(f)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Sorted(maps.Keys(m)), nil
 }
 
 // Protect chooses what protects the vault. When a passphrase protects it now

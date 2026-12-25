@@ -11,12 +11,13 @@ export interface Answer { status: number; text: string; ms: number; type: string
 export interface Attribute { name: string; values: string[] | null; }
 export interface AutomationQuestion { variable: string; label: string; about?: string; kind: string; choices?: string[]; default?: string; required?: boolean; password?: boolean; }
 export interface AutomationView { connections: ConnectionView[] | null; requests: RequestView[] | null; api: APIView; wsl: boolean; problem?: string; }
-export interface Button { id: string; label: string; tooltip?: string; color?: string; action: string; value: string; target?: string; hotkey?: string; confirm?: boolean; }
+export interface Button { id: string; label: string; tooltip?: string; color?: string; action: string; value: string; target?: string; hotkey?: string; confirm?: boolean; noAsk?: boolean; }
 export interface ButtonBar { id: string; name: string; builtin?: boolean; buttons: Button[] | null; }
 export interface CodePreview { code: string; until: number; name?: string; issuer?: string; }
 export interface Connection { id: string; kind: string; name: string; url?: string; username?: string; method?: string; org?: string; namespace?: string; regions?: string; profile?: string; dir?: string; inventory?: string; tool?: string; on?: string; refreshMin?: number; fills?: Fill[]; logins?: Login[]; }
 export interface ConnectionView { id: string; kind: string; name: string; url?: string; username?: string; method?: string; org?: string; namespace?: string; regions?: string; profile?: string; dir?: string; inventory?: string; tool?: string; on?: string; refreshMin?: number; fills?: Fill[]; logins?: Login[];  secret: boolean; health: Health; found: number; looked?: string; counts: number[] | null; }
 export interface Credential { id: string; name: string; username: string; identityFile?: string; }
+export interface CredentialStore { name: string; works: boolean; problem?: string; }
 export interface DeviceCommand { title: string; text: string; }
 export interface Entry { name: string; dir?: boolean; link?: boolean; size: number; time: number; mode: string; }
 export interface Event { t: number; k: string; d: string; }
@@ -34,16 +35,17 @@ export interface Include { id: string; from?: number; }
 export interface Info { protocol: string; remote: string; local?: string; serverVersion?: string; kex?: string; hostKeyAlgo?: string; hostKeySha256?: string; cipherIn?: string; cipherOut?: string; macIn?: string; macOut?: string; banner?: string; weak?: string[]; postQuantum?: boolean; encrypted: boolean; }
 export interface Item { kind: string; text?: string; ms?: number; soft?: boolean; depth: number; }
 export interface KeepAlive { seconds?: number; send?: string; }
-export interface KeySend { chord: string; send: string; }
 export interface Known { name: string; addr?: string; }
 export interface KnownHost { line: number; hosts: string; keyType: string; sha256: string; authority?: boolean; revoked?: boolean; }
 export interface Launch { template: string; hosts: string[] | null; all: boolean; dryRun: boolean; diff: boolean; answers: Record<string, string> | null; }
 export interface Listing { path: string; parent: string; entries: Entry[] | null; }
 export interface LocalOptions { command?: string; args?: string[]; dir?: string; }
 export interface LocalShell { name: string; command: string; args?: string[]; }
+export interface LogFile { path: string; session: string; time: string; size: number; open: boolean; }
 export interface LogOptions { auto?: string; path?: string; format?: string; timestamps?: string; overwrite?: string; }
 export interface Login { folder: string; kind: string; path: string; field?: string; username?: string; keepMin?: number; valid?: string; }
 export interface LoginStep { expect: string; send: string; timeoutSec?: number; optional?: boolean; }
+export interface Logs { files: LogFile[] | null; activity: number; folder: string; }
 export interface Look { format: string; name: string; from?: string; colours: Record<string, string[]> | null; shape?: Record<string, number>; backdrop?: string; glow?: boolean; rules?: Record<string, string[]>; }
 export interface MacroPreview { error?: string; questions: Question[] | null; steps: Item[] | null; }
 export interface Options { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; minutes?: number; }
@@ -68,6 +70,7 @@ export interface RuleFile { path: string; name: string; }
 export interface RuleSet { id: string; level?: number; off?: boolean; }
 export interface RuleSets { sets: Set[] | null; palette: PaletteColor[] | null; problems: string[] | null; dir: string; }
 export interface SSHOptions { algorithms?: string; custom: AlgorithmSet; allow?: string[]; identityFiles?: string[]; certificates?: string[]; storeKey?: string; sendCodes?: boolean; noAgent?: boolean; noPublicKey?: boolean; forwardAgent?: boolean; forwardX11?: boolean; x11Display?: string; jump?: string[]; forwards?: PortForward[]; command?: string; noPty?: boolean; env?: string[]; }
+export interface SavedSecret { key: string; kind: string; for: string; gone: boolean; }
 export interface ScriptFile { path: string; name: string; language: string; about?: string; }
 export interface ScriptList { dir: string; files: ScriptFile[] | null; }
 export interface SerialOptions { device?: string; baud?: number; dataBits?: number; parity?: string; stopBits?: string; flow?: string; noDtr?: boolean; noRts?: boolean; }
@@ -76,18 +79,18 @@ export interface ServeEvent { time: number; kind: string; peer: string; action: 
 export interface ServerStatus { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; minutes?: number;  listening: string; ends?: number; }
 export interface ServerView { running: ServerStatus[] | null; log: ServeEvent[] | null; addresses: string[] | null; dir: string; }
 export interface Session { id: string; name: string; folder?: string; protocol: string; host?: string; port?: number; username?: string; credentialId?: string; tags?: string[]; notes?: string; color?: string; production?: boolean; criticality?: number; ssh: SSHOptions; telnet: TelnetOptions; serial: SerialOptions; local: LocalOptions; proxy: ProxyOptions; terminal: TerminalOptions; highlight: HighlightOptions; logging: LogOptions; loginSteps?: LoginStep[]; keepAlive: KeepAlive; autoReconnect?: boolean; buttonBar?: string; triggers?: string[]; source?: string; }
-export interface SessionPatch { folder?: string; username?: string; credentialId?: string; production?: boolean; criticality?: number; buttonBar?: string; algorithms?: string; highlight?: HighlightOptions; autoLog?: string; }
+export interface SessionPatch { folder?: string; username?: string; credentialId?: string; production?: boolean; color?: string; criticality?: number; buttonBar?: string; algorithms?: string; highlight?: HighlightOptions; autoLog?: string; }
 export interface Set { id: string; name: string; description?: string; category?: string; builtin: boolean; wordMode?: boolean; matchCase?: boolean; include?: Include[]; detect?: string; detectOutput?: string; rules: Rule[] | null; samples?: string[]; }
-export interface Settings { appearance: string; accent?: string; terminal: TerminalOptions; highlight: HighlightOptions; overAnsi: boolean; logging: LogOptions; algorithms: string; keepAlive: KeepAlive; connectSec: number; copyOnSelect: boolean; rightClick: string; pasteGuard: string; bellStyle: string; confirmClose: boolean; restoreTabs: boolean; scriptDir?: string; pythonPath?: string; keymap?: Record<string, string>; keySends?: KeySend[]; wordChars: string; vaultLockMin: number; }
+export interface Settings { appearance: string; accent?: string; terminal: TerminalOptions; highlight: HighlightOptions; overAnsi: boolean; logging: LogOptions; algorithms: string; keepAlive: KeepAlive; connectSec: number; copyOnSelect: boolean; rightClick: string; middleClick: string; pasteGuard: string; bellStyle: string; confirmClose: boolean; onEnd: string; restoreTabs: boolean; scriptDir?: string; pythonPath?: string; keymap?: Record<string, string>; wordChars: string; vaultLockMin: number; }
 export interface Snippet { id: string; name: string; folder?: string; body: string; tags?: string[]; }
-export interface State { version: string; dir: string; settings: Settings; folders: string[] | null; sessions: Session[] | null; credentials: Credential[] | null; bars: ButtonBar[] | null; snippets: Snippet[] | null; triggers: Trigger[] | null; vault: Status; shells: LocalShell[] | null; tabs: TabInfo[] | null; problems: string[] | null; }
+export interface State { version: string; dir: string; settings: Settings; folders: string[] | null; sessions: Session[] | null; credentials: Credential[] | null; bars: ButtonBar[] | null; snippets: Snippet[] | null; triggers: Trigger[] | null; vault: Status; shells: LocalShell[] | null; tabs: TabInfo[] | null; recent: string[] | null; problems: string[] | null; }
 export interface Status { mode: string; bound?: boolean; locked: boolean; weak?: boolean; items: number; error?: string; }
 export interface StoreCertificate { id: string; subject: string; issuer: string; until: number; expired?: boolean; keyType: string; publicKey: string; card?: boolean; }
 export interface TabInfo { id: string; session: Session; terminal: TerminalOptions; state: string; status?: string; error?: string; info: Info; detected?: string; logging?: string; since?: number; files: boolean; recording?: boolean; ended?: boolean; }
 export interface TelnetOptions { passive?: boolean; noTlsAuth?: boolean; breakIac?: boolean; }
 export interface Template { id: string; name: string; about?: string; playbook?: string; state?: string; text?: string; at?: string; url?: string; dryRun: boolean; limit: boolean; diff: boolean; always?: string; checks?: boolean; }
 export interface TemplateDetail { id: string; name: string; about?: string; playbook?: string; state?: string; text?: string; at?: string; url?: string; dryRun: boolean; limit: boolean; diff: boolean; always?: string; checks?: boolean;  questions: AutomationQuestion[] | null; hosts: Known[] | null; }
-export interface TerminalOptions { type?: string; encoding?: string; scrollback?: number; fontFamily?: string; fontSize?: number; lineHeight?: number; theme?: string; cursorStyle?: string; cursorBlink?: string; backspace?: string; enterSends?: string; localEcho?: string; implicitCr?: string; charDelayMs?: number; lineDelayMs?: number; promptPattern?: string; timestamps?: string; }
+export interface TerminalOptions { type?: string; encoding?: string; scrollback?: number; fontFamily?: string; fontSize?: number; lineHeight?: number; letterSpacing?: number; theme?: string; cursorStyle?: string; cursorBlink?: string; backspace?: string; enterSends?: string; localEcho?: string; implicitCr?: string; charDelayMs?: number; lineDelayMs?: number; promptPattern?: string; timestamps?: string; }
 export interface Theme { name: string; colours: Record<string, string> | null; }
 export interface Trigger { id: string; name: string; pattern: string; matchCase?: boolean; action: string; value?: string; cooldownSec?: number; disabled?: boolean; }
 export interface Workspace { id: string; name: string; state: string; text: string; at?: string; url?: string; }
@@ -107,16 +110,19 @@ export const api = {
   CheckAnswer: (pattern: string, answer: string) => call<string>('CheckAnswer', [pattern, answer]),
   CheckConnection: (id: string, quiet: boolean) => call<string>('CheckConnection', [id, quiet]),
   ChmodRemote: (tab: string, p: string, octal: string) => call<void>('ChmodRemote', [tab, p, octal]),
+  ClearActivity: () => call<void>('ClearActivity', []),
   CloseTab: (tab: string) => call<void>('CloseTab', [tab]),
   ConvertKey: (src: string, dst: string, passphrase: string, comment: string) => call<GeneratedKey | null>('ConvertKey', [src, dst, passphrase, comment]),
   DeleteBar: (id: string) => call<void>('DeleteBar', [id]),
   DeleteConnection: (id: string) => call<void>('DeleteConnection', [id]),
   DeleteCredential: (id: string) => call<void>('DeleteCredential', [id]),
   DeleteFolder: (path: string) => call<void>('DeleteFolder', [path]),
+  DeleteLogs: (paths: string[]) => call<number>('DeleteLogs', [paths]),
   DeleteRemote: (tab: string, paths: string[]) => call<void>('DeleteRemote', [tab, paths]),
   DeleteRequest: (id: string) => call<void>('DeleteRequest', [id]),
   DeleteRule: (set: string, rule: string) => call<void>('DeleteRule', [set, rule]),
   DeleteRuleSet: (id: string) => call<void>('DeleteRuleSet', [id]),
+  DeleteSecrets: (keys: string[]) => call<void>('DeleteSecrets', [keys]),
   DeleteSessions: (ids: string[]) => call<void>('DeleteSessions', [ids]),
   DeleteSnippet: (id: string) => call<void>('DeleteSnippet', [id]),
   DeleteTrigger: (id: string) => call<void>('DeleteTrigger', [id]),
@@ -130,6 +136,7 @@ export const api = {
   Explore: (id: string, fills: Fill[], fresh: boolean) => call<Explored>('Explore', [id, fills, fresh]),
   ExportRuleSet: (id: string, path: string, format: string) => call<void>('ExportRuleSet', [id, path, format]),
   ExportSessions: (path: string, ids: string[]) => call<void>('ExportSessions', [path, ids]),
+  Fonts: () => call<string[]>('Fonts', []),
   ForgetHost: (line: number, sha256: string) => call<void>('ForgetHost', [line, sha256]),
   ForgetHosts: (authorities: boolean) => call<number>('ForgetHosts', [authorities]),
   GenerateKey: (path: string, kind: string, comment: string, passphrase: string) => call<GeneratedKey | null>('GenerateKey', [path, kind, comment, passphrase]),
@@ -144,6 +151,7 @@ export const api = {
   KnownHosts: () => call<KnownHost[]>('KnownHosts', []),
   ListLocal: (dir: string) => call<Listing>('ListLocal', [dir]),
   ListRemote: (tab: string, dir: string) => call<Listing>('ListRemote', [tab, dir]),
+  Logs: () => call<Logs>('Logs', []),
   MacroHelp: () => call<HelpSection[]>('MacroHelp', []),
   MakeLocalDir: (p: string) => call<void>('MakeLocalDir', [p]),
   MakeRemoteDir: (tab: string, p: string) => call<void>('MakeRemoteDir', [tab, p]),
@@ -185,6 +193,7 @@ export const api = {
   SaveSnippet: (s: Snippet) => call<Snippet>('SaveSnippet', [s]),
   SaveTheme: (path: string, l: Look) => call<void>('SaveTheme', [path, l]),
   SaveTrigger: (t: Trigger) => call<Trigger>('SaveTrigger', [t]),
+  SavedSecrets: () => call<SavedSecret[]>('SavedSecrets', []),
   ScpDownload: (tab: string, remote: string, local: string) => call<void>('ScpDownload', [tab, remote, local]),
   ScpUpload: (tab: string, local: string, remote: string) => call<void>('ScpUpload', [tab, local, remote]),
   Scripts: () => call<ScriptList>('Scripts', []),
@@ -222,7 +231,7 @@ export const api = {
   VaultProtect: (now: string, p: Protection) => call<void>('VaultProtect', [now, p]),
   VaultReset: () => call<void>('VaultReset', []),
   VaultStatus: () => call<Status>('VaultStatus', []),
-  VaultStore: () => call<boolean>('VaultStore', []),
+  VaultStore: () => call<CredentialStore>('VaultStore', []),
   VaultUnlock: (pass: string) => call<void>('VaultUnlock', [pass]),
   Workspaces: (id: string) => call<Workspace[]>('Workspaces', [id]),
   WriteRemote: (tab: string, p: string, old: string, text: string) => call<void>('WriteRemote', [tab, p, old, text]),

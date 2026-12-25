@@ -1,8 +1,3 @@
-@import '@fontsource/barlow/500.css';
-@import '@fontsource/barlow/600.css';
-@import '@fontsource/barlow/700.css';
-@import '@fontsource/jetbrains-mono/400.css';
-@import '@fontsource/jetbrains-mono/700.css';
 @import '@xterm/xterm/css/xterm.css';
 body{margin:0}
 .app{font:500 13.5px/1.4 var(--ui);color:var(--ink);background-color:var(--bg);background-image:var(--tex);background-size:var(--ts)}
@@ -66,3 +61,45 @@ html,body,#root{height:100%}body{overflow:hidden}
 .app .card:disabled{opacity:.55}
 .app .strength{height:5px;border-radius:3px;background:var(--field);overflow:hidden}
 .app .strength i{display:block;height:100%;border-radius:3px;transition:width .15s}
+.app .icon{display:grid;place-items:center;flex:none}.app .icon:hover{color:var(--ink);background-color:color-mix(in srgb,var(--sub) 22%,transparent)}.app .icon.pri:hover{color:var(--on);background:var(--fill)}
+.on>.hd .icon.g:hover{color:inherit;opacity:1;background:color-mix(in srgb,currentColor 18%,transparent)}
+.app .under{position:fixed;inset:0;z-index:80}
+.app .menu{position:fixed;padding:5px;overflow:auto;max-width:min(460px,96vw);outline:none;box-shadow:0 14px 44px rgba(0,0,0,.5),var(--edge)}.app .menu:focus-visible{outline:none}
+.app .item{display:flex;align-items:center;gap:9px;min-height:28px;padding:0 10px;border-radius:min(var(--r),5px);white-space:nowrap;cursor:pointer;flex:none}.app .item.at{background:var(--sel)}.app .item.dim{opacity:.45;cursor:default}
+.app .item .name{flex:1;overflow:hidden;text-overflow:ellipsis}.app .item .note{overflow:hidden;text-overflow:ellipsis;max-width:200px}.app .item .keys{font-size:12px;padding-left:16px}.app .item .tick{display:grid;place-items:center;width:15px;flex:none}
+.app .menu .rule{height:1px;margin:5px 4px;background:var(--line);flex:none}.app .menu .head{padding:7px 10px 3px;font-size:12.5px;flex:none}
+.app .pick{display:flex;align-items:center;gap:8px;text-align:left;cursor:pointer}.app .pick>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.app .pick>svg{color:var(--sub)}.app .pick:hover{border-color:var(--acc)}.app .pick:disabled{opacity:.5;cursor:default}
+.app .strip{display:flex;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;height:100%;align-items:center}.app .strip::-webkit-scrollbar{display:none}
+.app .tilehd{padding-right:6px}.app .tilehd.many{padding-left:0}.app .grip{display:flex;align-items:center;gap:9px;cursor:grab;overflow:hidden;flex:0 1 auto;min-width:0;height:100%}
+.app .tools{display:flex;gap:1px;flex:none}.app .flag{flex:none;width:4px;height:15px;border-radius:2px}
+.app .tab{display:flex;align-items:center;height:100%;padding:0 5px 0 11px;gap:4px;opacity:.74;flex:none;max-width:230px}.app .tab.y{opacity:1;background:rgba(0,0,0,.16);font-weight:600}.app .tab:hover{opacity:1}
+.app .tab>button:first-of-type{display:flex;align-items:center;gap:8px;height:100%;min-width:0}.app .tab>button>span:last-child,.app .chip>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.app .tab .icon{opacity:0}.app .tab.y .icon,.app .tab:hover .icon,.app .tab .icon:focus-visible{opacity:1}
+.app .chip{display:flex;align-items:center;gap:8px;height:26px;padding:0 11px;border-radius:min(var(--r),6px);white-space:nowrap;flex:none;max-width:260px;color:var(--sub)}.app .chip:hover{background:color-mix(in srgb,var(--sub) 18%,transparent)}.app .chip[aria-selected=true]{background:var(--sel);color:var(--ink)}
+.app .zone{position:absolute;border:2px dashed var(--acc);border-radius:min(var(--r),8px);background:color-mix(in srgb,var(--acc) 20%,transparent);display:grid;place-items:center;pointer-events:none}.app .zone>span{background:var(--fill);color:var(--on);padding:4px 12px;border-radius:min(var(--r),6px);font-weight:600}
+.app .launch{flex:0 1 auto;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:16px;padding:18px clamp(12px,4%,22px);width:100%;max-width:640px;margin:auto}
+.app .launch form{display:flex;flex-direction:column;gap:8px}.app .rows{display:flex;flex-direction:column}.app .rows .head{padding:4px 2px 5px;font-size:12.5px}.app .launch .nav:hover{background:color-mix(in srgb,var(--sel) 55%,transparent)}
+@container (max-width:380px){.app .tilehd .tools .icon:first-child{display:none}}
+.app .upright{width:1px;height:22px;background:var(--line);flex:none}
+.app .space{display:flex;align-items:center;height:30px;padding:0 5px 0 0;border-radius:min(var(--r),7px);color:var(--sub);white-space:nowrap;flex:none;max-width:220px}.app .space:hover{background:color-mix(in srgb,var(--sub) 16%,transparent)}
+.app .space>button:first-child{display:flex;align-items:center;gap:7px;height:100%;padding:0 5px 0 13px;min-width:0}.app .space>button>span:last-child{overflow:hidden;text-overflow:ellipsis}.app .space>button:only-child{padding-right:8px}
+.app .space .icon{opacity:0;color:inherit}.app .space.y .icon,.app .space:hover .icon,.app .space .icon:focus-visible{opacity:.85}.app .space.y{background:var(--sel);color:var(--ink);font-weight:600}.app .space.over{outline:2px dashed var(--acc);outline-offset:-2px}
+.app .mark{flex:none;display:block;width:11px;height:11px;border-radius:3px;box-shadow:inset 0 0 0 1px rgba(128,128,128,.45)}.app .mark.tall{width:4px;height:15px;border-radius:2px;box-shadow:none}
+.app .btn.lit{background:var(--sel);border-color:var(--acc)}.app .btn.dim{opacity:.5}
+.app .tree .row{display:flex;align-items:center;gap:8px;width:100%;height:27px;padding-right:7px;border-radius:min(var(--r),6px);white-space:nowrap;text-align:left;border:1px solid transparent}.app .tree .row>span:not([class]){overflow:hidden;text-overflow:ellipsis}.app .tree .row>.crit{margin-left:auto}
+.app .tree .row.used{background:color-mix(in srgb,var(--sel) 70%,transparent)}.app .tree .row.picked{background:var(--sel);border-color:color-mix(in srgb,var(--acc) 55%,transparent)}.app .tree .row.over{border:1px dashed var(--acc);background:var(--sel)}.app .tree .row:focus-visible{outline-offset:-2px}
+.app .colours{padding:12px;gap:11px;display:flex;flex-direction:column;width:292px}.app .swatches{display:grid;grid-template-columns:repeat(8,1fr);gap:7px}.app .swatches button{height:26px;border-radius:min(var(--r),6px);box-shadow:inset 0 0 0 1px rgba(128,128,128,.4)}.app .swatches button.none{grid-column:1/-1;border:1px solid var(--line);box-shadow:none}.app .swatches [aria-checked=true]{outline:2px solid var(--ink);outline-offset:2px}
+.app .targets{display:flex;flex-wrap:wrap;gap:6px 14px;max-height:92px;overflow:auto}.app .targets>span{display:flex;align-items:center;gap:7px;min-width:0}.app .cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app .view{margin:0;padding:9px 11px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;height:auto}
+.app .paste{display:flex;padding:0;overflow:hidden;font-size:12.5px;line-height:19px}.app .paste .numbers{flex:none;width:44px;overflow:hidden;text-align:right;padding:8px 9px 8px 0;border-right:1px solid var(--line);user-select:none}.app .paste textarea{flex:1;min-width:0;border:0;outline:0;background:none;color:inherit;resize:none;padding:8px 10px;font-size:inherit;line-height:inherit;white-space:pre}
+.app .pages{display:flex;gap:18px;height:min(560px,66vh)}.app .pages>nav{width:158px;flex:none;display:flex;flex-direction:column;gap:1px;overflow:auto}.app .pages>nav .nav{height:31px;gap:10px;flex:none}.app .page{flex:1;min-width:0;overflow:auto;display:flex;flex-direction:column;gap:14px;padding:2px 6px 10px 2px}.app .page>*{flex:none}
+.app .sub{display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--line);padding-top:13px}.app .page>.sub:first-child{border:0;padding-top:0}
+.app .entry{display:flex;align-items:center;gap:8px;min-height:31px;padding:0 4px 0 10px;border:1px solid var(--line);border-radius:min(var(--r),7px)}
+.app .btn.choice{height:auto;flex-direction:column;align-items:flex-start;gap:4px;padding:11px 13px;white-space:normal}.app .btn.choice strong{font-weight:600;font-size:15px}.app .btn.choice[aria-pressed=true]{background:var(--sel);border-color:var(--acc)}
+.app .algos{border:1px solid var(--line);border-radius:min(var(--r),7px);background:var(--field);max-height:270px;overflow:auto}.app .algos>div{display:flex;align-items:center;gap:6px;height:25px;padding-right:7px;border-bottom:1px solid var(--line)}.app .algos button[role=checkbox]{display:flex;align-items:center;gap:6px;flex:1;min-width:0;height:100%;font-size:11.5px;padding-left:7px}.app .algos .tick{width:14px;height:14px;flex:none;display:grid;place-items:center;border:1px solid var(--line);border-radius:3px}.app .algos [aria-checked=true] .tick{background:var(--fill);color:var(--on);border-color:transparent}
+.app .sample{border-radius:min(var(--r),7px);padding:11px 13px;overflow:hidden;white-space:pre;border:1px solid var(--line)}
+.app .rule{height:1px;background:var(--line);margin:6px 4px;flex:none}
+.app .list{border:1px solid var(--line);border-radius:min(var(--r),7px);background:var(--field);overflow:auto;max-height:260px;min-height:0}.app .list.grow{flex:1 1 200px!important;max-height:none;min-height:140px}
+.app .list>*{display:flex;align-items:center;gap:10px;min-height:33px;padding:0 8px 0 11px;border-bottom:1px solid var(--line)}.app .list>:last-child{border-bottom:0}.app .list .btn{height:24px;padding:0 9px}.app .list input[type=checkbox]{accent-color:var(--acc);width:14px;height:14px;flex:none}
+.app .box{border:1px solid var(--line);border-radius:min(var(--r),7px);padding:12px;display:flex;flex-direction:column;gap:10px}
+.app .cut{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app .page .state{display:flex;flex-direction:column;gap:3px}.app .page .state strong{font-weight:600;font-size:16px}

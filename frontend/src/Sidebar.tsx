@@ -1,9 +1,14 @@
-import { useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { api, type Session } from './api';
-import { askCriticality } from './commands';
+import { colourOf } from './colours';
+import { askColour } from './ColourPick';
+import { askCriticality, newSession } from './commands';
+import { copy } from './bridge';
 import { level, matches } from './filter';
-import { attempt, blank, focusTab, openSession, parseAddress, set, toast, useApp } from './state';
-import { Btn, Criticality, Ic, IconBtn, Led, Off, Text } from './ui';
+import { line, openMenu, type MenuItem } from './menu';
+import { addSpace, attempt, focusTab, get, openSession, parseAddress, set, toast, useApp } from './state';
+import { termOf } from './term';
+import { Btn, Criticality, Ic, IconBtn, Led, Off } from './ui';
 
 interface Folder { name: string; path: string; folders: Folder[]; sessions: Session[] }
 export function treeOf(paths: string[], sessions: Session[]): Folder {
@@ -27,82 +32,208 @@ export function treeOf(paths: string[], sessions: Session[]): Folder {
   return root;
 }
 
-const inside = (f: Folder): Session[] => [...f.sessions, ...f.folders.flatMap(inside)];
+export const inside = (f: Folder): Session[] => [...f.sessions, ...f.folders.flatMap(inside)];
+type Row = { key: string; d: number; f: Folder; x?: undefined } | { key: string; d: number; x: Session; f?: undefined };
+
+/** Opens several sessions. Many at once are worth a question. */
+export function openAll(list: Session[], fresh = false) {
+  const go = async () => {
+    if (fresh) addSpace();
+    for (const x of list) await openSession(x.id);
+  };
+  if (list.length <= 6) return void go();
+  set({ popup: { kind: 'confirm', title: `Open ${list.length} sessions?`, text: 'Each of them connects at once.', ok: `Open all ${list.length}`, run: () => void go() } });
+}
+const askText = (title: string, label: string, value: string, run: (v: string) => void) => set({ popup: { kind: 'text', title, label, value, run } });
+const clean = (path: string) => path.split('/').map((x) => x.trim()).filter(Boolean).join('/');
+
+function askDelete(list: Session[]) {
+  const own = list.filter((x) => !x.source);
+  if (!own.length) return toast('These come from a connection. Change them there.');
+  const names = own.length > 8 ? `${own.slice(0, 8).map((x) => x.name).join(', ')} and ${own.length - 8} more` : own.map((x) => x.name).join(', ');
+  set({ popup: { kind: 'confirm', title: own.length === 1 ? `Delete ${own[0].name}?` : `Delete ${own.length} sessions?`, text: `${own.length === 1 ? '' : names + '. '}Saved passwords are removed too. What is connected stays connected.`, ok: 'Delete', danger: true, run: () => void attempt(api.DeleteSessions(own.map((x) => x.id))) } });
+}
+const newFolder = (under = '') => askText('New folder', 'Name, with / for one inside another', under && `${under}/`, (v) => clean(v) && attempt(api.AddFolder(clean(v))));
+
+export function sessionMenu(at: HTMLElement | { clientX: number; clientY: number }, list: Session[]) {
+  const s = get();
+  const [x] = list;
+  const one = list.length === 1;
+  const ids = list.map((y) => y.id);
+  const tabs = Object.values(s.tabs).filter((t) => ids.includes(t.session.id));
+  const open = tabs.filter((t) => t.state === 'open');
+  const fixed = list.every((y) => y.source);
+  openMenu(at, one ? x.name : `${list.length} sessions`, [
+    { name: one ? 'Open' : `Open ${list.length} sessions`, icon: 'chevr', keys: 'Enter', run: () => openAll(list) },
+    one && { name: 'Open beside', icon: 'right2', run: () => openSession(x.id, 'right') },
+    one && { name: 'Open as a tab of the focused tile', icon: 'plus', run: () => openSession(x.id, 'center') },
+    { name: 'Open in a new workspace', icon: 'split', run: () => openAll(list, true) },
+    tabs.length > 0 && one && { name: 'Go to it', icon: 'right', run: () => focusTab(tabs[0].id) },
+    open.length > 0 && { name: open.length === 1 ? 'Disconnect' : `Disconnect ${open.length}`, icon: 'x', run: () => open.forEach((t) => void attempt(api.Disconnect(t.id))) },
+    line,
+    one && { name: 'Settings…', icon: 'gear', run: () => set({ dialog: { kind: 'session', session: x } }) },
+    one && { name: 'Copy as a new session…', icon: 'copy', run: () => set({ dialog: { kind: 'session', session: { ...x, id: '', source: undefined, name: `${x.name} copy` } } }) },
+    { name: 'Colour…', mark: <i className="mark" style={{ background: x.color ? colourOf(x.color) : 'var(--line)' }} />, run: () => askColour(one ? `Colour of ${x.name}` : `Colour of ${list.length} sessions`, x.color ?? '', (color) => void attempt(api.EditSessions(ids, { color }))) },
+    { name: 'Criticality…', icon: 'gauge', run: () => askCriticality(list, one ? x.name : `${list.length} sessions`) },
+    !fixed && { name: 'Move to a folder…', icon: 'folder', run: () => askText('Move to a folder', 'Folder, empty for none', x.folder ?? '', (v) => attempt(api.EditSessions(ids, { folder: clean(v) }))) },
+    line,
+    one && x.host && { name: 'Copy the address', run: () => copy(x.host!) },
+    one && x.host && { name: 'Copy as an SSH command', off: !['ssh', 'sftp'].includes(x.protocol), run: () => copy(`ssh ${x.port && x.port !== 22 ? `-p ${x.port} ` : ''}${x.username ? `${x.username}@` : ''}${x.host}`) },
+    line,
+    !fixed && { name: 'Delete…', icon: 'trash', keys: 'Delete', danger: true, run: () => askDelete(list) },
+  ]);
+}
+
+function folderMenu(at: { clientX: number; clientY: number }, f: Folder) {
+  const all = inside(f);
+  openMenu(at, f.path, [
+    all.length > 0 && { name: `Open everything in it, ${all.length}`, icon: 'chevr', run: () => openAll(all) },
+    all.length > 0 && { name: 'Open in a new workspace', icon: 'split', run: () => openAll(all, true) },
+    line, { name: 'New session here…', icon: 'plus', run: () => newSession(f.path) }, { name: 'New folder here…', icon: 'folder', run: () => newFolder(f.path) },
+    line, { name: 'Rename or move…', icon: 'edit', keys: 'F2', run: () => rename(f) },
+    all.length > 0 && { name: 'Criticality of everything in it…', icon: 'gauge', run: () => askCriticality(all, f.path) },
+    all.length > 0 && { name: 'Colour of everything in it…', run: () => askColour(`Colour of ${f.path}`, '', (color) => void attempt(api.EditSessions(all.map((x) => x.id), { color }))) },
+    line, { name: 'Delete…', icon: 'trash', danger: true, run: () => dropFolder(f) },
+  ]);
+}
+const rename = (f: Folder) => askText('Rename or move the folder', 'Name, with / for one inside another', f.path, (v) => clean(v) && attempt(api.RenameFolder(f.path, clean(v))));
+function dropFolder(f: Folder) {
+  const n = inside(f).length;
+  if (!n && !f.folders.length) return void attempt(api.DeleteFolder(f.path));
+  set({ popup: { kind: 'confirm', title: `Delete ${f.path}?`, text: n ? `The ${n === 1 ? 'session' : `${n} sessions`} in it and the saved passwords are deleted too.` : 'The folders in it are deleted too.', ok: 'Delete', danger: true, run: () => void attempt(api.DeleteFolder(f.path)) } });
+}
 
 export function Sidebar() {
   const s = useApp((x) => x);
   const [find, setFind] = useState('');
-  const [closed, setClosed] = useState<Record<string, boolean>>({});
+  const [picked, setPicked] = useState<string[]>([]);
+  const [over, setOver] = useState<string | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const closed = s.panels.closed ?? {};
   const sessions = s.cfg.sessions ?? [];
   const words = find.toLowerCase().split(/\s+/).filter(Boolean);
-  const hits = sessions.filter((x) => matches(x, words));
+  const hits = words.length ? sessions.filter((x) => matches(x, words)) : sessions;
   const address = words.some((w) => level.test(w)) ? null : parseAddress(find);
-  const tree = treeOf(words.length ? [] : (s.cfg.folders ?? []), words.length ? hits : sessions);
+  const rows = useMemo(() => {
+    const out: Row[] = [];
+    const walk = (f: Folder, d: number) => {
+      for (const g of f.folders) {
+        out.push({ key: 'f' + g.path, d, f: g });
+        if (words.length || !closed[g.path]) walk(g, d + 1);
+      }
+      for (const x of f.sessions) out.push({ key: x.id, d, x });
+    };
+    walk(treeOf(words.length ? [] : (s.cfg.folders ?? []), hits), 0);
+    return out;
+  }, [s.cfg.sessions, s.cfg.folders, closed, find]);
   const open = Object.values(s.tabs);
+  const fold = (path: string, shut: boolean) => set({ panels: { ...s.panels, closed: { ...closed, [path]: shut } } });
   const go = () => {
-    if (hits.length === 1 && words.length) return void openSession(hits[0].id).then(() => setFind(''));
+    if (hits.length === 1 && words.length && !(address && /[@:]/.test(find))) return void openSession(hits[0].id).then(() => setFind(''));
     if (address) void openSession(address).then(() => setFind(''));
     else toast(hits.length ? 'Several sessions fit. Choose one.' : `"${find}" is no address and no saved session.`);
   };
-  const Row = ({ x, d }: { x: Session; d: number }) => {
-    const tabs = open.filter((t) => t.session.id === x.id);
-    return (
-      <div className="row" style={{ display: 'flex', alignItems: 'center', borderRadius: 'min(var(--r),6px)', background: tabs.length ? 'var(--sel)' : undefined }}>
-        <button
-          title={`${x.name}\n${[x.username, x.host].filter(Boolean).join('@')}`} onClick={() => tabs.length && focusTab(tabs[0].id)} onDoubleClick={() => tabs.length || void openSession(x.id)}
-          onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), tabs.length ? focusTab(tabs[0].id) : void openSession(x.id))}
-          onContextMenu={(e) => (e.preventDefault(), set({ dialog: { kind: 'session', session: x } }))}
-          style={{ display: 'flex', alignItems: 'center', gap: 9, flex: 1, minWidth: 0, height: 27, paddingLeft: 12 + d * 14, whiteSpace: 'nowrap', overflow: 'hidden' }}
-        >
-          {tabs.some((t) => t.state === 'open') ? <Led c="up" /> : <Off />}
-          <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis' }}>{x.name || x.host}</span>
-          {!!x.criticality && <span style={{ paddingRight: 6, display: 'flex' }}><Criticality n={x.criticality} /></span>}
-        </button>
-        <span className="rowtools"><IconBtn icon="edit" size={22} label={`Settings of ${x.name}`} onClick={() => set({ dialog: { kind: 'session', session: x } })} /><IconBtn icon="chevr" size={22} label={`Open ${x.name}`} onClick={() => void openSession(x.id)} /></span>
-      </div>
-    );
+  const chosen = (x: Session) => (picked.includes(x.id) ? sessions.filter((y) => picked.includes(y.id)) : [x]);
+  const pick = (e: React.MouseEvent, x: Session) => {
+    if (e.ctrlKey || e.metaKey) return setPicked(picked.includes(x.id) ? picked.filter((y) => y !== x.id) : [...picked, x.id]);
+    if (e.shiftKey && picked.length) {
+      const ids = rows.filter((r) => r.x).map((r) => r.key);
+      const [a, b] = [ids.indexOf(picked[0]), ids.indexOf(x.id)].sort((m, n) => m - n);
+      return setPicked([picked[0], ...ids.slice(a, b + 1).filter((y) => y !== picked[0])]);
+    }
+    setPicked([x.id]);
+    const t = open.find((y) => y.session.id === x.id);
+    if (t) (focusTab(t.id), termOf(t.id)?.term.focus());
   };
-  const Dir = ({ f, d }: { f: Folder; d: number }) => {
-    const shut = closed[f.path] && !words.length;
-    return (
-      <>
-        <div className="row" style={{ display: 'flex', alignItems: 'center', borderRadius: 'min(var(--r),6px)' }}>
-          <button aria-expanded={!shut} onClick={() => setClosed({ ...closed, [f.path]: !shut })} style={{ display: 'flex', alignItems: 'center', gap: 7, flex: 1, minWidth: 0, height: 27, paddingLeft: 8 + d * 14, color: 'var(--sub)', whiteSpace: 'nowrap', overflow: 'hidden' }}>
-            <Ic n={shut ? 'chevr' : 'chev'} s={11} />
-            <Ic n="folder" s={14} />
-            {f.name}
-          </button>
-          {inside(f).length > 0 && <span className="rowtools"><IconBtn icon="gauge" size={22} label={`Set the criticality of everything in ${f.path}`} onClick={() => askCriticality(inside(f), f.path)} /></span>}
-        </div>
-        {!shut && <Inside f={f} d={d + 1} />}
-      </>
-    );
+  const enter = (x: Session) => {
+    const l = chosen(x);
+    const t = l.length === 1 && open.find((y) => y.session.id === x.id);
+    if (t) (focusTab(t.id), termOf(t.id)?.term.focus());
+    else openAll(l);
   };
-  const Inside = ({ f, d }: { f: Folder; d: number }) => <>{f.folders.map((x) => <Dir key={x.path} f={x} d={d} />)}{f.sessions.map((x) => <Row key={x.id} x={x} d={d} />)}</>;
+  const keys = (e: React.KeyboardEvent, i: number) => {
+    const r = rows[i];
+    const to = (n: number) => (list.current?.querySelectorAll<HTMLElement>('[data-row]')[Math.max(0, Math.min(rows.length - 1, n))]?.focus(), e.preventDefault());
+    if (e.key === 'ArrowDown') to(i + 1);
+    else if (e.key === 'ArrowUp') to(i - 1);
+    else if (e.key === 'Home') to(0);
+    else if (e.key === 'End') to(rows.length - 1);
+    else if (e.key === 'ArrowRight' && r.f) (fold(r.f.path, false), e.preventDefault());
+    else if (e.key === 'ArrowLeft') r.f && !closed[r.f.path] ? (fold(r.f.path, true), e.preventDefault()) : to(rows.findLastIndex((y, k) => k < i && y.d < r.d));
+    else if (e.key === 'Enter' && r.x) (e.preventDefault(), enter(r.x));
+    else if (e.key === 'Delete') r.x ? askDelete(chosen(r.x)) : dropFolder(r.f!);
+    else if (e.key === 'F2') r.x ? set({ dialog: { kind: 'session', session: r.x } }) : rename(r.f!);
+    else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+      const b = e.currentTarget.getBoundingClientRect();
+      e.preventDefault();
+      if (r.x) sessionMenu(e.currentTarget as HTMLElement, chosen(r.x));
+      else folderMenu({ clientX: b.left + 20, clientY: b.bottom }, r.f!);
+    } else if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey && e.key !== ' ') (field.current?.focus());
+  };
+  const drop = (path: string | null) => ({
+    onDragOver: (e: React.DragEvent) => s.carry && (e.preventDefault(), setOver(path ?? '')),
+    onDragLeave: () => setOver(null),
+    onDrop: (e: React.DragEvent) => {
+      e.stopPropagation();
+      setOver(null);
+      if (s.carry) void attempt(api.EditSessions(s.carry.filter((id) => !sessions.find((x) => x.id === id)?.source), { folder: path ?? '' }));
+      set({ carry: null });
+    },
+  });
+  const add = (e: React.MouseEvent<HTMLButtonElement>) => openMenu(e.currentTarget, 'New', [
+    { name: 'New session…', icon: 'plus', keys: 'Ctrl+Shift+N', run: () => newSession() }, { name: 'New folder…', icon: 'folder', run: () => newFolder() }, line, { name: 'Import sessions…', icon: 'files', run: () => set({ dialog: { kind: 'import' } }) },
+  ] satisfies MenuItem[]);
   const loose = open.filter((t) => !t.session.id);
   return (
     <aside className="tile" aria-label="Sessions" style={{ width: s.panels.sideWidth, flex: 'none' }}>
-      <form onSubmit={(e) => (e.preventDefault(), find && go())} style={{ display: 'flex', gap: 4, padding: 9, alignItems: 'center' }}>
-        <Text label="Filter sessions or connect to an address" placeholder="Filter or user@host" value={find} onChange={setFind} style={{ height: 29 }} />
-        <Btn icon="plus" label="New session" style={{ padding: '0 8px' }} onClick={() => set({ dialog: { kind: 'session', session: blank() } })} />
+      <form onSubmit={(e) => (e.preventDefault(), find && go())} style={{ display: 'flex', gap: 5, padding: 9, alignItems: 'center' }}>
+        <input
+          ref={field} className="f" aria-label="Filter sessions or connect to an address" placeholder="Filter or address" value={find} spellCheck={false} autoComplete="off" style={{ height: 29, flex: 1 }} onChange={(e) => setFind(e.target.value)}
+          onKeyDown={(e) => (e.key === 'ArrowDown' ? (e.preventDefault(), list.current?.querySelector<HTMLElement>('[data-row]')?.focus()) : e.key === 'Escape' && find && (e.stopPropagation(), setFind('')))}
+        />
+        <Btn icon="plus" label="New session or folder" style={{ padding: 0, width: 29, justifyContent: 'center', flex: 'none' }} onClick={add} />
         <IconBtn icon="left" label="Hide the session list" onClick={() => set({ panels: { ...s.panels, side: false } })} />
       </form>
-      <div style={{ flex: 1, overflow: 'auto', padding: '0 6px' }}>
-        {Inside({ f: tree, d: 0 })}
+      <div
+        ref={list} className="tree" style={{ flex: 1, overflow: 'auto', padding: '0 6px 8px' }} {...drop(null)} onClick={(e) => e.target === e.currentTarget && setPicked([])}
+        onContextMenu={(e) => e.target === e.currentTarget && (e.preventDefault(), openMenu(e, 'Sessions', [{ name: 'New session…', icon: 'plus', run: () => newSession() }, { name: 'New folder…', icon: 'folder', run: () => newFolder() }, { name: 'Import sessions…', icon: 'files', run: () => set({ dialog: { kind: 'import' } }) }]))}
+      >
+        {rows.map((r, i) => r.f ? (
+          <button key={r.key} data-row className={'row' + (over === r.f.path ? ' over' : '')} aria-expanded={!!words.length || !closed[r.f.path]} style={{ paddingLeft: 6 + r.d * 14, color: 'var(--sub)' }} onKeyDown={(e) => keys(e, i)} onClick={() => fold(r.f.path, !closed[r.f.path])} onContextMenu={(e) => (e.preventDefault(), folderMenu(e, r.f))} {...drop(r.f.path)}>
+            <Ic n={closed[r.f.path] && !words.length ? 'chevr' : 'chev'} s={11} />
+            <Ic n="folder" s={14} />
+            <span>{r.f.name}</span>
+          </button>
+        ) : (() => {
+          const x = r.x!;
+          const tabs = open.filter((t) => t.session.id === x.id);
+          return (
+            <button
+              key={r.key} data-row draggable className={'row' + (picked.includes(x.id) ? ' picked' : tabs.length ? ' used' : '')} title={[x.name, [x.username, x.host].filter(Boolean).join('@'), x.notes].filter(Boolean).join('\n')} style={{ paddingLeft: 9 + r.d * 14 }}
+              onClick={(e) => pick(e, x)} onDoubleClick={() => enter(x)} onKeyDown={(e) => keys(e, i)}
+              onContextMenu={(e) => (e.preventDefault(), picked.includes(x.id) || setPicked([x.id]), sessionMenu(e, chosen(x)))}
+              onDragStart={(e) => (e.dataTransfer.setData('text/plain', x.name), (e.dataTransfer.effectAllowed = 'copyMove'), setTimeout(() => set({ carry: chosen(x).map((y) => y.id) })))} onDragEnd={() => (set({ carry: null }), setOver(null))}
+            >
+              {tabs.some((t) => t.state === 'open') ? <Led c="up" /> : <Off />}
+              {x.color && <i className="mark" style={{ background: colourOf(x.color) }} />}
+              <span>{x.name || x.host}</span>
+              {!!x.criticality && <Criticality n={x.criticality} />}
+            </button>
+          );
+        })())}
         {!sessions.length && <p className="g" style={{ padding: '4px 8px' }}>Saved sessions appear here. Type an address above and press Enter to connect right away.</p>}
-        {!sessions.length && <div style={{ padding: '0 8px' }}><Btn icon="folder" onClick={() => set({ dialog: { kind: 'import' } })}>Import sessions</Btn></div>}
+        {!sessions.length && <div style={{ padding: '0 8px' }}><Btn icon="folder" onClick={() => set({ dialog: { kind: 'import' } })}>Import sessions…</Btn></div>}
         {words.length > 0 && !hits.length && <p className="g" style={{ padding: '4px 8px' }}>{address ? `Enter connects to ${find}.` : 'Nothing found.'}</p>}
-        {loose.length > 0 && (
-          <>
-            <div className="g" style={{ padding: '9px 8px 3px' }}>Not saved</div>
-            {loose.map((t) => (
-              <div key={t.id} className="row" style={{ display: 'flex', alignItems: 'center', borderRadius: 'min(var(--r),6px)', background: 'var(--sel)', marginBottom: 1 }}>
-                <button onClick={() => focusTab(t.id)} style={{ display: 'flex', alignItems: 'center', gap: 9, flex: 1, minWidth: 0, height: 27, paddingLeft: 12 }}>{t.state === 'open' ? <Led c="up" /> : <Off />}{t.session.name}</button>
-                <span className="rowtools"><IconBtn icon="plus" size={22} label={`Save ${t.session.name} as a session`} onClick={() => set({ dialog: { kind: 'session', session: t.session } })} /></span>
-              </div>
-            ))}
-          </>
-        )}
+        {loose.length > 0 && <div className="g" style={{ padding: '9px 8px 3px' }}>Not saved</div>}
+        {loose.map((t) => (
+          <button
+            key={t.id} className="row used" style={{ paddingLeft: 9 }} onClick={() => (focusTab(t.id), termOf(t.id)?.term.focus())}
+            onContextMenu={(e) => (e.preventDefault(), openMenu(e, t.session.name, [{ name: 'Save as a session…', icon: 'plus', run: () => set({ dialog: { kind: 'session', session: t.session } }) }, { name: 'Open it again', icon: 'copy', run: () => openSession(t.session) }, { name: 'Close', icon: 'x', run: () => (focusTab(t.id), attempt(api.CloseTab(t.id))) }]))}
+          >
+            {t.state === 'open' ? <Led c="up" /> : <Off />}<span>{t.session.name || t.session.host}</span>
+          </button>
+        ))}
       </div>
       <Vault />
     </aside>

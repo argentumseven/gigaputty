@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -158,6 +159,10 @@ func (w *window) text(id string) string {
 }
 
 func shell(t *testing.T) model.Session {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("needs the shell of a Unix system")
+	}
 	rc := filepath.Join(t.TempDir(), "rc")
 	os.WriteFile(rc, []byte("PS1='sw-01# '\nbind 'set enable-bracketed-paste off'\ncd "+filepath.Dir(rc)+"\n"), 0o600)
 	return model.Session{Name: "local", Protocol: model.ProtoLocal, Local: model.LocalOptions{Command: "bash", Args: []string{"--noprofile", "--rcfile", rc, "-i"}}}
@@ -165,6 +170,9 @@ func shell(t *testing.T) model.Session {
 
 func sshd(t *testing.T, options ...string) model.Session {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("needs the OpenSSH server of a Unix system")
+	}
 	bin, err := exec.LookPath("sshd")
 	if err != nil {
 		t.Skip("sshd is not installed")

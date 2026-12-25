@@ -130,6 +130,9 @@ func waitPort(t *testing.T, port int) {
 // startSSHD runs an OpenSSH server that accepts the returned key.
 func startSSHD(t *testing.T, extra string) (port int, identity string) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("needs the OpenSSH server of a Unix system")
+	}
 	sshd, err := exec.LookPath("sshd")
 	if err != nil {
 		t.Skip("sshd not installed")

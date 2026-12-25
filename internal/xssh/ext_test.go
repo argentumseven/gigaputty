@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -187,6 +188,9 @@ func testKey(t *testing.T, dir string) (Signer, string) {
 }
 
 func TestInteropOpenSSH(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs the OpenSSH server of a Unix system")
+	}
 	sshd, err := exec.LookPath("sshd")
 	if err != nil {
 		t.Skip("sshd not installed")

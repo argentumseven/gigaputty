@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { api, type AutomationView, type ButtonBar, type RuleSets, type Session, type Settings, type State, type TabInfo, type TerminalOptions } from './api';
 import { connect, on, type Answered, type Ask, type Job, type Run } from './bridge';
 import * as L from './layout';
+import type { MenuState } from './menu';
 import type { CustomTheme, Mode } from './themes';
 
 export interface Workspace { id: string; name: string; root: L.Node | null; focus: string | null; full: boolean }
@@ -10,9 +11,11 @@ export interface Look {
   theme: string;
   term: 'follow' | Mode;
   custom: CustomTheme[];
+  /** The font of the window. */
+  font?: string;
 }
 
-export interface Panels { side: boolean; bar: boolean; pane: string | null; sideWidth: number; paneWidth: number; locked: boolean }
+export interface Panels { side: boolean; bar: boolean; pane: string | null; sideWidth: number; paneWidth: number; locked: boolean; /** Folders that are folded. */ closed?: Record<string, boolean> }
 
 export type Dialog =
   | { kind: 'session'; session: Session; folder?: string }
@@ -31,6 +34,9 @@ export type Popup =
   | { kind: 'confirm'; title: string; text: string; ok: string; danger?: boolean; run: () => void }
   | { kind: 'criticality'; title: string; ids: string[]; value: number; note?: string }
   | { kind: 'unlock'; problem?: string }
+  /** A text that goes to these tabs. */
+  | { kind: 'send'; title: string; text: string; tabs: string[]; danger?: boolean; ok?: string; run: () => void }
+  | { kind: 'colour'; title: string; value: string; run: (c: string) => void }
   | { kind: 'text'; title: string; label: string; value: string; run: (v: string) => void };
 
 export interface Toast { id: string; text: string; bad: boolean }
@@ -51,13 +57,16 @@ export interface AppState {
   toasts: Toast[];
   look: Look;
   panels: Panels;
-  /** The button bar chosen by hand, by tab. */
+  /** The button bar chosen by hand, by tab. Without a tab it is under ''. */
   barOf: Record<string, string>;
   /** Tabs that want attention: a trigger fired or a bell rang. */
   alert: Record<string, boolean>;
   dialog: Dialog | null;
   popup: Popup | null;
+  menu: MenuState | null;
   drag: string | null;
+  /** Sessions that are dragged out of the list. */
+  carry: string[] | null;
   /** The tab whose output is searched. */
   find: string | null;
   /** Tabs that get the same keys. */
@@ -79,7 +88,7 @@ let state: AppState = {
   tabs: {}, spaces: [first], space: first.id, jobs: [], history: [], asks: [], toasts: [],
   look: { theme: 'faceplate', term: 'follow', custom: [] },
   panels: { side: true, bar: true, pane: null, sideWidth: 214, paneWidth: 300, locked: true },
-  barOf: {}, alert: {}, dialog: null, popup: null, drag: null, find: null, broadcast: [], prints: [], automation: null, runs: [], answers: {},
+  barOf: {}, alert: {}, dialog: null, popup: null, menu: null, drag: null, carry: null, find: null, broadcast: [], prints: [], automation: null, runs: [], answers: {},
 };
 const subs = new Set<() => void>();
 
@@ -142,27 +151,80 @@ export function showSpace(id: string) {
     return { space: id, alert };
   });
 }
+const freeNumber = () => {
+  for (let n = 1; ; n++) if (!state.spaces.some((w) => w.name === `Workspace ${n}`)) return n;
+};
 export function addSpace() {
-  const w = space(state.spaces.length + 1);
+  const w = space(freeNumber());
   set((s) => ({ spaces: [...s.spaces, w], space: w.id }));
+  return w.id;
 }
+/** Closes a workspace with everything in it. The last one is replaced by an empty one. */
 export function closeSpace(id: string) {
-  set((s) => {
-    const spaces = s.spaces.filter((w) => w.id !== id);
-    if (!spaces.length) spaces.push(space(1));
-    return { spaces, space: s.space === id ? spaces[0].id : s.space };
-  });
+  const w = state.spaces.find((x) => x.id === id);
+  if (!w) return;
+  const tabs = L.tabsOf(w.root).filter((t) => state.tabs[t]);
+  const go = () => {
+    for (const t of tabs) (dropTab(t), void api.CloseTab(t));
+    set((s) => {
+      const i = s.spaces.findIndex((x) => x.id === id);
+      const spaces = s.spaces.filter((x) => x.id !== id);
+      if (!spaces.length) spaces.push(space(1));
+      return { spaces, space: s.space === id ? spaces[Math.max(0, i - 1)].id : s.space };
+    });
+  };
+  const busy = tabs.filter((t) => state.tabs[t].state === 'open').map((t) => state.tabs[t].session.name);
+  if (!busy.length) return go();
+  const names = busy.length > 6 ? `${busy.slice(0, 6).join(', ')} and ${busy.length - 6} more` : busy.join(', ');
+  set({ popup: { kind: 'confirm', title: `Close ${w.name}?`, text: `${busy.length === 1 ? 'This connection is' : `These ${busy.length} connections are`} still open and will be closed: ${names}.`, ok: 'Close all of it', danger: true, run: go } });
+}
+/** Another workspace, by position. */
+export function stepSpace(by: number) {
+  const i = state.spaces.findIndex((w) => w.id === state.space);
+  showSpace(state.spaces[(i + by + state.spaces.length) % state.spaces.length].id);
+}
+export function renameSpace(id: string) {
+  const w = state.spaces.find((x) => x.id === id);
+  if (w) set({ popup: { kind: 'text', title: 'Rename the workspace', label: 'Name', value: w.name, run: (v) => v.trim() && setSpace((y) => ({ ...y, name: v.trim() }), id) } });
 }
 
-/** Shows a tab, by default in a new tile beside the focused one. */
+/** Opens an empty tile, in which anything can be started. */
+export function split(side: L.Side, at?: string) {
+  const id = L.newEmpty();
+  setSpace((w) => ({ ...w, full: false, root: L.add(w.root, id, at ?? (w.focus ? L.leafOf(w.root, w.focus)?.id ?? null : null), side), focus: id }));
+}
+/** Moves a tab to another workspace, or to a new one. */
+export function sendTo(tab: string, to: string | null) {
+  const from = state.spaces.find((x) => L.leafOf(x.root, tab));
+  const back = state.space;
+  const id = to ?? addSpace();
+  if (!from || from.id === id) return set({ drag: null });
+  set((s) => ({
+    drag: null,
+    space: to ? back : id,
+    spaces: s.spaces.map((x) => {
+      if (x.id === from.id) {
+        const root = L.remove(x.root, tab);
+        return { ...x, root, focus: x.focus === tab ? (L.leaves(root)[0]?.active ?? null) : x.focus, full: false };
+      }
+      return x.id === id ? { ...x, ...put(x, tab) } : x;
+    }),
+  }));
+}
+/** Where a new tab goes: into an empty tile if there is one, else beside the focused one. */
+function put(w: Workspace, tab: string, side?: L.Side): Partial<Workspace> {
+  const spare = side ? undefined : [w.focus ?? '', ...L.tabsOf(w.root)].find((t) => L.isEmpty(t) && L.leafOf(w.root, t));
+  if (spare) return { root: L.replace(w.root!, spare, tab), focus: tab };
+  const at = w.focus ? L.leafOf(w.root, w.focus)?.id ?? null : null;
+  const n = L.leaves(w.root).length;
+  const how = side ?? (n >= 4 ? 'center' : n % 2 ? 'right' : 'down');
+  return { root: L.add(w.root, tab, at, how), focus: tab, full: w.full && how === 'center' };
+}
+
+/** Shows a tab, by default in an empty tile or in a new one beside the focused one. */
 export function place(info: TabInfo, side?: L.Side) {
   set((s) => ({ tabs: { ...s.tabs, [info.id]: info } }));
-  setSpace((w) => {
-    const at = w.focus ? L.leafOf(w.root, w.focus)?.id ?? null : null;
-    const n = L.leaves(w.root).length;
-    const how = side ?? (n >= 4 ? 'center' : n % 2 ? 'right' : 'down');
-    return { ...w, root: L.add(w.root, info.id, at, how), focus: info.id, full: w.full && how === 'center' };
-  });
+  setSpace((w) => ({ ...w, ...put(w, info.id, side) }));
 }
 
 export async function openSession(s: Session | string, side?: L.Side) {
@@ -197,13 +259,14 @@ export function dropTab(tab: string) {
   });
 }
 
-export function closeTab(tab: string) {
+export function closeTab(tab: string, sure = false) {
+  if (L.isEmpty(tab)) return dropTab(tab);
   const t = state.tabs[tab];
   const go = () => {
     dropTab(tab);
     void api.CloseTab(tab);
   };
-  if (t && t.state === 'open' && state.cfg.settings.confirmClose) {
+  if (!sure && t && t.state === 'open' && state.cfg.settings.confirmClose) {
     set({ popup: { kind: 'confirm', title: `Close ${t.session.name || 'this session'}?`, text: 'The connection is still open.', ok: 'Close', run: go } });
   } else go();
 }
@@ -237,6 +300,31 @@ export function parseAddress(text: string): Session | null {
   return { ...s, name: m[3].replace(/^\[|\]$/g, ''), host: m[3].replace(/^\[|\]$/g, ''), username: m[2], port: m[4] ? +m[4] : undefined };
 }
 
+// ---- what was open
+
+interface Memory { at: number; spaces: Pick<Workspace, 'name' | 'root' | 'focus' | 'full'>[]; /** The saved session of a tab, or the session itself when it is not saved. */ tabs: Record<string, string | Session> }
+/** Keeps what is open, for the next start, if the user wants that. */
+function remember(s: AppState): Memory | null {
+  if (!s.cfg.settings.restoreTabs) return null;
+  return { at: Math.max(0, s.spaces.findIndex((w) => w.id === s.space)), spaces: s.spaces.map(({ name, root, focus, full }) => ({ name, root, focus, full })), tabs: Object.fromEntries(Object.values(s.tabs).map((t) => [t.id, t.session.id || t.session])) };
+}
+async function restore(m: Memory) {
+  if (!m.spaces?.length) return;
+  const ids: Record<string, string> = {};
+  const tabs: Record<string, TabInfo> = {};
+  for (const [old, what] of Object.entries(m.tabs ?? {})) {
+    const t = await (typeof what === 'string' ? api.NewTab(what, null) : api.NewTab('', what)).catch(() => null); // deleted meanwhile
+    if (t) (ids[old] = t.id, tabs[t.id] = t);
+  }
+  const spaces = m.spaces.map((w, i): Workspace => {
+    let root = w.root;
+    for (const t of L.tabsOf(root)) root = ids[t] ? L.replace(root!, t, ids[t]) : L.isEmpty(t) ? root : L.remove(root, t);
+    const focus = w.focus && L.leafOf(root, ids[w.focus] ?? w.focus) ? ids[w.focus] ?? w.focus : L.leaves(root)[0]?.active ?? null;
+    return { id: L.newId(), name: w.name || `Workspace ${i + 1}`, root, focus, full: !!w.full && !!root };
+  });
+  set((s) => ({ tabs: { ...s.tabs, ...tabs }, spaces, space: (spaces[m.at] ?? spaces[0]).id }));
+}
+
 // ---- start
 
 const asked: Record<string, number> = {};
@@ -258,9 +346,16 @@ function refresh(what: string) {
 export async function boot() {
   try {
     await connect();
-    const [cfg, rules, saved] = await Promise.all([api.State(), api.RuleSets(), api.UIState('window')]);
+    const [cfg, rules, saved, open] = await Promise.all([api.State(), api.RuleSets(), api.UIState('window'), api.UIState('open')]);
     const w = (saved ?? {}) as { look?: Look; panels?: Panels };
-    on('tab', (t) => set((s) => (s.tabs[t.id] ? { tabs: { ...s.tabs, [t.id]: t } } : {})));
+    on('tab', (t) => {
+      if (!state.tabs[t.id]) return;
+      const over = t.state === 'closed' && t.ended && state.tabs[t.id].state !== 'closed';
+      set((s) => ({ tabs: { ...s.tabs, [t.id]: t } }));
+      // A shell that was left with "exit" has nothing more to show.
+      const how = state.cfg.settings.onEnd;
+      if (over && (how === 'close' || (how !== 'stay' && t.session.protocol === 'local'))) closeTab(t.id, true);
+    });
     on('opened', (t) => place(t));
     on('closed', dropTab);
     on('ask', (a) => set((s) => ({ asks: [...s.asks, a] })));
@@ -286,7 +381,13 @@ export async function boot() {
     });
     set((s) => ({ ready: true, cfg, rules, look: { ...s.look, ...w.look }, panels: { ...s.panels, ...w.panels, locked: true } }));
     refresh('automation');
-    for (const t of cfg.tabs ?? []) place(t);
+    if (cfg.tabs?.length) for (const t of cfg.tabs) place(t);
+    else if (open && cfg.settings.restoreTabs) await restore(open as Memory).catch((e) => toast(`Could not open what was open last time: ${e.message}`, true));
+    let was = JSON.stringify(open ?? null);
+    subscribe(() => later('open', () => {
+      const now = JSON.stringify(remember(state));
+      if (now !== was) void api.SetUIState('open', JSON.parse((was = now)));
+    }));
     for (const p of cfg.problems ?? []) toast(p, true);
     matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => set({}));
   } catch (e) {

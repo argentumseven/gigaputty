@@ -136,13 +136,14 @@ type State struct {
 	Vault       vault.Status           `json:"vault"`
 	Shells      []transport.LocalShell `json:"shells"`
 	Tabs        []TabInfo              `json:"tabs"`
+	Recent      []string               `json:"recent"` // sessions, the last opened first
 	Problems    []string               `json:"problems"`
 }
 
 // State returns the configuration. A file that cannot be read is reported in
 // Problems and never overwritten.
 func (a *App) State() State {
-	s := State{Version: Version, Dir: a.store.Dir, Vault: a.vault.Status(), Shells: transport.LocalShells()}
+	s := State{Version: Version, Dir: a.store.Dir, Recent: a.store.Recent(), Vault: a.vault.Status(), Shells: transport.LocalShells()}
 	note := func(err error) {
 		if err != nil {
 			s.Problems = append(s.Problems, err.Error())

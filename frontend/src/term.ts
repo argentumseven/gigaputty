@@ -10,6 +10,8 @@ import { Highlighter, type RuleList } from './highlight/client';
 import type { Rule } from './highlight/engine';
 import { Painter, parseColour, type Look } from './highlight/painter';
 import { get, set, subscribe, termModeOf, toast, type AppState, targets } from './state';
+import { fontStack, loadFont } from './fonts';
+import { clean, risksOf } from './risk';
 import { xtermTheme } from './themes';
 
 export const engine = new Highlighter();
@@ -80,7 +82,7 @@ export class Term {
     const o = s.tabs[tab].terminal;
     this.el.style.cssText = 'position:absolute;inset:0';
     this.term = new Terminal({
-      allowProposedApi: true, scrollback: o.scrollback ?? 20000, fontFamily: `"${o.fontFamily ?? 'JetBrains Mono'}", ui-monospace, monospace`, fontSize: o.fontSize ?? 13,
+      allowProposedApi: true, scrollback: o.scrollback ?? 20000, fontFamily: fontStack(o.fontFamily), letterSpacing: o.letterSpacing ?? 0, fontSize: o.fontSize ?? 13,
       lineHeight: o.lineHeight ?? 1.15, cursorStyle: (o.cursorStyle as 'block') ?? 'block', cursorBlink: o.cursorBlink !== 'off', macOptionIsMeta: true, drawBoldTextInBrightColors: true,
       wordSeparator: s.cfg.settings.wordChars, convertEol: o.implicitCr === 'on', rightClickSelectsWord: false,
     });
@@ -160,6 +162,8 @@ export class Term {
 
   /** Keys can go to several tabs. What the terminal answers by itself, and the mouse, stays here. */
   private typed(d: string) {
+    // Enter in a session that has ended connects it again.
+    if (get().tabs[this.tab]?.state === 'closed') return d === '\r' ? this.start() : undefined;
     if (/^\x1b(\[[?>=]?[\d;]*\$?[cnRy]|\[[IO]|\[M|\[<|\]|P)/.test(d)) this.input(d);
     else for (const id of targets(this.tab)) all.get(id)?.input(d);
   }
@@ -218,9 +222,18 @@ export class Term {
       this.lookKey = look;
       this.term.options.theme = xtermTheme(s.look.theme, s.look.custom, mode);
       this.term.options.fontSize = t.terminal.fontSize || 13;
-      this.term.options.fontFamily = `"${t.terminal.fontFamily || 'JetBrains Mono'}", ui-monospace, monospace`;
       this.term.options.lineHeight = t.terminal.lineHeight || 1.15;
+      this.term.options.letterSpacing = t.terminal.letterSpacing || 0;
       this.term.options.cursorBlink = t.terminal.cursorBlink !== 'off';
+      this.term.options.cursorStyle = (t.terminal.cursorStyle as 'block') || 'block';
+      this.term.options.scrollback = t.terminal.scrollback || 20000;
+      // A font is measured when it is set, so it has to be there by then.
+      void loadFont(t.terminal.fontFamily).then(() => {
+        if (this.lookKey !== look) return;
+        this.term.options.fontFamily = fontStack(t.terminal.fontFamily);
+        this.webgl?.clearTextureAtlas();
+        if (this.term.element) requestAnimationFrame(() => this.fit());
+      });
       if (this.term.element) requestAnimationFrame(() => this.fit());
     }
     const stack = stackOf(s, t);
@@ -275,20 +288,41 @@ export class Term {
   copy() {
     if (this.term.hasSelection()) void copy(this.term.getSelection());
   }
-  async paste(text?: string) {
+  /** The whole output that is kept. */
+  everything(): string {
+    const b = this.term.buffer.active;
+    let out = '';
+    for (let y = 0; y < b.length; y++) {
+      const wraps = b.getLine(y + 1)?.isWrapped;
+      out += (b.getLine(y)?.translateToString(!wraps) ?? '') + (wraps ? '' : '\n');
+    }
+    return out.trimEnd() + '\n';
+  }
+  /** Pastes a text, or the clipboard. What deserves a look is shown first. */
+  async paste(text?: string, look = false) {
     const t = text ?? (await clipboard().catch(() => ''));
-    if (!t) return;
-    const guard = get().cfg.settings.pasteGuard;
-    const lines = /[\r\n]./.test(t.trimEnd());
+    if (!t) return text === undefined && look ? toast('The clipboard holds no text.') : undefined;
     const to = targets(this.tab);
-    if (guard === 'always' || (guard !== 'never' && lines) || (to.some((x) => get().tabs[x]?.session.production) && /[\r\n]/.test(t))) set({ dialog: { kind: 'paste', tab: this.tab, text: t } });
+    if (look || needsLook(t, to)) set({ dialog: { kind: 'paste', tab: this.tab, text: t } });
     else pasteTo(to, t);
   }
 }
 
+/** Whether a text is shown before it goes to these tabs. */
+export function needsLook(t: string, to: string[]): boolean {
+  const s = get();
+  const guard = s.cfg.settings.pasteGuard;
+  const c = clean(t);
+  if (guard === 'always' || c.controls || c.hidden) return true;
+  const enters = /\n/.test(c.text);
+  if (enters && to.some((x) => s.tabs[x]?.session.production)) return true;
+  return guard !== 'never' && (/\n./.test(c.text.trimEnd()) || (enters && risksOf(c.text).length > 0));
+}
+
 /** Pastes into several terminals, each in the way its program wants it. */
 export function pasteTo(tabs: string[], text: string) {
-  for (const id of tabs) void api.Paste(id, text, all.get(id)?.term.modes.bracketedPasteMode ?? false).catch((e) => toast(e.message, true));
+  const t = clean(text).text;
+  for (const id of tabs) void api.Paste(id, t, all.get(id)?.term.modes.bracketedPasteMode ?? false).catch((e) => toast(e.message, true));
 }
 
 on('out', (o) => all.get(o.tab)?.write(o.n, o.data));

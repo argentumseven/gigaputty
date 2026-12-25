@@ -212,6 +212,7 @@ func TestReasons(t *testing.T) {
 		go func() {
 			c, err := l.Accept()
 			if err == nil {
+				io.ReadFull(c, make([]byte, len("SSH-2.0-"))) // closing with something unread would drop the text
 				io.WriteString(c, text)
 				c.Close()
 			}

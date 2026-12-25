@@ -162,6 +162,7 @@ type TerminalOptions struct {
 	FontFamily    string  `json:"fontFamily,omitempty"`
 	FontSize      float64 `json:"fontSize,omitempty"`
 	LineHeight    float64 `json:"lineHeight,omitempty"`
+	LetterSpacing float64 `json:"letterSpacing,omitempty"`
 	Theme         string  `json:"theme,omitempty"`
 	CursorStyle   string  `json:"cursorStyle,omitempty"`
 	CursorBlink   string  `json:"cursorBlink,omitempty"` // "", on, off
@@ -226,11 +227,12 @@ type Button struct {
 	Label   string `json:"label"`
 	Tooltip string `json:"tooltip,omitempty"`
 	Color   string `json:"color,omitempty"`
-	Action  string `json:"action"` // send, script, session, command, request
+	Action  string `json:"action"` // send, script, session, request, command: something the program does itself
 	Value   string `json:"value"`
 	Target  string `json:"target,omitempty"` // "", all, broadcast
 	Hotkey  string `json:"hotkey,omitempty"`
-	Confirm bool   `json:"confirm,omitempty"`
+	Confirm bool   `json:"confirm,omitempty"` // always ask first
+	NoAsk   bool   `json:"noAsk,omitempty"`   // not even when it looks risky
 }
 
 type ButtonBar struct {
@@ -273,22 +275,18 @@ type Settings struct {
 	KeepAlive    KeepAlive         `json:"keepAlive"`
 	ConnectSec   int               `json:"connectSec"` // below 0 = until the user stops it
 	CopyOnSelect bool              `json:"copyOnSelect"`
-	RightClick   string            `json:"rightClick"` // menu, paste
-	PasteGuard   string            `json:"pasteGuard"` // multiline, always, never
-	BellStyle    string            `json:"bellStyle"`  // visual, sound, none
+	RightClick   string            `json:"rightClick"`  // menu, paste
+	MiddleClick  string            `json:"middleClick"` // paste, none
+	PasteGuard   string            `json:"pasteGuard"`  // multiline, always, never
+	BellStyle    string            `json:"bellStyle"`   // visual, sound, none
 	ConfirmClose bool              `json:"confirmClose"`
+	OnEnd        string            `json:"onEnd"` // what a tile does when its session ends: auto, close, stay
 	RestoreTabs  bool              `json:"restoreTabs"`
 	ScriptDir    string            `json:"scriptDir,omitempty"`
 	PythonPath   string            `json:"pythonPath,omitempty"`
-	Keymap       map[string]string `json:"keymap,omitempty"`   // command -> chord
-	KeySends     []KeySend         `json:"keySends,omitempty"` // chord -> macro
+	Keymap       map[string]string `json:"keymap,omitempty"` // command -> chord
 	WordChars    string            `json:"wordChars"`
 	VaultLockMin int               `json:"vaultLockMin"` // minutes without use, 0 = never
-}
-
-type KeySend struct {
-	Chord string `json:"chord"`
-	Send  string `json:"send"`
 }
 
 // ConnectSec is how long a server that does not answer is tried for, in seconds.
@@ -310,6 +308,8 @@ func DefaultSettings() Settings {
 		KeepAlive:    KeepAlive{Seconds: 60},
 		ConnectSec:   ConnectSec,
 		RightClick:   "menu",
+		MiddleClick:  "paste",
+		OnEnd:        "auto",
 		PasteGuard:   "multiline",
 		BellStyle:    "visual",
 		ConfirmClose: true,

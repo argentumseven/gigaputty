@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, type Protection, type Rating } from './api';
+import { api, type CredentialStore, type Protection, type Rating, type SavedSecret } from './api';
 import type { Ask } from './bridge';
 import { attempt, set, toast, useApp } from './state';
 import { Btn, Field, Modal, Select, Switch, Text } from './ui';
@@ -13,9 +13,9 @@ function useProtection() {
   const [again, setAgain] = useState('');
   const [made, setMade] = useState(false);
   const [bound, setBound] = useState(false);
-  const [store, setStore] = useState<boolean>();
+  const [store, setStore] = useState<CredentialStore>();
   const [rating, setRating] = useState<Rating>();
-  useEffect(() => void api.VaultStore().then(setStore, () => setStore(false)), []);
+  useEffect(() => void api.VaultStore().then(setStore, (e) => setStore({ name: 'credential store', works: false, problem: e.message })), []);
   useEffect(() => {
     let old = false;
     const t = setTimeout(() => void api.RatePassphrase(pass).then((r) => old || setRating(r), () => {}), pass ? 120 : 0);
@@ -23,8 +23,8 @@ function useProtection() {
   }, [pass]);
   const clear = () => (setKind('passphrase'), setPass(''), setAgain(''), setMade(false), setBound(false));
   const suggest = () => void api.SuggestPassphrase().then((s) => (setPass(s), setAgain(''), setMade(true)));
-  const ok = kind === 'keyring' ? !!store : !!pass && !!rating?.ok && pass === again;
-  const value: Protection = kind === 'keyring' ? { passphrase: '', bound: false } : { passphrase: pass, bound: bound && !!store };
+  const ok = kind === 'keyring' ? !!store?.works : !!pass && !!rating?.ok && pass === again;
+  const value: Protection = kind === 'keyring' ? { passphrase: '', bound: false } : { passphrase: pass, bound: bound && !!store?.works };
   return { kind, setKind, pass, setPass, again, setAgain, made, setMade, bound, setBound, store, rating, clear, suggest, ok, value };
 }
 
@@ -39,7 +39,7 @@ function Choice({ c }: { c: ReturnType<typeof useProtection> }) {
     <>
       <div role="radiogroup" aria-label="What protects saved passwords" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {card('passphrase', 'A passphrase', 'Recommended. Nobody can open the vault without it, not even with a copy of your disk. You enter it once each time the program starts and after it has locked itself.')}
-        {card('keyring', 'The credential store of this computer', c.store === false ? 'This computer has none that works.' : 'Nothing to enter. But every program that you start can read the key there, so it does not protect against malicious software.', c.store === false)}
+        {card('keyring', c.store ? `The ${c.store.name}` : 'The credential store of this computer', c.store && !c.store.works ? `It does not work here: ${c.store.problem}.` : 'Nothing to enter: the key lies there, and your sign-in to this computer opens it. But every program that you start can read it as well, so it does not protect against malicious software.', !!c.store && !c.store.works)}
       </div>
       {c.kind === 'passphrase' && <>
         <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
@@ -50,8 +50,8 @@ function Choice({ c }: { c: ReturnType<typeof useProtection> }) {
         <span className="g" aria-live="polite">{c.made ? 'Write it down or put it into your password manager, then type it once more.' : c.rating?.text}</span>
         <Field label="The same again"><Text type="password" value={c.again} onChange={c.setAgain} /></Field>
         {c.again && !c.pass.startsWith(c.again) && <span className="warn">They differ.</span>}
-        {c.store && <Switch on={c.bound} onChange={c.setBound}>{bothNeeded}</Switch>}
-        {c.bound && c.store && <span className="g">A copy of the vault is of no use elsewhere, even with the passphrase. If this computer or your account on it is lost, the saved passwords are lost as well.</span>}
+        {c.store?.works && <Switch on={c.bound} onChange={c.setBound}>{bothNeeded}</Switch>}
+        {c.bound && c.store?.works && <span className="g">A copy of the vault is of no use elsewhere, even with the passphrase. If this computer or your account on it is lost, the saved passwords are lost as well.</span>}
         <span className="g">There is no way to get the passwords back when you forget the passphrase.</span>
       </>}
     </>
@@ -90,32 +90,84 @@ export function UnlockPopup({ problem }: { problem?: string }) {
   return <Unlock problem={problem} answer={answer} />;
 }
 
+const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+
+/** What is in the vault, by name. The secrets themselves are never shown. */
+function Saved({ count }: { count: number }) {
+  const [list, setList] = useState<SavedSecret[] | null>(null);
+  const [find, setFind] = useState('');
+  useEffect(() => void api.SavedSecrets().then((l) => setList(l ?? []), () => setList([])), [count]);
+  if (!list?.length) return null;
+  const f = find.toLowerCase();
+  const hits = list.filter((x) => `${x.kind} ${x.for}`.toLowerCase().includes(f));
+  const gone = list.filter((x) => x.gone);
+  return (
+    <>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <h2 className="h" style={{ flex: 1 }}>What is saved</h2>
+        {list.length > 6 && <Text label="Filter" placeholder="Filter" value={find} onChange={setFind} style={{ width: 170, height: 28 }} />}
+      </div>
+      <div className="list" style={{ maxHeight: 230 }}>
+        {hits.map((x) => <div key={x.key}><span className="cut" style={{ flex: 1 }}>{x.for}</span><span className="g">{x.kind}</span><Btn onClick={() => void attempt(api.DeleteSecrets([x.key]))}>Delete</Btn></div>)}
+        {!hits.length && <div className="g">Nothing fits.</div>}
+      </div>
+      {gone.length > 0 && <div><Btn onClick={() => void attempt(api.DeleteSecrets(gone.map((x) => x.key)))}>Delete {plural(gone.length, 'entry of something that was', 'entries of things that were')} deleted</Btn></div>}
+    </>
+  );
+}
+
+/** Whether the credential store works, and what it is for. */
+function Store({ used }: { used: boolean }) {
+  const [x, setX] = useState<CredentialStore | null>(null);
+  const [busy, setBusy] = useState(false);
+  const check = () => (setBusy(true), void api.VaultStore().then(setX, (e) => setX({ name: 'credential store', works: false, problem: e.message })).then(() => setBusy(false)));
+  useEffect(check, []);
+  if (!x) return null;
+  return (
+    <div className="entry" style={{ padding: '8px 10px' }}>
+      <span style={{ flex: 1 }}><strong style={{ fontWeight: 600 }}>{x.name[0].toUpperCase() + x.name.slice(1)}</strong> {x.works ? <span className="good">works</span> : <span className="warn">does not work</span>}<br />
+        <span className="g">{x.works ? (used ? 'A test entry was written, read and deleted. It holds one random key of the vault, never your passwords.' : 'A test entry was written, read and deleted. The vault does not use it now.') : `${x.problem}.`}</span></span>
+      <Btn disabled={busy} onClick={check}>Test again</Btn>
+    </div>
+  );
+}
+
 /** The page in the settings. */
 export function Passwords({ minutes, setMinutes }: { minutes: number; setMinutes: (n: number) => void }) {
   const v = useApp((s) => s.cfg.vault);
   const [now, setNow] = useState('');
   const [open, setOpen] = useState(false);
   const c = useProtection();
-  const kept = v.mode === 'passphrase' ? `They are encrypted with your passphrase${v.bound ? ' and a key in the credential store of this computer' : ''}.` : 'They are encrypted with a key in the credential store of this computer. Every program that you start can read it.';
+  const where = c.store?.name ?? 'credential store of this computer';
+  const kept = v.mode === 'passphrase' ? `Encrypted with your passphrase${v.bound ? ` and with a key in the ${where}` : ''}.` : `Encrypted with a key in the ${where}. Every program that you start can read that key.`;
   const save = () => void attempt(api.VaultProtect(now, c.value).then(() => true)).then((ok) => {
     if (!ok) return;
     setNow(''); c.clear(); setOpen(false);
-    toast(c.kind === 'passphrase' ? 'The passphrase is set' : 'The credential store protects the vault now');
+    toast(c.kind === 'passphrase' ? 'The passphrase is set' : `The ${where} protects the vault now`);
   });
   return (
     <>
-      <span>{v.mode === '' ? 'No passwords are saved yet.' : v.locked ? `The vault is locked. ${kept}` : `${v.items} ${v.items === 1 ? 'password is' : 'passwords are'} saved. ${kept}`}</span>
-      {v.error && <span className="bad">{v.error}</span>}
-      {v.weak && <span className="warn">Your passphrase is easy to guess. Choose a stronger one.</span>}
-      {v.mode === 'passphrase' && <Field label="Lock it when the program is not used" style={{ width: 240 }}><Select value={String(minutes)} options={[['1', 'After 1 minute'], ['5', 'After 5 minutes'], ['15', 'After 15 minutes'], ['30', 'After 30 minutes'], ['60', 'After an hour'], ['0', 'Never']]} onChange={(n) => setMinutes(+n)} /></Field>}
-      {!open ? <div><Btn onClick={() => setOpen(true)}>{v.mode === '' ? 'Set it up now' : 'Change the protection'}</Btn></div> : (
-        <div role="group" aria-label="Protection" style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 520 }}>
+      <div className="state">
+        <strong>{v.error ? 'The vault has a problem' : v.mode === '' ? 'No vault yet' : v.locked ? 'The vault is locked' : plural(v.items, 'password is saved', 'passwords are saved')}</strong>
+        <span className="g">{v.mode === '' ? 'It is made when you save the first password. You can also set it up now.' : kept}</span>
+        {v.error && <span className="bad">{v.error}</span>}
+        {v.weak && <span className="warn">Your passphrase is easy to guess. Choose a stronger one.</span>}
+        <span style={{ display: 'flex', gap: 8, paddingTop: 5 }}>
+          {v.mode === 'passphrase' && (v.locked ? <Btn pri onClick={() => set({ popup: { kind: 'unlock' } })}>Unlock…</Btn> : <Btn icon="lock" onClick={() => void attempt(api.VaultLock())}>Lock it now</Btn>)}
+          {!open && !v.error && <Btn pri={v.mode === ''} onClick={() => setOpen(true)}>{v.mode === '' ? 'Set it up…' : 'Change the protection…'}</Btn>}
+        </span>
+      </div>
+      {open && (
+        <div role="group" aria-label="Protection" style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 560 }}>
           {v.mode === 'passphrase' && <Field label="Passphrase in use now"><Text auto type="password" value={now} onChange={setNow} /></Field>}
           <Choice c={c} />
           <div style={{ display: 'flex', gap: 8 }}><Btn pri disabled={!c.ok || (v.mode === 'passphrase' && !now)} onClick={save}>Use this</Btn><Btn onClick={() => (setNow(''), c.clear(), setOpen(false))}>Cancel</Btn></div>
         </div>
       )}
-      {v.mode !== '' && <div style={{ borderTop: '1px solid var(--line)', paddingTop: 14 }}><Btn onClick={() => set({ popup: { kind: 'confirm', title: 'Delete all saved passwords?', text: 'They cannot be brought back. Sessions stay.', ok: 'Delete', danger: true, run: () => void attempt(api.VaultReset()) } })}>Delete all passwords</Btn></div>}
+      {v.mode === 'passphrase' && <Field label="Lock it when the program is not used" style={{ width: 240 }}><Select label="Lock it when the program is not used" value={String(minutes)} options={[['1', 'After 1 minute'], ['5', 'After 5 minutes'], ['15', 'After 15 minutes'], ['30', 'After 30 minutes'], ['60', 'After an hour'], ['0', 'Never']]} onChange={(n) => setMinutes(+n)} /></Field>}
+      {!open && <Store used={v.mode === 'keyring' || !!v.bound} />}
+      {v.mode !== '' && !v.locked && <Saved count={v.items} />}
+      {v.mode !== '' && <div style={{ borderTop: '1px solid var(--line)', paddingTop: 14 }}><Btn onClick={() => set({ popup: { kind: 'confirm', title: 'Delete all saved passwords?', text: 'They cannot be brought back. Sessions stay.', ok: 'Delete', danger: true, run: () => void attempt(api.VaultReset()) } })}>Delete all passwords…</Btn></div>}
     </>
   );
 }

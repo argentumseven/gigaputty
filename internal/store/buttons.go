@@ -27,17 +27,29 @@ func b(label, value, color, tip string) model.Button {
 	return model.Button{Label: label, Value: value, Color: color, Tooltip: tip, Confirm: color == cDanger}
 }
 
+// c makes a button for something the program does itself. The names are those of
+// frontend/src/commands.ts.
+func c(label, command, tip string) model.Button {
+	return model.Button{Label: label, Action: "command", Value: command, Tooltip: tip}
+}
+
 // BuiltinBars returns the button bars shipped with the program.
 func BuiltinBars() []model.ButtonBar {
 	return []model.ButtonBar{
 		bar("general", "General",
-			b("Ctrl+C", `\x03`, cNav, "Interrupt"),
-			b("Ctrl+Z", `\x1a`, cNav, "Suspend, or leave configuration mode"),
-			b("Break", `{{break}}`, cNav, "Send a serial, SSH or telnet break"),
-			b("Username", `{{username}}\r`, cSafe, "Type the login name of this session"),
-			b("Password", `{{password}}\r`, cSafe, "Type the saved password of this session"),
-			b("Paste", `\v`, cSafe, "Type the clipboard"),
-			b("Time", `{{date}} {{time}}`, cSafe, "Type the current date and time"),
+			c("Connect…", "open", "Open a session, a shell or an address in an empty tile"),
+			c("Reconnect", "connect", "Connect again after the session has ended"),
+			c("Duplicate", "duplicate", "Open the same session a second time"),
+			c("Split right", "split-right", ""),
+			c("Split below", "split-below", ""),
+			c("Find", "find", "Search the output"),
+			c("Copy output", "copy-all", "Copy all of the output, not only what is on screen"),
+			c("Clear", "clear", "Clear the screen and the history"),
+			c("Log", "log", "Write the output to a file, or stop doing so"),
+			c("Files", "files", "Copy files over the same connection"),
+			c("Tunnels", "tunnels", "Forward ports"),
+			c("Type into all", "broadcast", "What is typed goes to all tiles on screen"),
+			c("Record", "record", "Make a button of what is typed"),
 		),
 		bar("cisco-ios", "Cisco IOS",
 			b("Enable", `enable\r{{wait:[Pp]assword:}}{{enable}}\r`, cNav, "Enter privileged mode with the saved enable password"),

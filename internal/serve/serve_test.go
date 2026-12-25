@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -178,17 +179,20 @@ func TestHTTP(t *testing.T) {
 	g, p := curl("http", "admin:pw")
 	clients(t, Options{Kind: HTTP, User: "admin", Password: "pw"}, g, p)
 	_, _, port, _ := start(t, Options{Kind: HTTP, User: "admin", Password: "pw", Write: true})
-	out, _ := run(t, "", "curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "http://127.0.0.1:"+port+"/image.bin")
+	out, _ := run(t, "", "curl", "-sS", "-o", os.DevNull, "-w", "%{http_code}", "http://127.0.0.1:"+port+"/image.bin")
 	if out != "401" {
 		t.Errorf("no password: %s", out)
 	}
-	out, _ = run(t, "x", "curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "-u", "admin:pw", "-H", "Origin: https://evil.example", "-T", "-", "http://127.0.0.1:"+port+"/x")
+	out, _ = run(t, "x", "curl", "-sS", "-o", os.DevNull, "-w", "%{http_code}", "-u", "admin:pw", "-H", "Origin: https://evil.example", "-T", "-", "http://127.0.0.1:"+port+"/x")
 	if out != "403" {
 		t.Errorf("from a web page: %s", out)
 	}
 }
 
 func TestSCP(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the password comes from a shell script")
+	}
 	ask := filepath.Join(t.TempDir(), "ask")
 	os.WriteFile(ask, []byte("#!/bin/sh\necho pw\n"), 0o755)
 	t.Setenv("SSH_ASKPASS", ask)
