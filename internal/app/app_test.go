@@ -538,10 +538,23 @@ func TestVaultAsks(t *testing.T) {
 	if l := a.State().Credentials; len(l) != 0 {
 		t.Errorf("a login without its password was saved: %+v", l)
 	}
+	// Whoever says so gets everything but the password saved.
+	w.says("vault-new", map[string]bool{"no": true})
+	c, err := a.SaveCredential(model.Credential{Name: "y", Username: "u"}, &pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := a.vault.Get("cred:" + c.ID + ":password"); v != "pw" || a.vault.Status().Mode != vault.ModeNone {
+		t.Error("the password is not there until the end, or it is saved")
+	}
+	if err := a.DeleteCredential(c.ID); err != nil {
+		t.Fatal(err)
+	}
 	w.mu.Lock()
+	w.asked = w.asked[:1]
 	w.reply["vault-new"], w.reply["vault"] = protection, protection.Passphrase
 	w.mu.Unlock()
-	c, err := a.SaveCredential(model.Credential{Name: "x", Username: "u"}, &pw)
+	c, err = a.SaveCredential(model.Credential{Name: "x", Username: "u"}, &pw)
 	if err != nil {
 		t.Fatal(err)
 	}

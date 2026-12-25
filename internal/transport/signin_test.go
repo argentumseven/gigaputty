@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -522,5 +523,16 @@ func TestStrongOnly(t *testing.T) {
 	}
 	if len(p.weak) != 0 {
 		t.Error("the user is asked about something that is turned off")
+	}
+}
+
+func TestStrongOnlyTLS(t *testing.T) {
+	o, _ := options(t, model.Session{Protocol: "telnets", Host: "h"})
+	if c := TLSConfig(t.Context(), o); c.MinVersion != tls.VersionTLS10 {
+		t.Error("old equipment cannot be reached")
+	}
+	o.StrongOnly = true
+	if c := TLSConfig(t.Context(), o); c.MinVersion < tls.VersionTLS12 || c.CipherSuites != nil {
+		t.Error("old TLS is used")
 	}
 }

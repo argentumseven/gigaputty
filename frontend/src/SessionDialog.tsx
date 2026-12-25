@@ -218,10 +218,10 @@ export function SessionDialog({ first }: { first: Session }) {
             <div style={row}>
               <Field label="Name" style={{ flex: '1 1 180px' }}><Text value={x.name} placeholder={x.host} onChange={(name) => up({ name })} /></Field>
               <Field label="Folder" style={{ flex: '1 1 180px' }}><Text list="folders" value={x.folder ?? ''} placeholder="Campus/Core" onChange={(folder) => up({ folder })} /><datalist id="folders">{cfg.folders?.map((f) => <option key={f} value={f} />)}</datalist></Field>
-              <Field label="Colour" style={{ flex: '0 0 122px' }}><ColorPick label="Colour" value={x.color ?? ''} onChange={(color) => up({ color })} /></Field>
+              <Field label="Color" style={{ flex: '0 0 122px' }}><ColorPick label="Color" value={x.color ?? ''} onChange={(color) => up({ color })} /></Field>
             </div>
             <Scale value={x.criticality ?? 0} onChange={(n) => up({ criticality: n || undefined })} />
-            <Switch on={!!x.production} onChange={(production) => up({ production })}>Production: mark it, and ask before a button or a paste changes something</Switch>
+            <Switch on={!!x.production} onChange={(production) => up({ production })}>Production: mark it, and ask before buttons and before pastes with a line break</Switch>
             <Switch on={!!x.autoReconnect} onChange={(autoReconnect) => up({ autoReconnect })}>Connect again by itself when the connection breaks</Switch>
             <Field label="Notes"><textarea className="f" value={x.notes ?? ''} onChange={(e) => up({ notes: e.target.value })} style={{ height: 66, padding: '7px 10px', resize: 'vertical' }} /></Field>
           </>}

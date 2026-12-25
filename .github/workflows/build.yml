@@ -61,7 +61,6 @@ jobs:
           - { runner: ubuntu-24.04, os: windows, arch: amd64 }
           - { runner: ubuntu-24.04, os: windows, arch: arm64 }
           - { runner: ubuntu-24.04, os: linux, arch: amd64 }
-          - { runner: macos-latest, os: darwin, arch: arm64 }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -75,6 +74,25 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gigaputty-${{ matrix.os }}-${{ matrix.arch }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
+  # Apart, because its runners are scarce and the test of the window waits.
+  mac:
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: go run ./internal/pack -os darwin -arch arm64 -version ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0' }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gigaputty-darwin-arm64
           path: |
             dist/*.zip
             dist/*.tar.gz

@@ -45,14 +45,18 @@ func (d *Dialer) Close() {
 
 // TLSConfig accepts servers with a valid certificate or one the user trusts.
 func TLSConfig(ctx context.Context, o *Options) *tls.Config {
-	var suites []uint16
-	for _, s := range append(tls.CipherSuites(), tls.InsecureCipherSuites()...) {
-		suites = append(suites, s.ID)
+	var suites []uint16 // nil = the good ones
+	oldest := uint16(tls.VersionTLS12)
+	if !o.StrongOnly {
+		oldest = tls.VersionTLS10
+		for _, s := range append(tls.CipherSuites(), tls.InsecureCipherSuites()...) {
+			suites = append(suites, s.ID)
+		}
 	}
 	return &tls.Config{
 		ServerName:         o.Session.Host,
 		InsecureSkipVerify: true, // verified below, with a prompt as fallback
-		MinVersion:         tls.VersionTLS10,
+		MinVersion:         oldest,
 		CipherSuites:       suites,
 		ClientSessionCache: tls.NewLRUClientSessionCache(8),
 		VerifyConnection: func(cs tls.ConnectionState) error {

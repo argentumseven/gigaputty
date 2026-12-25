@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
+	"github.com/argentumseven/gigaputty/internal/transport"
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
@@ -41,18 +43,34 @@ func (s secrets) Get(key string) (string, bool) {
 }
 
 // keep stores a password. A vault that is locked, or that needs a passphrase
-// because the system has no place for its key, asks for it.
+// because the system has no place for its key, asks for it. When the user does
+// not want to save it after all, or must not, it is good until the program ends.
 func (a *App) keep(ctx context.Context, tab, key, value string) error {
+	forNow := func(why string) error {
+		a.vault.Remember(key, value)
+		a.shell.Emit("notice", map[string]any{"tab": tab, "text": why + ". It is used until the program ends"})
+		return nil
+	}
+	if a.allowed("savedPasswords") != nil {
+		return forNow("The password is not saved, because the administrator of this computer has turned that off")
+	}
 	for {
 		err := a.vault.Set(key, value)
 		if !errors.Is(err, vault.ErrSetup) && !errors.Is(err, vault.ErrLocked) {
 			return err
 		}
-		if a.openVault(ctx, tab) != nil {
-			return errors.New("the password was not saved")
+		switch err := a.openVault(ctx, tab); {
+		case errors.Is(err, errNotSaved):
+			return forNow("The password is not saved")
+		case errors.Is(err, transport.ErrCanceled):
+			return err
+		case err != nil:
+			return fmt.Errorf("the password was not saved: %w", err)
 		}
 	}
 }
+
+var errNotSaved = errors.New("not saved")
 
 func (a *App) openVault(ctx context.Context, tab string) error {
 	a.vaultAsk.Lock()
@@ -68,11 +86,17 @@ func (a *App) openVault(ctx context.Context, tab string) error {
 		}
 		var err error
 		if s.Mode == vault.ModeNone {
-			var p vault.Protection
+			var p struct {
+				vault.Protection
+				No bool `json:"no"` // do not save it
+			}
 			if err := a.ask(ctx, tab, "vault-new", map[string]any{"problem": problem}, &p); err != nil {
 				return err
 			}
-			err = a.vault.Protect("", p)
+			if p.No {
+				return errNotSaved
+			}
+			err = a.vault.Protect("", p.Protection)
 		} else {
 			var pass string
 			if err := a.ask(ctx, tab, "vault", map[string]any{"problem": problem}, &pass); err != nil {

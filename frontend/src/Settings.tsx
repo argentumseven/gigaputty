@@ -33,7 +33,7 @@ export function SettingsDialog({ first }: { first: string }) {
   const term = (p: Partial<Values['terminal']>) => put({ terminal: { ...t, ...p } });
   const log = (p: Partial<Values['logging']>) => put({ logging: { ...v.logging, ...p } });
   return (
-    <Modal title="Settings" width={920} onClose={() => set({ dialog: null })} foot={<><span className="g cut" title={cfg.dir} style={{ flex: 1 }}>GigaPuTTY {cfg.version}. Everything is kept in {cfg.dir}</span><Btn pri onClick={() => set({ dialog: null })}>Done</Btn></>}>
+    <Modal title="Settings" width={920} onClose={() => set({ dialog: null })} foot={<><span className="g cut" title={cfg.dir} style={{ flex: 1 }}>GigaPuTTY {cfg.version}. Everything is kept in {cfg.dir}{cfg.policy.off?.length ? <span title={`${cfg.policy.source}\n${cfg.policy.off.join('\n')}`}>. Your administrator has turned off {cfg.policy.off.length === 1 ? 'one feature' : `${cfg.policy.off.length} features`}</span> : null}</span><Btn pri onClick={() => set({ dialog: null })}>Done</Btn></>}>
       <div className="pages">
         <nav aria-label="Settings">{pages.map((p, i) => (p ? <button type="button" key={p[0]} className={'nav' + (page === p[0] ? ' y' : '')} aria-current={page === p[0]} onClick={() => setPage(p[0])}><Ic n={p[2]} s={14} />{p[1]}</button> : <div key={i} className="rule" />))}</nav>
         <div className="page" key={page}>
@@ -264,7 +264,7 @@ function Hosts() {
         <Text label="Filter" placeholder="Filter by name, address or key" value={find} onChange={setFind} style={{ flex: '0 1 260px', height: 29 }} />
         <span className="g" style={{ flex: 1 }}>{f ? `${hits.length} of ${list.length}` : ''}</span>
         <Btn icon="plus" onClick={() => setOwn({ hosts: '', key: '' })}>Authority</Btn>
-        <Btn disabled={!list.length} onClick={(e) => (authorities ? openMenu(e.currentTarget, 'Forget', [{ name: `The ${servers} servers`, off: !servers, run: () => wipe(false) }, { name: 'The authorities as well', danger: true, run: () => wipe(true) }]) : wipe(false))}>Forget all…</Btn>
+        <Btn disabled={!list.length} onClick={(e) => (authorities ? openMenu(e.currentTarget, 'Forget', [{ name: servers ? `The ${servers} servers` : 'No servers', off: !servers, run: () => wipe(false) }, { name: 'The authorities as well', danger: true, run: () => wipe(true) }]) : wipe(false))}>Forget all…</Btn>
       </div>
       {own && (
         <div className="box" role="group" aria-label="Authority">

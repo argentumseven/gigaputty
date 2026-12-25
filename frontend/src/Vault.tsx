@@ -63,7 +63,7 @@ export function NewVault({ a, answer }: { a: Ask; answer: (v: unknown) => void }
   const c = useProtection();
   const no = () => answer(null);
   return (
-    <Modal width={520} title="What protects saved passwords?" onClose={no} onSubmit={() => c.ok && answer(c.value)} foot={<><Btn onClick={no}>Do not save the password</Btn><Btn pri type="submit" disabled={!c.ok}>Create the vault</Btn></>}>
+    <Modal width={520} title="What protects saved passwords?" onClose={no} onSubmit={() => c.ok && answer(c.value)} foot={<><Btn onClick={() => answer({ no: true })}>Do not save the password</Btn><Btn pri type="submit" disabled={!c.ok}>Create the vault</Btn></>}>
       {a.question.problem && <span className="bad">{a.question.problem}</span>}
       <Choice c={c} />
     </Modal>

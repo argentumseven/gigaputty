@@ -230,7 +230,7 @@ function RuleForm({ set: x, r, save, words, setWords, gone }: { set: RuleSet; r:
         {!d.literal && <Switch on={words} onChange={setWords}>Click words in the preview to add them</Switch>}
         <Switch on={!!d.matchCase} onChange={(matchCase) => edit({ matchCase })}>Match case</Switch>
       </div>
-      {groups > 0 && <Field label="Colour"><Select value={String(d.group ?? 0)} options={[['0', 'Everything that matches'], ...Array.from({ length: groups }, (_, i) => [String(i + 1), `Only the part in bracket ${i + 1}`] as [string, string])]} onChange={(g) => edit({ group: +g || undefined })} /></Field>}
+      {groups > 0 && <Field label="Color"><Select value={String(d.group ?? 0)} options={[['0', 'Everything that matches'], ...Array.from({ length: groups }, (_, i) => [String(i + 1), `Only the part in bracket ${i + 1}`] as [string, string])]} onChange={(g) => edit({ group: +g || undefined })} /></Field>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--line)', paddingTop: 13 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Seg label="What to color" value={back ? 'b' : 't'} onChange={(v) => setBack(v === 'b')} options={[['t', 'Text'], ['b', 'Background']]} />
