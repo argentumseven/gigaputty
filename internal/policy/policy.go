@@ -2,9 +2,9 @@
 // user cannot change it: it is in a place that only administrators can write.
 //
 // Windows: values below HKEY_LOCAL_MACHINE\SOFTWARE\Policies\GigaPuTTY, a DWORD
-// of 0 turns a feature off, PythonIndex and PythonData are texts.
+// of 0 turns a feature off.
 // Others: /etc/gigaputty/policy.json, which must belong to root, such as
-// {"off": ["insecureProtocols", "python"], "pythonIndex": "https://…"}.
+// {"off": ["insecureProtocols", "python"]}.
 package policy
 
 import (
@@ -28,11 +28,9 @@ var Names = map[string]string{
 
 // Policy is what applies on this computer.
 type Policy struct {
-	Source      string   `json:"source"` // where it comes from, "" = there is none
-	Off         []string `json:"off"`
-	PythonIndex string   `json:"pythonIndex,omitempty"`
-	PythonData  string   `json:"pythonData,omitempty"`
-	Problem     string   `json:"problem,omitempty"`
+	Source  string   `json:"source"` // where it comes from, "" = there is none
+	Off     []string `json:"off"`
+	Problem string   `json:"problem,omitempty"`
 }
 
 // Load reads the policy. One that is there but cannot be read turns everything

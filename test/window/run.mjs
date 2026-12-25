@@ -59,7 +59,14 @@ async function start() {
 // The same option by the other documented way, for loaders that ignore the variable.
 powershell(`$k='HKCU:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments'; New-Item -Path $k -Force | Out-Null; Set-ItemProperty -Path $k -Name '${path.basename(exe)}' -Value '--remote-debugging-port=${port}'`);
 
+// As on a network without a way out. What stays on this computer is not blocked.
+const views = powershell(`(Get-ChildItem 'C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application' -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'msedgewebview2.exe') }).FullName`).split(/\r?\n/).filter(Boolean);
+for (const f of [exe, ...views.map((v) => path.join(v, 'msedgewebview2.exe'))]) powershell(`New-NetFirewallRule -DisplayName 'gigaputty test' -Direction Outbound -Action Block -Program '${f}' | Out-Null`);
+/** Connections of the program itself to anywhere else. */
+const outside = () => powershell(`Get-NetTCPConnection -OwningProcess ${p.pid} -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Listen' -and $_.RemoteAddress -notin '127.0.0.1','::1','0.0.0.0','::' } | ForEach-Object { "$($_.RemoteAddress):$($_.RemotePort) $($_.State)" }`);
+
 let { p, page, browser } = await start();
+ok('the start connects to nothing', outside() === '', outside());
 const shot = (n) => page.screenshot({ path: path.join(out, `${n}.png`) });
 const heads = () => page.locator('main .tilehd').count();
 /** Opens a shell with the button of an empty tile. */
@@ -138,6 +145,8 @@ try {
   await sleep(500);
   ok('the program still runs', p.alive());
 
+  ok('nothing was connected to', outside() === '', outside());
+
   // Looks and settings.
   await page.keyboard.press('Control+,');
   const d = page.getByRole('dialog', { name: 'Settings' });
@@ -166,14 +175,19 @@ try {
   ok('without an error', p.exitCode === 0, `code ${p.exitCode}`);
   await browser.close().catch(() => {});
 
-  // The second start must not report a crash.
+  // The second start must not report a crash. It uses a web view that lies next
+  // to the program, for computers where none is installed.
   await sleep(1500);
+  const own = path.join(path.dirname(exe), 'webview2');
+  if (views.length) fs.cpSync(views.at(-1), path.join(own, path.basename(views.at(-1))), { recursive: true });
   ({ p, page, browser } = await start());
   await page.waitForSelector('.launch, .xterm', { timeout: 60000 });
   await sleep(800);
   ok('no crash is reported at the next start', !(await page.getByText('ended on its own').count()));
   ok('no crash report', !fs.readdirSync(dir).some((f) => /^crash-/.test(f)));
   await shot('14-second-start');
+  const used = powershell(`(Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq ${p.pid} -and $_.Name -eq 'msedgewebview2.exe' }).ExecutablePath`);
+  ok('the web view next to the program is used', used.toLowerCase().startsWith(own.toLowerCase()), used);
 } catch (e) {
   ok('the test runs to its end', false, `${e.message}, the program ${p.alive() ? 'runs' : `ended with ${p.exitCode}`}`);
   await shot('99-failed').catch(() => {});

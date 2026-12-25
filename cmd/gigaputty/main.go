@@ -144,8 +144,9 @@ func run(dir string) error {
 		},
 		OnShutdown:         func(context.Context) { a.Shutdown() },
 		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: "gigaputty-" + dir, OnSecondInstanceLaunch: func(options.SecondInstanceData) { <-w.ready; runtime.WindowUnminimise(w.ctx); runtime.Show(w.ctx) }},
-		Windows:            &windows.Options{WebviewUserDataPath: filepath.Join(dir, "webview"), IsZoomControlEnabled: false, DisablePinchZoom: true, DLLSearchPaths: windows.DLLSearchSystem32},
-		Mac:                &mac.Options{About: &mac.AboutInfo{Title: "GigaPuTTY", Message: "Version " + app.Version}},
-		Linux:              &linux.Options{ProgramName: "gigaputty"},
+		Windows: &windows.Options{WebviewBrowserPath: ownView(), Messages: &windows.Messages{Error: "GigaPuTTY cannot start", ContactAdmin: noView, Webview2NotInstalled: noView, InvalidFixedWebview2: noView,
+			WebView2ProcessCrash: "The web view has crashed. Start GigaPuTTY again."}, WebviewUserDataPath: filepath.Join(dir, "webview"), IsZoomControlEnabled: false, DisablePinchZoom: true, DLLSearchPaths: windows.DLLSearchSystem32},
+		Mac:   &mac.Options{About: &mac.AboutInfo{Title: "GigaPuTTY", Message: "Version " + app.Version}},
+		Linux: &linux.Options{ProgramName: "gigaputty"},
 	})
 }

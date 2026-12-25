@@ -38,9 +38,7 @@ func read(path string, owner uint32) (Policy, error) {
 		return p, err
 	}
 	var v struct {
-		Off         []string `json:"off"`
-		PythonIndex string   `json:"pythonIndex"`
-		PythonData  string   `json:"pythonData"`
+		Off []string `json:"off"`
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
@@ -52,6 +50,6 @@ func read(path string, owner uint32) (Policy, error) {
 			return p, errors.New("it turns off something that is not known: " + n)
 		}
 	}
-	p.Off, p.PythonIndex, p.PythonData = v.Off, v.PythonIndex, v.PythonData
+	p.Off = v.Off
 	return p, nil
 }

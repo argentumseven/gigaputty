@@ -9,13 +9,13 @@ import { ago, grid, Head, Prod } from './parts';
 
 export const kinds: Record<string, { name: string; about: string; sub: string; url: string }> = {
   ansible: { name: 'Ansible', about: 'Job templates of AWX or Automation Platform, or playbooks in a folder', sub: 'Playbooks and job templates, limited to your open sessions', url: 'https://awx.example.net' },
-  terraform: { name: 'Terraform', about: 'Workspaces and plans of HCP Terraform or Enterprise, or a folder with a configuration', sub: 'Workspaces, plans and outputs', url: 'https://app.terraform.io' },
+  terraform: { name: 'Terraform', about: 'Workspaces and plans of HCP Terraform or Enterprise, or a folder with a configuration', sub: 'Workspaces, plans and outputs', url: 'https://terraform.example.net' },
   netbox: { name: 'NetBox', about: 'Devices and virtual machines become sessions', sub: 'Sessions built from an inventory and kept up to date', url: 'https://netbox.example.net' },
   aws: { name: 'AWS', about: 'EC2 instances become sessions', sub: 'Sessions built from running instances and kept up to date', url: '' },
   proxmox: { name: 'Proxmox', about: 'Virtual machines and containers become sessions', sub: 'Sessions built from machines and kept up to date', url: 'https://pve-01.example.net:8006' },
   vault: { name: 'Vault', about: 'Passwords and signed SSH certificates when a session connects', sub: 'Credentials fetched at connect time, never written to disk', url: 'https://vault.example.net:8200' },
 };
-export const blankConnection = (kind: string, wsl: boolean): Connection => ({ id: '', kind, name: kinds[kind].name, url: kind === 'terraform' ? kinds.terraform.url : '', on: kind === 'ansible' && wsl ? 'wsl' : '', refreshMin: ['netbox', 'aws', 'proxmox'].includes(kind) ? 60 : 0 });
+export const blankConnection = (kind: string, wsl: boolean): Connection => ({ id: '', kind, name: kinds[kind].name, url: '', on: kind === 'ansible' && wsl ? 'wsl' : '', refreshMin: ['netbox', 'aws', 'proxmox'].includes(kind) ? 60 : 0 });
 
 type Up = (p: Partial<Connection>) => void;
 const wide = { flex: '1 1 210px' } as const;

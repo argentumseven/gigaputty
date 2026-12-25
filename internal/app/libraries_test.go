@@ -2,11 +2,8 @@ package app
 
 import (
 	"archive/zip"
-	"crypto/sha256"
 	"fmt"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,15 +63,19 @@ func TestLibraries(t *testing.T) {
 	if _, err := os.Stat(a.pythonDir()); err == nil {
 		t.Error("looking makes an environment")
 	}
-	for _, bad := range []string{"--index-url=https://a.example", "git+https://a.example/x", "../x", "/tmp/x", "x y", "-r list", "x @ https://a.example/x.whl", "https://a.example/x.whl", "x; y"} {
-		if _, err := a.PlanLibraries([]string{bad}, "", "", false); err == nil || !strings.Contains(err.Error(), "not the name") {
-			t.Errorf("%q: %v", bad, err)
-		}
+	if i := a.Python(); !strings.Contains(i.Fetch, "pip download NAME") || !strings.Contains(i.Fetch, "--platform ") {
+		t.Errorf("no way to get files: %q", i.Fetch)
 	}
 	dir := t.TempDir()
+	if _, err := a.PlanLibraries(dir); err == nil {
+		t.Error("an empty folder has libraries")
+	}
 	wheel(t, dir, "gpdemo", "1.0", "gpneeded")
+	if _, err := a.PlanLibraries(dir); err == nil || !strings.Contains(err.Error(), "gpneeded is needed") {
+		t.Errorf("a missing library is not named: %v", err)
+	}
 	wheel(t, dir, "gpneeded", "2.0", "")
-	p, err := a.PlanLibraries([]string{"gpdemo"}, "", dir, false)
+	p, err := a.PlanLibraries(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,18 @@ func TestLibraries(t *testing.T) {
 	if a.InstallLibraries("other") == nil {
 		t.Error("something else than the plan is installed")
 	}
-	if p, err = a.PlanLibraries([]string{"gpdemo"}, "", dir, false); err != nil {
+	if p, err = a.PlanLibraries(dir); err != nil {
+		t.Fatal(err)
+	}
+	// Another file under the same name than the one that was shown is refused.
+	f, _ := os.OpenFile(filepath.Join(dir, "gpdemo-1.0-py3-none-any.whl"), os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString("x")
+	f.Close()
+	if err := a.InstallLibraries(p.ID); err == nil || len(a.Python().Packages) != 1 {
+		t.Errorf("a changed file is installed: %v", err)
+	}
+	wheel(t, dir, "gpdemo", "1.0", "gpneeded")
+	if p, err = a.PlanLibraries(dir); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.InstallLibraries(p.ID); err != nil {
@@ -120,14 +132,19 @@ func TestLibraries(t *testing.T) {
 	}
 	w.wait("the output", func() bool { return strings.Contains(strings.Join(w.prints, "\n"), "uses 1.0 [1] helper") })
 
-	// A list keeps the hashes, and another file under the same name is refused.
-	list := filepath.Join(t.TempDir(), "list.txt")
-	if err := a.SaveLibraryList(list); err != nil {
-		t.Fatal(err)
+	// A newer file replaces what is installed, and nothing else changes.
+	wheel(t, dir, "gpdemo", "1.1", "gpneeded")
+	if p, err = a.PlanLibraries(dir); err != nil || len(p.Items) != 1 || p.Items[0].Was != "1.0" || p.Items[0].Version != "1.1" || !p.Items[0].Wanted {
+		t.Fatalf("%+v, %v", p, err)
 	}
-	b, _ := os.ReadFile(list)
-	if strings.Count(string(b), "--hash=sha256:") != 2 {
-		t.Errorf("%s", b)
+	wheel(t, dir, "gpneeded", "2.1", "")
+	if p, err = a.PlanLibraries(dir); err != nil || len(p.Items) != 2 || p.Items[0].Wanted == p.Items[1].Wanted {
+		t.Fatalf("an update makes a library chosen: %+v, %v", p, err)
+	}
+	// One that names an address would be fetched from there.
+	wheel(t, dir, "gpaway", "1.0", "gpother @ https://a.example/gpother-1.0-py3-none-any.whl")
+	if _, err := a.PlanLibraries(dir); err == nil || !strings.Contains(err.Error(), "address of its own") {
+		t.Errorf("a library can point elsewhere: %v", err)
 	}
 	if err := a.RemoveLibraries([]string{"gpneeded"}); err == nil {
 		t.Error("a library that another one needs is removed")
@@ -138,21 +155,6 @@ func TestLibraries(t *testing.T) {
 	if s := names(); !strings.HasPrefix(s, " pip==") {
 		t.Errorf("left over: %s", s)
 	}
-	if p, err := a.PlanLibraries(nil, list, dir, false); err != nil || len(p.Items) != 2 {
-		t.Errorf("%+v, %v", p, err)
-	} else if p.Items[0].Hash != fmt.Sprintf("%x", sha256.Sum256(must(os.ReadFile(filepath.Join(dir, "gpdemo-1.0-py3-none-any.whl"))))) {
-		t.Error("another hash")
-	}
-	f, _ := os.OpenFile(wheel(t, dir, "gpdemo", "1.0", "gpneeded"), os.O_APPEND|os.O_WRONLY, 0)
-	f.WriteString("x")
-	f.Close()
-	if _, err := a.PlanLibraries(nil, list, dir, false); err == nil || !strings.Contains(strings.ToLower(err.Error()), "hash") {
-		t.Errorf("a changed file is taken: %v", err)
-	}
-	os.WriteFile(list, []byte("--index-url https://a.example/simple\ngpdemo\n"), 0o600)
-	if _, err := a.PlanLibraries(nil, list, dir, false); err == nil || !strings.Contains(err.Error(), "no library") {
-		t.Errorf("a list can change where things come from: %v", err)
-	}
 	if err := a.ResetLibraries(); err != nil {
 		t.Fatal(err)
 	}
@@ -161,52 +163,17 @@ func TestLibraries(t *testing.T) {
 	}
 }
 
-func must[T any](v T, err error) T {
-	if err != nil {
-		panic(err)
-	}
-	return v
-}
-
-func TestKnownFlaws(t *testing.T) {
+func TestFetchCommand(t *testing.T) {
 	t.Parallel()
-	var asked []string
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/pypi/old-lib/json":
-			io.WriteString(w, `{"info": {"version": "2.0"}, "vulnerabilities": []}`)
-		case "/pypi/old-lib/1.0/json":
-			asked = append(asked, r.Header.Get("User-Agent"))
-			io.WriteString(w, `{"info": {"version": "1.0"}, "vulnerabilities": [
-				{"id": "GHSA-1", "aliases": ["CVE-2024-1", "PYSEC-1"], "details": "Bad", "fixed_in": ["1.1"], "link": "https://osv.dev/1", "withdrawn": null},
-				{"id": "PYSEC-1", "aliases": ["CVE-2024-1"], "details": "The same", "fixed_in": ["1.1"], "link": "javascript:x"},
-				{"id": "PYSEC-2", "aliases": [], "details": "Taken back", "withdrawn": "2024-01-01T00:00:00Z"}]}`)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-	list := []Library{{Name: "Old_Lib", Version: "1.0"}}
-	if err := lookUp(t.Context(), srv.Client(), srv.URL+"/pypi", list); err != nil {
-		t.Fatal(err)
-	}
-	if l := list[0]; l.Latest != "2.0" || len(l.Flaws) != 1 || l.Flaws[0].ID != "CVE-2024-1" || l.Checked == "" {
-		t.Errorf("%+v", l)
-	}
-	if len(asked) != 1 || asked[0] != "GigaPuTTY" {
-		t.Errorf("%q", asked)
-	}
-	// What cannot be looked up must not look clean.
-	none := []Library{{Name: "missing", Version: "1"}}
-	if err := lookUp(t.Context(), srv.Client(), srv.URL+"/pypi", none); err == nil || none[0].Checked != "" {
-		t.Errorf("%v %+v", err, none)
-	}
-	a, _ := open(t)
-	for _, x := range []struct{ index, data, want string }{
-		{"", "", publicData}, {"https://in.example/simple", "", ""}, {"", "off", ""}, {"https://in.example/simple", "https://in.example/pypi/", "https://in.example/pypi"},
+	for _, x := range [][5]string{
+		{"3.13.1", "win-amd64", "", "", "--python-version 3.13 --platform win_amd64"},
+		{"3.12.0", "win-arm64", "", "", "--platform win_arm64"},
+		{"3.13.1", "linux-x86_64", "2.39", "", "--platform manylinux_2_34_x86_64 --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64"},
+		{"3.9.1", "linux-aarch64", "2.17", "", "3.9 --platform manylinux2014_aarch64"},
+		{"3.13.1", "macosx-11.0-arm64", "", "15.3", "--platform macosx_15_0_arm64"},
 	} {
-		if got := a.flawData(model.Settings{PythonIndex: x.index, PythonData: x.data}); got != x.want {
-			t.Errorf("%+v gives %q", x, got)
+		if got := fetchCommand(x[0], x[1], x[2], x[3]); !strings.HasSuffix(got, x[4]) {
+			t.Errorf("%v gives %q", x, got)
 		}
 	}
 }
@@ -225,7 +192,7 @@ func TestAdministrator(t *testing.T) {
 	if err := a.vault.Set("x", "y"); err == nil {
 		t.Error("a password is stored")
 	}
-	if _, err := a.PlanLibraries([]string{"x"}, "", "", false); err == nil {
+	if _, err := a.PlanLibraries(t.TempDir()); err == nil {
 		t.Error("libraries can be added")
 	}
 	if s := a.State(); s.Policy.Source != "test" || len(s.Policy.Off) != 5 {

@@ -114,6 +114,8 @@ export function later(key: string, fn: () => unknown, ms = 400) {
 
 export function toast(text: string, bad = false) {
   const id = L.newId();
+  // Errors start in lower case. Names stay as they are.
+  if (/^(the|an?|this|that|these|no|only|port|choose|set|make|look|it|there|one|cannot|could|is|not|nothing|wrong|start)\b/.test(text)) text = text[0].toUpperCase() + text.slice(1);
   set((s) => ({ toasts: [...s.toasts.filter((t) => t.text !== text).slice(-3), { id, text, bad }] }));
   window.setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), bad ? 9000 : 4000);
 }

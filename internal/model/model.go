@@ -284,9 +284,7 @@ type Settings struct {
 	RestoreTabs  bool              `json:"restoreTabs"`
 	ScriptDir    string            `json:"scriptDir,omitempty"`
 	PythonPath   string            `json:"pythonPath,omitempty"`
-	PythonIndex  string            `json:"pythonIndex,omitempty"` // where libraries come from, "" = pypi.org
-	PythonData   string            `json:"pythonData,omitempty"`  // where known vulnerabilities are looked up, "" = pypi.org unless there is an own index, off
-	Keymap       map[string]string `json:"keymap,omitempty"`      // command -> chord
+	Keymap       map[string]string `json:"keymap,omitempty"` // command -> chord
 	WordChars    string            `json:"wordChars"`
 	VaultLockMin int               `json:"vaultLockMin"` // minutes without use, 0 = never
 }

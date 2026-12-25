@@ -78,6 +78,7 @@ func pack(goos, arch, ver string, skip bool) error {
 	case "windows":
 		exe, cgo = filepath.Join(out, "GigaPuTTY.exe"), "0"
 		ldflags += " -H windowsgui"
+		tags += ",wv2runtime.error" // a missing web view is reported, not downloaded
 		syso := filepath.Join("cmd", "gigaputty", "rsrc_windows_"+arch+".syso")
 		defer os.Remove(syso)
 		if err := resources(syso, arch, ver); err != nil {

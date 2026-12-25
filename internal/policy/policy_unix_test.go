@@ -15,8 +15,8 @@ func TestRead(t *testing.T) {
 		t.Error(got, err)
 	}
 	for text, good := range map[string]bool{
-		`{"off": ["python", "servers"], "pythonIndex": "https://a.example/simple"}`: true,
-		`{"off": ["pyton"]}`: false, `{"of": ["python"]}`: false, `off: python`: false, `{}`: true,
+		`{"off": ["python", "servers"]}`: true,
+		`{"off": ["pyton"]}`:             false, `{"of": ["python"]}`: false, `off: python`: false, `{}`: true,
 	} {
 		os.WriteFile(p, []byte(text), 0o644)
 		if got, err := read(p, me); (err == nil) != good || got.Source != p {
