@@ -128,6 +128,9 @@ jobs:
       - shell: pwsh
         run: |
           Expand-Archive (Get-ChildItem program -Recurse -Filter *.zip)[0].FullName program/x
+          ./test/window/measure.ps1 (Get-ChildItem program/x -Recurse -Filter GigaPuTTY.exe)[0].FullName
+      - shell: pwsh
+        run: |
           node test/window/run.mjs (Get-ChildItem program/x -Recurse -Filter GigaPuTTY.exe)[0].FullName drivable/GigaPuTTY.exe pictures
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
