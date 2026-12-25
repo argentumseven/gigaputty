@@ -24,6 +24,10 @@ type Conn interface {
 // Breaker is implemented by connections that can signal a break.
 type Breaker interface{ SendBreak() error }
 
+// Exiter is implemented by connections that know how the program at the other
+// end ended. The status is -1 while it is unknown.
+type Exiter interface{ ExitStatus() int }
+
 // NoOper is implemented by connections with a protocol level keepalive.
 type NoOper interface{ NoOp() error }
 

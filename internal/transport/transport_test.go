@@ -394,22 +394,6 @@ func TestTelnet(t *testing.T) {
 	readUntil(t, c, "got=hi there")
 }
 
-func TestLocalShell(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("covered by hand")
-	}
-	o, _ := options(t, model.Session{ID: "l", Protocol: "local", Local: model.LocalOptions{Command: "/bin/sh"}})
-	c, err := Open(context.Background(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fmt.Fprint(c, "stty size; echo $TERM-ok\r")
-	if out := readUntil(t, c, "xterm-256color-ok"); !strings.Contains(out, "30 100") {
-		t.Errorf("size: %q", out)
-	}
-	c.Close()
-}
-
 func TestHTTPProxy(t *testing.T) {
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "hello") }))
 	defer target.Close()

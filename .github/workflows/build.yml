@@ -32,6 +32,18 @@ jobs:
         with: { go-version-file: go.mod }
       - run: go test -v ./internal/vault
         env: { GP_KEYRING: 1 }
+  # Local shells are different code on every system.
+  shells:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: go test -v -count=2 -run Local ./internal/transport
   program:
     needs: test
     strategy:
