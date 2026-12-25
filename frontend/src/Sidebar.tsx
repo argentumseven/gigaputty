@@ -1,3 +1,4 @@
+import { stateLed } from './Tiles';
 import { useMemo, useRef, useState } from 'react';
 import { api, type Session } from './api';
 import { colorOf } from './colors';
@@ -8,7 +9,7 @@ import { level, matches } from './filter';
 import { line, openMenu, type MenuItem } from './menu';
 import { addSpace, attempt, focusTab, get, openSession, parseAddress, set, toast, useApp } from './state';
 import { termOf } from './term';
-import { Btn, Criticality, Ic, IconBtn, Led, Off } from './ui';
+import { Btn, Criticality, Ic, IconBtn } from './ui';
 
 interface Folder { name: string; path: string; folders: Folder[]; sessions: Session[] }
 export function treeOf(paths: string[], sessions: Session[]): Folder {
@@ -221,7 +222,7 @@ export function Sidebar() {
               onContextMenu={(e) => (e.preventDefault(), picked.includes(x.id) || setPicked([x.id]), sessionMenu(e, chosen(x)))}
               onDragStart={(e) => (e.dataTransfer.setData('text/plain', x.name), (e.dataTransfer.effectAllowed = 'copyMove'), setTimeout(() => set({ carry: chosen(x).map((y) => y.id) })))} onDragEnd={() => (set({ carry: null }), setOver(null))}
             >
-              {tabs.some((t) => t.state === 'open') ? <Led c="up" /> : <Off />}
+              {stateLed(tabs.find((t) => t.state === 'open') ?? tabs.at(-1))}
               {x.color && <i className="mark" style={{ background: colorOf(x.color) }} />}
               <span>{x.name || x.host}</span>
               {!!x.criticality && <Criticality n={x.criticality} />}
@@ -237,7 +238,7 @@ export function Sidebar() {
             key={t.id} className="row used" style={{ paddingLeft: 9 }} onClick={() => (focusTab(t.id), termOf(t.id)?.term.focus())}
             onContextMenu={(e) => (e.preventDefault(), openMenu(e, t.session.name, [{ name: 'Save as a session…', icon: 'plus', run: () => set({ dialog: { kind: 'session', session: t.session } }) }, { name: 'Open it again', icon: 'copy', run: () => openSession(t.session) }, { name: 'Close', icon: 'x', run: () => (focusTab(t.id), attempt(api.CloseTab(t.id))) }]))}
           >
-            {t.state === 'open' ? <Led c="up" /> : <Off />}<span>{t.session.name || t.session.host}</span>
+            {stateLed(t)}<span>{t.session.name || t.session.host}</span>
           </button>
         ))}
       </div>

@@ -74,8 +74,7 @@ export function App() {
         {open.filter((t) => t.recording).map((t) => <button type="button" key={t.id} onClick={() => void stopRecording(t)} style={{ ...foot, fontWeight: 600 }}><Led c="alert" s={7} />Recording {t.session.name}. Stop</button>)}
         {logs > 0 && <span className="g hide">Logging {logs}</span>}
         {s.jobs.map((j) => <span key={j.id} style={foot}><Led c="alert" s={7} />{j.name}{j.size ? ` ${Math.round(((j.done ?? 0) / j.size) * 100)} %` : ''}<button type="button" onClick={() => void api.StopJob(j.id)} className="g">Stop</button></span>)}
-        <span style={{ flex: 1 }} />
-        {['open', 'palette', 'find', 'broadcast', 'fill'].map((id) => commands.find((c) => c.id === id)!).map((c) => <button type="button" key={c.id} className="g hide" onClick={() => void c.run(focused(s)!, s)} disabled={!!c.when && !c.when(focused(s), s)}>{keysOf(c, s)} {c.name.toLowerCase()}</button>)}
+        <span className="hints">{['open', 'palette', 'find', 'broadcast', 'fill'].map((id) => commands.find((c) => c.id === id)!).map((c) => <button type="button" key={c.id} className="g hide" onClick={() => void c.run(focused(s)!, s)} disabled={!!c.when && !c.when(focused(s), s)}>{keysOf(c, s)} {c.name.toLowerCase()}</button>)}</span>
       </footer>
       <div aria-live="polite" className="toasts">
         {s.toasts.map((t) => (

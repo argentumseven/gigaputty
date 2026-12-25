@@ -99,11 +99,11 @@ func explainDial(err error, addr string, limit time.Duration) error {
 	case errors.As(err, &open):
 		text = fmt.Sprintf("The jump host could not reach %s: %s.", addr, strings.TrimSuffix(open.Message, "."))
 	case errors.As(err, &dns) && dns.IsNotFound:
-		text = fmt.Sprintf("There is no computer named %s. Check the name, or whether the network or VPN is up.", host)
+		text = fmt.Sprintf("The name %s is not known here. Check it, or whether the network or VPN is up.", host)
 	case errors.As(err, &dns):
 		text = fmt.Sprintf("The name %s could not be looked up: %s.", host, dns.Err)
 	case refused(err):
-		text = fmt.Sprintf("%s is up, but nothing accepts connections on port %s.", host, port)
+		text = fmt.Sprintf("%s refuses connections on port %s. Nothing listens there, or a firewall refuses them.", host, port)
 	case unreachable(err):
 		text = fmt.Sprintf("There is no way to %s from here. It may be switched off, or the network or VPN is down.", host)
 	case noAnswer(err):
