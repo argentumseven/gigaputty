@@ -61,7 +61,7 @@ Settings, *Storage* lists all that is kept, with its size and how long it stays:
 | Logs of sessions | none, or deleted after a time that you choose in *Logs* |
 | Activity log of other tools | 4 MB, then the oldest goes |
 | Reports of crashes | the last five |
-| Recently opened | the last 30 |
+| Recently opened | the last 30 sessions, and 30 addresses that are not saved, without passwords |
 | Known hosts, authorities, passwords, sessions | until you remove them; a password goes with its session |
 | Files of the web view, on Windows | its cache is limited, and it can be emptied |
 | Outputs kept to compare them | in memory only, the last 20, until the program ends |
