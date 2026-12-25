@@ -1608,6 +1608,8 @@ func parseOpenSSHPrivateKey(key []byte, decrypt openSSHDecryptFunc) (crypto.Priv
 		}, nil
 	case KeyAlgoMLDSA44Ed25519:
 		return parseOpenSSHCompositePrivateKey(pk1.Keytype, pk1.Rest)
+	case KeyAlgoSKED25519, KeyAlgoSKECDSA256: // GP
+		return parseSecurityKey(pk1.Keytype, pk1.Rest)
 	default:
 		return nil, errors.New("ssh: unhandled key type")
 	}
@@ -1633,6 +1635,9 @@ func marshalOpenSSHPrivateKey(key crypto.PrivateKey, comment string, encrypt ope
 	}
 
 	switch k := key.(type) {
+	case *SecurityKey: // GP
+		pk1.Keytype = k.pub.Type()
+		w.PubKey, pk1.Rest = k.marshal(comment)
 	case *rsa.PrivateKey:
 		E := new(big.Int).SetInt64(int64(k.PublicKey.E))
 		// Marshal public key:

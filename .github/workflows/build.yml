@@ -15,7 +15,7 @@ jobs:
         with: { go-version-file: go.mod }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
-      - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev lrzsz
+      - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev lrzsz libfido2-1
       - run: npm ci --no-audit --no-fund && npm run build && npx vitest run
         working-directory: frontend
       - name: The generated interface is current
@@ -23,6 +23,7 @@ jobs:
       - run: test -z "$(gofmt -l assets.go cmd internal)"
       - run: go vet -tags webkit2_41 ./...
       - run: go test -tags webkit2_41 ./...
+        env: { GP_FIDO: 1 }
   # Locked memory and the credential store differ on Windows.
   vault:
     runs-on: windows-latest
@@ -44,6 +45,10 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: { go-version-file: go.mod }
       - run: go test -v -count=2 -run 'Local|Store' ./internal/transport
+      # Whether the library for security keys loads on a Mac.
+      - if: matrix.runner == 'macos-latest'
+        run: brew install libfido2 && go test -v -run Library ./internal/fido
+        env: { GP_FIDO: 1 }
   # Everything that does not need a Unix system.
   windows:
     runs-on: windows-latest
@@ -52,6 +57,7 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: { go-version-file: go.mod }
       - run: go test ./internal/...
+        env: { GP_FIDO: 1 }
   program:
     needs: test
     strategy:

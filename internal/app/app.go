@@ -59,6 +59,7 @@ type App struct {
 	mu       sync.Mutex
 	tabs     map[string]*Tab
 	asks     map[string]chan json.RawMessage
+	stopKey  context.CancelFunc // ends the making of a key on a security key
 	jobs     map[string]*job
 	triggers []*trigger
 	sftps    map[*transport.SSHClient]*sftp.Client

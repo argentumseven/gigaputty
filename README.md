@@ -69,6 +69,27 @@ The algorithms are `x509v3-ecdsa-sha2-nistp256`, `-nistp384`, `-nistp521`,
 `x509v3-rsa2048-sha256`, and `x509v3-ssh-rsa` with old devices. There is no
 standard for Ed25519 certificates in SSH.
 
+## Security keys
+
+Keys on a FIDO2 or U2F security key, such as a YubiKey, work without a key
+agent. Settings, *SSH keys* makes one, and files made by
+`ssh-keygen -t ed25519-sk` or `-t ecdsa-sk` work as they are. The private key
+stays in the device. A file only names it.
+
+- `ed25519-sk` is the better choice. Devices that do not know it take `ecdsa-sk`.
+- With *Ask for the PIN* every use needs the PIN and a touch, and servers can
+  insist on both. The PIN is never saved.
+- `id_ed25519_sk` and `id_ecdsa_sk` in `~/.ssh` are found by themselves. A
+  session can name other files. When the device is not at hand, the other keys
+  and the password are still tried.
+- The server needs OpenSSH 8.2 or something else that knows these keys.
+
+Windows 10 1903 and later has all that it takes, and shows its own window for
+the PIN and the touch. Linux and macOS need the library `libfido2`
+(`libfido2-1` on Debian and Ubuntu, `libfido2` on Fedora and in Homebrew). Only
+these keys need it. A Linux system also has to let you use the device, which the
+package takes care of on most.
+
 ## Python scripts
 
 Scripts in JavaScript need nothing else. Scripts in Python use the Python of the

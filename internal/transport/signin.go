@@ -195,7 +195,7 @@ func (a *authenticator) signers() ([]ssh.Signer, error) {
 			out = append(out, agentKeys()...)
 		}
 		if home, err := os.UserHomeDir(); err == nil {
-			for _, n := range []string{"id_ed25519", "id_ecdsa", "id_rsa"} {
+			for _, n := range []string{"id_ed25519", "id_ecdsa", "id_rsa", "id_ed25519_sk", "id_ecdsa_sk"} {
 				p := filepath.Join(home, ".ssh", n)
 				if _, err := os.Stat(p); err == nil {
 					files = append(files, p)
@@ -215,7 +215,7 @@ func (a *authenticator) signers() ([]ssh.Signer, error) {
 			a.offered = append(a.offered, "Key "+f)
 			continue
 		}
-		signer, err := LoadIdentity(f, a.passphrase(f))
+		signer, err := LoadIdentity(f, a.passphrase(f), a.device(f, len(s.SSH.IdentityFiles) > 0))
 		if err != nil {
 			a.note("Key %s: %v", f, err)
 			continue

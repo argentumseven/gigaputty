@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -466,6 +467,39 @@ func (a *App) PublicKey(path string) (string, error)        { return transport.P
 func (a *App) GenerateKey(path, kind, comment, passphrase string) (*transport.GeneratedKey, error) {
 	return transport.GenerateKey(path, kind, comment, passphrase)
 }
+
+// GenerateSecurityKey makes a key on a security key. What to do with that comes
+// as "hint" events, and StopSecurityKey gives up.
+func (a *App) GenerateSecurityKey(path, kind, comment, passphrase string, pin bool) (*transport.GeneratedKey, error) {
+	ctx, stop := context.WithCancel(a.ctx)
+	defer stop()
+	a.mu.Lock()
+	if a.stopKey != nil {
+		a.mu.Unlock()
+		return nil, errors.New("another key is being made")
+	}
+	a.stopKey = stop
+	a.mu.Unlock()
+	p := &prompter{a: a, status: func(text string, _ bool) { a.shell.Emit("hint", text) }}
+	k, err := transport.GenerateSecurityKey(ctx, p, path, kind, comment, passphrase, pin)
+	a.mu.Lock()
+	a.stopKey = nil
+	a.mu.Unlock()
+	a.shell.Emit("hint", "")
+	if errors.Is(err, context.Canceled) || errors.Is(err, transport.ErrCanceled) {
+		return nil, nil // the user knows
+	}
+	return k, err
+}
+
+func (a *App) StopSecurityKey() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.stopKey != nil {
+		a.stopKey()
+	}
+}
+
 func (a *App) ConvertKey(src, dst, passphrase, comment string) (*transport.GeneratedKey, error) {
 	return transport.ConvertKey(src, dst, passphrase, comment)
 }

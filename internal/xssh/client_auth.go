@@ -395,6 +395,12 @@ func (cb publicKeyCallback) auth(session []byte, user string, c packetConn, rand
 			Method:  cb.method(),
 		}, algo, pubKey)
 		sign, err := as.SignWithAlgorithm(rand, data, underlyingAlgo(algo))
+		if skip := (*SkipKeyError)(nil); errors.As(err, &skip) { // GP
+			if errSigAlgo == nil {
+				errSigAlgo = err
+			}
+			continue
+		}
 		if err != nil {
 			return authFailure, nil, err
 		}

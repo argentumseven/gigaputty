@@ -1,9 +1,9 @@
 // Two pages of the settings: logins shared by sessions, and SSH keys.
-import { useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { api, type Credential, type GeneratedKey } from './api';
-import { copy } from './bridge';
+import { copy, on } from './bridge';
 import { attempt, focused, set, toast, useApp } from './state';
-import { Btn, Field, Select, Text } from './ui';
+import { Btn, Field, Ic, Select, Switch, Text } from './ui';
 
 const line: CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', borderBottom: '1px solid var(--line)' };
 const cut: CSSProperties = { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
@@ -45,7 +45,7 @@ export function Logins() {
   );
 }
 
-const kinds: [string, string][] = [['ed25519', 'Ed25519, the usual choice'], ['ecdsa256', 'ECDSA 256'], ['ecdsa384', 'ECDSA 384'], ['ecdsa521', 'ECDSA 521'], ['rsa3072', 'RSA 3072'], ['rsa4096', 'RSA 4096, for old devices'], ['rsa2048', 'RSA 2048, for very old devices']];
+const kinds: [string, string][] = [['ed25519', 'Ed25519, the usual choice'], ['ed25519-sk', 'Ed25519 on a security key'], ['ecdsa-sk', 'ECDSA on a security key, also older ones'], ['ecdsa256', 'ECDSA 256'], ['ecdsa384', 'ECDSA 384'], ['ecdsa521', 'ECDSA 521'], ['rsa3072', 'RSA 3072'], ['rsa4096', 'RSA 4096, for old devices'], ['rsa2048', 'RSA 2048, for very old devices']];
 
 export function SSHKeys() {
   const t = useApp(focused);
@@ -58,6 +58,13 @@ export function SSHKeys() {
   const [old, setOld] = useState('');
   const [key, setKey] = useState<Partial<GeneratedKey> | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pin, setPin] = useState(false);
+  const [hint, setHint] = useState('');
+  useEffect(() => {
+    const off = on('hint', setHint);
+    return () => (off(), void api.StopSecurityKey());
+  }, []);
+  const device = kind.endsWith('-sk');
   const run = async (p: Promise<GeneratedKey | null>) => {
     setBusy(true);
     const k = await attempt(p);
@@ -88,15 +95,20 @@ export function SSHKeys() {
       )}
       <h2 className="h">New key</h2>
       <div style={row}>
-        <Field label="Kind" style={{ flex: '1 1 200px' }}><Select value={kind} options={kinds} onChange={(k) => (setKind(k), setPath(path.replace(/id_(ed25519|ecdsa|rsa)$/, `id_${k.replace(/\d+$/, (n) => (k === 'ed25519' ? n : ''))}`)))} /></Field>
+        <Field label="Kind" style={{ flex: '1 1 200px' }}><Select value={kind} options={kinds} onChange={(k) => (setKind(k), setPath(path.replace(/id_(ed25519|ecdsa|rsa)(_sk)?$/, `id_${k.replace(/^(ecdsa|rsa)\d+/, '$1').replace('-', '_')}`)))} /></Field>
         <Field label="File" style={{ flex: '1 1 220px' }}><Text mono value={path} onChange={setPath} /></Field>
         <Field label="Comment" style={{ flex: '1 1 140px' }}><Text value={comment} placeholder="Whose key it is" onChange={setComment} /></Field>
       </div>
       <div style={row}>
         <Field label="Passphrase, empty for none" style={{ flex: '1 1 180px' }}><Text type="password" value={pass} onChange={setPass} /></Field>
         <Field label="Passphrase again" style={{ flex: '1 1 180px' }}><Text type="password" value={again} onChange={setAgain} /></Field>
-        <Btn pri style={{ height: 31 }} disabled={busy || !path || pass !== again} onClick={() => void run(api.GenerateKey(path, kind, comment, pass))}>Make the key</Btn>
+        <Btn pri style={{ height: 31 }} disabled={busy || !path || pass !== again} onClick={() => void run(device ? api.GenerateSecurityKey(path, kind, comment, pass, pin) : api.GenerateKey(path, kind, comment, pass))}>Make the key</Btn>
       </div>
+      {device && <>
+        <Switch on={pin} onChange={setPin}>Ask for the PIN of the security key at every use</Switch>
+        <span className="g">For YubiKeys and others with FIDO2 or U2F. The private key never leaves the device. The file only names it, and is of no use without the device.</span>
+      </>}
+      {busy && hint && <div role="status" className="entry" style={{ paddingRight: 6, minHeight: 38 }}><Ic n="key" s={14} /><span style={{ flex: 1 }}>{hint}</span><Btn onClick={() => void api.StopSecurityKey()}>Stop</Btn></div>}
       <h2 className="h" style={{ borderTop: '1px solid var(--line)', paddingTop: 14 }}>Use a PuTTY key elsewhere</h2>
       <span className="g">This program reads .ppk files as they are. Convert one to use it with OpenSSH.</span>
       <div style={row}>

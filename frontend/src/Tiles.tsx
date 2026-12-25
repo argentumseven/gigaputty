@@ -285,6 +285,15 @@ function Security({ t }: { t: TabInfo }) {
 
 function Status({ t }: { t: TabInfo }) {
   const busy = t.state === 'connecting';
+  if (t.hint) return (
+    <div style={{ position: 'absolute', inset: 0, zIndex: 2, display: 'grid', placeItems: 'center', padding: 12 }}>
+      <div className="tile pop" role="status" style={{ position: 'relative', alignItems: 'center', gap: 14, padding: '22px 30px', maxWidth: '100%', textAlign: 'center' }}>
+        <span className="todo"><Ic n="key" s={24} /></span>
+        <strong style={{ fontSize: 15 }}>{t.status}</strong>
+        <Btn onClick={() => void api.Disconnect(t.id)}>Stop</Btn>
+      </div>
+    </div>
+  );
   return (
     <div className="tile pop" role="status" style={{ position: 'absolute', right: 12, bottom: 12, zIndex: 2, maxWidth: 'min(460px,90%)', padding: '10px 12px', gap: 9 }}>
       <span className={t.error ? 'bad' : ''} style={{ overflowWrap: 'anywhere' }}>{t.error || t.status || (busy ? 'Connecting…' : t.ended ? 'The session has ended' : 'Not connected')}</span>

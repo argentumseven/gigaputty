@@ -92,7 +92,7 @@ export interface Snippet { id: string; name: string; folder?: string; body: stri
 export interface State { version: string; dir: string; settings: Settings; folders: string[] | null; sessions: Session[] | null; credentials: Credential[] | null; bars: ButtonBar[] | null; snippets: Snippet[] | null; triggers: Trigger[] | null; vault: Status; shells: LocalShell[] | null; tabs: TabInfo[] | null; recent: string[] | null; problems: string[] | null; policy: Policy; }
 export interface Status { mode: string; bound?: boolean; locked: boolean; weak?: boolean; items: number; error?: string; }
 export interface StoreCertificate { id: string; subject: string; issuer: string; until: number; expired?: boolean; keyType: string; publicKey: string; card?: boolean; x509?: boolean; }
-export interface TabInfo { id: string; session: Session; terminal: TerminalOptions; state: string; status?: string; error?: string; info: Info; detected?: string; logging?: string; since?: number; files: boolean; recording?: boolean; ended?: boolean; }
+export interface TabInfo { id: string; session: Session; terminal: TerminalOptions; state: string; status?: string; hint?: boolean; error?: string; info: Info; detected?: string; logging?: string; since?: number; files: boolean; recording?: boolean; ended?: boolean; }
 export interface TelnetOptions { passive?: boolean; noTlsAuth?: boolean; breakIac?: boolean; }
 export interface Template { id: string; name: string; about?: string; playbook?: string; state?: string; text?: string; at?: string; url?: string; dryRun: boolean; limit: boolean; diff: boolean; always?: string; checks?: boolean; }
 export interface TemplateDetail { id: string; name: string; about?: string; playbook?: string; state?: string; text?: string; at?: string; url?: string; dryRun: boolean; limit: boolean; diff: boolean; always?: string; checks?: boolean;  questions: AutomationQuestion[] | null; hosts: Known[] | null; }
@@ -149,6 +149,7 @@ export const api = {
   ForgetHosts: (authorities: boolean) => call<number>('ForgetHosts', [authorities]),
   ForgetX509Authority: (id: string) => call<void>('ForgetX509Authority', [id]),
   GenerateKey: (path: string, kind: string, comment: string, passphrase: string) => call<GeneratedKey | null>('GenerateKey', [path, kind, comment, passphrase]),
+  GenerateSecurityKey: (path: string, kind: string, comment: string, passphrase: string, pin: boolean) => call<GeneratedKey | null>('GenerateSecurityKey', [path, kind, comment, passphrase, pin]),
   HasPassword: (s: Session) => call<Record<string, boolean>>('HasPassword', [s]),
   ImportFolders: () => call<string[]>('ImportFolders', []),
   ImportRuleSets: (paths: string[], collection: string) => call<string[]>('ImportRuleSets', [paths, collection]),
@@ -228,6 +229,7 @@ export const api = {
   State: () => call<State>('State', []),
   StopJob: (id: string) => call<void>('StopJob', [id]),
   StopLog: (tab: string) => call<void>('StopLog', [tab]),
+  StopSecurityKey: () => call<void>('StopSecurityKey', []),
   StopServer: (kind: string) => call<void>('StopServer', [kind]),
   StopTunnel: (tab: string, id: string) => call<void>('StopTunnel', [tab, id]),
   SuggestPassphrase: () => call<string>('SuggestPassphrase', []),

@@ -48,6 +48,7 @@ type Tab struct {
 	term     model.TerminalOptions // session options over the global ones
 	state    string                // new, connecting, open, closed
 	status   string
+	hint     bool // the status is something for the user to do
 	err      string
 	conn     transport.Conn
 	connInfo transport.Info
@@ -84,6 +85,7 @@ type TabInfo struct {
 	Terminal  model.TerminalOptions `json:"terminal"`
 	State     string                `json:"state"`
 	Status    string                `json:"status,omitempty"`
+	Hint      bool                  `json:"hint,omitempty"` // the status is something to do, as touching a security key
 	Error     string                `json:"error,omitempty"`
 	Info      transport.Info        `json:"info"`
 	Detected  string                `json:"detected,omitempty"`
@@ -97,7 +99,7 @@ type TabInfo struct {
 func (t *Tab) info() TabInfo {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	i := TabInfo{ID: t.ID, Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Error: t.err, Info: t.connInfo, Detected: t.detected, Recording: t.recorder != nil, Ended: t.ended}
+	i := TabInfo{ID: t.ID, Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Hint: t.hint && t.state == "connecting", Error: t.err, Info: t.connInfo, Detected: t.detected, Recording: t.recorder != nil, Ended: t.ended}
 	if t.log != nil {
 		i.Logging = t.log.Path
 	}
@@ -1000,13 +1002,13 @@ func (a *App) ReadRecording(path string) (*termlog.Recording, error) {
 type prompter struct {
 	a      *App
 	tab    string
-	status func(string)
+	status func(msg string, hint bool)
 }
 
 func (t *Tab) prompter() *prompter {
-	return &prompter{t.app, t.ID, func(msg string) {
+	return &prompter{t.app, t.ID, func(msg string, hint bool) {
 		t.mu.Lock()
-		t.status = msg
+		t.status, t.hint = msg, hint
 		t.mu.Unlock()
 		t.emit()
 	}}
@@ -1046,6 +1048,13 @@ func (p *prompter) Login(ctx context.Context, q transport.LoginQuestion) (x tran
 
 func (p *prompter) Status(msg string) {
 	if p.status != nil {
-		p.status(msg)
+		p.status(msg, false)
+	}
+}
+
+// Hint is a Status that waits for the user.
+func (p *prompter) Hint(msg string) {
+	if p.status != nil {
+		p.status(msg, true)
 	}
 }

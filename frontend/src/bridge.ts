@@ -32,6 +32,8 @@ export interface Events {
   job: Job;
   changed: string;
   notice: { tab: string; text: string };
+  /** What to do with the security key while one makes a new key. */
+  hint: string;
   trigger: { tab: string; name: string; action: string; text: string; line: string };
   print: { tab: string; script: string; text: string };
   server: import('./api').ServeEvent;

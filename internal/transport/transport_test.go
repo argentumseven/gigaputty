@@ -494,7 +494,7 @@ func TestPPK(t *testing.T) {
 							return "wrong", nil
 						}
 						return "hunter2", nil
-					})
+					}, nil)
 					if err != nil {
 						t.Fatal(err)
 					}

@@ -235,13 +235,13 @@ export function SessionDialog({ first }: { first: Session }) {
             </div>}
             {!files && <Field label="Enable password, for the macro tag {{enable}}" style={{ maxWidth: 330 }}><Text type="password" value={secrets.enable ?? ''} placeholder={has.enable && secrets.enable === undefined ? 'Saved' : 'None'} onChange={(enable) => secret({ enable })} /></Field>}
             {isSSH && <>
-              <Head note="They are tried before the password.">Keys and certificates</Head>
+              <Head note="They are tried before the password. Files of keys on a security key work as well.">Keys and certificates</Head>
               <Several label="Key files" list={x.ssh.identityFiles ?? []} onChange={(l) => ssh({ identityFiles: l.length ? l : undefined })} placeholder="The usual ones in ~/.ssh, or a path" more={(put) => void attempt(api.PickFiles('Key files', true)).then((p) => p && put(p))} />
               <Several label="Certificates for them, X.509 or made by ssh-keygen -s" list={x.ssh.certificates ?? []} onChange={(l) => ssh({ certificates: l.length ? l : undefined })} placeholder="A file that ends in -cert.pub beside the key is found by itself" more={(put) => void attempt(api.PickFiles('Certificates', true)).then((p) => p && put(p))} />
               <Certificates value={x.ssh.storeKey ?? ''} onChange={(storeKey) => ssh({ storeKey: storeKey || undefined })} />
               {(x.ssh.storeKey || !!x.ssh.certificates?.length || !!x.ssh.x509) && <Field label="An X.509 certificate signs in" style={{ maxWidth: 420 }}><Select label="An X.509 certificate signs in" value={x.ssh.x509 ?? ''} options={[['', 'As a certificate, then as a plain key'], ['only', 'Only as a certificate'], ['never', 'Only as a plain key']]} onChange={(v) => ssh({ x509: v || undefined })} /></Field>}
               <div style={{ display: 'flex', gap: '10px 22px', flexWrap: 'wrap' }}>
-                <Switch on={!x.ssh.noAgent} onChange={(v) => ssh({ noAgent: !v })}>Use the key agent, also for security keys</Switch>
+                <Switch on={!x.ssh.noAgent} onChange={(v) => ssh({ noAgent: !v })}>Use the key agent</Switch>
                 <Switch on={!x.ssh.noPublicKey} onChange={(v) => ssh({ noPublicKey: !v })}>Offer keys at all</Switch>
               </div>
               <Head note="For servers that ask for a code after the password or the key.">Second factor</Head>

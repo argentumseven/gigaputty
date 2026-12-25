@@ -122,6 +122,7 @@ type SecretQuestion struct {
 	Title   string `json:"title"`
 	Prompt  string `json:"prompt"`
 	Retry   bool   `json:"retry,omitempty"`
+	Wrong   string `json:"wrong,omitempty"` // says more about the retry
 	CanSave bool   `json:"canSave,omitempty"`
 	// Notes say why the keys of the session did not do.
 	Notes []string `json:"notes,omitempty"`

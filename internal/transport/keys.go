@@ -114,8 +114,9 @@ func (l *lazySigner) SignWithAlgorithm(r io.Reader, data []byte, algo string) (*
 }
 
 // LoadIdentity returns a signer for a private key file. An OpenSSH certificate
-// next to it (<file>-cert.pub) is used when present.
-func LoadIdentity(path string, passphrase func(retry bool) (string, error)) (ssh.Signer, error) {
+// next to it (<file>-cert.pub) is used when present. device makes the signer
+// when the private key is on a security key.
+func LoadIdentity(path string, passphrase func(retry bool) (string, error), device func(*ssh.SecurityKey) ssh.Signer) (ssh.Signer, error) {
 	full := expandHome(path)
 	data, err := os.ReadFile(full)
 	if err != nil {
@@ -125,6 +126,12 @@ func LoadIdentity(path string, passphrase func(retry bool) (string, error)) (ssh
 		key, err := loadRaw(path, passphrase)
 		if err != nil {
 			return nil, err
+		}
+		if k, ok := key.(*ssh.SecurityKey); ok {
+			if device == nil {
+				return noDevice{k}, nil
+			}
+			return device(k), nil
 		}
 		return ssh.NewSignerFromKey(key)
 	}
@@ -179,14 +186,37 @@ type GeneratedKey struct {
 	Fingerprint string `json:"fingerprint"`
 }
 
+// newKeyPath refuses to write over a key.
+func newKeyPath(path string) (string, error) {
+	path = expandHome(path)
+	for _, p := range []string{path, path + ".pub"} {
+		if _, err := os.Lstat(p); err == nil {
+			return "", fmt.Errorf("%s already exists", p)
+		}
+	}
+	return path, os.MkdirAll(filepath.Dir(path), 0o700)
+}
+
+// writeNew never writes over a file, also not one that came up in between.
+func writeNew(path string, data []byte, perm os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		os.Remove(path)
+	}
+	return err
+}
+
 // GenerateKey writes a new key pair in OpenSSH format to path and path.pub.
 func GenerateKey(path, kind, comment, passphrase string) (*GeneratedKey, error) {
-	path = expandHome(path)
-	if _, err := os.Stat(path); err == nil {
-		return nil, fmt.Errorf("%s already exists", path)
+	path, err := newKeyPath(path)
+	if err != nil {
+		return nil, err
 	}
 	var key any
-	var err error
 	switch kind {
 	case "ed25519":
 		_, key, err = ed25519.GenerateKey(rand.Reader)
@@ -222,30 +252,33 @@ func writeKey(path string, key any, comment, passphrase string) (*GeneratedKey, 
 	if err != nil {
 		return nil, err
 	}
-	signer, err := ssh.NewSignerFromKey(key)
-	if err != nil {
+	var public ssh.PublicKey
+	if k, ok := key.(*ssh.SecurityKey); ok {
+		public = k.PublicKey()
+	} else if signer, err := ssh.NewSignerFromKey(key); err != nil {
 		return nil, err
+	} else {
+		public = signer.PublicKey()
 	}
-	pub := string(bytes.TrimSpace(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+	pub := string(bytes.TrimSpace(ssh.MarshalAuthorizedKey(public)))
 	if comment != "" {
 		pub += " " + comment
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := writeNew(path, pem.EncodeToMemory(block), 0o600); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+	if err := writeNew(path+".pub", []byte(pub+"\n"), 0o644); err != nil {
+		os.Remove(path)
 		return nil, err
 	}
-	if err := os.WriteFile(path+".pub", []byte(pub+"\n"), 0o644); err != nil {
-		return nil, err
-	}
-	return &GeneratedKey{Path: path, PublicKey: pub, Fingerprint: fingerprintSHA256(signer.PublicKey().Marshal())}, nil
+	return &GeneratedKey{Path: path, PublicKey: pub, Fingerprint: fingerprintSHA256(public.Marshal())}, nil
 }
 
 // ConvertKey rewrites any supported private key (for example a PPK) as OpenSSH.
 func ConvertKey(src, dst, passphrase, comment string) (*GeneratedKey, error) {
-	if _, err := os.Stat(expandHome(dst)); err == nil {
-		return nil, fmt.Errorf("%s already exists", dst)
+	dst, err := newKeyPath(dst)
+	if err != nil {
+		return nil, err
 	}
 	key, err := loadRaw(src, func(retry bool) (string, error) {
 		if retry || passphrase == "" {
@@ -259,7 +292,7 @@ func ConvertKey(src, dst, passphrase, comment string) (*GeneratedKey, error) {
 	if _, ok := key.(*dsa.PrivateKey); ok {
 		return nil, errors.New("DSA keys cannot be converted")
 	}
-	return writeKey(expandHome(dst), key, comment, passphrase)
+	return writeKey(dst, key, comment, passphrase)
 }
 
 // PublicKeyOf returns the authorized_keys line of a private or public key file.
@@ -270,7 +303,7 @@ func PublicKeyOf(path string) (string, error) {
 			return strings.TrimSpace(string(raw)), nil
 		}
 	}
-	s, err := LoadIdentity(path, nil)
+	s, err := LoadIdentity(path, nil, nil)
 	if err != nil {
 		return "", err
 	}

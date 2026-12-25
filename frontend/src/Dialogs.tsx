@@ -153,7 +153,7 @@ function AskDialog({ a }: { a: Ask }) {
       return (
         <Modal title={q.title || name} onClose={no} onSubmit={() => answer({ value: text, save })} foot={<><Btn onClick={no}>Cancel</Btn><Btn pri type="submit">OK</Btn></>}>
           <Notes list={q.notes} />
-          {q.retry && <span className="bad">That was not accepted. Try again.</span>}
+          {q.retry && <span className="bad">{q.wrong || 'That was not accepted. Try again.'}</span>}
           <Field label={q.prompt}><Text auto type="password" value={text} onChange={setText} /></Field>
           {q.canSave && <Switch on={save} onChange={setSave}>Keep it in the vault</Switch>}
         </Modal>
