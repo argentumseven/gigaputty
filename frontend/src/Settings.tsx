@@ -62,7 +62,7 @@ export function SettingsDialog({ first }: { first: string }) {
               <Field label="Font of the window" style={{ flex: '0 1 300px' }}><Select label="Font of the window" value={look.font ?? ''} options={windowFonts.map(([id, name, css]) => [id, name, { look: { fontFamily: css } }])} onChange={(font) => set({ look: { ...look, font } })} /></Field>
             </Row>
             <Switch on={v.overAnsi} onChange={(overAnsi) => put({ overAnsi })}>Highlight text that the server colored itself, too</Switch>
-            <Switch on={v.restoreTabs} onChange={(restoreTabs) => put({ restoreTabs })}>Open the sessions and workspaces of last time when the program starts</Switch>
+            <Switch on={v.restoreTabs} onChange={(restoreTabs) => put({ restoreTabs })}>Open the sessions and workspaces of last time when the program starts. Each connects when it is first shown</Switch>
           </>}
           {page === 'mouse' && <>
             <Row>
@@ -145,7 +145,7 @@ function LogFiles() {
           {hits.map((x) => (
             <label key={x.path} role="listitem" title={x.path}>
               <input type="checkbox" disabled={x.open} checked={marked.includes(x.path)} onChange={(e) => setMarked(e.target.checked ? [...marked, x.path] : marked.filter((p) => p !== x.path))} />
-              <span className="cut" style={{ flex: '0 1 170px' }}>{x.session}</span><span className="g m cut" style={{ flex: 1, fontSize: 12 }}>{x.path}</span>
+              <span className="cut" style={{ flex: '0 1 170px' }}>{x.session}</span><span className="g m cut" style={{ flex: 1, fontSize: 12 }}>{x.path.startsWith(all.folder) ? x.path.slice(all.folder.length + 1) : x.path}</span>
               <span className="g" style={{ whiteSpace: 'nowrap' }}>{x.open ? 'being written' : new Date(x.time).toLocaleDateString()}</span><span className="g" style={{ width: 62, textAlign: 'right' }}>{bytes(x.size)}</span>
             </label>
           ))}
@@ -277,7 +277,7 @@ function Hosts() {
       {list.length > 0 && <div className="list grow" role="list" aria-label="Known hosts">
         {hits.map((h) => (
           <div key={h.line} role="listitem">
-            <span className="m cut" title={h.hosts} style={{ fontSize: 12.5, flex: '0 1 210px' }}>{h.hosts}</span>
+            <span className="m cut" title={h.hosts} style={{ fontSize: 12.5, flex: '0 1 270px' }}>{h.hosts}</span>
             <span className="g" style={{ whiteSpace: 'nowrap', fontSize: 12.5 }}>{h.authority ? 'authority, ' : h.revoked ? 'revoked, ' : ''}{h.keyType}</span>
             <span className="g m cut" title={h.sha256} style={{ flex: 1, fontSize: 12 }}>{h.sha256}</span>
             <Btn onClick={() => void attempt(api.ForgetHost(h.line, h.sha256)).then(read)}>Forget</Btn>

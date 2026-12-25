@@ -79,6 +79,12 @@ jobs:
             dist/*.tar.gz
             dist/*.sha256
           if-no-files-found: error
+      # Only for the test of the window: a program whose web view can be driven.
+      - if: matrix.os == 'windows' && matrix.arch == 'amd64'
+        run: sh test/window/open.sh
+      - if: matrix.os == 'windows' && matrix.arch == 'amd64'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: only-for-the-test, path: dist/gigaputty-0.0.1-windows-amd64/GigaPuTTY.exe, if-no-files-found: error }
   # Apart, because its runners are scarce and the test of the window waits.
   mac:
     needs: test
@@ -102,19 +108,21 @@ jobs:
   window:
     needs: program
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22 }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { name: gigaputty-windows-amd64, path: program }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: only-for-the-test, path: drivable }
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: test/window
       - shell: pwsh
         run: |
           Expand-Archive (Get-ChildItem program -Recurse -Filter *.zip)[0].FullName program/x
-          node test/window/run.mjs (Get-ChildItem program/x -Recurse -Filter GigaPuTTY.exe)[0].FullName pictures
+          node test/window/run.mjs (Get-ChildItem program/x -Recurse -Filter GigaPuTTY.exe)[0].FullName drivable/GigaPuTTY.exe pictures
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: pictures-windows, path: pictures }

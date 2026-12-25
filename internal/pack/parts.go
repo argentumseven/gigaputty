@@ -40,9 +40,11 @@ func parts(exe string) ([]part, error) {
 		if m.Replace != nil {
 			m = m.Replace
 		}
-		dir, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", m.Path+"@"+m.Version).Output()
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", m.Path, err)
+		dir := []byte(m.Path) // it is replaced by a folder, as in the test of the window
+		if !filepath.IsAbs(m.Path) {
+			if dir, err = exec.Command("go", "list", "-m", "-f", "{{.Dir}}", m.Path+"@"+m.Version).Output(); err != nil {
+				return nil, fmt.Errorf("%s: %w", m.Path, err)
+			}
 		}
 		out = append(out, part{name: m.Path, version: m.Version, kind: "golang", dir: strings.TrimSpace(string(dir))})
 	}

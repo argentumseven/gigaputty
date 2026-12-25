@@ -1,14 +1,16 @@
-// Drives the real program on Windows: node run.mjs <GigaPuTTY.exe> <folder for pictures>
-// The pages are driven through WebView2's debugging port, and the shortcuts
-// with keys that Windows itself sends.
+// Drives the program on Windows: node run.mjs <GigaPuTTY.exe> <the one of open.sh> <folder for pictures>
+// The first is what people get. Nothing can look into its window, so it is used
+// with keys that Windows itself sends. The pages of the second are driven
+// through the debugging port of the web view.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 
-const exe = path.resolve(process.argv[2]);
-const out = path.resolve(process.argv[3] ?? 'pictures');
+const real = path.resolve(process.argv[2]);
+const exe = path.resolve(process.argv[3]);
+const out = path.resolve(process.argv[4] ?? 'pictures');
 fs.mkdirSync(out, { recursive: true });
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gigaputty-'));
 const port = 9333;
@@ -31,9 +33,13 @@ const powershell = (script) => {
 const press = (pid, keys) => powershell(`Add-Type -AssemblyName System.Windows.Forms, Microsoft.VisualBasic; [Microsoft.VisualBasic.Interaction]::AppActivate(${pid}); Start-Sleep -Milliseconds 300; [System.Windows.Forms.SendKeys]::SendWait('${keys}')`);
 const screen = (name) => powershell(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $i.Save('${path.join(out, name)}.png')`);
 
-async function start() {
+const run = (exe, dir) => {
   const p = spawn(exe, ['-dir', dir], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` }, stdio: ['ignore', 'inherit', 'inherit'] });
   p.alive = () => p.exitCode === null && p.signalCode === null;
+  return p;
+};
+async function start() {
+  const p = run(exe, dir);
   let browser;
   if (!(await until(async () => {
     try {
@@ -56,14 +62,56 @@ async function start() {
   return { p, page, browser };
 }
 
-// The same option by the other documented way, for loaders that ignore the variable.
+// The same option by the other documented way.
 powershell(`$k='HKCU:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments'; New-Item -Path $k -Force | Out-Null; Set-ItemProperty -Path $k -Name '${path.basename(exe)}' -Value '--remote-debugging-port=${port}'`);
 
 // As on a network without a way out. What stays on this computer is not blocked.
 const views = powershell(`(Get-ChildItem 'C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application' -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'msedgewebview2.exe') }).FullName`).split(/\r?\n/).filter(Boolean);
-for (const f of [exe, ...views.map((v) => path.join(v, 'msedgewebview2.exe'))]) powershell(`New-NetFirewallRule -DisplayName 'gigaputty test' -Direction Outbound -Action Block -Program '${f}' | Out-Null`);
+for (const f of [real, exe, ...views.map((v) => path.join(v, 'msedgewebview2.exe'))]) powershell(`New-NetFirewallRule -DisplayName 'gigaputty test' -Direction Outbound -Action Block -Program '${f}' | Out-Null`);
 /** Connections of the program itself to anywhere else. */
-const outside = () => powershell(`Get-NetTCPConnection -OwningProcess ${p.pid} -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Listen' -and $_.RemoteAddress -notin '127.0.0.1','::1','0.0.0.0','::' } | ForEach-Object { "$($_.RemoteAddress):$($_.RemotePort) $($_.State)" }`);
+const outside = (pid = p.pid) => powershell(`Get-NetTCPConnection -OwningProcess ${pid} -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Listen' -and $_.RemoteAddress -notin '127.0.0.1','::1','0.0.0.0','::' } | ForEach-Object { "$($_.RemoteAddress):$($_.RemotePort) $($_.State)" }`);
+
+// What people get.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gigaputty-'));
+  const p = run(real, dir);
+  const lines = (script) => powershell(script).split(/\r?\n/).filter(Boolean);
+  const shells = () => lines(`Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq ${p.pid} -and $_.Name -notin 'msedgewebview2.exe','conhost.exe','OpenConsole.exe' } | ForEach-Object { $_.Name }`);
+  const views = () => lines(`Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq ${p.pid} -and $_.Name -eq 'msedgewebview2.exe' } | ForEach-Object { $_.CommandLine }`);
+  const title = () => powershell(`(Get-Process -Id ${p.pid}).MainWindowTitle`);
+  ok('shipped: the window opens', await until(() => title() !== '' && views().length, 60000), title());
+  await sleep(6000);
+  screen('s1-start');
+  const port9333 = lines(`Get-NetTCPConnection -State Listen -LocalPort ${port} -ErrorAction SilentlyContinue | ForEach-Object { $_.OwningProcess }`);
+  ok('shipped: nobody can look into the window from outside', !port9333.length && !views().some((c) => c.includes('remote-debugging')), views().join('\n'));
+  const proof = 'C:\\gigaputty-works.txt';
+  for (let i = 0; i < 4; i++) {
+    press(p.pid, '%t');
+    ok(`shipped: Alt+T starts shell ${i + 1}`, await until(() => shells().length === 1, 15000), shells().join(', '));
+    await sleep(3000);
+    fs.rmSync(proof, { force: true });
+    press(p.pid, `echo works>${proof}{ENTER}`);
+    ok('shipped: it runs what is typed', await until(() => fs.existsSync(proof), 10000));
+    if (!i) screen('s2-shell');
+    press(p.pid, '%w');
+    await sleep(700);
+    if (shells().length) press(p.pid, '{ENTER}'); // asks before it closes a shell that runs
+    ok('shipped: Alt+W ends it', await until(() => !shells().length, 10000), shells().join(', '));
+    await sleep(700);
+    ok('shipped: the program runs after closing it', p.alive(), `it ended with ${p.exitCode}`);
+    if (!p.alive()) break;
+  }
+  screen('s3-after');
+  ok('shipped: nothing was connected to', outside(p.pid) === '', outside(p.pid));
+  if (p.alive()) powershell(`(Get-Process -Id ${p.pid}).CloseMainWindow()`);
+  ok('shipped: the window closes without an error', (await until(() => !p.alive(), 15000)) && p.exitCode === 0, `code ${p.exitCode}`);
+  if (p.alive()) p.kill();
+  for (const f of fs.readdirSync(dir).filter((f) => /^crash/.test(f))) {
+    const text = fs.readFileSync(path.join(dir, f), 'utf8');
+    if (text) ok(`shipped: ${f}`, false, text.slice(0, 3000));
+  }
+  await sleep(1500);
+}
 
 let { p, page, browser } = await start();
 ok('the start connects to nothing', outside() === '', outside());
