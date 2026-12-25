@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -597,11 +599,22 @@ func TestLocalAPI(t *testing.T) {
 		t.Error("the old token still works", n)
 	}
 	// Switching quickly does not trip over the port that was just in use.
-	for i := range 40 {
+	// Programs that are started meanwhile hold it for a moment.
+	busy, stop := context.WithCancel(t.Context())
+	defer stop()
+	for range 2 {
+		go func() {
+			for busy.Err() == nil {
+				exec.Command("true").Run()
+			}
+		}()
+	}
+	for i := range 200 {
 		if a.SetLocalAPI(APIChange{Files: ptr(i%2 == 0)}); a.links.api.problem != "" {
-			t.Fatal(a.links.api.problem)
+			t.Fatal(i, a.links.api.problem)
 		}
 	}
+	stop()
 	a.SetLocalAPI(APIChange{On: ptr(false)})
 	if c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
 		c.Close()

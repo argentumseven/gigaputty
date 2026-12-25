@@ -146,7 +146,13 @@ func (a *App) startAPI() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	port := orN(v.API.Port, defaultAPIPort)
-	ln, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	var ln net.Listener
+	for try := range 60 { // a program that was just started may hold the port for a moment
+		if ln, err = net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); err == nil {
+			break
+		}
+		time.Sleep(time.Duration(min(try, 10)) * time.Millisecond)
+	}
 	if err != nil {
 		l.problem = fmt.Sprintf("port %d is used by another program", port)
 		return
