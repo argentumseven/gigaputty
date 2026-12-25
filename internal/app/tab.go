@@ -939,7 +939,7 @@ func (t *Tab) detect(ctx context.Context) {
 		if runtime.GOOS == "windows" && !strings.Contains(command, "wsl") && !strings.Contains(command, "bash") {
 			set("windows-admin", "")
 		} else {
-			set("linux-admin", "")
+			set("linux-admin", localBar())
 		}
 		return
 	}
@@ -948,7 +948,7 @@ func (t *Tab) detect(ctx context.Context) {
 		tail := t.stream.Tail(200)
 		id := t.app.rules.Detect("", tail)
 		if id != "" {
-			bar := ciscoBar(id, version, tail)
+			bar := barOf(id, version, tail)
 			set(id, bar)
 			if id != "cisco-ios" || bar != "" {
 				return
@@ -956,7 +956,7 @@ func (t *Tab) detect(ctx context.Context) {
 		} else if guess == "linux-admin" && i < 3 {
 			// The next lines may tell more.
 		} else if guess != "" {
-			set(guess, ciscoBar(guess, version, tail))
+			set(guess, barOf(guess, version, tail))
 		} else if i == 5 && strings.TrimSpace(tail) != "" {
 			set("network-generic", "")
 		}
@@ -969,20 +969,77 @@ func (t *Tab) detect(ctx context.Context) {
 }
 
 var (
-	nexus = regexp.MustCompile(`(?i)NX-?OS|Cisco Nexus`)
-	xr    = regexp.MustCompile(`(?im)IOS[- ]XR|^RP/\d+/\w+/CPU\d:`)
+	nexus    = regexp.MustCompile(`(?i)NX-?OS|Cisco Nexus`)
+	xr       = regexp.MustCompile(`(?im)IOS[- ]XR|^RP/\d+/\w+/CPU\d:`)
+	xeRouter = regexp.MustCompile(`X86_64_LINUX_IOSD|\b(?:ISR|ASR1000|C(?:19|29|39)00) Software`)
+
+	debian  = regexp.MustCompile(`\b(?:Ubuntu|Debian|Raspbian|Linux Mint)\b`)
+	redhat  = regexp.MustCompile(`\b(?:Red Hat Enterprise Linux|Rocky Linux|AlmaLinux|CentOS|Oracle Linux|Fedora)\b|enable --now cockpit\.socket`)
+	noUnits = regexp.MustCompile(`\b(?:Alpine|Devuan|Gentoo|Void Linux|OpenWrt|BusyBox)\b`)
+	bsd     = regexp.MustCompile(`\b(?:Free|Net|Open)BSD\b`)
 )
 
-// ciscoBar tells the systems of Cisco apart, which share their rules but not
-// their commands. It is empty as long as nothing speaks for one of the others.
-func ciscoBar(id, version, output string) string {
+// barOf names the buttons of systems that share their rules with others but not
+// their commands. It goes by what the system says of its own accord, and is
+// empty as long as that tells nothing.
+func barOf(id, version, output string) string {
 	switch {
-	case id != "cisco-ios":
-		return ""
-	case strings.Contains(version, "-Cisco-2.") || xr.MatchString(output):
-		return "cisco-iosxr"
-	case nexus.MatchString(output):
-		return "cisco-nxos"
+	case id == "cisco-ios":
+		switch {
+		case strings.Contains(version, "-Cisco-2.") || xr.MatchString(output):
+			return "cisco-iosxr"
+		case nexus.MatchString(output):
+			return "cisco-nxos"
+		case xeRouter.MatchString(output):
+			return "cisco-ios-router"
+		}
+	case id == "linux-admin":
+		switch {
+		case bsd.MatchString(version): // it has none of these commands
+			return "general"
+		case noUnits.MatchString(output) || strings.Contains(version, "dropbear"):
+			return "linux-other"
+		case debian.MatchString(version):
+			return "linux-debian"
+		case redhat.MatchString(output):
+			return "linux-redhat"
+		case debian.MatchString(output):
+			return "linux-debian"
+		}
+	}
+	return ""
+}
+
+// localBar names the buttons for a shell of this computer, which can be asked.
+func localBar() string {
+	if runtime.GOOS == "windows" {
+		return "" // a shell of WSL
+	}
+	if runtime.GOOS != "linux" {
+		return "general"
+	}
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		return "linux-other"
+	}
+	b, _ := os.ReadFile("/etc/os-release")
+	return releaseBar(string(b))
+}
+
+// releaseBar goes by the family that a release file names.
+func releaseBar(text string) string {
+	for line := range strings.Lines(text) {
+		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
+		if k != "ID" && k != "ID_LIKE" {
+			continue
+		}
+		for _, id := range strings.Fields(strings.Trim(v, `"'`)) {
+			switch id {
+			case "debian", "ubuntu":
+				return "linux-debian"
+			case "rhel", "fedora", "centos":
+				return "linux-redhat"
+			}
+		}
 	}
 	return ""
 }

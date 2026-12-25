@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -222,6 +223,33 @@ func TestBarsDoNoHarm(t *testing.T) {
 			if bad.MatchString(text) || strings.Contains(text, "commit") {
 				t.Errorf("%s, %s: %s", bar.Name, b.Label, b.Value)
 			}
+		}
+	}
+}
+
+// A button is found by its place and its name.
+func TestBarsAreConsistent(t *testing.T) {
+	labels := map[string][]string{}
+	for _, bar := range BuiltinBars() {
+		if labels[bar.ID] != nil {
+			t.Errorf("two bars are named %s", bar.ID)
+		}
+		for _, b := range bar.Buttons {
+			if slices.Contains(labels[bar.ID], b.Label) {
+				t.Errorf("%s has two buttons %s", bar.Name, b.Label)
+			}
+			labels[bar.ID] = append(labels[bar.ID], b.Label)
+			if b.Action == "send" && !strings.HasSuffix(b.Value, `\r`) && !strings.HasSuffix(b.Value, "{{end}}") {
+				t.Errorf("%s, %s does not press Enter: %s", bar.Name, b.Label, b.Value)
+			}
+			if b.Action == "send" && strings.HasSuffix(b.Label, "…") != strings.Contains(b.Value, "{{?") {
+				t.Errorf("%s, %s: only names of buttons that ask end with …", bar.Name, b.Label)
+			}
+		}
+	}
+	for _, id := range []string{"linux-debian", "linux-redhat"} {
+		if n := len(labels["linux"]); !slices.Equal(labels["linux"], labels[id][:n]) {
+			t.Errorf("the buttons of %s are in another order", id)
 		}
 	}
 }

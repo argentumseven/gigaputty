@@ -72,7 +72,14 @@ func TestRecognizeDevices(t *testing.T) {
 		{"IOS XR over a server of another name", "SSH-2.0-OpenSSH_8.0", "Fri Dec 25 18:01:12.114 UTC\r\nRP/0/RP0/CPU0:pe-01#", "cisco-ios", "cisco-iosxr"},
 		{"IOS-XE", "SSH-2.0-Cisco-1.25", "\r\nsw-01#", "cisco-ios", ""},
 		{"Linux that says nothing", "SSH-2.0-OpenSSH_9.6", "admin@web-02:~$ ", "linux-admin", ""},
-		{"Ubuntu", "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13", "Welcome to Ubuntu 24.04.5 LTS\r\nadmin@web-02:~$ ", "linux-admin", ""},
+		{"Ubuntu", "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13", "Welcome to Ubuntu 24.04.5 LTS\r\nadmin@web-02:~$ ", "linux-admin", "linux-debian"},
+		{"Debian that says nothing", "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u3", "admin@db-01:~$ ", "linux-admin", "linux-debian"},
+		{"Rocky", "SSH-2.0-OpenSSH_8.7", "Activate the web console with: systemctl enable --now cockpit.socket\r\n\r\n[admin@app-01 ~]$ ", "linux-admin", "linux-redhat"},
+		{"Alpine", "SSH-2.0-OpenSSH_9.7", "Welcome to Alpine!\r\n\r\nnode:~$ ", "linux-admin", "linux-other"},
+		{"FreeBSD", "SSH-2.0-OpenSSH_9.7 FreeBSD-20240806", "admin@gate:~ $ ", "linux-admin", "general"},
+		{"IOS-XE router", "SSH-2.0-Cisco-1.25", "\r\nrt-01#show version | include Software\r\nCisco IOS Software [Bengaluru], ISR Software (X86_64_LINUX_IOSD-UNIVERSALK9-M), Version 17.6.5, RELEASE SOFTWARE (fc2)\r\nrt-01#", "cisco-ios", "cisco-ios-router"},
+		{"IOS-XE switch", "SSH-2.0-Cisco-1.25", "\r\nsw-01#show version | include Software\r\nCisco IOS Software [Cupertino], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.9.4a, RELEASE SOFTWARE (fc3)\r\nsw-01#", "cisco-ios", ""},
+		{"ASA", "SSH-2.0-Cisco-1.25", "Type help or '?' for a list of available commands.\r\nfw-01> ", "cisco-asa", ""},
 	} {
 		t.Run(x.name, func(t *testing.T) {
 			t.Parallel()
@@ -88,5 +95,20 @@ func TestRecognizeDevices(t *testing.T) {
 				t.Errorf("later it is %s, %s", i.Detected, i.Bar)
 			}
 		})
+	}
+}
+
+func TestReleaseBar(t *testing.T) {
+	for text, want := range map[string]string{
+		"NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n":   "linux-debian",
+		"ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n":      "linux-debian",
+		"ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n": "linux-redhat",
+		"ID=fedora\n": "linux-redhat",
+		"ID=arch\n":   "",
+		"":            "",
+	} {
+		if got := releaseBar(text); got != want {
+			t.Errorf("%q: %q, not %q", text, got, want)
+		}
 	}
 }

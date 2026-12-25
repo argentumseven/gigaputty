@@ -15,8 +15,9 @@ import { Btn, Field, Ic, IconBtn, Range, Seg, Select, Switch, Text, useFocus } f
 
 // ---- which bar belongs to a session
 
+// Only systems that take the commands. The others get the buttons for the program itself.
 const families: [RegExp, string][] = [
-  [/juniper/, 'juniper'], [/windows/, 'windows'], [/linux|vyos|mikrotik/, 'linux'], [/cisco|arista|dell|ruckus|extreme|aruba|huawei|nokia/, 'cisco-ios'],
+  [/juniper/, 'juniper'], [/windows/, 'windows'], [/linux|vyos/, 'linux'], [/cisco-asa/, 'cisco-asa'], [/cisco/, 'cisco-ios'], [/arista/, 'arista'],
 ];
 export function barFor(s: AppState, t: TabInfo | null): ButtonBar | undefined {
   const bars = s.cfg.bars ?? [];
@@ -291,7 +292,10 @@ const samples: Record<string, string[]> = {
   windows: ['PS C:\\Users\\svc-admin> Get-Service Spooler,MSSQLSERVER', 'Running  Spooler            Print Spooler', 'Stopped  MSSQLSERVER        SQL Server (MSSQLSERVER)', 'PS C:\\Users\\svc-admin>'],
 };
 samples['active-directory'] = samples.windows;
-samples.general = samples.linux;
+samples.general = samples['linux-debian'] = samples['linux-redhat'] = samples['linux-other'] = samples.linux;
+samples['cisco-ios-router'] = ['rt#show interfaces Gi0/0/0 | include line protocol|drops', 'GigabitEthernet0/0/0 is up, line protocol is up', '  Input queue: 0/375/0/0 (size/max/drops/flushes); Total output drops: 14', 'rt#'];
+samples['cisco-asa'] = ['fw-01# show nameif', 'Interface                Name                     Security', 'GigabitEthernet0/0       outside                    0', 'GigabitEthernet0/1       inside                   100', 'fw-01# show conn count', '1284 in use, 9120 most used', 'fw-01#'];
+samples.arista = ['leaf-01#show interfaces status', 'Port       Name        Status       Vlan     Duplex Speed  Type', 'Et1        srv-01      connected    10       full   10G    10GBASE-SR', 'leaf-01#'];
 
 const stepColor: Record<string, string> = { ask: 'info', wait: 'warn', if: 'keyword', else: 'keyword', for: 'route', sleep: 'muted', break: 'muted' };
 
