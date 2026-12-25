@@ -185,7 +185,7 @@ func deviceCommands(o serve.Options, set, name, host, file string) []DeviceComma
 		case strings.HasPrefix(set, "juniper"):
 			text = "set system syslog host " + bare + " any any"
 		case strings.HasPrefix(set, "linux"):
-			text = fmt.Sprintf("echo '*.* @%s:%d' | sudo tee /etc/rsyslog.d/90-remote.conf && sudo systemctl restart rsyslog", bare, o.Port)
+			text = fmt.Sprintf("echo '*.* @%s:%d' | sudo tee /etc/rsyslog.d/90-remote.conf && sudo sh -c 'systemctl restart rsyslog || service rsyslog restart'", bare, o.Port)
 		}
 		return []DeviceCommand{{Title: "Send log messages here", Text: text}}
 	case strings.HasPrefix(set, "juniper"):

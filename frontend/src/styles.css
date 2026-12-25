@@ -39,6 +39,8 @@ html,body,#root{height:100%}body{overflow:hidden}
 .app .popover{position:absolute;right:0;top:55px;width:560px;max-width:94vw;border-radius:var(--r);box-shadow:0 24px 70px rgba(0,0,0,.6),var(--edge);padding:16px;display:flex;flex-direction:column;gap:13px}
 .app .rowtools{display:none;padding-right:4px}.app .row:hover .rowtools,.app .row:focus-within .rowtools{display:flex}
 .critical{color:var(--critical)}.bad{color:var(--bad)}.warn{color:var(--warn)}.good{color:var(--good)}.expected{color:var(--expected)}.info{color:var(--info)}.muted{color:var(--muted)}.address{color:var(--address)}.netmask{color:var(--netmask)}.interface{color:var(--interface)}.vlan{color:var(--vlan)}.route{color:var(--route)}.protocol{color:var(--protocol)}.identity{color:var(--identity)}.user{color:var(--user)}.number{color:var(--number)}.time{color:var(--time)}.keyword{color:var(--keyword)}.command{color:var(--command)}.string{color:var(--string)}.comment{color:var(--comment)}.prompt{color:var(--prompt)}
+/* Paths and other words without a blank stay inside of their box. */
+.app{overflow-wrap:break-word}
 .app .pop{background:var(--bg);isolation:isolate}.app .pop::before{content:'';position:absolute;inset:0;z-index:-1;background:var(--side);border-radius:inherit}
 .app .filepair{container-type:inline-size}.app .filepair>section{container-type:inline-size}
 .app .filelist{flex:1;min-height:0;overflow:auto;border-top:1px solid var(--line);user-select:none}.app .filelist .heads,.app .filelist [role=option]{display:grid;grid-template-columns:16px minmax(0,1fr) 66px 104px 78px;gap:12px;align-items:center;height:27px;padding:0 11px;border-bottom:1px solid var(--line);white-space:nowrap;cursor:default}

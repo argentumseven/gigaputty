@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -176,6 +177,27 @@ func render(ctx context.Context, r *model.Request, env macro.Env, answers map[st
 	return req, body, nil
 }
 
+// secretHeader are names of headers that sign in, and secretValue the values that
+// come from the sign-in of a session or are typed hidden.
+var (
+	secretHeader = regexp.MustCompile(`(?i)auth|token|key|secret|cookie|pass|session|credential`)
+	secretValue  = regexp.MustCompile(`\{\{\s*(password|enable|\?!)`)
+	secretField  = regexp.MustCompile(`(?i)\b\w*(password|passwd|passphrase|token|secret|api_?key)\w*["']?\s*[:=]`)
+)
+
+// hasSecret reports whether a request signs in with something.
+func hasSecret(r *model.Request) bool {
+	if r.Auth != "" || secretField.MatchString(r.Body) || secretField.MatchString(r.URL) {
+		return true
+	}
+	for _, h := range r.Headers {
+		if secretHeader.MatchString(h.Name) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(parts(r), secretValue.MatchString)
+}
+
 // Answered is an event with the answer to a web request.
 type Answered struct {
 	Request string             `json:"request"`
@@ -241,6 +263,14 @@ func (a *App) send(r *model.Request, tab string) (*automation.Answer, error) {
 	req, body, err := render(a.ctx, r, env, answers, secret)
 	if err != nil {
 		return nil, err
+	}
+	if !automation.Encrypted(req.URL) {
+		if hasSecret(r) {
+			return nil, errors.New("this request holds a token or password, which http:// would send readable through the network. Use an address that begins with https://")
+		}
+		if err := a.allowed("insecureProtocols"); err != nil {
+			return nil, err
+		}
 	}
 	if r.Confirm || production {
 		ok := false

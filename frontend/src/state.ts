@@ -60,6 +60,8 @@ export interface AppState {
   asks: Ask[];
   toasts: Toast[];
   look: Look;
+  /** Connections whose files the user wants to see. */
+  browsing: string[];
   panels: Panels;
   /** The button bar chosen by hand, by tab. Without a tab it is under ''. */
   barOf: Record<string, string>;
@@ -98,6 +100,7 @@ let state: AppState = {
   ready: false, failed: '', cfg: null as unknown as State, rules: { sets: [], palette: [], problems: [], dir: '' }, rulesVersion: 0,
   tabs: {}, spaces: [first], space: first.id, jobs: [], history: [], asks: [], toasts: [],
   look: { theme: 'faceplate', term: 'follow', custom: [] },
+  browsing: [],
   panels: { side: true, bar: true, pane: null, sideWidth: 214, paneWidth: 300, locked: true, lines: 1 },
   barOf: {}, barPage: {}, barPages: 1, alert: {}, kept: [], quiet: [], dialog: null, popup: null, menu: null, drag: null, carry: null, find: null, broadcast: [], prints: [], automation: null, runs: [], answers: {},
 };

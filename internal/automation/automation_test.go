@@ -726,3 +726,19 @@ esac`})
 		t.Errorf("%v %+v", err, h)
 	}
 }
+
+// Tokens are only sent where nobody on the way can read them.
+func TestTokensNeedEncryption(t *testing.T) {
+	for address, ok := range map[string]bool{
+		"awx.example": true, "https://awx.example/": true, "http://127.0.0.1:8080": true, "http://localhost:8080": true, "http://[::1]:8080": true,
+		"http://awx.example": false, "http://10.0.0.5": false, "http://localhost.example": false, "http://127.0.0.1.example": false, "HTTP://awx.example": false,
+	} {
+		_, err := NewClient("AWX", address, http.DefaultClient)
+		if (err == nil) != ok {
+			t.Errorf("%s: %v", address, err)
+		}
+		if !ok && err != nil && !strings.Contains(err.Error(), "https://") {
+			t.Errorf("%s: the message does not say what to do: %v", address, err)
+		}
+	}
+}

@@ -22,6 +22,7 @@ import (
 
 	"github.com/argentumseven/gigaputty/internal/automation"
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/policy"
 	ssh "github.com/argentumseven/gigaputty/internal/xssh"
 )
 
@@ -626,5 +627,35 @@ func TestLocalAPI(t *testing.T) {
 			t.Fatal("it still listens")
 		}
 		time.Sleep(25 * time.Millisecond) // one of those programs may hold it still
+	}
+}
+
+func TestRequestsKeepSecrets(t *testing.T) {
+	t.Parallel()
+	a, _ := open(t)
+	for _, x := range []struct {
+		r      model.Request
+		secret bool
+	}{
+		{model.Request{Name: "bearer", Auth: "bearer"}, true},
+		{model.Request{Name: "header", Headers: []model.Header{{Name: "X-Api-Key", Value: "1"}}}, true},
+		{model.Request{Name: "password of the session", Method: "POST", Body: `{"p": "{{password}}"}`}, true},
+		{model.Request{Name: "typed hidden", Method: "POST", Body: `pin={{?!Pin}}`}, true},
+		{model.Request{Name: "in the body", Method: "POST", Body: `{"token": "abc"}`}, true},
+		{model.Request{Name: "in the address", URL: "/?api_key=abc"}, true},
+		{model.Request{Name: "nothing", Headers: []model.Header{{Name: "Accept", Value: "text/plain"}}, Body: `{"port": 7}`}, false},
+	} {
+		if got := hasSecret(&x.r); got != x.secret {
+			t.Errorf("%s: %v", x.r.Name, got)
+		}
+	}
+	a.vault.Remember(requestKey("r"), "token")
+	_, err := a.send(&model.Request{ID: "r", Name: "r", Method: "GET", URL: "http://192.0.2.7/hook", Auth: "bearer"}, "")
+	if err == nil || !strings.Contains(err.Error(), "readable through the network") {
+		t.Errorf("a token is sent without encryption: %v", err)
+	}
+	a.admin = policy.Policy{Off: []string{"insecureProtocols"}}
+	if _, err := a.send(&model.Request{Name: "r", Method: "GET", URL: "http://192.0.2.7/hook"}, ""); err == nil || !strings.Contains(err.Error(), "turned off") {
+		t.Errorf("http is possible although protocols without encryption are off: %v", err)
 	}
 }

@@ -2,11 +2,13 @@ package app
 
 import (
 	"archive/zip"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -197,5 +199,59 @@ func TestAdministrator(t *testing.T) {
 	}
 	if s := a.State(); s.Policy.Source != "test" || len(s.Policy.Off) != 5 {
 		t.Errorf("%+v", s.Policy)
+	}
+}
+
+// The Python of the store of Windows cannot open its own program file, and it
+// has no way to ask for the C library.
+func TestAboutPython(t *testing.T) {
+	t.Parallel()
+	for system, want := range map[string]string{"win32": "", "linux": "2."} {
+		out, err := exec.Command("python3", "-I", "-c", "import os, sys\nsys.platform = '"+system+"'\nif sys.platform == 'win32':\n    del os.confstr\n    sys.executable = '/nowhere/python.exe'\n"+aboutPython).CombinedOutput()
+		if errors.Is(err, exec.ErrNotFound) || runtime.GOOS != "linux" {
+			t.Skip("no Python on Linux")
+		}
+		l := strings.Split(string(out), "\n")
+		if err != nil || len(l) < 6 || !strings.HasPrefix(l[4], want) || want == "" && l[4] != "" {
+			t.Errorf("%s: %v\n%s", system, err, out)
+		}
+	}
+}
+
+// Windows moves what the Python of its store writes below AppData.
+func TestMovedLibraries(t *testing.T) {
+	t.Parallel()
+	py, err := exec.LookPath("python3")
+	if err != nil || runtime.GOOS == "windows" || exec.Command(py, "-c", "import venv, ensurepip").Run() != nil {
+		t.Skip("no Python that can make environments")
+	}
+	a, _ := open(t)
+	away := t.TempDir()
+	fake := filepath.Join(t.TempDir(), "python")
+	// It writes to another place, and only says so when it is asked.
+	script := "#!/bin/sh\ncase \"$*\" in\n*'-m venv'*) exec " + py + " -I -m venv '" + away + "/env' ;;\n*realpath*) echo '" + away + "/env' ;;\n*) exec " + py + " \"$@\" ;;\nesac\n"
+	if err := os.WriteFile(fake, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	set, _ := a.store.Settings()
+	set.PythonPath = fake
+	a.SaveSettings(set)
+	dir := t.TempDir()
+	wheel(t, dir, "gpdemo", "1.0", "")
+	p, err := a.PlanLibraries(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.InstallLibraries(p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if i := a.Python(); i.Problem != "" || len(i.Packages) != 2 || !strings.HasPrefix(i.Dir, away) {
+		t.Errorf("%+v", i)
+	}
+	if err := a.ResetLibraries(); err != nil {
+		t.Fatal(err)
+	}
+	if isFile(filepath.Join(away, "env", "pyvenv.cfg")) || a.pythonDir() != filepath.Join(a.store.Dir, "python") {
+		t.Error("the environment is still there")
 	}
 }

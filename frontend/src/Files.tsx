@@ -4,11 +4,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Entry, type Listing, type TabInfo } from './api';
 import { copy, when } from './bridge';
-import { attempt, focused, set, toast, useApp } from './state';
+import { attempt, focused, get, set, toast, useApp } from './state';
 import { Btn, Field, Ic, IconBtn, Modal, Select, Text } from './ui';
 
 export const filesOnly = (t?: TabInfo | null) => !!t && ['sftp', 'ftp', 'ftps'].includes(t.session.protocol);
 const canBrowse = (t?: TabInfo | null) => t?.state === 'open' && (filesOnly(t) || t.session.protocol === 'ssh');
+
+/** A connection, which is another one after the next sign-in. */
+const connection = (t: TabInfo) => `${t.id} ${t.since ?? 0}`;
+/** Asks a server for its files. A terminal session never does that by itself: some devices log it, refuse it or hang up. */
+export function browse(t?: TabInfo | null) {
+  if (t && canBrowse(t) && !get().browsing.includes(connection(t))) set((s) => ({ browsing: [...s.browsing, connection(t)].slice(-200) }));
+}
 
 export const size = (n: number) => {
   if (n < 1000) return `${n} B`;
@@ -116,7 +123,9 @@ export function Files({ tab }: { tab: TabInfo }) {
   const [policy, setPolicy] = useState('rename');
   const [edit, setEdit] = useState<{ path: string; old: string; text: string } | null>(null);
   const local = useSide((d) => api.ListLocal(d), 'local');
-  const can = canBrowse(tab);
+  const asked = useApp((s) => s.browsing).includes(connection(tab)) || filesOnly(tab);
+  const can = canBrowse(tab) && asked;
+  const none = canBrowse(tab) ? `Open the files of ${tab.session.name} first.` : 'There is no connection with file access.';
   const remote = useSide(can ? (d) => api.ListRemote(tab.id, d) : null, `${tab.id} ${can}`);
   const seen = useRef(0);
   // A finished transfer changes one of the lists.
@@ -143,11 +152,17 @@ export function Files({ tab }: { tab: TabInfo }) {
         <Column mine="local" name="This computer" side={local} onDrop={() => void download()} activate={(e) => (e.dir ? void api.JoinLocal(local.list!.path, e.name).then(local.open) : void upload())} />
         <div style={{ flex: '0 0 1px', background: 'var(--line)' }} />
         {can ? <Column mine="remote" name={tab.session.name} side={remote} onDrop={() => void upload()} activate={(e) => (e.dir ? remote.open(join(remote.list!.path, e.name)) : void download())} />
+          : canBrowse(tab) ? (
+            <div style={{ flex: 1, padding: 14, display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'flex-start' }}>
+              <span className="g">{tab.session.name} was not asked for its files. Opening them starts SFTP inside the SSH connection that is there, without a second sign-in.</span>
+              <Btn pri onClick={() => browse(tab)}>Open its files</Btn>
+            </div>
+          )
           : <div style={{ flex: 1, padding: 14 }} className="g">{tab.state !== 'open' ? 'Not connected.' : 'This connection has no file access of its own. Use the transfers below.'}</div>}
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '9px 10px', borderTop: '1px solid var(--line)', alignItems: 'center' }}>
-        <Btn pri why={!can ? 'There is no connection with file access.' : !local.picked.length && 'Choose files under This computer first.'} onClick={() => void upload()}>Upload</Btn>
-        <Btn pri why={!can ? 'There is no connection with file access.' : !remote.picked.length && `Choose files under ${tab.session.name} first.`} onClick={() => void download()}>Download</Btn>
+        <Btn pri why={!can ? none : !local.picked.length && 'Choose files under This computer first.'} onClick={() => void upload()}>Upload</Btn>
+        <Btn pri why={!can ? none : !remote.picked.length && `Choose files under ${tab.session.name} first.`} onClick={() => void download()}>Download</Btn>
         <Select label="When a file exists" value={policy} options={[['rename', 'Keep both'], ['overwrite', 'Replace'], ['skip', 'Skip']]} onChange={setPolicy} style={{ width: 108, height: 29 }} />
         <Btn disabled={!can} onClick={() => ask(`New folder on ${tab.session.name}`, 'Name', '', (n) => void attempt(api.MakeRemoteDir(tab.id, join(remote.list!.path, n))).then(again))}>New folder</Btn>
         <Btn disabled={!one} onClick={() => ask(`Rename ${one!.name}`, 'New name', one!.name, (n) => void attempt(api.RenameRemote(tab.id, there()[0], join(remote.list!.path, n))).then(again))}>Rename</Btn>
@@ -238,7 +253,7 @@ export function FilesPane() {
     <aside className="tile" aria-label="Files" style={{ width: 'min(46%,760px)', flex: 'none' }}>
       <div className="hd" style={{ height: 40, paddingRight: 6 }}>
         <strong style={{ fontWeight: 600, fontSize: 15 }}>Files</strong>
-        <span className="g" style={{ flex: 1 }}>{t?.session.name}{t?.session.protocol === 'ssh' && ', SFTP'}</span>
+        <span className="g" style={{ flex: 1 }}>{t?.session.name}</span>
         <IconBtn icon="right" label="Hide this pane" onClick={() => set({ panels: { ...panels, pane: null } })} />
       </div>
       {t ? <Files key={t.id} tab={t} /> : <p className="g" style={{ padding: '0 13px' }}>Open a session to see its files.</p>}

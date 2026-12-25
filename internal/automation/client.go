@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -36,10 +37,25 @@ func NewClient(name, address string, hc *http.Client) (*Client, error) {
 	if err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" || u.User != nil {
 		return nil, fmt.Errorf("%q is not a web address", address)
 	}
+	if !Encrypted(u) {
+		return nil, fmt.Errorf("%s would send your token readable through the network. Enter an address that begins with https://", address)
+	}
 	u.Path, u.RawPath, u.RawQuery, u.Fragment = strings.TrimRight(u.Path, "/"), "", "", ""
 	c := *hc
 	c.CheckRedirect = noDetour
 	return &Client{Name: name, Base: u, HTTP: &c, Header: http.Header{}}, nil
+}
+
+// Encrypted reports whether nobody on the way can read what is sent to an
+// address. What stays on this computer, such as the end of a tunnel, never gets
+// on a way.
+func Encrypted(u *url.URL) bool {
+	if u.Scheme == "https" {
+		return true
+	}
+	host := strings.ToLower(u.Hostname())
+	ip, err := netip.ParseAddr(host)
+	return host == "localhost" || err == nil && ip.Unmap().IsLoopback()
 }
 
 // noDetour keeps tokens and changes on the server that was configured.

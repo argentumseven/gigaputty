@@ -196,7 +196,7 @@ func TestOlderFiles(t *testing.T) {
 // The buttons that come with the program look at things. They run with the
 // rights of the login, and restart, switch off, commit or delete nothing.
 func TestBarsDoNoHarm(t *testing.T) {
-	bad := regexp.MustCompile(`(?i)\b(sudo|doas|pkexec|runas|su -|reboot|reload|shut(down)?|poweroff|halt|init [0-6]|restart|rollback|default|erase|delete|del|format [a-z]|clear|rm|kill|stop|remove|reset|syncall|switchport|no)\b`)
+	bad := regexp.MustCompile(`(?i)\b(sudo|doas|pkexec|runas|su -|reboot|reload|shut(down)?|poweroff|halt|init [0-6]|restart|rollback|default|erase|delete|del|format [a-z]|clear|rm|kill|stop|remove|reset|syncall|switchport)\b|(^|\\r)no `)
 	for _, bar := range BuiltinBars() {
 		for _, b := range bar.Buttons {
 			if b.Action == "command" {

@@ -7,6 +7,7 @@ import type { Icon } from './icons';
 import { head, line, type MenuItem } from './menu';
 import { addSpace, attempt, blank, closeSpace, closeTab, cut, focusTab, focused, get, isOff, modeOf, openSession, renameSpace, saveAndOpen, saveSettings, set, setSpace, showSpace, spaceOf, split, stepSpace, toast, type AppState } from './state';
 import { copy } from './bridge';
+import { browse } from './Files';
 import { keepOutput } from './Compare';
 import { tellWhenQuiet, termOf } from './term';
 
@@ -16,7 +17,11 @@ const isOpen = (t: TabInfo | null) => t?.state === 'open';
 const terminal = (t: TabInfo | null) => isOpen(t) && !['sftp', 'ftp', 'ftps'].includes(t!.session.protocol);
 /** Whether a tab can take part in broadcasting. */
 export const gets = (t: TabInfo) => !!terminal(t);
-const pane = (k: string) => () => set((s) => ({ panels: { ...s.panels, pane: s.panels.pane === k ? null : k } }));
+export const pane = (k: string) => () => {
+  const open = get().panels.pane !== k;
+  set((s) => ({ panels: { ...s.panels, pane: open ? k : null } }));
+  if (open && k === 'files') browse(focused(get())); // of this session, not of those that come later
+};
 /** Goes round the tiles in the order they are on screen. */
 const nextTile = () => {
   const w = spaceOf(get());

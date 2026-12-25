@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,7 +66,16 @@ type libraries struct {
 	plan *LibraryPlan
 }
 
-func (a *App) pythonDir() string { return filepath.Join(a.store.Dir, "python") }
+// pythonDir is where the libraries are. Windows moves what the Python of its
+// store writes below AppData into a folder of that Python, and only the Python
+// itself still sees it in the old place.
+func (a *App) pythonDir() string {
+	dir := filepath.Join(a.store.Dir, "python")
+	if b, err := os.ReadFile(dir + ".moved"); err == nil && filepath.IsAbs(string(b)) {
+		return string(b)
+	}
+	return dir
+}
 
 func venvPython(dir string) string {
 	if runtime.GOOS == "windows" {
@@ -95,11 +105,26 @@ func (a *App) runPython(ctx context.Context, bin string, args ...string) ([]byte
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	var e *exec.ExitError
+	if errors.As(err, &e) && e.ExitCode() == 9009 { // the link that Windows has when there is no Python
+		return nil, errors.New("Python is not installed. Windows only has a link to its store under this name")
+	}
 	if err != nil {
 		return out.Bytes(), pipProblem(problems.String(), out.String(), err)
 	}
 	return out.Bytes(), nil
 }
+
+// aboutPython prints what a Python is. The C library is only of interest on
+// Linux. Elsewhere Python looks for it in its own program file, and the one from
+// the store of Windows cannot be opened.
+const aboutPython = `import sys, sysconfig, platform
+print('%d.%d.%d' % sys.version_info[:3])
+print(sys.executable)
+print(getattr(sys, '_base_executable', ''))
+print(sysconfig.get_platform())
+print(platform.libc_ver()[1] if sys.platform == 'linux' else '')
+print(platform.mac_ver()[0] if sys.platform == 'darwin' else '')`
 
 // pipProblem finds the line that says what went wrong.
 func pipProblem(stderr, stdout string, err error) error {
@@ -142,15 +167,12 @@ func (a *App) Python() PythonInfo {
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
 	defer cancel()
-	out, err := a.runPython(ctx, i.Path, "-c", "import sys; print('%d.%d.%d' % sys.version_info[:3]); print(sys.executable); print(getattr(sys, '_base_executable', '')); import sysconfig, platform; print(sysconfig.get_platform()); print(platform.libc_ver()[1]); print(platform.mac_ver()[0])")
+	out, err := a.runPython(ctx, i.Path, "-c", aboutPython)
 	l := strings.Split(strings.ReplaceAll(string(out), "\r", ""), "\n")
 	if err != nil || len(l) < 6 {
 		i.Problem = "Python does not start"
 		if err != nil {
 			i.Problem += ": " + err.Error()
-		}
-		if runtime.GOOS == "windows" && strings.Contains(i.Path, "WindowsApps") {
-			i.Problem = "Python is not installed. Windows only has a link to its store under this name"
 		}
 		return i
 	}
@@ -404,6 +426,17 @@ func (a *App) environment(ctx context.Context) (string, error) {
 		os.RemoveAll(dir) // it was not there before
 		return "", err
 	}
+	if !isFile(bin) {
+		out, err := a.runPython(ctx, base, "-c", "import os, sys; print(os.path.realpath(sys.argv[1]))", dir)
+		moved := strings.TrimSpace(string(out))
+		if err != nil || !filepath.IsAbs(moved) || !isFile(venvPython(moved)) {
+			return "", errors.Join(errors.New("Python has made its environment somewhere else, and does not say where"), err)
+		}
+		if err := os.WriteFile(filepath.Join(a.store.Dir, "python")+".moved", []byte(moved), 0o600); err != nil {
+			return "", err
+		}
+		dir, bin = moved, venvPython(moved)
+	}
 	return bin, os.Chmod(dir, 0o700)
 }
 
@@ -575,8 +608,13 @@ func (a *App) ResetLibraries() error {
 	a.libs.mu.Lock()
 	defer a.libs.mu.Unlock()
 	dir := a.pythonDir()
-	if !isFile(filepath.Join(dir, "pyvenv.cfg")) {
-		return nil
+	if isFile(filepath.Join(dir, "pyvenv.cfg")) {
+		if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
 	}
-	return os.RemoveAll(dir)
+	if err := os.Remove(filepath.Join(a.store.Dir, "python") + ".moved"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }

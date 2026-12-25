@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Bar, barFor, press } from './Buttons';
 import { chord } from './chord';
-import { broadcastHere, commands, keysFor, keysOf, runKeys, stopRecording } from './commands';
+import { broadcastHere, commands, keysFor, keysOf, runKeys, stopRecording, pane } from './commands';
 import { Dialogs } from './Dialogs';
 import { FilesPane } from './Files';
 import { HighlightPane } from './Highlighting';
@@ -59,7 +59,7 @@ export function App() {
         {s.panels.pane === 'servers' && !isOff('servers', s) && <ServersPane />}
         {s.panels.pane === 'tunnels' && <TunnelsPane />}
         <nav className="tile hide" aria-label="Tools" style={{ width: 40, flex: 'none', alignItems: 'center', padding: '6px 0', gap: 4 }}>
-          {panes.filter(([k]) => k !== 'servers' || !isOff('servers', s)).map(([k, icon, label]) => <IconBtn key={k} icon={icon} size={31} label={label} on={s.panels.pane === k} keys={paneKeys(k, s)} onClick={() => panel({ pane: s.panels.pane === k ? null : k })} />)}
+          {panes.filter(([k]) => k !== 'servers' || !isOff('servers', s)).map(([k, icon, label]) => <IconBtn key={k} icon={icon} size={31} label={label} on={s.panels.pane === k} keys={paneKeys(k, s)} onClick={pane(k)} />)}
           {!isOff('scripts', s) && <IconBtn icon="script" size={31} label="Scripts" onClick={() => set({ dialog: { kind: 'scripts' } })} />}
           {!isOff('automation', s) && <IconBtn icon="link" size={31} label="Automation" onClick={() => set({ dialog: { kind: 'automation' } })} />}
           <IconBtn icon="edit" size={31} label="Buttons and macros" onClick={() => set({ dialog: { kind: 'buttons', bar: barFor(get(), focused(get()))?.id ?? 'general' } })} />
