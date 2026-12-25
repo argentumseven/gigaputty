@@ -79,7 +79,7 @@ export function CodeSecret({ value, saved, onChange }: { value: string | null; s
   );
 }
 
-function Certificates({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+export function Certificates({ value, onChange }: { value: string; onChange: (id: string) => void }) {
   const [list, setList] = useState<StoreCertificate[] | null>(null);
   const [bad, setBad] = useState('');
   const look = () => void api.Certificates().then((l) => (setList(l ?? []), setBad('')), (e) => (setList([]), setBad(e.message)));

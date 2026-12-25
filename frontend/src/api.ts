@@ -17,7 +17,7 @@ export interface ButtonBar { id: string; name: string; builtin?: boolean; button
 export interface CodePreview { code: string; until: number; name?: string; issuer?: string; }
 export interface Connection { id: string; kind: string; name: string; url?: string; username?: string; method?: string; org?: string; namespace?: string; regions?: string; profile?: string; dir?: string; inventory?: string; tool?: string; on?: string; refreshMin?: number; fills?: Fill[]; logins?: Login[]; }
 export interface ConnectionView { id: string; kind: string; name: string; url?: string; username?: string; method?: string; org?: string; namespace?: string; regions?: string; profile?: string; dir?: string; inventory?: string; tool?: string; on?: string; refreshMin?: number; fills?: Fill[]; logins?: Login[];  secret: boolean; health: Health; found: number; looked?: string; counts: number[] | null; }
-export interface Credential { id: string; name: string; username: string; identityFile?: string; }
+export interface Credential { id: string; name: string; username: string; identityFile?: string; storeKey?: string; }
 export interface CredentialStore { name: string; works: boolean; problem?: string; }
 export interface DeviceCommand { title: string; text: string; }
 export interface Entry { name: string; dir?: boolean; link?: boolean; size: number; time: number; mode: string; }
@@ -36,6 +36,7 @@ export interface Include { id: string; from?: number; }
 export interface Info { protocol: string; remote: string; local?: string; serverVersion?: string; kex?: string; hostKeyAlgo?: string; hostKeySha256?: string; cipherIn?: string; cipherOut?: string; macIn?: string; macOut?: string; banner?: string; weak?: string[]; postQuantum?: boolean; encrypted: boolean; }
 export interface Item { kind: string; text?: string; ms?: number; soft?: boolean; depth: number; }
 export interface KeepAlive { seconds?: number; send?: string; }
+export interface Kept { id: string; path: string; count: number; size: number; next?: boolean; }
 export interface Known { name: string; addr?: string; }
 export interface KnownHost { line: number; hosts: string; keyType: string; sha256: string; authority?: boolean; revoked?: boolean; }
 export interface Launch { template: string; hosts: string[] | null; all: boolean; dryRun: boolean; diff: boolean; answers: Record<string, string> | null; }
@@ -87,7 +88,7 @@ export interface ServerView { running: ServerStatus[] | null; log: ServeEvent[] 
 export interface Session { id: string; name: string; folder?: string; protocol: string; host?: string; port?: number; username?: string; credentialId?: string; tags?: string[]; notes?: string; color?: string; production?: boolean; criticality?: number; ssh: SSHOptions; telnet: TelnetOptions; serial: SerialOptions; local: LocalOptions; proxy: ProxyOptions; terminal: TerminalOptions; highlight: HighlightOptions; logging: LogOptions; loginSteps?: LoginStep[]; keepAlive: KeepAlive; autoReconnect?: boolean; buttonBar?: string; triggers?: string[]; source?: string; }
 export interface SessionPatch { folder?: string; username?: string; credentialId?: string; production?: boolean; color?: string; criticality?: number; buttonBar?: string; algorithms?: string; highlight?: HighlightOptions; autoLog?: string; }
 export interface Set { id: string; name: string; description?: string; category?: string; builtin: boolean; wordMode?: boolean; matchCase?: boolean; include?: Include[]; detect?: string; detectOutput?: string; rules: Rule[] | null; samples?: string[]; }
-export interface Settings { appearance: string; accent?: string; terminal: TerminalOptions; highlight: HighlightOptions; overAnsi: boolean; logging: LogOptions; algorithms: string; authorities: AuthorityOptions; keepAlive: KeepAlive; connectSec: number; copyOnSelect: boolean; rightClick: string; middleClick: string; pasteGuard: string; bellStyle: string; confirmClose: boolean; onEnd: string; restoreTabs: boolean; scriptDir?: string; pythonPath?: string; keymap?: Record<string, string>; wordChars: string; vaultLockMin: number; }
+export interface Settings { appearance: string; accent?: string; terminal: TerminalOptions; highlight: HighlightOptions; overAnsi: boolean; logging: LogOptions; algorithms: string; authorities: AuthorityOptions; keepAlive: KeepAlive; connectSec: number; copyOnSelect: boolean; rightClick: string; middleClick: string; pasteGuard: string; bellStyle: string; confirmClose: boolean; onEnd: string; restoreTabs: boolean; scriptDir?: string; pythonPath?: string; keymap?: Record<string, string>; wordChars: string; vaultLockMin: number; keepLogDays?: number; }
 export interface Snippet { id: string; name: string; folder?: string; body: string; tags?: string[]; }
 export interface State { version: string; dir: string; settings: Settings; folders: string[] | null; sessions: Session[] | null; credentials: Credential[] | null; bars: ButtonBar[] | null; snippets: Snippet[] | null; triggers: Trigger[] | null; vault: Status; shells: LocalShell[] | null; tabs: TabInfo[] | null; recent: string[] | null; problems: string[] | null; policy: Policy; }
 export interface Status { mode: string; bound?: boolean; locked: boolean; weak?: boolean; items: number; error?: string; }
@@ -97,6 +98,7 @@ export interface TelnetOptions { passive?: boolean; noTlsAuth?: boolean; breakIa
 export interface Template { id: string; name: string; about?: string; playbook?: string; state?: string; text?: string; at?: string; url?: string; dryRun: boolean; limit: boolean; diff: boolean; always?: string; checks?: boolean; }
 export interface TemplateDetail { id: string; name: string; about?: string; playbook?: string; state?: string; text?: string; at?: string; url?: string; dryRun: boolean; limit: boolean; diff: boolean; always?: string; checks?: boolean;  questions: AutomationQuestion[] | null; hosts: Known[] | null; }
 export interface TerminalOptions { type?: string; encoding?: string; scrollback?: number; fontFamily?: string; fontSize?: number; lineHeight?: number; letterSpacing?: number; theme?: string; cursorStyle?: string; cursorBlink?: string; backspace?: string; enterSends?: string; localEcho?: string; implicitCr?: string; charDelayMs?: number; lineDelayMs?: number; promptPattern?: string; timestamps?: string; }
+export interface TextFile { name: string; text: string; }
 export interface Theme { name: string; colors: Record<string, string> | null; }
 export interface Trigger { id: string; name: string; pattern: string; matchCase?: boolean; action: string; value?: string; cooldownSec?: number; disabled?: boolean; }
 export interface Workspace { id: string; name: string; state: string; text: string; at?: string; url?: string; }
@@ -119,6 +121,7 @@ export const api = {
   CheckConnection: (id: string, quiet: boolean) => call<string>('CheckConnection', [id, quiet]),
   ChmodRemote: (tab: string, p: string, octal: string) => call<void>('ChmodRemote', [tab, p, octal]),
   ClearActivity: () => call<void>('ClearActivity', []),
+  ClearKept: (id: string) => call<void>('ClearKept', [id]),
   CloseTab: (tab: string) => call<void>('CloseTab', [tab]),
   ConvertKey: (src: string, dst: string, passphrase: string, comment: string) => call<GeneratedKey | null>('ConvertKey', [src, dst, passphrase, comment]),
   DeleteBar: (id: string) => call<void>('DeleteBar', [id]),
@@ -159,6 +162,7 @@ export const api = {
   InstallKey: (tab: string, path: string) => call<void>('InstallKey', [tab, path]),
   InstallLibraries: (id: string) => call<void>('InstallLibraries', [id]),
   JoinLocal: (dir: string, name: string) => call<string>('JoinLocal', [dir, name]),
+  Kept: () => call<Kept[]>('Kept', []),
   KnownHosts: () => call<KnownHost[]>('KnownHosts', []),
   ListLocal: (dir: string) => call<Listing>('ListLocal', [dir]),
   ListRemote: (tab: string, dir: string) => call<Listing>('ListRemote', [tab, dir]),
@@ -169,6 +173,7 @@ export const api = {
   NewAPIToken: () => call<string>('NewAPIToken', []),
   NewPassword: () => call<string>('NewPassword', []),
   NewTab: (id: string, s: Session | null) => call<TabInfo>('NewTab', [id, s]),
+  OpenText: (title: string) => call<TextFile>('OpenText', [title]),
   Paste: (tab: string, text: string, bracketed: boolean) => call<void>('Paste', [tab, text, bracketed]),
   PickDir: (title: string) => call<string>('PickDir', [title]),
   PickFiles: (title: string, multiple: boolean) => call<string[]>('PickFiles', [title, multiple]),

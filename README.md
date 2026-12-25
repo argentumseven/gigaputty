@@ -9,6 +9,12 @@ The program contacts only what you connect to. It looks for no updates, sends
 nothing about its use, and downloads nothing. Fonts, rules, themes and help are
 inside.
 
+On Windows the window is drawn by a web view, which is a whole browser and would
+look for updates of its own parts. It is started without a way to any network:
+no name and no address leads anywhere for it. Every build starts the finished
+program on Windows and fails when it or its web view contacts anything. The
+WebView2 Runtime itself belongs to Windows and is updated by Windows.
+
 ## Install
 
 **Windows 10 and 11, Server 2019 and later.** Unpack the folder anywhere and
@@ -48,6 +54,22 @@ Then everything stays in there.
 Passwords are only saved when you say so, in `vault.json`. It is encrypted with
 a passphrase, with a key in the credential store of the system, or with both.
 
+Settings, *Storage* lists all that is kept, with its size and how long it stays:
+
+| What | Limit |
+| --- | --- |
+| Logs of sessions | none, or deleted after a time that you choose in *Logs* |
+| Record of what other tools did | 4 MB, then the oldest goes |
+| Reports of crashes | the last five |
+| Recently opened | the last 30 |
+| Known hosts, authorities, passwords, sessions | until you remove them; a password goes with its session |
+| Files of the web view, on Windows | its cache is limited, and it can be emptied |
+| Outputs kept to compare them | in memory only, the last 20, until the program ends |
+
+Revocation lists, key files and downloads are yours. They are used where they
+are, and no copy is made. To remove every trace, delete the folder above and the
+one with the logs.
+
 ## Certificates and smart cards
 
 X.509 certificates work in both directions, as written in RFC 6187.
@@ -55,7 +77,14 @@ X.509 certificates work in both directions, as written in RFC 6187.
 **You to a server.** The session names a certificate: from the store of Windows,
 where those of smart cards and YubiKeys (PIV) are, or a PEM file next to a key
 file. The private key stays where it is. A session can insist on the certificate,
-or also offer the plain key.
+or also offer the plain key. A login that many sessions share can name one too.
+
+The reader belongs to the computer on which GigaPuTTY runs, and Windows talks to
+the card. Nothing of USB goes to the server, which only gets a signature that
+the card has made. If GigaPuTTY itself runs on a remote desktop, the smart card
+redirection of that remote desktop has to be on. On Linux and macOS a card works
+through a key agent that holds it, for example after `ssh-add -s` with the
+library of the card.
 
 **A server to you.** Settings, *Certificates* has the authorities that you trust.
 A server passes without a question when the chain to such an authority, the

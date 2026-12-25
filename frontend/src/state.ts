@@ -23,7 +23,7 @@ export type Dialog =
   | { kind: 'rules'; set: string }
   | { kind: 'paste'; tab: string; text: string }
   | { kind: 'palette' }
-  | { kind: 'quick' }
+  | { kind: 'quick' } | { kind: 'compare' }
   | { kind: 'import' }
   | { kind: 'appearance' }
   | { kind: 'scripts'; path?: string }
@@ -37,9 +37,12 @@ export type Popup =
   | { kind: 'unlock'; problem?: string }
   /** A text that goes to these tabs. */
   | { kind: 'send'; title: string; text: string; tabs: string[]; danger?: boolean; ok?: string; run: () => void }
+  /** Which of these tabs get the same keys. */
+  | { kind: 'share'; tabs: string[] }
   | { kind: 'color'; title: string; value: string; run: (c: string) => void }
   | { kind: 'text'; title: string; label: string; value: string; run: (v: string) => void };
 
+export interface Sample { id: string; name: string; text: string }
 export interface Toast { id: string; text: string; bad: boolean }
 
 export interface AppState {
@@ -65,6 +68,10 @@ export interface AppState {
   barPages: number;
   /** Tabs that want attention: a trigger fired or a bell rang. */
   alert: Record<string, boolean>;
+  /** Outputs that were kept to compare them, the last one first. */
+  kept: Sample[];
+  /** Tabs that say when their output stops. */
+  quiet: string[];
   dialog: Dialog | null;
   popup: Popup | null;
   menu: MenuState | null;
@@ -92,7 +99,7 @@ let state: AppState = {
   tabs: {}, spaces: [first], space: first.id, jobs: [], history: [], asks: [], toasts: [],
   look: { theme: 'faceplate', term: 'follow', custom: [] },
   panels: { side: true, bar: true, pane: null, sideWidth: 214, paneWidth: 300, locked: true, lines: 1 },
-  barOf: {}, barPage: {}, barPages: 1, alert: {}, dialog: null, popup: null, menu: null, drag: null, carry: null, find: null, broadcast: [], prints: [], automation: null, runs: [], answers: {},
+  barOf: {}, barPage: {}, barPages: 1, alert: {}, kept: [], quiet: [], dialog: null, popup: null, menu: null, drag: null, carry: null, find: null, broadcast: [], prints: [], automation: null, runs: [], answers: {},
 };
 const subs = new Set<() => void>();
 
@@ -254,6 +261,7 @@ export function dropTab(tab: string) {
       tabs,
       find: s.find === tab ? null : s.find,
       broadcast: cut(s.broadcast, tab),
+      quiet: s.quiet.filter((x) => x !== tab),
       spaces: s.spaces.map((w) => {
         const l = L.leafOf(w.root, tab);
         if (!l) return w;

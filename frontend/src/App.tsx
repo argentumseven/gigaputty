@@ -48,7 +48,10 @@ export function App() {
       <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 'var(--gap)' }}>
         {s.panels.side && <Sidebar />}
         <main style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 'var(--gap)' }}>
-          <Tiles />
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
+            <Tiles />
+            <Toasts />
+          </div>
           {s.panels.bar && <Bar />}
         </main>
         {s.panels.pane === 'eye' && <HighlightPane />}
@@ -76,15 +79,21 @@ export function App() {
         {s.jobs.map((j) => <span key={j.id} style={foot}><Led c="alert" s={7} />{j.name}{j.size ? ` ${Math.round(((j.done ?? 0) / j.size) * 100)} %` : ''}<button type="button" onClick={() => void api.StopJob(j.id)} className="g">Stop</button></span>)}
         <span className="hints">{['open', 'palette', 'find', 'broadcast', 'fill'].map((id) => commands.find((c) => c.id === id)!).map((c) => <button type="button" key={c.id} className="g hide" onClick={() => void c.run(focused(s)!, s)} disabled={!!c.when && !c.when(focused(s), s)}>{keysOf(c, s)} {c.name.toLowerCase()}</button>)}</span>
       </footer>
-      <div aria-live="polite" className="toasts">
-        {s.toasts.map((t) => (
-          <button type="button" key={t.id} className="tile pop" onClick={() => set({ toasts: s.toasts.filter((x) => x !== t) })} style={{ flexDirection: 'row', gap: 10, alignItems: 'center', padding: '10px 13px', position: 'relative', boxShadow: '0 12px 40px rgba(0,0,0,.5),var(--edge)', overflowWrap: 'anywhere' }}>
-            <Led c={t.bad ? 'bad' : 'acc'} />{t.text}
-          </button>
-        ))}
-      </div>
       <Dialogs />
       <MenuHost />
+    </div>
+  );
+}
+/** Messages. They lie over the lower corner of the terminals, never over buttons. */
+function Toasts() {
+  const list = useApp((s) => s.toasts);
+  return (
+    <div aria-live="polite" className="toasts">
+      {list.map((t) => (
+        <button type="button" key={t.id} className="tile pop" onClick={() => set((s) => ({ toasts: s.toasts.filter((x) => x !== t) }))} style={{ flexDirection: 'row', gap: 10, alignItems: 'center', padding: '10px 13px', position: 'relative', textAlign: 'left', boxShadow: '0 12px 40px rgba(0,0,0,.5),var(--edge)', overflowWrap: 'anywhere' }}>
+          <Led c={t.bad ? 'bad' : 'acc'} />{t.text}
+        </button>
+      ))}
     </div>
   );
 }

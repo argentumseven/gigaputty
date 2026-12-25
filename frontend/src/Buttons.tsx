@@ -51,6 +51,7 @@ export async function press(b: Button) {
   if (!tabs.length) return toast(b.target === 'all' ? 'No session is connected.' : 'Open a session first.');
   if (b.action !== 'script' && t && b.target !== 'all' && !gets(t)) return toast(`${t.session.name} is not connected.`);
   const run = () => {
+    if (b.action !== 'script') for (const id of tabs) termOf(id)?.mark();
     void attempt(b.action === 'script' ? api.RunScript(t!.id, b.value, []) : api.RunMacro(tabs, b.label, b.value, t ? (termOf(t.id)?.term.getSelection() ?? '') : ''));
     if (t) termOf(t.id)?.term.focus();
   };

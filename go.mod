@@ -17,6 +17,7 @@ require (
 	github.com/spf13/afero v1.16.1
 	github.com/tc-hib/winres v0.3.1
 	github.com/trustelem/zxcvbn v1.0.1
+	github.com/wailsapp/go-webview2 v1.0.22
 	github.com/wailsapp/wails/v2 v2.17.4
 	github.com/zalando/go-keyring v0.2.9
 	go.bug.st/serial v1.8.0
@@ -38,7 +39,6 @@ require (
 	github.com/google/pprof v0.0.0-20230207041349-798e818bf904 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/gorilla/websocket v1.5.3 // indirect
-	github.com/jchv/go-winloader v0.0.0-20210711035445-715c2860da7e // indirect
 	github.com/kr/fs v0.1.0 // indirect
 	github.com/labstack/echo/v4 v4.16.1 // indirect
 	github.com/labstack/gommon v0.5.0 // indirect
@@ -57,7 +57,8 @@ require (
 	github.com/tkrajina/go-reflector v0.5.8 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/valyala/fasttemplate v1.2.2 // indirect
-	github.com/wailsapp/go-webview2 v1.0.22 // indirect
 	golang.org/x/image v0.41.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 )
+
+replace github.com/wailsapp/go-webview2 => ./internal/webview2

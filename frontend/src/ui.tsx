@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Ic, type Icon } from './icons';
 export { Select } from './menu';
 
@@ -91,7 +91,7 @@ export function Modal({ title, children, onClose, width = 460, foot, onSubmit }:
     return () => before.current?.focus?.();
   }, []);
   return (
-    <div onMouseDown={(e) => e.target === e.currentTarget && onClose()} style={{ position: 'fixed', inset: 0, zIndex: 40, display: 'grid', placeItems: 'center', background: 'rgba(0,0,0,.38)', padding: 20 }}>
+    <div onMouseDown={(e) => e.target === e.currentTarget && onClose()} style={{ position: 'fixed', inset: 0, zIndex: 40, display: 'grid', gridTemplate: 'minmax(0,1fr) / minmax(0,1fr)', placeItems: 'center', background: 'rgba(0,0,0,.38)', padding: 'min(20px,2.4vw)' }}>
       <form
         ref={box} role="dialog" aria-modal="true" aria-label={title} className="tile pop"
         onSubmit={(e) => (e.preventDefault(), onSubmit?.())}
@@ -108,6 +108,44 @@ export function Modal({ title, children, onClose, width = 460, foot, onSubmit }:
     </div>
   );
 }
+export interface Col<T> {
+  name: string;
+  /** Width, as in CSS grids. */
+  w: string;
+  cell: (x: T) => ReactNode;
+  /** What the column is sorted by. Without it, it cannot be. */
+  by?: (x: T) => string | number;
+  /** Numbers stand on the right, and so does their heading. */
+  num?: boolean;
+  title?: (x: T) => string | undefined;
+}
+/** The one table of the program: every value stands below the heading of its column, and a click on a heading sorts. */
+export function Table<T>({ label, cols, rows, id, first, height, grow, title, none = 'Nothing fits.' }: { label: string; cols: Col<T>[]; rows: T[]; id: (x: T) => string | number; first?: { col: number; down?: boolean }; height?: number; grow?: boolean; title?: (x: T) => string | undefined; none?: string }) {
+  const [sort, setSort] = useState(first);
+  const by = sort && cols[sort.col]?.by;
+  const list = !by ? rows : [...rows].sort((a, b) => {
+    const [x, y] = [by(a), by(b)];
+    const d = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true });
+    return sort.down ? -d : d;
+  });
+  return (
+    <div className={'list table' + (grow ? ' grow' : '')} role="table" aria-label={label} style={{ '--cols': cols.map((c) => c.w).join(' '), ...(height ? { maxHeight: height } : {}) } as CSSProperties}>
+      <div role="row" className="heads">
+        {cols.map((c, i) => {
+          const on = sort?.col === i;
+          return (
+            <span key={i} role="columnheader" className={c.num ? 'num' : undefined} aria-sort={on ? (sort.down ? 'descending' : 'ascending') : undefined}>
+              {c.by ? <button type="button" onClick={() => setSort({ col: i, down: on && !sort.down })}>{c.name}{on && <i className={sort.down ? 'down' : 'up'} />}</button> : c.name}
+            </span>
+          );
+        })}
+      </div>
+      {list.map((x) => <div key={id(x)} role="row" title={title?.(x)}>{cols.map((c, i) => <span key={i} role="cell" className={c.num ? 'cut num' : 'cut'} title={c.title?.(x)}>{c.cell(x)}</span>)}</div>)}
+      {!list.length && <div role="row"><span role="cell" className="g" style={{ gridColumn: '1/-1' }}>{none}</span></div>}
+    </div>
+  );
+}
+
 /** How critical a device is, 1 to 10. */
 export const levelName = (n: number) => (n > 8 ? 'critical' : n > 6 ? 'high' : n > 3 ? 'medium' : 'low');
 const levelColor = (n: number) => `var(--crit${n > 8 ? 4 : n > 6 ? 3 : n > 3 ? 2 : 1})`;
@@ -116,7 +154,7 @@ const levelStyle = (n: number) => ({ '--lv': levelColor(n) }) as CSSProperties;
 /** Says "crit 9" in lists. A number alone would look like a count of something. */
 export const Criticality = ({ n, full, onClick }: { n: number; full?: boolean; onClick?: () => void }) => {
   const title = `Criticality ${n} of 10, ${levelName(n)}`;
-  const inner = <><span>{full ? 'CRITICALITY' : 'crit'}</span> {n}</>;
+  const inner = <>{full ? <><span className="long">CRITICALITY</span><span className="short">CRIT</span></> : <span>crit</span>} {n}</>;
   const look = 'crit' + (full ? ' full' : '');
   return onClick ? <button type="button" className={look} style={levelStyle(n)} title={title} aria-label={`${title}. Change it`} onClick={onClick}>{inner}</button> : <span className={look} style={levelStyle(n)} title={title} aria-label={title} role="img">{inner}</span>;
 };
@@ -138,4 +176,4 @@ export function Scale({ value, onChange }: { value: number; onChange: (n: number
   );
 }
 
-export const Production = () => <span style={{ fontSize: 11.5, fontWeight: 700, padding: '1px 6px', borderRadius: 3, background: 'var(--prod)', color: '#fff' }}>PRODUCTION</span>;
+export const Production = () => <span className="prod" title="Production" style={{ flex: 'none', fontSize: 11.5, fontWeight: 700, padding: '1px 6px', borderRadius: 3, background: 'var(--prod)', color: '#fff' }}>PROD<span className="rest">UCTION</span></span>;

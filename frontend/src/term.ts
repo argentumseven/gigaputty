@@ -3,13 +3,13 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
-import { Terminal } from '@xterm/xterm';
+import { Terminal, type IMarker } from '@xterm/xterm';
 import { api, type RuleSet, type TabInfo } from './api';
 import { clipboard, copy, on, openURL } from './bridge';
 import { Highlighter, type RuleList } from './highlight/client';
 import type { Rule } from './highlight/engine';
 import { Painter, parseColor, type Look } from './highlight/painter';
-import { get, set, subscribe, termModeOf, toast, type AppState, targets } from './state';
+import { get, set, subscribe, termModeOf, toast, type AppState, focused, targets } from './state';
 import { fontStack, loadFont } from './fonts';
 import { clean } from './clean';
 import { xtermTheme } from './themes';
@@ -165,7 +165,55 @@ export class Term {
     // Enter in a session that has ended connects it again.
     if (get().tabs[this.tab]?.state === 'closed') return d === '\r' ? this.start() : undefined;
     if (/^\x1b(\[[?>=]?[\d;]*\$?[cnRy]|\[[IO]|\[M|\[<|\]|P)/.test(d)) this.input(d);
-    else for (const id of targets(this.tab)) all.get(id)?.input(d);
+    else for (const id of targets(this.tab)) {
+      if (d.includes('\r')) all.get(id)?.mark();
+      all.get(id)?.input(d);
+    }
+  }
+
+  private marks: IMarker[] = [];
+  /** Remembers the line in which something was sent. A pager that goes on is no new command. */
+  mark() {
+    const b = this.term.buffer.active;
+    if (b.type !== 'normal' || /--\s*more\s*--/i.test(b.getLine(b.baseY + b.cursorY)?.translateToString(true) ?? '')) return;
+    const m = this.term.registerMarker(0);
+    if (m) this.marks = [...this.marks.filter((x) => !x.isDisposed && x.line !== m.line), m];
+    if (this.marks.length > 40) this.marks.shift()!.dispose();
+  }
+  /** What came after the last line that was sent and had an answer, without the line that is typed in now. */
+  lastOutput(): { title: string; text: string } | null {
+    const b = this.term.buffer.normal;
+    let end = b.baseY + b.cursorY;
+    while (end > 0 && b.getLine(end)?.isWrapped) end--;
+    const read = (from: number, to: number) => {
+      let out = '';
+      for (let y = from; y < to; y++) {
+        const wraps = y + 1 < to && b.getLine(y + 1)?.isWrapped;
+        out += (b.getLine(y)?.translateToString(!wraps) ?? '') + (wraps ? '' : '\n');
+      }
+      return out;
+    };
+    for (const m of this.marks.toReversed()) {
+      if (m.isDisposed || m.line < 0 || m.line >= end) continue;
+      let from = m.line;
+      let first = m.line;
+      while (first > 0 && b.getLine(first)?.isWrapped) first--;
+      do from++; while (from < end && b.getLine(from)?.isWrapped);
+      const text = read(from, end);
+      if (text.trim()) return { title: read(first, from).trim().replace(/^\S*?[#>$%]\s*(?=\S)/, '').slice(0, 60) || 'the last output', text };
+      end = first;
+    }
+    return null;
+  }
+
+  private still = 0;
+  /** Looks whether anything still comes, for the ones that wait for the end of a long command. */
+  private heard() {
+    window.clearTimeout(this.still);
+    if (get().quiet.includes(this.tab)) this.still = window.setTimeout(() => silence(this.tab), quietFor * 1000);
+  }
+  listen() {
+    this.heard();
   }
   /** Keys go out one call at a time, so that they arrive in order. */
   input(data: string) {
@@ -190,6 +238,7 @@ export class Term {
     const bin = atob(data);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    this.heard();
     this.term.write(bytes, () => {
       this.ackN = n;
       queueMicrotask(() => {
@@ -321,7 +370,24 @@ export function needsLook(t: string, to: string[]): boolean {
 /** Pastes into several terminals, each in the way its program wants it. */
 export function pasteTo(tabs: string[], text: string) {
   const t = clean(text).text;
+  if (t.includes('\n')) for (const id of tabs) all.get(id)?.mark();
   for (const id of tabs) void api.Paste(id, t, all.get(id)?.term.modes.bracketedPasteMode ?? false).catch((e) => toast(e.message, true));
+}
+
+const quietFor = 10;
+/** Says once when a session has sent nothing for a while. It cannot know whether the command has ended. */
+export function tellWhenQuiet(tab: string) {
+  const on = !get().quiet.includes(tab);
+  set((s) => ({ quiet: on ? [...s.quiet, tab] : s.quiet.filter((x) => x !== tab) }));
+  if (on) toast(`You are told when nothing has come for ${quietFor} s.`);
+  all.get(tab)?.listen();
+}
+function silence(tab: string) {
+  const s = get();
+  const t = s.tabs[tab];
+  if (!t || !s.quiet.includes(tab)) return;
+  set({ quiet: s.quiet.filter((x) => x !== tab), alert: focused(s)?.id === tab ? s.alert : { ...s.alert, [tab]: true } });
+  toast(`${t.session.name || t.session.host} has been silent for ${quietFor} s.`);
 }
 
 on('out', (o) => all.get(o.tab)?.write(o.n, o.data));

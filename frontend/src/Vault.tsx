@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type CredentialStore, type Protection, type Rating, type SavedSecret } from './api';
 import type { Ask } from './bridge';
 import { isOff, attempt, set, toast, useApp } from './state';
-import { Btn, Field, Modal, Select, Switch, Text } from './ui';
+import { Btn, Field, Modal, Select, Switch, Table, Text } from './ui';
 
 const bothNeeded = 'Also tie it to this computer';
 
@@ -107,10 +107,14 @@ function Saved({ count }: { count: number }) {
         <h2 className="h" style={{ flex: 1 }}>What is saved</h2>
         {list.length > 6 && <Text label="Filter" placeholder="Filter" value={find} onChange={setFind} style={{ width: 170, height: 28 }} />}
       </div>
-      <div className="list" style={{ maxHeight: 230 }}>
-        {hits.map((x) => <div key={x.key}><span className="cut" style={{ flex: 1 }}>{x.for}</span><span className="g">{x.kind}</span><Btn onClick={() => void attempt(api.DeleteSecrets([x.key]))}>Delete</Btn></div>)}
-        {!hits.length && <div className="g">Nothing fits.</div>}
-      </div>
+      <Table
+        label="What is saved" rows={hits} id={(x) => x.key} first={{ col: 0 }} height={260}
+        cols={[
+          { name: 'Belongs to', w: 'minmax(0,1fr)', by: (x) => x.for, title: (x) => x.for, cell: (x) => x.for },
+          { name: 'What it is', w: '190px', by: (x) => x.kind, cell: (x) => <span className="g">{x.kind}</span> },
+          { name: '', w: '62px', cell: (x) => <span className="acts"><Btn label={`Delete ${x.kind.toLowerCase()} of ${x.for}`} onClick={() => void attempt(api.DeleteSecrets([x.key]))}>Delete</Btn></span> },
+        ]}
+      />
       {gone.length > 0 && <div><Btn onClick={() => void attempt(api.DeleteSecrets(gone.map((x) => x.key)))}>Delete {plural(gone.length, 'entry of something that was', 'entries of things that were')} deleted</Btn></div>}
     </>
   );

@@ -136,6 +136,13 @@ function lay(list: Leaf[], how: Arrangement): Node {
   return tidy({ kind: 'split', dir: how === 'main' ? 'col' : 'row', children: [list[0], rest], sizes: how === 'main' ? [0.64, 0.36] : [0.6, 0.4] })!;
 }
 
+/** Tiles of equal size for tabs that were opened together. Many share four tiles, in their order. */
+export function spread(tabs: string[]): Node {
+  const n = tabs.length > 6 ? 4 : tabs.length;
+  const each = Math.ceil(tabs.length / n);
+  return lay(Array.from({ length: n }, (_, i) => leaf(...tabs.slice(i * each, (i + 1) * each))).filter((l) => l.tabs.length), n < 4 ? 'cols' : 'grid');
+}
+
 /** Lays all tiles out anew, the focused one first. A lone stack of tabs is spread out, and empty tiles fill up what the picture of the layout shows. */
 export function arrange(root: Node | null, how: Arrangement, focus?: string | null): Node {
   root = withoutEmpty(root);

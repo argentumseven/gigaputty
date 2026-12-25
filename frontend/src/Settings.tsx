@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Logins, SSHKeys } from './Access';
 import { api, type KnownHost, type LogFile, type Logs, type RevocationList, type Settings as Values, type Trigger, type X509Authority } from './api';
+import { bytes, when } from './bridge';
 import { chord } from './chord';
 import { commands, keysOf } from './commands';
 import { FontPick, FontSample } from './FontPick';
@@ -9,12 +10,13 @@ import { openMenu } from './menu';
 import { PatternEditor } from './regex/PatternEditor';
 import { charsets } from './SessionDialog';
 import { attempt, saveSettings, set, toast, useApp } from './state';
-import { Btn, Field, Ic, Modal, Select, Switch, Text, type Icon } from './ui';
+import { Storage } from './Storage';
+import { Btn, Field, Ic, Modal, Select, Switch, Table, Text, type Icon } from './ui';
 import { Passwords } from './Vault';
 
-type Page = 'terminal' | 'mouse' | 'connections' | 'keys' | 'logging' | 'vault' | 'logins' | 'sshkeys' | 'hosts' | 'authorities' | 'triggers' | 'snippets';
+type Page = 'terminal' | 'mouse' | 'connections' | 'keys' | 'logging' | 'storage' | 'vault' | 'logins' | 'sshkeys' | 'hosts' | 'authorities' | 'triggers' | 'snippets';
 const pages: ([Page, string, Icon] | null)[] = [
-  ['terminal', 'Terminal', 'script'], ['mouse', 'Mouse and paste', 'copy'], ['connections', 'Connections', 'link'], ['keys', 'Shortcuts', 'edit'], ['logging', 'Logs', 'files'], null,
+  ['terminal', 'Terminal', 'script'], ['mouse', 'Mouse and paste', 'copy'], ['connections', 'Connections', 'link'], ['keys', 'Shortcuts', 'edit'], ['logging', 'Logs', 'files'], ['storage', 'Storage', 'trash'], null,
   ['vault', 'Passwords', 'lock'], ['logins', 'Logins', 'unlock'], ['sshkeys', 'SSH keys', 'key'], ['hosts', 'Known hosts', 'server'], ['authorities', 'Certificates', 'shield'], null,
   ['triggers', 'Triggers', 'bell'], ['snippets', 'Snippets', 'snippet'],
 ];
@@ -31,6 +33,9 @@ export function SettingsDialog({ first }: { first: string }) {
   const t = v.terminal;
   const put = (p: Partial<Values>) => saveSettings(p);
   const term = (p: Partial<Values['terminal']>) => put({ terminal: { ...t, ...p } });
+  const keepLogs = (n: number) => (n && (!v.keepLogDays || n < v.keepLogDays)
+    ? set({ popup: { kind: 'confirm', title: `Keep logs for ${n} days?`, text: `Logs that were last written more than ${n} days ago are deleted, soon after each start and then once a day. That includes the ones that are here now.`, ok: 'Delete old logs', danger: true, run: () => put({ keepLogDays: n }) } })
+    : put({ keepLogDays: n || undefined }));
   const log = (p: Partial<Values['logging']>) => put({ logging: { ...v.logging, ...p } });
   return (
     <Modal title="Settings" width={920} onClose={() => set({ dialog: null })} foot={<><span className="g cut" title={cfg.dir} style={{ flex: 1 }}>GigaPuTTY {cfg.version}. Everything is kept in {cfg.dir}{cfg.policy.off?.length ? <span title={`${cfg.policy.source}\n${cfg.policy.off.join('\n')}`}>. Your administrator has turned off {cfg.policy.off.length === 1 ? 'one feature' : `${cfg.policy.off.length} features`}</span> : null}</span><Btn pri onClick={() => set({ dialog: null })}>Done</Btn></>}>
@@ -96,9 +101,11 @@ export function SettingsDialog({ first }: { first: string }) {
               <Field label="Content" style={{ flex: '1 1 200px' }}><Select label="Content" value={v.logging.format ?? 'clean'} options={[['clean', 'Clean text'], ['raw', 'Everything, with control codes'], ['cast', 'Recording to play back']]} onChange={(format) => log({ format })} /></Field>
               <Field label="Time before every line" style={{ flex: '1 1 160px' }}><Select label="Time before every line" value={v.logging.timestamps ?? 'off'} options={onOff} onChange={(timestamps) => log({ timestamps })} /></Field>
               <Field label="When the file exists" style={{ flex: '1 1 160px' }}><Select label="When the file exists" value={v.logging.overwrite ?? 'off'} options={[['off', 'Add to it'], ['on', 'Replace it']]} onChange={(overwrite) => log({ overwrite })} /></Field>
+              <Field label="Keep logs" style={{ flex: '1 1 130px' }}><Select label="Keep logs" value={String(v.keepLogDays ?? 0)} options={[['0', 'Always'], ...[7, 30, 90, 180].map((n): [string, string] => [String(n), `${n} days`]), ['365', 'One year'], ['1095', 'Three years']]} onChange={(n) => keepLogs(+n)} /></Field>
             </Row>
             <LogFiles />
           </>}
+          {page === 'storage' && <Storage show={setPage} />}
           {page === 'triggers' && <Triggers />}
           {page === 'snippets' && <Snippets />}
           {page === 'keys' && <Keys />}
@@ -113,7 +120,6 @@ export function SettingsDialog({ first }: { first: string }) {
   );
 }
 
-const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(0)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(1)} GB`);
 
 /** The logs that are on this computer, to delete some or all of them. */
 function LogFiles() {
@@ -142,16 +148,16 @@ function LogFiles() {
           {picked.length > 0 && <Btn onClick={() => wipe(picked)}>Delete the {picked.length === 1 ? 'chosen one' : `${picked.length} chosen`}…</Btn>}
           <Btn disabled={!free.length} onClick={() => wipe(free)}>{f ? `Delete the ${free.length} shown…` : 'Delete all…'}</Btn>
         </div>
-        <div className="list" role="list" aria-label="Logs">
-          {hits.map((x) => (
-            <label key={x.path} role="listitem" title={x.path}>
-              <input type="checkbox" disabled={x.open} checked={marked.includes(x.path)} onChange={(e) => setMarked(e.target.checked ? [...marked, x.path] : marked.filter((p) => p !== x.path))} />
-              <span className="cut" style={{ flex: '0 1 170px' }}>{x.session}</span><span className="g m cut" style={{ flex: 1, fontSize: 12 }}>{x.path.startsWith(all.folder) ? x.path.slice(all.folder.length + 1) : x.path}</span>
-              <span className="g" style={{ whiteSpace: 'nowrap' }}>{x.open ? 'being written' : new Date(x.time).toLocaleDateString()}</span><span className="g" style={{ width: 62, textAlign: 'right' }}>{bytes(x.size)}</span>
-            </label>
-          ))}
-          {!hits.length && <div className="g">Nothing fits.</div>}
-        </div>
+        <Table
+          label="Logs" rows={hits} id={(x) => x.path} first={{ col: 3, down: true }} title={(x) => x.path}
+          cols={[
+            { name: '', w: '14px', cell: (x) => <input type="checkbox" aria-label={`Choose ${x.path}`} disabled={x.open} checked={marked.includes(x.path)} onChange={(e) => setMarked(e.target.checked ? [...marked, x.path] : marked.filter((p) => p !== x.path))} /> },
+            { name: 'Session', w: 'minmax(0,1fr)', by: (x) => x.session, cell: (x) => x.session },
+            { name: 'File', w: 'minmax(0,2fr)', by: (x) => x.path, cell: (x) => <span className="g m">{x.path.startsWith(all.folder) ? x.path.slice(all.folder.length + 1) : x.path}</span> },
+            { name: 'Last written', w: '132px', by: (x) => +new Date(x.time), cell: (x) => <span className="g">{x.open ? 'right now' : when(+new Date(x.time))}</span> },
+            { name: 'Size', w: '70px', num: true, by: (x) => x.size, cell: (x) => bytes(x.size) },
+          ]}
+        />
       </>}
       <div className="entry"><span style={{ flex: 1 }}>Record of what was done with other tools <span className="g">{all.activity ? bytes(all.activity) : 'is empty'}</span></span><Btn disabled={!all.activity} onClick={() => set({ popup: { kind: 'confirm', title: 'Empty the record?', text: 'Who started which job, plan or change from here is forgotten.', ok: 'Empty it', danger: true, run: () => void attempt(api.ClearActivity()).then(read) } })}>Empty it…</Btn></div>
       <span className="g">Deleting removes the files from the disk. It does not overwrite what lay there: on a disk that is not encrypted, special tools can sometimes still find parts of it.</span>
@@ -159,6 +165,7 @@ function LogFiles() {
   );
 }
 
+const actions: [string, string][] = [['notify', 'Show a message'], ['mark', 'Mark the tab'], ['bell', 'Ring the bell'], ['send', 'Send a macro']];
 function Triggers() {
   const list = useApp((s) => s.cfg.triggers) ?? [];
   const [t, setT] = useState<Trigger | null>(null);
@@ -167,7 +174,7 @@ function Triggers() {
     <>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
         <Field label="Name" style={{ flex: '1 1 160px' }}><Text auto value={t.name} onChange={(name) => setT({ ...t, name })} /></Field>
-        <Field label="Then" style={{ flex: '1 1 160px' }}><Select value={t.action} options={[['notify', 'Show a message'], ['mark', 'Mark the tab'], ['bell', 'Ring the bell'], ['send', 'Send a macro']]} onChange={(action) => setT({ ...t, action })} /></Field>
+        <Field label="Then" style={{ flex: '1 1 160px' }}><Select value={t.action} options={actions} onChange={(action) => setT({ ...t, action })} /></Field>
         <Field label="Not again for" style={{ flex: '0 1 120px' }}><Select value={String(t.cooldownSec ?? 0)} options={[['0', 'No pause'], ['5', '5 s'], ['60', '1 minute'], ['600', '10 minutes']]} onChange={(n) => setT({ ...t, cooldownSec: +n })} /></Field>
       </div>
       {t.action !== 'mark' && t.action !== 'bell' && <Field label={t.action === 'send' ? 'Macro to send' : 'Message, empty shows the line'}><Text mono={t.action === 'send'} value={t.value ?? ''} onChange={(value) => setT({ ...t, value })} /></Field>}
@@ -178,13 +185,21 @@ function Triggers() {
   return (
     <>
       <span className="g">A trigger acts when a line of output matches, in every session.</span>
-      {list.map((x) => <div key={x.id} style={line}><Switch label={`Use ${x.name}`} on={!x.disabled} onChange={(on) => void attempt(api.SaveTrigger({ ...x, disabled: !on }))} /><span>{x.name}</span><span className="g m" style={cut}>{x.pattern}</span><Btn onClick={() => setT(x)}>Edit</Btn><Btn onClick={() => void attempt(api.DeleteTrigger(x.id))}>Delete</Btn></div>)}
+      {list.length > 0 && <Table
+        label="Triggers" rows={list} id={(x) => x.id}
+        cols={[
+          { name: 'On', w: '34px', cell: (x) => <Switch label={`Use ${x.name}`} on={!x.disabled} onChange={(on) => void attempt(api.SaveTrigger({ ...x, disabled: !on }))} /> },
+          { name: 'Name', w: 'minmax(0,1fr)', by: (x) => x.name, cell: (x) => x.name },
+          { name: 'When a line has', w: 'minmax(0,1.6fr)', title: (x) => x.pattern, cell: (x) => <span className="g m">{x.pattern}</span> },
+          { name: 'Then', w: '120px', by: (x) => x.action, cell: (x) => <span className="g">{actions.find((y) => y[0] === x.action)?.[1]}</span> },
+          { name: '', w: '110px', cell: (x) => <span className="acts"><Btn label={`Edit ${x.name}`} onClick={() => setT(x)}>Edit</Btn><Btn label={`Delete ${x.name}`} onClick={() => void attempt(api.DeleteTrigger(x.id))}>Delete</Btn></span> },
+        ]}
+      />}
       <div><Btn icon="plus" onClick={() => setT({ id: '', name: '', pattern: '', action: 'notify', cooldownSec: 5 })}>Trigger</Btn></div>
     </>
   );
 }
 const line = { display: 'flex', alignItems: 'center', gap: 9, minHeight: 36, borderBottom: '1px solid var(--line)' } as const;
-const cut = { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12 } as const;
 
 function Snippets() {
   const list = useApp((s) => s.cfg.snippets) ?? [];
@@ -199,7 +214,15 @@ function Snippets() {
   return (
     <>
       <span className="g">Snippets are longer pieces of text. Run them from the command palette.</span>
-      {list.map((y) => <div key={y.id} style={line}><span>{y.name}</span><span className="g m" style={cut}>{y.body.split('\n')[0]}</span><Btn onClick={() => setX(y)}>Edit</Btn><Btn onClick={() => void attempt(api.DeleteSnippet(y.id))}>Delete</Btn></div>)}
+      {list.length > 0 && <Table
+        label="Snippets" rows={list} id={(y) => y.id} first={{ col: 0 }}
+        cols={[
+          { name: 'Name', w: 'minmax(0,1fr)', by: (y) => y.name, cell: (y) => y.name },
+          { name: 'Text', w: 'minmax(0,2fr)', title: (y) => y.body, cell: (y) => <span className="g m">{y.body.split('\n')[0]}</span> },
+          { name: 'Lines', w: '50px', num: true, by: (y) => y.body.split('\n').length, cell: (y) => y.body.replace(/\n$/, '').split('\n').length },
+          { name: '', w: '110px', cell: (y) => <span className="acts"><Btn label={`Edit ${y.name}`} onClick={() => setX(y)}>Edit</Btn><Btn label={`Delete ${y.name}`} onClick={() => void attempt(api.DeleteSnippet(y.id))}>Delete</Btn></span> },
+        ]}
+      />}
       <div><Btn icon="plus" onClick={() => setX({ id: '', name: '', body: '' })}>Snippet</Btn></div>
     </>
   );
@@ -272,15 +295,15 @@ function Authorities({ v, put }: { v: Values['authorities']; put: (p: Partial<Va
         const n = await attempt(api.AddX509Authority(p[0]));
         if (n !== undefined) (toast(n === 0 ? 'You trust it already' : n === 1 ? 'You trust this authority now' : `You trust ${n} more authorities now`), read());
       })}>Add from a file…</Btn></div>
-      {list.length ? <div className="list" role="list" aria-label="Authorities">
-        {list.map((a) => (
-          <div key={a.id} role="listitem" title={`SHA-256 ${a.id}`}>
-            <span className="cut" style={{ flex: 1 }}>{a.subject}{a.issuer !== a.subject && <span className="g">, signed by {a.issuer}</span>}</span>
-            <span className={a.expired ? 'warn' : 'g'} style={{ whiteSpace: 'nowrap', fontSize: 12.5 }}>{a.expired ? 'expired' : 'until'} {onDay(a.until)}</span>
-            <Btn label={`Forget ${a.subject}`} onClick={() => set({ popup: { kind: 'confirm', title: `Stop trusting ${a.subject}?`, text: 'Servers that it vouches for show their key again at the next connection.', ok: 'Stop trusting it', danger: true, run: () => void attempt(api.ForgetX509Authority(a.id)).then(read) } })}>Forget</Btn>
-          </div>
-        ))}
-      </div> : <span className="g">None yet. PEM, DER and P7B files do.</span>}
+      {list.length ? <Table
+        label="Authorities" rows={list} id={(a) => a.id} first={{ col: 0 }} title={(a) => `SHA-256 ${a.id}`}
+        cols={[
+          { name: 'Authority', w: 'minmax(0,1.4fr)', by: (a) => a.subject, title: (a) => a.subject, cell: (a) => a.subject },
+          { name: 'Signed by', w: 'minmax(0,1fr)', by: (a) => a.issuer, title: (a) => a.issuer, cell: (a) => <span className="g">{a.issuer === a.subject ? 'itself' : a.issuer}</span> },
+          { name: 'Valid until', w: '130px', by: (a) => a.until, cell: (a) => <span className={a.expired ? 'warn' : 'g'}>{onDay(a.until)}{a.expired && ', expired'}</span> },
+          { name: '', w: '62px', cell: (a) => <span className="acts"><Btn label={`Forget ${a.subject}`} onClick={() => set({ popup: { kind: 'confirm', title: `Stop trusting ${a.subject}?`, text: 'Servers that it vouches for show their key again at the next connection.', ok: 'Stop trusting it', danger: true, run: () => void attempt(api.ForgetX509Authority(a.id)).then(read) } })}>Forget</Btn></span> },
+        ]}
+      /> : <span className="g">None yet. PEM, DER and P7B files do.</span>}
       <Switch on={!!v.system} onChange={(system) => put({ system: system || undefined })}>Also trust the authorities of this computer</Switch>
       {v.system && <span className="g">These are the ones your organization installed, and the public ones that vouch for websites.</span>}
       <Head note="The files your authority publishes. They are read again when they change.">Revoked certificates</Head>
@@ -291,15 +314,17 @@ function Authorities({ v, put }: { v: Values['authorities']; put: (p: Partial<Va
       </div>
       {bad && <span className="bad">{bad}. Until this works, servers with certificates are refused.</span>}
       {v.lists && !bad && !lists.length && <span className="warn">There is no revocation list in it.</span>}
-      {lists.length > 0 && <div className="list" role="list" aria-label="Revocation lists">
-        {lists.map((l) => (
-          <div key={l.file} role="listitem">
-            <span className="cut" title={l.file} style={{ flex: 1 }}>{l.issuer ?? l.file}{l.issuer && <span className="g">, {l.entries === 0 ? 'nothing revoked' : l.entries === 1 ? 'one certificate revoked' : `${l.entries.toLocaleString()} certificates revoked`}</span>}</span>
-            {l.problem && <span className={l.issuer ? 'warn' : 'bad'}>{l.issuer ? l.problem : `${l.problem}. Servers with certificates are refused.`}</span>}
-            {l.until && l.issuer && <span className={l.old ? 'warn' : 'g'} style={{ whiteSpace: 'nowrap', fontSize: 12.5 }}>{l.old ? 'the next one was due' : 'next one due'} {onDay(l.until)}</span>}
-          </div>
-        ))}
-      </div>}
+      {lists.length > 0 && <Table
+        label="Revocation lists" rows={lists} id={(l) => l.file} title={(l) => l.file}
+        cols={[
+          { name: 'Authority or file', w: 'minmax(0,1.3fr)', by: (l) => l.issuer ?? l.file, cell: (l) => l.issuer ?? l.file },
+          { name: 'Revoked', w: '66px', num: true, by: (l) => l.entries ?? 0, cell: (l) => (l.issuer ? l.entries.toLocaleString() : '') },
+          { name: 'Next one due', w: '100px', by: (l) => l.until ?? 0, cell: (l) => (l.until && l.issuer ? <span className={l.old ? 'warn' : 'g'}>{onDay(l.until)}</span> : '') },
+          { name: 'State', w: 'minmax(0,1fr)', title: (l) => l.problem, cell: (l) => (l.problem ? <span className={l.issuer ? 'warn' : 'bad'}>{l.problem}</span> : l.old ? <span className="warn">too old</span> : <span className="g">current</span>) },
+        ]}
+      />}
+      {lists.some((l) => l.problem && !l.issuer) && <span className="bad">Until every file can be read, servers with certificates are refused.</span>}
+      {v.lists && <div className="g">These files belong to you. The program reads them where they are and keeps no copy, so nothing piles up. <button type="button" className="a" onClick={() => use('')}>Do not use them anymore</button></div>}
       <Switch on={!!v.needList} onChange={(needList) => put({ needList: needList || undefined })}>Trust a certificate only when a current list covers it and the authorities above it</Switch>
     </>
   );
@@ -334,17 +359,15 @@ function Hosts() {
           <div style={{ display: 'flex', gap: 8 }}><Btn pri disabled={!own.hosts.trim() || !own.key.trim()} onClick={() => void attempt(api.AddAuthority(own.hosts.trim(), own.key.trim()).then(() => true)).then((ok) => ok && (setOwn(null), read()))}>Trust it</Btn><Btn onClick={() => setOwn(null)}>Cancel</Btn></div>
         </div>
       )}
-      {list.length > 0 && <div className="list grow" role="list" aria-label="Known hosts">
-        {hits.map((h) => (
-          <div key={h.line} role="listitem">
-            <span className="m cut" title={h.hosts} style={{ fontSize: 12.5, flex: '0 1 270px' }}>{h.hosts}</span>
-            <span className="g" style={{ whiteSpace: 'nowrap', fontSize: 12.5 }}>{h.authority ? 'authority, ' : h.revoked ? 'revoked, ' : ''}{h.keyType}</span>
-            <span className="g m cut" title={h.sha256} style={{ flex: 1, fontSize: 12 }}>{h.sha256}</span>
-            <Btn onClick={() => void attempt(api.ForgetHost(h.line, h.sha256)).then(read)}>Forget</Btn>
-          </div>
-        ))}
-        {!hits.length && <div className="g">Nothing fits.</div>}
-      </div>}
+      {list.length > 0 && <Table
+        label="Known hosts" rows={hits} id={(h) => h.line} grow
+        cols={[
+          { name: 'Server', w: 'minmax(0,1fr)', by: (h) => h.hosts, title: (h) => h.hosts, cell: (h) => <span className="m">{h.hosts}</span> },
+          { name: 'Key', w: '170px', by: (h) => h.keyType, cell: (h) => <span className="g">{h.authority ? 'authority, ' : h.revoked ? 'revoked, ' : ''}{h.keyType}</span> },
+          { name: 'Fingerprint', w: 'minmax(0,1.2fr)', title: (h) => h.sha256, cell: (h) => <span className="g m">{h.sha256}</span> },
+          { name: '', w: '62px', cell: (h) => <span className="acts"><Btn label={`Forget ${h.hosts}`} onClick={() => void attempt(api.ForgetHost(h.line, h.sha256)).then(read)}>Forget</Btn></span> },
+        ]}
+      />}
       {!list.length && <span className="g">None yet.</span>}
     </>
   );

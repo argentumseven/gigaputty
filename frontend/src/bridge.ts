@@ -98,3 +98,14 @@ export const openURL = (url: string) => {
   if (wails.runtime) wails.runtime.BrowserOpenURL(url);
   else window.open(url, '_blank', 'noopener');
 };
+
+/** A size, as people read it. */
+export const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(0)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(1)} GB`);
+
+/** A day and a time, short enough for a column. */
+export const when = (ms: number) => {
+  if (!ms) return '';
+  const d = new Date(ms);
+  const day = d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
+  return `${day} ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })}`;
+};

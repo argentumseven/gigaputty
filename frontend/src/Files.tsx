@@ -3,7 +3,7 @@
 // transfers through the terminal.
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { api, type Entry, type Listing, type TabInfo } from './api';
-import { copy } from './bridge';
+import { copy, when } from './bridge';
 import { attempt, focused, set, toast, useApp } from './state';
 import { Btn, Field, Ic, IconBtn, Modal, Select, Text } from './ui';
 
@@ -15,12 +15,6 @@ export const size = (n: number) => {
   const i = Math.min(4, Math.floor(Math.log10(n) / 3));
   const v = n / 1000 ** i;
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${['', 'KB', 'MB', 'GB', 'TB'][i]}`;
-};
-const when = (ms: number) => {
-  if (!ms) return '';
-  const d = new Date(ms);
-  const day = d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
-  return `${day} ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })}`;
 };
 
 interface Side { list: Listing | null; error: string; busy: boolean; picked: string[]; open: (dir: string) => void; pick: (names: string[]) => void }

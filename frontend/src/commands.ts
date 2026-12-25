@@ -7,7 +7,8 @@ import type { Icon } from './icons';
 import { head, line, type MenuItem } from './menu';
 import { addSpace, attempt, blank, closeSpace, closeTab, cut, focusTab, focused, get, isOff, modeOf, openSession, renameSpace, saveAndOpen, saveSettings, set, setSpace, showSpace, spaceOf, split, stepSpace, toast, type AppState } from './state';
 import { copy } from './bridge';
-import { termOf } from './term';
+import { keepOutput } from './Compare';
+import { tellWhenQuiet, termOf } from './term';
 
 export interface Command { id: string; name: string; group: string; icon?: Icon; keys?: string; /** Usual shortcuts of other terminals that work too, until the shortcut is changed. */ also?: string[]; /** What a button shows as pressed. */ on?: (t: TabInfo | null, s: AppState) => unknown; when?: (t: TabInfo | null, s: AppState) => unknown; run: (t: TabInfo, s: AppState) => unknown }
 
@@ -52,16 +53,14 @@ const back = () => {
   if (t) termOf(t.id)?.term.focus();
 };
 
-/** The tabs that get the same keys: the terminals on screen, without production ones. */
+/** Asks which of the terminals on screen get the same keys. Production ones are never chosen beforehand. */
 export function broadcastHere() {
   const s = get();
   back();
   if (s.broadcast.length) return set({ broadcast: [] });
   const on = L.leaves(spaceOf(s).root).map((l) => l.active).filter((id) => terminal(s.tabs[id]));
-  const tabs = on.filter((id) => !s.tabs[id].session.production);
-  if (tabs.length < 2) return toast('Broadcasting needs at least two connected tiles.');
-  const left = on.length - tabs.length;
-  set({ popup: { kind: 'confirm', title: `Type into ${tabs.length} sessions at once?`, text: `Every key goes to all of them until you turn it off again.${left ? ` ${left === 1 ? 'One production session is' : `${left} production sessions are`} left out, turn them on in their title bar.` : ''}`, code: tabs.map((id) => s.tabs[id].session.name || s.tabs[id].session.host).join('\n'), ok: 'Type into all', run: () => set({ broadcast: tabs }) } });
+  if (on.length < 2) return toast(`Only ${on.length ? 'one tile' : 'no tile'} of this workspace has a connected terminal. Open another one first.`);
+  set({ popup: { kind: 'share', tabs: on } });
 }
 
 /** Adds a tab to those that share their keys, or takes it out. */
@@ -142,6 +141,9 @@ export const commands: Command[] = [
   { id: 'copy', name: 'Copy', icon: 'copy', group: 'Terminal', keys: 'Alt+C', also: ['Ctrl+Shift+C', 'Ctrl+Insert'], when: (t) => t && termOf(t.id)?.term.hasSelection(), run: (t) => termOf(t.id)?.copy() },
   { id: 'select-all', name: 'Select everything', group: 'Terminal', when: (t) => t, run: (t) => termOf(t.id)?.term.selectAll() },
   { id: 'copy-all', name: 'Copy all of the output', icon: 'copy', group: 'Terminal', when: (t) => t, run: (t) => { const x = termOf(t.id)?.everything(); if (x) void copy(x).then(() => toast('All of the output is in the clipboard')); } },
+  { id: 'keep', name: 'Keep the last output to compare', icon: 'plus', group: 'Terminal', when: (t) => t, run: (t) => keepOutput(t.id) },
+  { id: 'compare', name: 'Compare outputs…', icon: 'split', group: 'Terminal', run: () => set({ dialog: { kind: 'compare' } }) },
+  { id: 'quiet', name: 'Tell me when the output stops', icon: 'bell', group: 'Terminal', on: (t, s) => t && s.quiet.includes(t.id), when: (t) => terminal(t), run: (t) => tellWhenQuiet(t.id) },
   { id: 'paste', name: 'Paste', icon: 'note', group: 'Terminal', keys: 'Alt+V', also: ['Ctrl+Shift+V', 'Shift+Insert'], when: (t) => t, run: (t) => termOf(t.id)?.paste() },
   { id: 'find', name: 'Find in the output', icon: 'search', group: 'Terminal', keys: 'Alt+E', when: (t) => t, run: (t) => set({ find: t.id }) },
   { id: 'clear', name: 'Clear the screen and the history', icon: 'trash', group: 'Terminal', when: (t) => t, run: (t) => termOf(t.id)?.term.clear() },

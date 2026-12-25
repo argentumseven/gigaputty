@@ -50,11 +50,14 @@ function Menu({ m }: { m: MenuState }) {
   useLayoutEffect(() => {
     const r = box.current!.getBoundingClientRect();
     const H = window.innerHeight;
+    const left = Math.max(8, Math.min(m.x, window.innerWidth - r.width - 8));
+    // At the mouse it moves up as far as it must, so that all of it is there.
+    if (m.top === undefined) return setPos({ left, top: Math.max(8, Math.min(m.y, H - r.height - 8)), maxHeight: H - 16 });
     const below = H - m.y - 8;
-    const above = (m.top ?? m.y) - 8;
+    const above = m.top - 8;
     const up = r.height > below && above > below;
     const height = Math.min(r.height, up ? above : below);
-    setPos({ left: Math.max(8, Math.min(m.x, window.innerWidth - r.width - 8)), top: up ? (m.top ?? m.y) - height : m.y, maxHeight: up ? above : Math.max(below, 80) });
+    setPos({ left, top: up ? m.top - height : m.y, maxHeight: up ? above : Math.max(below, 80) });
   }, []);
   useEffect(() => {
     box.current?.focus();

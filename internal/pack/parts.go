@@ -37,11 +37,14 @@ func parts(exe string) ([]part, error) {
 	}
 	out := []part{{name: "go", version: strings.TrimPrefix(info.GoVersion, "go"), kind: "golang", license: "BSD-3-Clause", dir: runtime.GOROOT()}}
 	for _, m := range info.Deps {
-		if m.Replace != nil {
-			m = m.Replace
-		}
-		dir := []byte(m.Path) // it is replaced by a folder, as in the test of the window
-		if !filepath.IsAbs(m.Path) {
+		// A folder in its place holds a changed copy of the same module.
+		var dir []byte
+		if m.Replace != nil && (strings.HasPrefix(m.Replace.Path, "./") || filepath.IsAbs(m.Replace.Path)) {
+			dir = []byte(m.Replace.Path)
+		} else {
+			if m.Replace != nil {
+				m = m.Replace
+			}
 			if dir, err = exec.Command("go", "list", "-m", "-f", "{{.Dir}}", m.Path+"@"+m.Version).Output(); err != nil {
 				return nil, fmt.Errorf("%s: %w", m.Path, err)
 			}

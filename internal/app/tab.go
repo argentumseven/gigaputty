@@ -354,6 +354,7 @@ func (a *App) credential(s *model.Session) {
 			if c.IdentityFile != "" {
 				s.SSH.IdentityFiles = append([]string{c.IdentityFile}, s.SSH.IdentityFiles...)
 			}
+			s.SSH.StoreKey = or(s.SSH.StoreKey, c.StoreKey)
 		}
 	}
 }

@@ -29,6 +29,35 @@ export function SendDialog({ q }: { q: Extract<Popup, { kind: 'send' }> }) {
   );
 }
 
+/** Chooses the terminals that get the same keys. */
+export function ShareDialog({ ids }: { ids: string[] }) {
+  const tabs = useApp((s) => s.tabs);
+  const list = ids.map((id) => tabs[id]).filter((t) => t?.state === 'open');
+  const [out, setOut] = useState(() => list.filter((t) => t.session.production).map((t) => t.id));
+  const chosen = list.filter((t) => !out.includes(t.id));
+  const production = chosen.filter((t) => t.session.production).length;
+  const close = () => set({ popup: null });
+  const flip = (id: string) => setOut(out.includes(id) ? out.filter((x) => x !== id) : [...out, id]);
+  return (
+    <Modal
+      width={520} title="Type into several sessions at once" onClose={close} onSubmit={() => chosen.length > 1 && set({ popup: null, broadcast: chosen.map((t) => t.id) })}
+      foot={<><Btn onClick={close}>Cancel</Btn><Btn pri type="submit" disabled={chosen.length < 2} style={production ? { background: 'var(--prod)', color: '#fff' } : undefined}>{chosen.length < 2 ? 'Choose two or more' : `Type into ${chosen.length}${production ? `, ${production === chosen.length ? 'all' : production} in production` : ''}`}</Btn></>}
+    >
+      <span>Every key goes to all of the chosen ones until you turn it off again.{list.some((t) => t.session.production) && ' Production is never chosen beforehand.'}</span>
+      <div className="list" role="group" aria-label="Sessions">
+        {list.map((t) => (
+          <label key={t.id}>
+            <input type="checkbox" checked={!out.includes(t.id)} onChange={() => flip(t.id)} />
+            <span className="cut" style={{ flex: 1 }}>{t.session.name || t.session.host}</span>
+            {!!t.session.criticality && <Criticality n={t.session.criticality} />}{t.session.production && <Production />}
+          </label>
+        ))}
+      </div>
+      {list.length > 2 && <div style={{ display: 'flex', gap: 8 }}><Btn onClick={() => setOut([])}>Choose all</Btn><Btn onClick={() => setOut(list.map((t) => t.id))}>Choose none</Btn></div>}
+    </Modal>
+  );
+}
+
 const guards = [['always', 'For every paste'], ['multiline', 'When there is a line break'], ['production', 'Only in production']] as const;
 /** Shows the exact text before it is pasted. It can be edited here, and nothing else changes it. */
 export function PasteDialog({ tab, text }: { tab: string; text: string }) {

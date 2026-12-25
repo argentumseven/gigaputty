@@ -3,12 +3,14 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -109,6 +111,7 @@ func New(shell Shell, o Options) (*App, error) {
 	a.startLinks()
 	a.touch()
 	go a.lockWhenIdle()
+	go a.keepTidy()
 	return a, nil
 }
 
@@ -341,6 +344,33 @@ func (a *App) StopJob(id string) {
 // PickFiles, PickDir and PickSave show the system's file dialogs.
 func (a *App) PickFiles(title string, multiple bool) ([]string, error) {
 	return a.shell.OpenFiles(title, multiple)
+}
+
+// TextFile is a text that the user has chosen.
+type TextFile struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+// OpenText lets the user choose a file and reads it. The window never names a
+// file by itself.
+func (a *App) OpenText(title string) (TextFile, error) {
+	p, err := a.shell.OpenFiles(title, false)
+	if err != nil || len(p) == 0 {
+		return TextFile{}, err
+	}
+	i, err := os.Stat(p[0])
+	if err != nil {
+		return TextFile{}, err
+	}
+	if !i.Mode().IsRegular() || i.Size() > 32<<20 {
+		return TextFile{}, errors.New("this file is no text, or larger than 32 MB")
+	}
+	b, err := os.ReadFile(p[0])
+	if err == nil && bytes.IndexByte(b, 0) >= 0 {
+		return TextFile{}, errors.New("this file is no text")
+	}
+	return TextFile{Name: filepath.Base(p[0]), Text: strings.ToValidUTF8(string(b), "\uFFFD")}, err
 }
 func (a *App) PickDir(title string) (string, error)        { return a.shell.OpenDir(title) }
 func (a *App) PickSave(title, name string) (string, error) { return a.shell.SaveFile(title, name) }

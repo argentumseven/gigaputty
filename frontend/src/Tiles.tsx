@@ -186,15 +186,14 @@ function Tile({ l, w }: { l: L.Leaf; w: Workspace }) {
             ))}
           </div>
         ) : (
-          <span {...handle(l.active)} className="grip">
+          <span {...handle(l.active)} className="grip" title={[nameOf(t, l.active), t && [t.session.username, t.session.host].filter(Boolean).join('@')].filter(Boolean).join('\n')}>
             {alert[l.active] ? <Led c="alert" /> : empty ? <Off /> : stateLed(t)}
             <strong style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>{nameOf(t, l.active)}</strong>
           </span>
         )}
         {t?.session.production && <Production />}
         {!!t?.session.criticality && <Criticality full n={t.session.criticality} onClick={() => askCriticality([t.session], t.session.name)} />}
-        {t && !several && <span className="g hide" style={{ flex: '0 1000 auto', overflow: 'hidden', textOverflow: 'ellipsis' }}>{[t.session.username, t.session.host].filter(Boolean).join('@')}</span>}
-        <span style={{ flex: 1 }} />
+        <span className="address">{t && !several && <><i /><span className="g">{[t.session.username, t.session.host].filter(Boolean).join('@')}</span></>}</span>
         {t && cast.length > 0 && gets(t) && (
           <button type="button" aria-pressed={cast.includes(t.id)} onClick={() => share(t)} title="Keys typed into one of these tiles go to all of them" style={{ fontSize: 12, fontWeight: 600, padding: '1px 8px', borderRadius: 'min(var(--r),4px)', flex: 'none', ...(cast.includes(t.id) ? { background: 'var(--bcast)', color: '#111' } : { border: '1px solid currentColor', opacity: 0.8 }) }}>{cast.includes(t.id) ? 'Shares keys' : 'Left out'}</button>
         )}
@@ -276,9 +275,9 @@ function Security({ t }: { t: TabInfo }) {
   if (!text) return null;
   const more = [i.serverVersion, i.kex && `Key exchange ${i.kex}`, i.hostKeyAlgo && `Host key ${i.hostKeyAlgo} ${i.hostKeySha256}`, i.cipherOut && `Cipher ${i.cipherOut}`, i.macOut && `MAC ${i.macOut}`, i.weak?.length && `Weak: ${i.weak.join(', ')}`].filter(Boolean).join('\n');
   return (
-    <button type="button" className="hide" title={more} onClick={() => void copy(more)} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12.5, flex: 'none' }}>
+    <button type="button" className="secure" title={`${text}\n${more}`} onClick={() => void copy(more)} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12.5, flex: 'none' }}>
       <Ic n={i.encrypted ? 'lock' : 'unlock'} s={12} />
-      {text}
+      <span>{text}</span>
     </button>
   );
 }
@@ -320,6 +319,7 @@ function terminalMenu(e: React.MouseEvent, tab: string, t: Term) {
   const pastes = s.cfg.settings.rightClick === 'paste';
   openMenu(e, 'Terminal', [
     { ...cmd('copy'), off: !picked }, cmd('paste'), { name: 'Look at the clipboard, then paste…', run: () => t.paste(undefined, true) }, cmd('select-all'), cmd('copy-all'),
+    line, cmd('keep', picked ? 'Keep the selection to compare' : undefined), cmd('compare'), { ...cmd('quiet'), on: s.quiet.includes(tab) || undefined },
     line, cmd('find'), address && { name: `Connect to ${picked}`, icon: 'plus', run: () => openSession({ ...address, username: address.username || info.session.username }) }, cmd('clear'), cmd('reset'),
     line, info.logging ? cmd('log-stop') : cmd('log-start'), cmd('break'), info.state === 'open' ? cmd('disconnect') : cmd('connect'), cmd('session-settings'),
     line, cmd('split-right'), cmd('split-below'),

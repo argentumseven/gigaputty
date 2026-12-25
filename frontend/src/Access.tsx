@@ -2,11 +2,10 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { api, type Credential, type GeneratedKey } from './api';
 import { copy, on } from './bridge';
+import { Certificates } from './SessionDialog';
 import { attempt, focused, set, toast, useApp } from './state';
-import { Btn, Field, Ic, Select, Switch, Text } from './ui';
+import { Btn, Field, Ic, Select, Switch, Table, Text } from './ui';
 
-const line: CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', borderBottom: '1px solid var(--line)' };
-const cut: CSSProperties = { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
 const row: CSSProperties = { display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' };
 const pick = async (title: string) => (await attempt(api.PickFiles(title, false)))?.[0];
 
@@ -25,6 +24,7 @@ export function Logins() {
         <div style={row}><Field label="Name" style={{ flex: '1 1 180px' }}><Text auto value={x.name} placeholder={x.username} onChange={(name) => setX({ ...x, name })} /></Field><Field label="User name" style={{ flex: '1 1 180px' }}><Text mono value={x.username} onChange={(username) => setX({ ...x, username })} /></Field></div>
         <Field label="Password"><Text type="password" value={pass ?? ''} placeholder={x.id ? 'Unchanged' : 'Asked when needed'} onChange={setPass} /></Field>
         <div style={row}><Field label="Key file" style={{ flex: 1 }}><Text mono value={x.identityFile ?? ''} placeholder="The usual ones and the key agent" onChange={(identityFile) => setX({ ...x, identityFile })} /></Field><Btn style={{ height: 31 }} onClick={() => void pick('Key file').then((identityFile) => identityFile && setX({ ...x, identityFile }))}>Browse</Btn></div>
+        <Certificates value={x.storeKey ?? ''} onChange={(storeKey) => setX({ ...x, storeKey: storeKey || undefined })} />
         <div style={{ display: 'flex', gap: 8 }}><Btn pri disabled={!x.username} onClick={() => void save()}>Save login</Btn><Btn onClick={() => setX(null)}>Cancel</Btn></div>
       </>
     );
@@ -32,14 +32,20 @@ export function Logins() {
   const used = (id: string) => sessions.filter((s) => s.credentialId === id).length;
   return (
     <>
-      <span className="g">A login that many sessions share. Change its password once and all of them use the new one. Choose it in the settings of a session.</span>
-      {list.map((c) => (
-        <div key={c.id} style={line}>
-          <span>{c.name}</span><span className="g m" style={{ ...cut, fontSize: 12.5 }}>{c.username}</span><span className="g">{used(c.id) === 1 ? '1 session' : `${used(c.id)} sessions`}</span>
-          <Btn onClick={() => edit(c)}>Edit</Btn>
-          <Btn onClick={() => set({ popup: { kind: 'confirm', title: `Delete ${c.name}?`, text: used(c.id) ? 'Sessions that use it ask for the user name and password again.' : 'Its saved password is removed too.', ok: 'Delete', danger: true, run: () => void attempt(api.DeleteCredential(c.id)) } })}>Delete</Btn>
-        </div>
-      ))}
+      <span className="g">A login that many sessions share. Change its password, key or certificate once and all of them use the new one. Choose it in the settings of a session, or right click sessions or a folder in the list.</span>
+      {list.length > 0 && <Table
+        label="Logins" rows={list} id={(c) => c.id} first={{ col: 0 }}
+        cols={[
+          { name: 'Name', w: 'minmax(0,1fr)', by: (c) => c.name, cell: (c) => c.name },
+          { name: 'User name', w: 'minmax(0,1fr)', by: (c) => c.username, cell: (c) => <span className="g m">{c.username}</span> },
+          { name: 'Key', w: 'minmax(0,1fr)', by: (c) => c.identityFile ?? c.storeKey ?? '', title: (c) => c.identityFile, cell: (c) => <span className="g">{[c.storeKey && 'certificate of Windows', c.identityFile].filter(Boolean).join(', ')}</span> },
+          { name: 'Sessions', w: '64px', num: true, by: (c) => used(c.id), cell: (c) => used(c.id) },
+          { name: '', w: '110px', cell: (c) => <span className="acts">
+            <Btn label={`Edit ${c.name}`} onClick={() => edit(c)}>Edit</Btn>
+            <Btn label={`Delete ${c.name}`} onClick={() => set({ popup: { kind: 'confirm', title: `Delete ${c.name}?`, text: used(c.id) ? 'Sessions that use it ask for the user name and password again.' : 'Its saved password is removed too.', ok: 'Delete', danger: true, run: () => void attempt(api.DeleteCredential(c.id)) } })}>Delete</Btn>
+          </span> },
+        ]}
+      />}
       <div><Btn icon="plus" onClick={() => edit({ id: '', name: '', username: '' })}>Login</Btn></div>
     </>
   );

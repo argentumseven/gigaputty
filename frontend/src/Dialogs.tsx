@@ -13,7 +13,8 @@ import { Appearance } from './Appearance';
 import { Swatches } from './ColorPick';
 import { Player } from './Player';
 import { Scripts } from './Scripts';
-import { PasteDialog, SendDialog } from './Send';
+import { CompareDialog } from './Compare';
+import { PasteDialog, SendDialog, ShareDialog } from './Send';
 import { SessionDialog } from './SessionDialog';
 import { termOf } from './term';
 import { Btn, Field, Modal, Scale, Select, Switch, Text } from './ui';
@@ -31,6 +32,7 @@ export function Dialogs() {
       {d?.kind === 'paste' && <PasteDialog tab={d.tab} text={d.text} />}
       {d?.kind === 'palette' && <Palette />}
       {d?.kind === 'quick' && <QuickConnect />}
+      {d?.kind === 'compare' && <CompareDialog />}
       {d?.kind === 'settings' && <SettingsDialog first={d.page} />}
       {d?.kind === 'import' && <ImportDialog />}
       {d?.kind === 'appearance' && <Appearance />}
@@ -46,6 +48,7 @@ export function Dialogs() {
       {q?.kind === 'unlock' && <UnlockPopup key={q.problem} problem={q.problem} />}
       {q?.kind === 'criticality' && <CriticalityDialog key={q.title} q={q} />}
       {q?.kind === 'send' && <SendDialog q={q} />}
+      {q?.kind === 'share' && <ShareDialog ids={q.tabs} />}
       {q?.kind === 'color' && <ColorDialog q={q} />}
       {q?.kind === 'text' && <TextDialog title={q.title} label={q.label} value={q.value} run={q.run} />}
       {ask && <AskDialog key={ask.id} a={ask} />}
@@ -112,6 +115,7 @@ function AskDialog({ a }: { a: Ask }) {
           foot={q.changed
             ? <><Btn onClick={() => answer('always')}>Trust the new key</Btn><Btn onClick={() => answer('once')}>Just this once</Btn><Btn pri onClick={no}>Do not connect</Btn></>
             : <><Btn onClick={no}>Do not connect</Btn><Btn onClick={() => answer('once')}>Just this once</Btn><Btn pri onClick={() => answer('always')}>Trust and connect</Btn></>}>
+          {name && name !== q.host && <span>For <strong style={{ fontWeight: 600 }}>{name}</strong></span>}
           <span>{q.changed ? 'Someone may be listening in, or the device was replaced or reinstalled. Only go on when you know why the key is new.' : 'Compare the fingerprint with the one of the device before you trust it.'}</span>
           <div className="m" style={plate}>
             {q.keyType} {q.bits ? `${q.bits} bits` : ''}<br />{q.sha256}<br /><span className="g">MD5 {q.md5}</span>

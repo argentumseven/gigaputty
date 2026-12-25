@@ -6,8 +6,9 @@ import { askColor } from './ColorPick';
 import { askCriticality, newSession } from './commands';
 import { copy } from './bridge';
 import { level, matches } from './filter';
+import * as L from './layout';
 import { line, openMenu, type MenuItem } from './menu';
-import { addSpace, attempt, focusTab, get, openSession, parseAddress, set, toast, useApp } from './state';
+import { addSpace, attempt, focusTab, get, openSession, parseAddress, set, spaceOf, toast, useApp } from './state';
 import { termOf } from './term';
 import { Btn, Criticality, Ic, IconBtn } from './ui';
 
@@ -40,7 +41,15 @@ type Row = { key: string; d: number; f: Folder; x?: undefined } | { key: string;
 export function openAll(list: Session[], fresh = false) {
   const go = async () => {
     if (fresh) addSpace();
-    for (const x of list) await openSession(x.id);
+    const w = spaceOf(get());
+    const alone = !L.withoutEmpty(w.root);
+    const tabs: string[] = [];
+    for (const x of list) {
+      const t = await openSession(x.id);
+      if (t) tabs.push(t.id);
+    }
+    // With nothing else there, they all get the same room.
+    if (alone && tabs.length > 2) set((s) => ({ spaces: s.spaces.map((x) => (x.id === w.id && L.tabsOf(x.root).every((t) => tabs.includes(t)) && L.tabsOf(x.root).length === tabs.length ? { ...x, root: L.spread(tabs), focus: tabs[0], full: false } : x)) }));
   };
   if (list.length <= 6) return void go();
   set({ popup: { kind: 'confirm', title: `Open ${list.length} sessions?`, text: 'Each of them connects at once.', ok: `Open all ${list.length}`, run: () => void go() } });
@@ -82,12 +91,25 @@ export function sessionMenu(at: HTMLElement | { clientX: number; clientY: number
     one && { name: 'Copy as a new session…', icon: 'copy', run: () => set({ dialog: { kind: 'session', session: { ...x, id: '', source: undefined, name: `${x.name} copy` } } }) },
     { name: 'Color…', mark: <i className="mark" style={{ background: x.color ? colorOf(x.color) : 'var(--line)' }} />, run: () => askColor(one ? `Color of ${x.name}` : `Color of ${list.length} sessions`, x.color ?? '', (color) => void attempt(api.EditSessions(ids, { color }))) },
     { name: 'Criticality…', icon: 'gauge', run: () => askCriticality(list, one ? x.name : `${list.length} sessions`) },
+    { name: 'Login…', icon: 'key', run: () => loginMenu(at, list) },
     !fixed && { name: 'Move to a folder…', icon: 'folder', run: () => askText('Move to a folder', 'Folder, empty for none', x.folder ?? '', (v) => attempt(api.EditSessions(ids, { folder: clean(v) }))) },
     line,
     one && x.host && { name: 'Copy the address', run: () => copy(x.host!) },
     one && x.host && { name: 'Copy as an SSH command', off: !['ssh', 'sftp'].includes(x.protocol), run: () => copy(sshCommand(x)) },
     line,
     !fixed && { name: 'Delete…', icon: 'trash', keys: 'Delete', danger: true, run: () => askDelete(list) },
+  ]);
+}
+
+/** Gives sessions a login that they share. */
+function loginMenu(at: HTMLElement | { clientX: number; clientY: number }, list: Session[]) {
+  const all = get().cfg.credentials ?? [];
+  const now = list.every((x) => x.credentialId === list[0].credentialId) ? (list[0].credentialId ?? '') : null;
+  const use = (credentialId: string, name: string) => void attempt(api.EditSessions(list.map((x) => x.id), { credentialId }).then(() => true)).then((ok) => ok && toast(`${list.length === 1 ? list[0].name : `${list.length} sessions`} ${list.length === 1 ? 'uses' : 'use'} ${name}. This counts from the next connection on.`));
+  openMenu(at, 'Login', [
+    ...all.map((c): MenuItem => ({ name: c.name, note: c.username, on: now === c.id, run: () => use(c.id, c.name) })),
+    { name: 'Their own user name and password', on: now === '', run: () => use('', list.length === 1 ? 'its own user name and password' : 'their own user names and passwords') },
+    line, { name: 'Edit logins…', icon: 'edit', run: () => set({ dialog: { kind: 'settings', page: 'logins' } }) },
   ]);
 }
 
@@ -99,6 +121,7 @@ function folderMenu(at: { clientX: number; clientY: number }, f: Folder) {
     line, { name: 'New session here…', icon: 'plus', run: () => newSession(f.path) }, { name: 'New folder here…', icon: 'folder', run: () => newFolder(f.path) },
     line, { name: 'Rename or move…', icon: 'edit', keys: 'F2', run: () => rename(f) },
     all.length > 0 && { name: 'Criticality of everything in it…', icon: 'gauge', run: () => askCriticality(all, f.path) },
+    all.length > 0 && { name: 'Login of everything in it…', icon: 'key', run: () => loginMenu(at, all) },
     all.length > 0 && { name: 'Color of everything in it…', run: () => askColor(`Color of ${f.path}`, '', (color) => void attempt(api.EditSessions(all.map((x) => x.id), { color }))) },
     line, { name: 'Delete…', icon: 'trash', danger: true, run: () => dropFolder(f) },
   ]);
@@ -135,11 +158,13 @@ export function Sidebar() {
     return out;
   }, [s.cfg.sessions, s.cfg.folders, closed, find]);
   const open = Object.values(s.tabs);
+  // What Enter in the field opens. It is marked in the list.
+  const first = words.length && !(address && /[@:]/.test(find)) ? rows.find((r) => r.x)?.x : undefined;
   const fold = (path: string, shut: boolean) => set({ panels: { ...s.panels, closed: { ...closed, [path]: shut } } });
   const go = () => {
-    if (hits.length === 1 && words.length && !(address && /[@:]/.test(find))) return void openSession(hits[0].id).then(() => setFind(''));
+    if (first) return void openSession(first.id).then(() => setFind(''));
     if (address) void openSession(address).then(() => setFind(''));
-    else toast(hits.length ? 'Several sessions fit. Choose one.' : `"${find}" is no address and no saved session.`);
+    else toast(`"${find}" is no address and no saved session.`);
   };
   const chosen = (x: Session) => (picked.includes(x.id) ? sessions.filter((y) => picked.includes(y.id)) : [x]);
   const pick = (e: React.MouseEvent, x: Session) => {
@@ -191,9 +216,21 @@ export function Sidebar() {
   const add = (e: React.MouseEvent<HTMLButtonElement>) => openMenu(e.currentTarget, 'New', [
     { name: 'New session…', icon: 'plus', run: () => newSession() }, { name: 'New folder…', icon: 'folder', run: () => newFolder() }, line, { name: 'Import sessions…', icon: 'files', run: () => set({ dialog: { kind: 'import' } }) },
   ] satisfies MenuItem[]);
+  const wide = (w: number) => set((x) => ({ panels: { ...x.panels, sideWidth: Math.round(Math.max(170, Math.min(520, window.innerWidth / 2, w))) } }));
   const loose = open.filter((t) => !t.session.id);
   return (
-    <aside className="tile" aria-label="Sessions" style={{ width: s.panels.sideWidth, flex: 'none' }}>
+    <aside className="tile" aria-label="Sessions" style={{ width: s.panels.sideWidth, flex: 'none', position: 'relative', overflow: 'visible' }}>
+      <div
+        role="separator" aria-orientation="vertical" aria-label="Width of the session list" aria-valuenow={s.panels.sideWidth} title="Drag to change the width, double click for the usual one" className="grab"
+        onDoubleClick={() => wide(214)} onPointerDown={(e) => {
+          e.preventDefault();
+          const el = e.currentTarget;
+          const from = s.panels.sideWidth - e.clientX;
+          el.setPointerCapture(e.pointerId);
+          el.onpointermove = (m) => wide(from + m.clientX);
+          el.onpointerup = () => (el.onpointermove = null);
+        }}
+      />
       <form onSubmit={(e) => (e.preventDefault(), find && go())} style={{ display: 'flex', gap: 5, padding: 9, alignItems: 'center' }}>
         <input
           ref={field} className="f" aria-label="Filter sessions or connect to an address" placeholder="Filter or address" value={find} spellCheck={false} autoComplete="off" style={{ height: 29, flex: 1 }} onChange={(e) => setFind(e.target.value)}
@@ -217,7 +254,7 @@ export function Sidebar() {
           const tabs = open.filter((t) => t.session.id === x.id);
           return (
             <button type="button"
-              key={r.key} data-row draggable className={'row' + (picked.includes(x.id) ? ' picked' : tabs.length ? ' used' : '')} title={[x.name, [x.username, x.host].filter(Boolean).join('@'), x.notes].filter(Boolean).join('\n')} style={{ paddingLeft: 9 + r.d * 14 }}
+              key={r.key} data-row draggable className={'row' + (picked.includes(x.id) || x === first ? ' picked' : tabs.length ? ' used' : '')} title={[x.name, [x.username, x.host].filter(Boolean).join('@'), x.notes].filter(Boolean).join('\n')} style={{ paddingLeft: 9 + r.d * 14 }}
               onClick={(e) => pick(e, x)} onDoubleClick={() => enter(x)} onKeyDown={(e) => keys(e, i)}
               onContextMenu={(e) => (e.preventDefault(), picked.includes(x.id) || setPicked([x.id]), sessionMenu(e, chosen(x)))}
               onDragStart={(e) => (e.dataTransfer.setData('text/plain', x.name), (e.dataTransfer.effectAllowed = 'copyMove'), setTimeout(() => set({ carry: chosen(x).map((y) => y.id) })))} onDragEnd={() => (set({ carry: null }), setOver(null))}

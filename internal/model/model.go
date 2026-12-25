@@ -220,6 +220,7 @@ type Credential struct {
 	Name         string `json:"name"`
 	Username     string `json:"username"`
 	IdentityFile string `json:"identityFile,omitempty"`
+	StoreKey     string `json:"storeKey,omitempty"` // SHA-256 of a certificate in the Windows store, also on a smart card
 }
 
 // Button is one macro button.
@@ -288,7 +289,8 @@ type Settings struct {
 	PythonPath   string            `json:"pythonPath,omitempty"`
 	Keymap       map[string]string `json:"keymap,omitempty"` // command -> chord
 	WordChars    string            `json:"wordChars"`
-	VaultLockMin int               `json:"vaultLockMin"` // minutes without use, 0 = never
+	VaultLockMin int               `json:"vaultLockMin"`          // minutes without use, 0 = never
+	KeepLogDays  int               `json:"keepLogDays,omitempty"` // session logs older than that are deleted, 0 = never
 }
 
 // AuthorityOptions says when an X.509 certificate proves who a server is.
