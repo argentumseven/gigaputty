@@ -25,7 +25,7 @@ func Help() []HelpSection {
 			{`\t  \b  \e`, "Tab, Backspace and Escape.", `\e:wq\r`, "Saves and leaves vi"},
 			{`\x03`, "Any byte in hexadecimal. \\x03 is Ctrl+C, \\x1a is Ctrl+Z.", `\x03`, "Presses Ctrl+C"},
 			{`\\`, "A backslash.", `dir C:\\Windows\r`, "Types dir C:\\Windows"},
-			{`\p  {{sleep:500}}`, "Pause for a second, or for a number of milliseconds.", `shutdown\r{{sleep:3000}}no shutdown\r`, "Waits 3 seconds between the two lines"},
+			{`\p  {{sleep:500}}`, "Pause for a second, or for a number of milliseconds.", `show clock\r{{sleep:3000}}show clock\r`, "Waits 3 seconds between the two lines"},
 			{`{{break}}`, "Send a break signal, for example to enter a boot loader.", "", ""},
 		}},
 		{"Values", []HelpEntry{
@@ -44,7 +44,7 @@ func Help() []HelpSection {
 		}},
 		{"Output", []HelpEntry{
 			{`{{wait:pattern}}`, "Wait until the output matches. Stops the macro after 30 seconds.", `copy run start\r{{wait:\?}}\r`, "Confirms once the device asks"},
-			{`{{wait 90:pattern}}`, "Wait with your own limit in seconds.", `reload\r{{wait 90:confirm}}\r`, "Gives the device 90 seconds"},
+			{`{{wait 90:pattern}}`, "Wait with your own limit in seconds.", `show tech-support\r{{wait 90:#}}show clock\r`, "Gives the device 90 seconds"},
 			{`{{wait 5 or continue:pattern}}`, "Carry on when nothing matches in time.", `\r{{wait 2 or continue:#}}show clock\r`, "Goes on after 2 seconds at most"},
 			{`(?<name>…)  {{$name}}`, "Capture the part of a pattern in brackets and use it later.", `show mac address-table | include {{?MAC}}\r{{wait:(?<port>Gi\S+)}}show interfaces {{$port}}\r`, "Finds the port of a MAC address, then shows that port"},
 			{`{{$0}}  {{$1}}`, "The whole match, or the first brackets without a name.", `show clock\r{{wait:(\d+:\d+)}}! it is {{$1}}\r`, "Repeats the time the device printed"},
@@ -52,10 +52,10 @@ func Help() []HelpSection {
 		{"If and else", []HelpEntry{
 			{`{{if:pattern}}…{{else}}…{{end}}`, "Test the output since the text sent before the last wait. The else part is optional.", `show ip ospf\r{{wait:#}}{{if:not enabled}}! no OSPF\r{{else}}show ip ospf neighbor\r{{end}}`, "Shows neighbors only where OSPF runs"},
 			{`{{if $name:pattern}}`, "Test a captured value. {{if $name:.}} asks whether there is one.", `{{wait 5 or continue:(?<port>Gi\S+)}}{{if $port:.}}show interfaces {{$port}}\r{{end}}`, "Does nothing when no port was found"},
-			{`{{if ?Label:pattern}}`, "Test an answer.", `reload{{?When|now|later}}{{if ?When:later}} in 10{{end}}\r`, "Adds a delay for later"},
+			{`{{if ?Label:pattern}}`, "Test an answer.", `show ip route{{?Which|all|static}}{{if ?Which:static}} static{{end}}\r`, "Adds a word for static"},
 		}},
 		{"Repeat", []HelpEntry{
-			{`{{for name:1-24}}…{{end}}`, "Repeat for every number of a range. {{$name}} is the current one.", `{{for port:1-24}}interface Gi1/0/{{$port}}\rno shutdown\r{{end}}`, "Enables 24 ports"},
+			{`{{for name:1-24}}…{{end}}`, "Repeat for every number of a range. {{$name}} is the current one.", `{{for port:1-24}}show interfaces Gi1/0/{{$port}}\r{{end}}`, "Shows 24 ports"},
 			{`{{for name:a,b,5-8}}`, "Lists, ranges and prefixes can be mixed: Gi1/0/1-4 Te1/1/1.", `{{for v:10,20,30-32}}vlan {{$v}}\r{{end}}`, "Creates VLANs 10, 20, 30, 31 and 32"},
 			{`{{for name:{{?Label}}}}`, "Ask for the list.", `{{for port:{{?Ports|Gi1/0/1-4}}}}show interfaces {{$port}}\r{{end}}`, "Asks which ports to show"},
 		}},

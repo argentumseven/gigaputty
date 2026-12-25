@@ -9,7 +9,6 @@ import (
 const (
 	cSafe   = "" // read only
 	cChange = "warn"
-	cDanger = "bad"
 	cNav    = "info"
 )
 
@@ -25,7 +24,7 @@ func bar(id, name string, buttons ...model.Button) model.ButtonBar {
 
 func b(label, value, color, tip string) model.Button {
 	// These texts are fixed, so it is known which of them only look at something.
-	ask := map[string]string{cSafe: "many", cNav: "many", cDanger: "always"}[color]
+	ask := map[string]string{cSafe: "many", cNav: "many"}[color]
 	return model.Button{Label: label, Value: value, Color: color, Tooltip: tip, Ask: ask}
 }
 
@@ -35,7 +34,9 @@ func c(label, command, tip string) model.Button {
 	return model.Button{Label: label, Action: "command", Value: command, Tooltip: tip}
 }
 
-// BuiltinBars returns the button bars shipped with the program.
+// BuiltinBars returns the button bars shipped with the program. Nothing in them
+// restarts, switches off, commits or deletes anything, or asks for more rights
+// than the login has. Who wants such a button makes it.
 func BuiltinBars() []model.ButtonBar {
 	return []model.ButtonBar{
 		bar("general", "General",
@@ -78,10 +79,6 @@ func BuiltinBars() []model.ButtonBar {
 			b("Int config…", `show running-config interface {{?Interface|Gi1/0/1}}\r`, cSafe, ""),
 			b("Config diff", `show archive config differences nvram:startup-config system:running-config\r`, cSafe, "Unsaved changes"),
 			b("Conf t", `configure terminal\r`, cChange, ""),
-			b("Safety reload", `reload in {{?Minutes until reload|10}}\r`, cDanger, "Reload unless canceled, in case a change locks you out"),
-			b("Cancel reload", `reload cancel\r`, cNav, ""),
-			b("Access VLAN…", `configure terminal\r{{for port:{{?Ports|Gi1/0/1-4}}}}interface {{$port}}\rswitchport mode access\rswitchport access vlan {{?VLAN /\d{1,4}/|10}}\r{{end}}end\r`, cChange, "Put a range of ports into a VLAN"),
-			b("Bounce port…", `configure terminal\rinterface {{?Interface /[a-z-]+ ?\d+([\/.:]\d+)*/}}\rshutdown\r{{sleep:3000}}no shutdown\rend\r`, cDanger, "Shut and re-enable an interface"),
 			b("Save", `write memory\r`, cChange, ""),
 		),
 		bar("juniper", "Juniper",
@@ -99,9 +96,6 @@ func BuiltinBars() []model.ButtonBar {
 			b("Configure", `configure\r`, cChange, ""),
 			b("Compare", `show | compare\r`, cSafe, "Candidate changes"),
 			b("Check", `commit check\r`, cSafe, ""),
-			b("Commit 5 min", `commit confirmed 5\r`, cDanger, "Rolls back unless committed again within 5 minutes"),
-			b("Commit", `commit\r`, cDanger, ""),
-			b("Discard", `rollback 0\r`, cChange, "Drop candidate changes"),
 		),
 		bar("linux", "Linux",
 			b("Overview", `hostnamectl; uptime; free -h; df -hT -x tmpfs -x devtmpfs\r`, cSafe, "Host, load, memory and disks"),
@@ -122,8 +116,6 @@ func BuiltinBars() []model.ButtonBar {
 			b("Logins", `last -n 20; who\r`, cSafe, ""),
 			b("Timers", `systemctl list-timers --all --no-pager\r`, cSafe, ""),
 			b("Containers", `docker ps -a\r`, cSafe, ""),
-			b("Restart unit…", `systemctl restart {{?Unit}}\r`, cDanger, ""),
-			b("Reboot", `systemctl reboot\r`, cDanger, ""),
 		),
 		bar("windows", "Windows",
 			b("PowerShell", `powershell -NoLogo\r`, cNav, "Start PowerShell from cmd"),
@@ -141,8 +133,6 @@ func BuiltinBars() []model.ButtonBar {
 			b("Users", `quser\r`, cSafe, "Logged on users"),
 			b("Policy result", `gpresult /r\r`, cSafe, ""),
 			b("Policy update", `gpupdate /force\r`, cChange, ""),
-			b("Restart service…", `Restart-Service {{?Service}} -Verbose\r`, cDanger, ""),
-			b("Restart", `Restart-Computer\r`, cDanger, ""),
 		),
 		bar("active-directory", "Active Directory",
 			b("Replication", `repadmin /replsummary\r`, cSafe, ""),
@@ -154,7 +144,6 @@ func BuiltinBars() []model.ButtonBar {
 			b("Group members…", `Get-ADGroupMember "{{?Group}}" | Format-Table SamAccountName,objectClass\r`, cSafe, ""),
 			b("Stale computers", `Search-ADAccount -ComputersOnly -AccountInactive -TimeSpan 90.00:00:00 | Format-Table Name,LastLogonDate\r`, cSafe, ""),
 			b("Time source", `w32tm /query /status\r`, cSafe, ""),
-			b("Sync now", `repadmin /syncall /AdeP\r`, cChange, "Push replication to all partners"),
 			b("Unlock…", `Unlock-ADAccount {{?User}}\r`, cChange, ""),
 		),
 	}
