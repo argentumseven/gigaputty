@@ -31,6 +31,13 @@ type Terraform interface {
 	Discard(ctx context.Context, workspace, run string) error
 }
 
+// Keeper is a server that keeps its runs, so that they can be looked at later.
+type Keeper interface {
+	// Runs lists the latest runs of a template or workspace.
+	Runs(ctx context.Context, key string) ([]Past, error)
+	Detail(ctx context.Context, key, run string) (*Detail, error)
+}
+
 // Workspace is a configuration with its state.
 type Workspace struct {
 	ID    string    `json:"id"`
@@ -55,11 +62,14 @@ type Plan struct {
 	Discard bool     `json:"discard"`
 	Output  string   `json:"output"`
 	Outputs []Output `json:"outputs"`
+
+	changes []Change
 }
 
 // Output is a value that a workspace gives away.
 type Output struct {
 	Name   string  `json:"name"`
+	Value  string  `json:"value"`
 	Secret bool    `json:"secret,omitempty"`
 	Hosts  []Known `json:"hosts"` // the addresses in it
 }
@@ -82,6 +92,15 @@ func newOutput(name string, secret bool, raw json.RawMessage) Output {
 	o := Output{Name: name, Secret: secret, Hosts: []Known{}}
 	if secret {
 		return o
+	}
+	if o.Value = strings.TrimSpace(string(raw)); json.Unmarshal(raw, &o.Value) != nil {
+		var v any
+		if json.Unmarshal(raw, &v) == nil {
+			o.Value = clip(pretty(v))
+		}
+		if l, ok := v.([]any); ok && !slices.ContainsFunc(l, func(x any) bool { _, plain := x.(string); return !plain }) {
+			o.Value = clip(strings.ReplaceAll(said(v), "\n", ", "))
+		}
 	}
 	short := or(ending.ReplaceAllString(name, ""), name)
 	var v any
@@ -422,6 +441,17 @@ type tfLog struct {
 func (t *TFE) log(address string) *tfLog { return &tfLog{t: t, url: address} }
 
 func (l *tfLog) read(ctx context.Context) (string, error) {
+	s, err := l.raw(ctx)
+	return readable(s), err
+}
+
+// all reads a log that has ended, as the server has it.
+func (l *tfLog) all(ctx context.Context) (string, error) {
+	s, err := l.raw(ctx)
+	return s + l.rest, err
+}
+
+func (l *tfLog) raw(ctx context.Context) (string, error) {
 	u, err := url.Parse(l.url)
 	if err != nil || l.url == "" || u.Scheme != "https" && u.Scheme != l.t.c.Base.Scheme {
 		return "", err
@@ -448,11 +478,11 @@ func (l *tfLog) read(ctx context.Context) (string, error) {
 		l.at += len(b)
 		l.rest += string(b)
 		if i := strings.LastIndexByte(l.rest, '\n'); i >= 0 {
-			out.WriteString(readable(l.rest[:i+1]))
+			out.WriteString(l.rest[:i+1])
 			l.rest = l.rest[i+1:]
 		}
 		if strings.HasSuffix(l.rest, "\x03") { // the end
-			out.WriteString(readable(l.rest))
+			out.WriteString(l.rest)
 			l.rest = ""
 			break
 		}
@@ -465,22 +495,7 @@ func readable(s string) string {
 	s = ansi.ReplaceAllString(strings.NewReplacer("\x02", "", "\x03", "").Replace(s), "")
 	var out strings.Builder
 	for line := range strings.Lines(s) {
-		var v struct {
-			Message    string `json:"@message"`
-			Type       string `json:"type"`
-			Diagnostic struct {
-				Severity string `json:"severity"`
-				Summary  string `json:"summary"`
-				Detail   string `json:"detail"`
-				Address  string `json:"address"`
-			} `json:"diagnostic"`
-			Change struct {
-				Resource struct {
-					Addr string `json:"addr"`
-				} `json:"resource"`
-				Action string `json:"action"`
-			} `json:"change"`
-		}
+		var v tfLine
 		if !strings.HasPrefix(line, "{") || json.Unmarshal([]byte(line), &v) != nil || v.Message == "" {
 			out.WriteString(line)
 			continue
@@ -535,6 +550,9 @@ func (t *TFE) Start(ctx context.Context, workspace string, w Watch) (Result, err
 
 func (t *TFE) follow(ctx context.Context, id, kind string, w Watch) (Result, error) {
 	w.Note(id)
+	if w.ID != nil {
+		w.ID(id)
+	}
 	var log *tfLog
 	bad, idle, last := 0, 0, ""
 	for {
@@ -611,7 +629,11 @@ type Configurations struct {
 	plans map[string]*Plan
 }
 
-const planFile = ".terraform/gigaputty.tfplan"
+// A plan has secret values in it, so its folder is only for its owner.
+const (
+	planFolder = ".terraform/gigaputty"
+	planFile   = planFolder + "/plan"
+)
 
 func (c *Configurations) args(ws string, args ...string) []string {
 	return append([]string{or(c.Tool, "terraform"), "-chdir=" + ws}, args...)
@@ -709,26 +731,57 @@ func (c *Configurations) Hosts(ctx context.Context, want func(*Host) bool) ([]Ho
 	return out, last
 }
 
-func (c *Configurations) stream(ctx context.Context, w Watch, args []string) (string, error) {
-	var text strings.Builder
-	o := &lines{func(s string) { text.WriteString(s); w.Text(s) }, ""}
-	err := c.Run.Run(ctx, c.Dir, quietEnv, args, o, o)
-	o.flush()
-	if ctx.Err() != nil {
-		err = ctx.Err()
+// stream runs terraform with -json, which tells more. Versions before 0.15.3 do
+// not know that, and are asked again without it. Neither has done anything yet
+// when it does not understand its options.
+func (c *Configurations) stream(ctx context.Context, w Watch, ws, command string, args ...string) (text, raw string, err error) {
+	for _, option := range []string{"-json", "-no-color"} {
+		var shown, all strings.Builder
+		o := &lines{func(s string) {
+			all.WriteString(s)
+			var plain strings.Builder
+			for l := range strings.Lines(s) {
+				// What is planned is shown in full afterwards.
+				if !strings.HasPrefix(l, "{") || !strings.Contains(l, `"type":"planned_change"`) {
+					plain.WriteString(readable(l))
+				}
+			}
+			shown.WriteString(plain.String())
+			w.Text(plain.String())
+		}, ""}
+		err = c.Run.Run(ctx, c.Dir, quietEnv, c.args(ws, append([]string{command, "-input=false", option}, args...)...), o, o)
+		o.flush()
+		text, raw = shown.String(), all.String()
+		if ctx.Err() != nil {
+			return text, raw, ctx.Err()
+		}
+		if ExitCode(err) != 1 || !strings.Contains(raw, "not defined: -json") {
+			break
+		}
 	}
-	return text.String(), err
+	return text, raw, err
 }
 
 func (c *Configurations) Start(ctx context.Context, ws string, w Watch) (Result, error) {
 	w.Note("On " + c.Run.Where())
 	c.set(ws, nil)
-	text, err := c.stream(ctx, w, c.args(ws, "plan", "-input=false", "-no-color", "-detailed-exitcode", "-out="+planFile))
+	if err := c.Run.Folder(ctx, c.Dir, pathpkg.Join(ws, planFolder)); err != nil {
+		return Result{}, fmt.Errorf("there is no place for the plan in %s: %w", ws, err)
+	}
+	text, raw, err := c.stream(ctx, w, ws, "plan", "-detailed-exitcode", "-out="+planFile)
+	rep := tfReport{}
+	tell := func() {
+		if w.Report != nil && (rep.structured || len(rep.Changes) > 0) {
+			w.Report(rep.finish(false))
+		}
+	}
 	switch ExitCode(err) {
 	case 2:
 	case 1:
 		p := &Plan{State: "failed", Text: "Failed", Output: text}
 		c.set(ws, p)
+		rep.read(raw)
+		tell()
 		if strings.Contains(text, `" init"`) || strings.Contains(text, "terraform init") || strings.Contains(text, "tofu init") {
 			w.Text("\nThis folder is not prepared yet. Run “" + or(c.Tool, "terraform") + " init” in it once.\n")
 		}
@@ -739,24 +792,28 @@ func (c *Configurations) Start(ctx context.Context, ws string, w Watch) (Result,
 		}
 		c.set(ws, &Plan{State: "ok", Text: "No changes", Output: text, Known: true})
 		c.Run.Remove(ctx, c.Dir, pathpkg.Join(ws, planFile))
+		rep.read(raw)
+		tell()
 		return Result{"ok", "No changes"}, nil
 	}
 	b, err := output(ctx, c.Run, c.Dir, c.args(ws, "show", "-json", "-no-color", planFile)...)
 	if err != nil {
 		return Result{}, err
 	}
-	var v struct {
-		Changes []struct {
-			Change struct {
-				Actions   []string `json:"actions"`
-				Importing any      `json:"importing"`
-			} `json:"change"`
-		} `json:"resource_changes"`
-	}
+	var v planned
 	if err := json.Unmarshal(b, &v); err != nil {
 		return Result{}, errors.New("the plan cannot be read")
 	}
-	p := &Plan{Run: strconv.FormatInt(time.Now().UnixNano(), 36), State: "waiting", Text: "Plan waiting", Known: true, Apply: true, Discard: true, Output: text}
+	if rep.read(raw); rep.structured { // then the output has only the names
+		if b, err := output(ctx, c.Run, c.Dir, c.args(ws, "show", "-no-color", planFile)...); err == nil {
+			full := "\n" + strings.TrimSpace(string(b)) + "\n"
+			text += full
+			w.Text(full)
+		}
+	}
+	rep.Changes = v.changes()
+	tell()
+	p := &Plan{Run: strconv.FormatInt(time.Now().UnixNano(), 36), State: "waiting", Text: "Plan waiting", Known: true, Apply: true, Discard: true, Output: text, changes: rep.Changes}
 	for _, x := range v.Changes {
 		for _, a := range x.Change.Actions {
 			switch a {
@@ -768,7 +825,7 @@ func (c *Configurations) Start(ctx context.Context, ws string, w Watch) (Result,
 				p.Destroy++
 			}
 		}
-		if x.Change.Importing != nil {
+		if len(x.Change.Importing) > 0 && string(x.Change.Importing) != "null" {
 			p.Import++
 		}
 	}
@@ -793,7 +850,12 @@ func (c *Configurations) Apply(ctx context.Context, ws, run string, w Watch) (Re
 	}
 	c.set(ws, &Plan{State: "running", Text: "Applying", Output: p.Output})
 	w.Note("On " + c.Run.Where())
-	text, err := c.stream(ctx, w, c.args(ws, "apply", "-input=false", "-no-color", planFile))
+	text, raw, err := c.stream(ctx, w, ws, "apply", planFile)
+	if w.Report != nil {
+		rep := tfReport{Report: Report{Changes: slices.Clone(p.changes)}}
+		rep.read(raw)
+		w.Report(rep.finish(true))
+	}
 	r := Result{"ok", "Applied"}
 	if err != nil {
 		r = Result{"failed", "Failed"}
@@ -806,6 +868,22 @@ func (c *Configurations) Apply(ctx context.Context, ws, run string, w Watch) (Re
 	c.set(ws, &Plan{State: r.State, Text: r.Text, Output: p.Output + text})
 	c.Run.Remove(context.WithoutCancel(ctx), c.Dir, pathpkg.Join(ws, planFile))
 	return r, err
+}
+
+// Forget removes the files of all plans that wait.
+func (c *Configurations) Forget(ctx context.Context) {
+	c.mu.Lock()
+	var waiting []string
+	for ws, p := range c.plans {
+		if p != nil && p.Apply {
+			waiting = append(waiting, ws)
+			delete(c.plans, ws)
+		}
+	}
+	c.mu.Unlock()
+	for _, ws := range waiting {
+		c.Run.Remove(ctx, c.Dir, pathpkg.Join(ws, planFile))
+	}
 }
 
 func (c *Configurations) Discard(ctx context.Context, ws, run string) error {

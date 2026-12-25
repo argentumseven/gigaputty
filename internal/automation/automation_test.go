@@ -189,6 +189,20 @@ func awxRoutes(ask bool) map[string]route {
 			fmt.Sscan(r.URL.Query().Get("start_line"), &from)
 			json.NewEncoder(w).Encode(map[string]any{"range": map[string]int{"start": from, "end": n, "absolute_end": n}, "content": strings.Join(lines[min(from, n):n], "\n")})
 		},
+		"GET /api/v2/job_templates/7/jobs/": text(`{"next": null, "results": [
+			{"id": 4821, "status": "failed", "job_type": "run", "launch_type": "manual", "created": "2026-12-02T10:00:00Z", "started": "2026-12-02T10:00:05Z", "elapsed": 41.5, "summary_fields": {"created_by": {"username": "ops"}}},
+			{"id": 4700, "status": "successful", "job_type": "check", "launch_type": "scheduled", "created": "2026-12-01T10:00:00Z", "started": null, "elapsed": 0, "summary_fields": {"schedule": {"name": "Nightly"}, "host_status_counts": {"ok": 3, "changed": 2}}}]}`),
+		"GET /api/v2/jobs/4822/job_events/": func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
+			b, _ := os.ReadFile("testdata/events.json")
+			var v struct{ Results []map[string]any }
+			json.Unmarshal(b, &v)
+			next, half := any("/api/v2/jobs/4822/job_events/?page=2"), v.Results[:20]
+			if r.URL.Query().Get("page") == "2" {
+				next, half = nil, v.Results[20:]
+			}
+			json.NewEncoder(w).Encode(map[string]any{"next": next, "results": half})
+		},
+		"GET /api/v2/jobs/4822/stdout/":  text(`{"content": "\u001b[0;32mok: [core-01]\u001b[0m\n"}`),
 		"POST /api/v2/jobs/4821/cancel/": func(w http.ResponseWriter, _ *http.Request, _ map[string]any) { w.WriteHeader(202) },
 	}
 }
@@ -230,6 +244,55 @@ func TestAWX(t *testing.T) {
 	}
 	if _, err := NewAWX(client(t, f), "", "wrong").Templates(t.Context()); err == nil || !strings.Contains(err.Error(), "does not accept the token") {
 		t.Error(err)
+	}
+}
+
+// The events are what the runner of a controller writes about a real playbook.
+func TestAWXDetail(t *testing.T) {
+	f := serve(t, "Bearer tok", awxRoutes(true))
+	a := NewAWX(client(t, f), "", "tok")
+	list, err := a.Runs(t.Context(), "7")
+	if err != nil || len(list) != 2 || list[0].By != "ops" || list[0].State != "failed" || list[0].Seconds != 41.5 || list[1].By != "Nightly" || list[1].Kind != "dry run" || list[1].Text != "Changed 2" || list[1].At.Day() != 1 {
+		t.Fatalf("%v %+v", err, list)
+	}
+	d, err := a.Detail(t.Context(), "7", "4822")
+	if err != nil || d.Output != "ok: [core-01]\n" || d.Report == nil {
+		t.Fatalf("%v %+v", err, d)
+	}
+	want := `gone: unreachable, 0 changed
+  unreachable Read the state
+core-01: failed, 1 changed
+  ok Read the state
+  ok Write the config
+  ok Store the key
+  changed Many things
+    changed a
+    changed b
+    changed c
+  ok Only somewhere
+  ignored A failure that is ignored
+  ok ansible.builtin.debug
+  skipped ansible.builtin.fail
+  ok Gathering Facts
+  failed ansible.builtin.fail
+core-02: failed, 0 changed
+  ok Read the state
+  ok Write the config
+  ok Store the key
+  failed Many things
+    changed a
+    failed b
+    changed c
+`
+	if got := shape(d.Report); !strings.HasPrefix(got, want) {
+		t.Errorf("got\n%s", got)
+	}
+	s := d.Report.Hosts[1].Steps
+	if x := s[0]; x.Module != "ansible.builtin.command" || x.Seconds == nil || x.Output != "out one\nout two" || len(x.Sent) != 1 {
+		t.Errorf("%+v", x)
+	}
+	if !s[2].Hidden || s[2].Rest != "" {
+		t.Errorf("%+v", s[2])
 	}
 }
 
@@ -280,6 +343,15 @@ func TestTFE(t *testing.T) {
 			"relationships": {"plan": {"data": {"id": "plan-1", "type": "plans"}}, "apply": {"data": {"id": "apply-1", "type": "applies"}}}}`, s, s == "planned", s == "planned")
 	}
 	var f *fake
+	// The values are on another server, which must not see the token.
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("the token went to another server")
+		}
+		io.WriteString(w, `{"resource_changes": [{"address": "aws_instance.web", "change": {"actions": ["create"], "before": null, "after": {"type": "t3.small", "key": "hush-hush"}, "after_unknown": {"id": true}, "after_sensitive": {"key": true}}}]}`)
+	}))
+	defer other.Close()
+	values := other.URL
 	plan := "\x02Terraform will perform the following actions:\n" + strings.Repeat("  # x\n", 20000) + "Plan: 1 to add, 0 to change, 2 to destroy.\n\x03"
 	piece := func(s string) route {
 		return func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
@@ -314,6 +386,12 @@ func TestTFE(t *testing.T) {
 		},
 		"GET /api/v2/applies/apply-1": func(w http.ResponseWriter, _ *http.Request, _ map[string]any) {
 			fmt.Fprintf(w, `{"data": {"attributes": {"status": "finished", "log-read-url": "%s/open/apply?sig=1"}}}`, f.URL)
+		},
+		"GET /api/v2/workspaces/ws-1/runs": func(w http.ResponseWriter, _ *http.Request, _ map[string]any) {
+			io.WriteString(w, `{"data": [`+strings.Replace(run("applied"), `"relationships": {`, `"relationships": {"created-by": {"data": {"id": "user-1", "type": "users"}}, `, 1)+`], "included": [{"id": "user-1", "type": "users", "attributes": {"username": "ops"}}]}`)
+		},
+		"GET /api/v2/plans/plan-1/json-output": func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
+			http.Redirect(w, r, values, http.StatusTemporaryRedirect)
 		},
 		"GET /open/plan": piece(plan),
 		"GET /open/apply": piece("\x02" + `{"@level":"info","@message":"Terraform 1.9.0","type":"version"}` + "\n" + `{"@level":"info","@message":"x: Plan to create","type":"planned_change","change":{"resource":{"addr":"aws_instance.web"},"action":"create"}}` + "\n" +
@@ -352,6 +430,9 @@ func TestTFE(t *testing.T) {
 	if h := p.Outputs[1].Hosts; len(h) != 2 || h[1] != (Known{"web-2", "10.30.1.2"}) || len(p.Outputs[2].Hosts)+len(p.Outputs[3].Hosts) != 0 {
 		t.Errorf("%+v", p.Outputs)
 	}
+	if o := p.Outputs; o[0].Value != "10.30.0.4" || o[1].Value != "10.30.1.1, 10.30.1.2" || !o[2].Secret || o[2].Value != "" {
+		t.Errorf("%+v", o)
+	}
 	hosts, err := x.Hosts(t.Context(), func(h *Host) bool { return h.Attrs["output"][0] != "note" })
 	if err != nil || len(hosts) != 3 || hosts[0].Name != "bastion" || hosts[0].Attrs["workspace"][0] != "network-prod" {
 		t.Errorf("%v %+v", err, hosts)
@@ -365,6 +446,21 @@ func TestTFE(t *testing.T) {
 	r, err = x.Apply(t.Context(), "ws-1", "run-1", l.watch())
 	if err != nil || r != (Result{"ok", "Applied"}) || l.text != "Terraform 1.9.0\n  # aws_instance.web will be created\nError: No access\n  one\n  two\n" {
 		t.Errorf("%v %v %q", r, err, l.text)
+	}
+	past, err := x.Runs(t.Context(), "ws-1")
+	if err != nil || len(past) != 1 || past[0].By != "ops" || past[0].Text != "Applied" || past[0].At.IsZero() {
+		t.Errorf("%v %+v", err, past)
+	}
+	detail, err := x.Detail(t.Context(), "ws-1", "run-1")
+	if err != nil || detail.Report == nil || len(detail.Report.Changes) != 1 || len(detail.Report.Notes) != 0 {
+		t.Fatalf("%v %+v", err, detail)
+	}
+	if c := detail.Report.Changes[0]; c.State != "not made" || len(c.Attributes) != 3 || !c.Attributes[0].Unknown || !c.Attributes[1].Secret || *c.Attributes[2].After != "t3.small" || !strings.HasSuffix(detail.Output, "Error: No access\n  one\n  two\n") {
+		t.Errorf("%+v", c)
+	}
+	values = "http://192.0.2.1/plan" // not encrypted
+	if detail, err = x.Detail(t.Context(), "ws-1", "run-1"); err != nil || len(detail.Report.Notes) != 1 || !strings.Contains(detail.Report.Notes[0], "not encrypted") {
+		t.Errorf("%v %+v", err, detail)
 	}
 	if err := x.Discard(t.Context(), "ws-1", "run-1"); err == nil || !strings.Contains(err.Error(), "not waiting") {
 		t.Error(err)
@@ -647,7 +743,7 @@ exit 4`,
 	}
 	var l log
 	r, err := p.Launch(t.Context(), Launch{Template: "playbooks/back up.yml", Hosts: []string{"core-sw-01", "core-sw-02"}, DryRun: true, Diff: true}, l.watch())
-	if err != nil || r != (Result{"failed", "1 host not reached"}) || !strings.HasPrefix(l.text, "args: -i hosts.ini --limit core-sw-01,core-sw-02 --check --diff -- playbooks/back up.yml\n") {
+	if err != nil || r != (Result{"failed", "1 host not reached"}) || !strings.HasPrefix(l.text, "args: -v -i hosts.ini --limit core-sw-01,core-sw-02 --check --diff -- playbooks/back up.yml\n") {
 		t.Errorf("%v %v %q", r, err, l.text)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -674,7 +770,7 @@ func TestConfigurations(t *testing.T) {
 [ "$1" = version ] && { echo "Terraform v1.9.5"; exit; }
 case "$2" in
 plan) case $d in lab) echo "No changes."; exit 0;; new) echo 'Error: Inconsistent dependency lock file. Please run "terraform init"'; exit 1;; esac
-  mkdir -p $d/.terraform; echo plan > $d/.terraform/gigaputty.tfplan; echo "Plan: 1 to add, 0 to change, 2 to destroy."; exit 2;;
+  echo plan > $d/.terraform/gigaputty/plan; echo "Plan: 1 to add, 0 to change, 2 to destroy."; exit 2;;
 show) echo '{"resource_changes": [{"change": {"actions": ["create"]}}, {"change": {"actions": ["delete"]}}, {"change": {"actions": ["delete"]}}, {"change": {"actions": ["no-op"]}}]}';;
 output) [ -f $d/done ] && echo '{"web_ips": {"sensitive": false, "value": {"web1": "10.0.0.1", "n": 3}}}' || echo '{}';;
 apply) cat $d/$5 && touch $d/done && echo "Apply complete!";;

@@ -15,6 +15,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -294,6 +296,17 @@ echo "sw1 : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescu
 		if r.State != "changed" || r.Key != "backup.yml" || r.Name != "backup, dry run" || !strings.Contains(r.Add, "--check") || !strings.Contains(r.Add, "PLAY RECAP") {
 			t.Errorf("%+v", r)
 		}
+		// What it did can be read until the program ends.
+		past, err := a.PastRuns(c.ID, "backup.yml")
+		if err != nil || len(past) != 1 || past[0].ID != id || past[0].Kind != "dry run" || past[0].State != "changed" {
+			t.Fatalf("%v %+v", err, past)
+		}
+		if d, err := a.RunDetail(c.ID, "backup.yml", id); err != nil || d.Output != r.Add || d.Report == nil || len(d.Report.Hosts) == 0 {
+			t.Errorf("%v %+v", err, d)
+		}
+		if _, err := a.RunDetail(c.ID, "slow.yml", id); err == nil {
+			t.Error("the run of another playbook")
+		}
 		if list, _ = a.Templates(c.ID); list[0].State != "changed" || !strings.HasSuffix(r.Note, list[0].Text) {
 			t.Errorf("%+v, run says %q", list[0], r.Note)
 		}
@@ -307,6 +320,9 @@ echo "sw1 : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescu
 		w.wait("the end", func() bool { return w.runs[id].State == "stopped" })
 		if d := time.Since(begin); d > 9*time.Second {
 			t.Errorf("stopping took %s", d)
+		}
+		if err := a.DeleteConnection(c.ID); err != nil || slices.ContainsFunc(a.links.runs, func(r *keptRun) bool { return r.link == c.ID }) {
+			t.Error("the runs of a deleted connection are kept", err)
 		}
 	}
 	c, _ := a.SaveConnection(model.Connection{Kind: model.ConnAnsible, Dir: dir, Tool: "/no/such"}, nil)
@@ -375,6 +391,34 @@ esac`})
 	}
 	if p, err = a.Plan(c.ID, ws[0].ID); err != nil || p.Apply {
 		t.Errorf("%v %+v", err, p)
+	}
+	past, err := a.PastRuns(c.ID, ws[0].ID)
+	if err != nil || len(past) != 3 || past[0].Kind != "plan" || past[1].Kind != "apply" {
+		t.Errorf("%v %+v", err, past)
+	}
+	// A plan that waits has no use after the end of the program.
+	run(a.StartPlan(c.ID, ws[0].ID, ws[0].Name))
+	folder := filepath.Join(dir, ".terraform", "gigaputty")
+	if i, err := os.Stat(folder); err != nil || i.Mode().Perm() != 0o700 {
+		t.Error("others can read the plan", err)
+	}
+	a.forgetPlans()
+	if l, err := os.ReadDir(folder); err != nil || len(l) != 0 {
+		t.Errorf("%v %v is left", err, l)
+	}
+}
+
+func TestKeptRuns(t *testing.T) {
+	a := &App{}
+	for i := range 60 {
+		a.keepRun(&keptRun{Past: automation.Past{ID: strconv.Itoa(i)}, detail: automation.Detail{Output: strings.Repeat("x", 3<<20)}})
+	}
+	if n := len(a.links.runs); n != maxRunsSize/(maxRunText+4) || a.links.runs[0].ID != "59" || a.links.runs[0].size > maxRunText+10 {
+		t.Errorf("%d runs, %d bytes each", n, a.links.runs[0].size)
+	}
+	a.keepRun(&keptRun{remote: "4821"})
+	if a.links.runs[0].remote != "" {
+		t.Error("a run that the server keeps is kept here too")
 	}
 }
 

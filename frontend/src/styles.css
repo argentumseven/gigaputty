@@ -130,3 +130,7 @@ html,body,#root{height:100%}body{overflow:hidden}
 .app .todo{display:grid;place-items:center;width:58px;height:58px;border-radius:50%;color:var(--acc);border:2px solid var(--acc);position:relative}.app .todo::after{content:'';position:absolute;inset:-2px;border-radius:50%;border:2px solid var(--acc);animation:todo 1.8s ease-out infinite}@keyframes todo{from{transform:none;opacity:.8}to{transform:scale(1.45);opacity:0}}@media (prefers-reduced-motion:reduce){.app .todo::after{animation:none;opacity:0}}
 /* What is left of something hidden, to bring it back. */
 .app .reveal{background:var(--side);flex:none;flex-direction:row;align-items:center;justify-content:center;gap:7px;color:var(--sub);font-size:12px;line-height:1}.app .reveal:hover{color:var(--ink);background:var(--sel)}
+/* What a run did. */
+.app .runbar{height:auto;min-height:44px;padding:6px 11px;gap:7px 9px;flex-wrap:wrap}
+.app .step{width:100%;display:grid;grid-template-columns:14px minmax(0,1fr) 112px 78px;gap:10px;align-items:center;height:34px;padding:0 12px;text-align:left}.app .step:hover{background:color-mix(in srgb,var(--sel) 45%,transparent)}.app .step .num{text-align:right;font-variant-numeric:tabular-nums}
+.app .side-list{flex:none;max-width:42%;border-right:1px solid var(--line);padding:8px;overflow:auto}

@@ -39,6 +39,9 @@ type links struct {
 	tools   map[string]*transport.SSHClient
 	got     sync.Map
 
+	runsMu sync.Mutex
+	runs   []*keptRun // the latest first
+
 	logMu sync.Mutex
 	api   localAPI
 }
@@ -426,6 +429,9 @@ func (a *App) DeleteConnection(id string) error {
 	delete(a.links.health, id)
 	clear(a.links.logins)
 	a.links.mu.Unlock()
+	a.links.runsMu.Lock()
+	a.links.runs = slices.DeleteFunc(a.links.runs, func(r *keptRun) bool { return r.link == id })
+	a.links.runsMu.Unlock()
 	a.note(Activity{Source: c.Name, What: "Connection deleted"})
 	a.changed("sessions", nil)
 	return a.changed("automation", nil)

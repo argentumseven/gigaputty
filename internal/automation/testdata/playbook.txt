@@ -1,0 +1,127 @@
+No config file found; using defaults
+
+PLAY [Campus core] *************************************************************
+
+TASK [Read the state] **********************************************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.9 port 9: Connection refused
+Origin: /srv/play/site.yml:9:7
+
+7       ansible.builtin.command: echo reloaded
+8   tasks:
+9     - name: Read the state
+        ^ column 7
+
+fatal: [gone]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: ssh: connect to host 127.0.0.9 port 9: Connection refused", "unreachable": true}
+ok: [core-01] => {"changed": false, "changed_when_result": false, "cmd": ["sh", "-c", "echo out one; echo out two; echo err >&2"], "delta": "0:00:00.004578", "end": "2026-12-25 19:09:33.208079", "msg": "", "rc": 0, "start": "2026-12-25 19:09:33.203501", "stderr": "err", "stderr_lines": ["err"], "stdout": "out one\nout two", "stdout_lines": ["out one", "out two"]}
+ok: [dist 03] => {"changed": false, "changed_when_result": false, "cmd": ["sh", "-c", "echo out one; echo out two; echo err >&2"], "delta": "0:00:00.004134", "end": "2026-12-25 19:09:33.212869", "msg": "", "rc": 0, "start": "2026-12-25 19:09:33.208735", "stderr": "err", "stderr_lines": ["err"], "stdout": "out one\nout two", "stdout_lines": ["out one", "out two"]}
+ok: [core-02] => {"changed": false, "changed_when_result": false, "cmd": ["sh", "-c", "echo out one; echo out two; echo err >&2"], "delta": "0:00:00.005039", "end": "2026-12-25 19:09:33.208694", "msg": "", "rc": 0, "start": "2026-12-25 19:09:33.203655", "stderr": "err", "stderr_lines": ["err"], "stdout": "out one\nout two", "stdout_lines": ["out one", "out two"]}
+
+TASK [Write the config] ********************************************************
+--- before
++++ after: /srv/play/out-dist 03
+@@ -0,0 +1 @@
++ntp server 10.0.0.6 prefer
+
+changed: [dist 03] => {"changed": true, "checksum": "54b6db8d250107e2207c2184644881bd9f8af420", "dest": "/srv/play/out-dist 03", "gid": 0, "group": "root", "md5sum": "be334ba08a9ff0bbd44a35406c8917c9", "mode": "0644", "owner": "root", "size": 27, "src": "/home/ops/.ansible/tmp/ansible-tmp-1/.source", "state": "file", "uid": 0}
+--- before
++++ after: /srv/play/out-core-02
+@@ -0,0 +1 @@
++ntp server 10.0.0.6 prefer
+
+changed: [core-02] => {"changed": true, "checksum": "54b6db8d250107e2207c2184644881bd9f8af420", "dest": "/srv/play/out-core-02", "gid": 0, "group": "root", "md5sum": "be334ba08a9ff0bbd44a35406c8917c9", "mode": "0644", "owner": "root", "size": 27, "src": "/home/ops/.ansible/tmp/ansible-tmp-1/.source", "state": "file", "uid": 0}
+--- before: /srv/play/out-core-01
++++ after: /srv/play/out-core-01
+@@ -1 +1 @@
+-ntp server 192.0.2.10
++ntp server 10.0.0.6 prefer
+
+changed: [core-01] => {"changed": true, "checksum": "54b6db8d250107e2207c2184644881bd9f8af420", "dest": "/srv/play/out-core-01", "gid": 0, "group": "root", "md5sum": "be334ba08a9ff0bbd44a35406c8917c9", "mode": "0644", "owner": "root", "size": 27, "src": "/home/ops/.ansible/tmp/ansible-tmp-1/.source", "state": "file", "uid": 0}
+
+TASK [Store the key] ***********************************************************
+changed: [dist 03] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": true}
+changed: [core-02] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": true}
+changed: [core-01] => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": true}
+
+TASK [Many things] *************************************************************
+changed: [dist 03] => (item=a) => {"ansible_loop_var": "item", "changed": true, "cmd": ["sh", "-c", "echo a; exit 0"], "delta": "0:00:00.003895", "end": "2026-12-25 19:09:35.090696", "item": "a", "msg": "", "rc": 0, "start": "2026-12-25 19:09:35.086801", "stderr": "", "stderr_lines": [], "stdout": "a", "stdout_lines": ["a"]}
+changed: [core-02] => (item=a) => {"ansible_loop_var": "item", "changed": true, "cmd": ["sh", "-c", "echo a; exit 0"], "delta": "0:00:00.002923", "end": "2026-12-25 19:09:35.104172", "item": "a", "msg": "", "rc": 0, "start": "2026-12-25 19:09:35.101249", "stderr": "", "stderr_lines": [], "stdout": "a", "stdout_lines": ["a"]}
+changed: [core-01] => (item=a) => {"ansible_loop_var": "item", "changed": true, "cmd": ["sh", "-c", "echo a; exit 0"], "delta": "0:00:00.003580", "end": "2026-12-25 19:09:35.142799", "item": "a", "msg": "", "rc": 0, "start": "2026-12-25 19:09:35.139219", "stderr": "", "stderr_lines": [], "stdout": "a", "stdout_lines": ["a"]}
+changed: [dist 03] => (item=b) => {"ansible_loop_var": "item", "changed": true, "cmd": ["sh", "-c", "echo b; exit 0"], "delta": "0:00:00.003733", "end": "2026-12-25 19:09:35.358307", "item": "b", "msg": "", "rc": 0, "start": "2026-12-25 19:09:35.354574", "stderr": "", "stderr_lines": [], "stdout": "b", "stdout_lines": ["b"]}
+[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
+Origin: /srv/play/site.yml:20:7
+
+18       ansible.builtin.command: echo topsecret
+19       no_log: true
+20     - name: Many things
+         ^ column 7
+
+failed: [core-02] (item=b) => {"ansible_loop_var": "item", "changed": true, "cmd": ["sh", "-c", "echo b; exit 1"], "delta": "0:00:00.002937", "end": "2026-12-25 19:09:35.365800", "item": "b", "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "2026-12-25 19:09:35.362863", "stderr": "", "stderr_lines": [], "stdout": "b", "stdout_lines": ["b"]}
+changed: [core-01] => (item=b) => {"ansible_loop_var": "item", "changed": true, "cmd": ["sh", "-c", "echo b; exit 0"], "delta": "0:00:00.003471", "end": "2026-12-25 19:09:35.408557", "item": "b", "msg": "", "rc": 0, "start": "2026-12-25 19:09:35.405086", "stderr": "", "stderr_lines": [], "stdout": "b", "stdout_lines": ["b"]}
+changed: [dist 03] => (item=c) => {"ansible_loop_var": "item", "changed": true, "cmd": ["sh", "-c", "echo c; exit 0"], "delta": "0:00:00.003158", "end": "2026-12-25 19:09:35.614978", "item": "c", "msg": "", "rc": 0, "start": "2026-12-25 19:09:35.611820", "stderr": "", "stderr_lines": [], "stdout": "c", "stdout_lines": ["c"]}
+changed: [core-02] => (item=c) => {"ansible_loop_var": "item", "changed": true, "cmd": ["sh", "-c", "echo c; exit 0"], "delta": "0:00:00.004025", "end": "2026-12-25 19:09:35.633285", "item": "c", "msg": "", "rc": 0, "start": "2026-12-25 19:09:35.629260", "stderr": "", "stderr_lines": [], "stdout": "c", "stdout_lines": ["c"]}
+changed: [core-01] => (item=c) => {"ansible_loop_var": "item", "changed": true, "cmd": ["sh", "-c", "echo c; exit 0"], "delta": "0:00:00.003132", "end": "2026-12-25 19:09:35.659716", "item": "c", "msg": "", "rc": 0, "start": "2026-12-25 19:09:35.656584", "stderr": "", "stderr_lines": [], "stdout": "c", "stdout_lines": ["c"]}
+
+TASK [Only somewhere] **********************************************************
+ok: [core-01] => {"msg": "hello\nworld"}
+skipping: [dist 03] => {"false_condition": "inventory_hostname == 'core-01'"}
+
+TASK [A failure that is ignored] ***********************************************
+[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
+Origin: /srv/play/site.yml:27:7
+
+25       ansible.builtin.debug: {msg: "hello\nworld"}
+26       when: inventory_hostname == 'core-01'
+27     - name: A failure that is ignored
+         ^ column 7
+
+fatal: [core-01]: FAILED! => {"changed": true, "cmd": ["sh", "-c", "echo bad >&2; exit 3"], "delta": "0:00:00.003628", "end": "2026-12-25 19:09:35.936137", "msg": "The command exited with a non-zero return code.", "rc": 3, "start": "2026-12-25 19:09:35.932509", "stderr": "bad", "stderr_lines": ["bad"], "stdout": "", "stdout_lines": []}
+...ignoring
+fatal: [dist 03]: FAILED! => {"changed": true, "cmd": ["sh", "-c", "echo bad >&2; exit 3"], "delta": "0:00:00.004018", "end": "2026-12-25 19:09:35.934060", "msg": "The command exited with a non-zero return code.", "rc": 3, "start": "2026-12-25 19:09:35.930042", "stderr": "bad", "stderr_lines": ["bad"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [core-01] => {"inventory_hostname": "core-01"}
+ok: [dist 03] => {"inventory_hostname": "dist 03"}
+
+TASK [ansible.builtin.fail] ****************************************************
+skipping: [core-01] => {"changed": false, "false_condition": "inventory_hostname == 'dist 03'", "skip_reason": "Conditional result was False"}
+[ERROR]: Task failed: Action failed: % Invalid input detected at '^' marker.
+Origin: /srv/play/site.yml:33:11
+
+31     - name: Fails here
+32       block:
+33         - ansible.builtin.fail: {msg: "% Invalid input detected at '^' marker."}
+             ^ column 11
+
+fatal: [dist 03]: FAILED! => {"changed": false, "msg": "% Invalid input detected at '^' marker."}
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [dist 03] => {"msg": "rescued"}
+
+RUNNING HANDLER [Reload it] ****************************************************
+changed: [core-01] => {"changed": true, "cmd": ["echo", "reloaded"], "delta": "0:00:00.003781", "end": "2026-12-25 19:09:36.278001", "msg": "", "rc": 0, "start": "2026-12-25 19:09:36.274220", "stderr": "", "stderr_lines": [], "stdout": "reloaded", "stdout_lines": ["reloaded"]}
+changed: [dist 03] => {"changed": true, "cmd": ["echo", "reloaded"], "delta": "0:00:00.004070", "end": "2026-12-25 19:09:36.282874", "msg": "", "rc": 0, "start": "2026-12-25 19:09:36.278804", "stderr": "", "stderr_lines": [], "stdout": "reloaded", "stdout_lines": ["reloaded"]}
+
+PLAY [Second] ******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+[WARNING]: Host 'core-01' is using the discovered Python interpreter at '/usr/local/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+ok: [core-01]
+
+TASK [ansible.builtin.fail] ****************************************************
+[ERROR]: Task failed: Action failed: end
+Origin: /srv/play/site.yml:41:7
+
+39   gather_facts: true
+40   tasks:
+41     - ansible.builtin.fail: {msg: end}
+         ^ column 7
+
+fatal: [core-01]: FAILED! => {"changed": false, "msg": "end"}
+
+PLAY RECAP *********************************************************************
+core-01                    : ok=9    changed=5    unreachable=0    failed=1    skipped=1    rescued=0    ignored=1   
+core-02                    : ok=3    changed=2    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+dist 03                    : ok=8    changed=5    unreachable=0    failed=0    skipped=1    rescued=1    ignored=1   
+gone                       : ok=0    changed=0    unreachable=1    failed=0    skipped=0    rescued=0    ignored=0   
+

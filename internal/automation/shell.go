@@ -146,3 +146,7 @@ func (s *Shell) Files(ctx context.Context, dir string, ends ...string) ([]File, 
 func (s *Shell) Remove(ctx context.Context, dir, name string) error {
 	return s.script(ctx, "cd -- "+home(dir)+" && rm -f -- "+Quote(name), io.Discard, io.Discard)
 }
+
+func (s *Shell) Folder(ctx context.Context, dir, name string) error {
+	return s.script(ctx, "cd -- "+home(dir)+" && mkdir -p -- "+Quote(name)+" && chmod 700 -- "+Quote(name), io.Discard, io.Discard)
+}

@@ -117,6 +117,7 @@ func New(shell Shell, o Options) (*App, error) {
 
 // Shutdown closes all connections.
 func (a *App) Shutdown() {
+	a.forgetPlans()
 	a.stop()
 	a.mu.Lock()
 	tabs := make([]*Tab, 0, len(a.tabs))
@@ -374,6 +375,12 @@ func (a *App) OpenText(title string) (TextFile, error) {
 }
 func (a *App) PickDir(title string) (string, error)        { return a.shell.OpenDir(title) }
 func (a *App) PickSave(title, name string) (string, error) { return a.shell.SaveFile(title, name) }
+
+// SaveText writes a text to a file that the user has chosen. A new file is only
+// for its owner.
+func (a *App) SaveText(path, text string) error {
+	return os.WriteFile(path, []byte(text), 0o600)
+}
 
 // UIState and SetUIState keep window layout and similar values.
 func (a *App) UIState(key string) (json.RawMessage, error) {

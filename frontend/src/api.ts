@@ -11,10 +11,12 @@ export interface AlgorithmSet { kex?: string[]; ciphers?: string[]; macs?: strin
 export interface Answer { status: number; text: string; ms: number; type: string; body: string; cut?: boolean; }
 export interface Attribute { name: string; values: string[] | null; }
 export interface AuthorityOptions { system?: boolean; lists?: string; needList?: boolean; }
+export interface AutomationAttribute { name: string; before?: string; after?: string; secret?: boolean; unknown?: boolean; }
 export interface AutomationQuestion { variable: string; label: string; about?: string; kind: string; choices?: string[]; default?: string; required?: boolean; password?: boolean; }
 export interface AutomationView { connections: ConnectionView[] | null; requests: RequestView[] | null; api: APIView; wsl: boolean; problem?: string; }
 export interface Button { id: string; label: string; tooltip?: string; color?: string; action: string; value: string; target?: string; hotkey?: string; ask?: string; confirm?: boolean; }
 export interface ButtonBar { id: string; name: string; builtin?: boolean; buttons: Button[] | null; }
+export interface Change { address: string; action: string; state: string; id?: string; seconds?: number; attributes?: AutomationAttribute[]; problems?: Problem[]; }
 export interface CodePreview { code: string; until: number; name?: string; issuer?: string; }
 export interface ConfigPlan { commands: string; path: string; exists: string; last?: string; }
 export interface ConfigSaved { path: string; lines: number; text: string; before?: string; beforePath?: string; beforeAt?: string; ignore: string; }
@@ -22,6 +24,7 @@ export interface Connection { id: string; kind: string; name: string; url?: stri
 export interface ConnectionView { id: string; kind: string; name: string; url?: string; username?: string; method?: string; org?: string; namespace?: string; regions?: string; profile?: string; dir?: string; inventory?: string; tool?: string; on?: string; refreshMin?: number; fills?: Fill[]; logins?: Login[];  secret: boolean; health: Health; found: number; looked?: string; counts: number[] | null; }
 export interface Credential { id: string; name: string; username: string; identityFile?: string; storeKey?: string; }
 export interface CredentialStore { name: string; works: boolean; problem?: string; }
+export interface Detail { output: string; report?: Report; }
 export interface DeviceCommand { title: string; text: string; }
 export interface Entry { name: string; dir?: boolean; link?: boolean; size: number; time: number; mode: string; }
 export interface Event { t: number; k: string; d: string; }
@@ -35,6 +38,7 @@ export interface HelpEntry { syntax: string; text: string; example?: string; res
 export interface HelpSection { title: string; entries: HelpEntry[] | null; }
 export interface HighlightOptions { mode?: string; sets?: RuleSet[]; level?: number; }
 export interface HostKey { host: string; type: string; line: string; }
+export interface HostResult { name: string; state: string; changed: number; steps: Step[] | null; }
 export interface Include { id: string; from?: number; }
 export interface Info { protocol: string; remote: string; local?: string; serverVersion?: string; kex?: string; hostKeyAlgo?: string; hostKeySha256?: string; cipherIn?: string; cipherOut?: string; macIn?: string; macOut?: string; banner?: string; weak?: string[]; postQuantum?: boolean; encrypted: boolean; }
 export interface Item { kind: string; text?: string; ms?: number; soft?: boolean; depth: number; }
@@ -57,13 +61,15 @@ export interface Logs { files: LogFile[] | null; activity: number; folder: strin
 export interface Look { format: string; name: string; from?: string; colors: Record<string, string[]> | null; colours?: Record<string, string[]>; shape?: Record<string, number>; backdrop?: string; glow?: boolean; rules?: Record<string, string[]>; }
 export interface MacroPreview { error?: string; questions: Question[] | null; steps: Item[] | null; }
 export interface Options { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; minutes?: number; }
-export interface Output { name: string; secret?: boolean; hosts: Known[] | null; }
+export interface Output { name: string; value: string; secret?: boolean; hosts: Known[] | null; }
 export interface PaletteColor { name: string; label: string; dark: string; light: string; changed?: boolean; }
 export interface Passwords { login?: string; enable?: string; proxy?: string; code?: string; }
+export interface Past { id: string; kind?: string; state: string; text: string; by?: string; at?: string; seconds?: number; }
 export interface PatternMatch { line: number; start: number; end: number; groups: string[] | null; names: string[] | null; }
 export interface Plan { run: string; state: string; text: string; add: number; change: number; destroy: number; import: number; known: boolean; apply: boolean; discard: boolean; output: string; outputs: Output[] | null; }
 export interface Policy { source: string; off: string[] | null; problem?: string; }
 export interface PortForward { id: string; name?: string; kind: string; bindHost?: string; bindPort: number; destHost?: string; destPort?: number; manual?: boolean; }
+export interface Problem { warning?: boolean; summary: string; detail?: string; where?: string; code?: string; }
 export interface Protection { passphrase: string; bound: boolean; }
 export interface Proxy { name: string; sessions: string[] | null; }
 export interface ProxyOptions { kind?: string; host?: string; port?: number; username?: string; }
@@ -73,6 +79,7 @@ export interface Rating { ok: boolean; share: number; text: string; }
 export interface Recent { id?: string; session?: Session; at: string; }
 export interface Recording { width: number; height: number; title: string; events: Event[] | null; }
 export interface Ref { id: string; level?: number; }
+export interface Report { hosts?: HostResult[]; changes?: Change[]; problems?: Problem[]; applied?: boolean; notes?: string[]; }
 export interface Request { id: string; name: string; method: string; url: string; headers?: Header[]; body?: string; auth?: string; authName?: string; confirm?: boolean; }
 export interface RequestView { id: string; name: string; method: string; url: string; headers?: Header[]; body?: string; auth?: string; authName?: string; confirm?: boolean;  secret: boolean; }
 export interface Result { sessions: Session[] | null; bars: ButtonBar[] | null; rules: RuleFile[] | null; hosts: HostKey[] | null; themes: Theme[] | null; proxies: Proxy[] | null; logins: string[] | null; warnings: string[] | null; known: Record<string, string> | null; }
@@ -97,6 +104,7 @@ export interface Settings { appearance: string; accent?: string; terminal: Termi
 export interface Snippet { id: string; name: string; folder?: string; body: string; tags?: string[]; }
 export interface State { version: string; dir: string; settings: Settings; folders: string[] | null; sessions: Session[] | null; credentials: Credential[] | null; bars: ButtonBar[] | null; snippets: Snippet[] | null; triggers: Trigger[] | null; vault: Status; shells: LocalShell[] | null; tabs: TabInfo[] | null; recent: Recent[] | null; problems: string[] | null; policy: Policy; }
 export interface Status { mode: string; bound?: boolean; locked: boolean; weak?: boolean; items: number; error?: string; }
+export interface Step { name: string; play?: string; module?: string; state: string; seconds?: number; hidden?: boolean; message?: string; diff?: string; sent?: string[]; output?: string; errors?: string; code?: number; rest?: string; items?: Step[]; }
 export interface StoreCertificate { id: string; subject: string; issuer: string; until: number; expired?: boolean; keyType: string; publicKey: string; card?: boolean; x509?: boolean; }
 export interface TabInfo { id: string; session: Session; terminal: TerminalOptions; state: string; status?: string; hint?: boolean; error?: string; info: Info; detected?: string; bar?: string; logging?: string; since?: number; files: boolean; recording?: boolean; ended?: boolean; }
 export interface TelnetOptions { passive?: boolean; noTlsAuth?: boolean; breakIac?: boolean; }
@@ -181,6 +189,7 @@ export const api = {
   NewPassword: () => call<string>('NewPassword', []),
   NewTab: (id: string, s: Session | null) => call<TabInfo>('NewTab', [id, s]),
   OpenText: (title: string) => call<TextFile>('OpenText', [title]),
+  PastRuns: (id: string, key: string) => call<Past[]>('PastRuns', [id, key]),
   Paste: (tab: string, text: string, bracketed: boolean) => call<void>('Paste', [tab, text, bracketed]),
   PickDir: (title: string) => call<string>('PickDir', [title]),
   PickFiles: (title: string, multiple: boolean) => call<string[]>('PickFiles', [title, multiple]),
@@ -207,6 +216,7 @@ export const api = {
   RevocationLists: (path: string) => call<RevocationList[]>('RevocationLists', [path]),
   RuleSets: () => call<RuleSets>('RuleSets', []),
   Rules: (refs: Ref[]) => call<Rule[]>('Rules', [refs]),
+  RunDetail: (id: string, key: string, run: string) => call<Detail | null>('RunDetail', [id, key, run]),
   RunMacro: (tabs: string[], name: string, text: string, selection: string) => call<void>('RunMacro', [tabs, name, text, selection]),
   RunScript: (tab: string, path: string, args: string[]) => call<void>('RunScript', [tab, path, args]),
   RunTemplate: (id: string, name: string, launch: Launch) => call<string>('RunTemplate', [id, name, launch]),
@@ -221,6 +231,7 @@ export const api = {
   SaveSession: (s: Session, p: Passwords) => call<Session>('SaveSession', [s, p]),
   SaveSettings: (s: Settings) => call<void>('SaveSettings', [s]),
   SaveSnippet: (s: Snippet) => call<Snippet>('SaveSnippet', [s]),
+  SaveText: (path: string, text: string) => call<void>('SaveText', [path, text]),
   SaveTheme: (path: string, l: Look) => call<void>('SaveTheme', [path, l]),
   SaveTrigger: (t: Trigger) => call<Trigger>('SaveTrigger', [t]),
   SavedSecrets: () => call<SavedSecret[]>('SavedSecrets', []),

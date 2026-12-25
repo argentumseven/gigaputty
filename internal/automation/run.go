@@ -18,6 +18,8 @@ type Runner interface {
 	// Files lists files with these endings in a folder and one level below it.
 	Files(ctx context.Context, dir string, ends ...string) ([]File, error)
 	Remove(ctx context.Context, dir, name string) error
+	// Folder makes a folder that only its owner can read, unless it is there.
+	Folder(ctx context.Context, dir, name string) error
 	// Where names the computer.
 	Where() string
 }

@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Run } from '../bridge';
 import { copy } from '../bridge';
 import { Painted, usePainted } from '../Painted';
@@ -28,34 +28,64 @@ export function ago(time?: string): string {
   if (d.toDateString() === new Date().toDateString()) return `Today ${clock}`;
   return d.toLocaleDateString([], { day: 'numeric', month: 'short', ...(min > 300 * 1440 && { year: 'numeric' }) });
 }
-export function took(r: Run): string {
-  const s = Math.max(0, Math.round((new Date(r.end ?? Date.now()).getTime() - new Date(r.start).getTime()) / 1000));
-  return s < 90 ? `${s} ${s === 1 ? 'second' : 'seconds'}` : `${Math.floor(s / 60)} min ${s % 60} s`;
+/** How long something took. */
+export function spent(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  return s < 90 ? `${s} ${s === 1 ? 'second' : 'seconds'}` : s < 5400 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
 }
 
 const most = 5000;
-/** Output of a tool, painted with rules. */
-export function Output({ title, note, text, sets, running, empty, children }: { title: string; note?: ReactNode; text: string; sets?: [string, number][]; running?: boolean; empty: string; children?: ReactNode }) {
+/** What a tool printed, painted with rules. */
+export function Log({ text, sets, running, empty }: { text: string; sets?: [string, number][]; running?: boolean; empty: string }) {
   const version = useApp((s) => s.rulesVersion);
   const [lines, cut] = useMemo(() => {
     const l = text.replace(/\s+$/, '').split(/\r?\n/);
     return [l.slice(-most), l.length > most];
   }, [text]);
   const list = usePainted(sets ?? [['automation', 5], ['network-common', 5]], lines, version);
-  return (
-    <section className="tile" aria-label={title} style={{ flex: 1 }}>
-      <div className="hd" style={{ height: 36 }}>
-        <strong style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>{title}</strong>
-        <span style={{ flex: 1 }} />
-        {cut && <span className="g hide">The last {most} lines</span>}
-        {note}
-        {children}
-        {text && <button type="button" onClick={() => void copy(text).then(() => toast('Copied'))}>Copy</button>}
-      </div>
-      {text ? <Painted list={list} lines={lines} follow={running} /> : <div className="scr g" style={{ flex: 1, padding: '10px 13px' }}>{empty}</div>}
-    </section>
-  );
+  if (!text) return <div className="scr g" style={{ flex: 1, padding: '10px 13px' }}>{empty}</div>;
+  return <>{cut && <div className="g" style={{ padding: '5px 13px', borderBottom: '1px solid var(--line)', fontSize: 12.5 }}>The last {most} lines</div>}<Painted list={list} lines={lines} follow={running} /></>;
 }
+
+/** A tile with output. */
+export const Output = ({ title, note, text, sets, empty }: { title: string; note?: ReactNode; text: string; sets?: [string, number][]; empty: string }) => (
+  <section className="tile" aria-label={title} style={{ flex: 1 }}>
+    <div className="hd" style={{ height: 36 }}>
+      <strong style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>{title}</strong>
+      <span style={{ flex: 1 }} />
+      {note}
+      {text && <button type="button" onClick={() => void copy(text).then(() => toast('Copied'))}>Copy</button>}
+    </div>
+    <Log text={text} sets={sets} empty={empty} />
+  </section>
+);
+
+/** Loads something, and loads it again when asked or when a run has ended. */
+export function useLoaded<T>(load: () => Promise<T>, keys: unknown[]): [T | null, string, () => void] {
+  const [got, setGot] = useState<{ keys: string; value?: T; error?: string }>({ keys: '' });
+  const [n, again] = useState(0);
+  const key = JSON.stringify(keys);
+  useEffect(() => {
+    let current = true;
+    load().then((value) => current && setGot({ keys: key, value }), (e: Error) => current && setGot({ keys: key, error: e.message }));
+    return () => void (current = false);
+  }, [key, n]);
+  return got.keys === key ? [got.value ?? null, got.error ?? '', () => again((x) => x + 1)] : [null, '', () => again((x) => x + 1)];
+}
+/** Ends of runs, to load again what they have changed. */
+export function useEnd(run: Run | undefined, done: () => void) {
+  const was = useRef(run?.state);
+  useEffect(() => {
+    if (was.current === 'running' && run && run.state !== 'running') done();
+    was.current = run?.state;
+  }, [run?.state, run?.id]);
+}
+
+export const Item = ({ on, state, name, text, color, onClick }: { on: boolean; state?: string; name: string; text: string; color?: string; onClick: () => void }) => (
+  <button type="button" className={'nav' + (on ? ' y' : '')} aria-pressed={on} onClick={onClick} style={{ height: 34 }}>
+    <StateLed state={state} /><span title={name} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span><span className={color ?? 'g'} style={{ whiteSpace: 'nowrap' }}>{text}</span>
+  </button>
+);
 
 export const Prod = () => <span className="bad" style={{ fontSize: 12, fontWeight: 700 }}>PROD</span>;
 export const grid = (columns: string) => ({ display: 'grid', gridTemplateColumns: columns, gap: 12, alignItems: 'center' }) as const;

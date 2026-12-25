@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,13 +23,128 @@ type Run struct {
 	Add   string    `json:"add"` // more output
 	Start time.Time `json:"start"`
 	End   time.Time `json:"end,omitzero"`
+	// Remote is the number that the run has on the server.
+	Remote string `json:"remote,omitempty"`
+}
+
+// keptRun is a run of this program with what it printed. It stays in memory
+// until the program ends and is never written to a disk, because the output of
+// a playbook may have anything in it. Servers keep their runs themselves.
+type keptRun struct {
+	automation.Past
+	link, key, remote string
+	detail            automation.Detail
+	size              int
+}
+
+const (
+	maxRuns     = 40
+	maxRunText  = 2 << 20
+	maxRunsSize = 48 << 20
+)
+
+func (a *App) keepRun(r *keptRun) {
+	if r.remote != "" { // only what the server does not know
+		return
+	}
+	if n := len(r.detail.Output) - maxRunText; n > 0 {
+		r.detail.Output = "…\n" + strings.ToValidUTF8(r.detail.Output[n:], "")
+	}
+	r.size = len(r.detail.Output)
+	if b, err := json.Marshal(r.detail.Report); err == nil {
+		r.size += len(b)
+	}
+	a.links.runsMu.Lock()
+	defer a.links.runsMu.Unlock()
+	a.links.runs = append([]*keptRun{r}, a.links.runs...)
+	total := 0
+	for i, x := range a.links.runs {
+		if total += x.size; i > 0 && (i >= maxRuns || total > maxRunsSize) {
+			clear(a.links.runs[i:])
+			a.links.runs = a.links.runs[:i]
+			break
+		}
+	}
+}
+
+// PastRuns lists the runs of a template or workspace, the latest first.
+func (a *App) PastRuns(id, key string) ([]automation.Past, error) {
+	list := []automation.Past{}
+	a.links.runsMu.Lock()
+	for _, r := range a.links.runs {
+		if r.link == id && r.key == key {
+			list = append(list, r.Past)
+		}
+	}
+	a.links.runsMu.Unlock()
+	there, err := use(a, id, func(ctx context.Context, l *link) ([]automation.Past, error) {
+		if k := l.keeper(); k != nil {
+			return k.Runs(ctx, key)
+		}
+		return nil, nil
+	})
+	if err != nil && len(list) == 0 {
+		return nil, err
+	}
+	list = append(list, there...)
+	slices.SortStableFunc(list, func(a, b automation.Past) int { return b.At.Compare(a.At) })
+	return list, nil
+}
+
+// RunDetail tells what a run printed and did.
+func (a *App) RunDetail(id, key, run string) (*automation.Detail, error) {
+	a.links.runsMu.Lock()
+	for _, r := range a.links.runs {
+		if r.link == id && r.key == key && r.ID == run {
+			defer a.links.runsMu.Unlock()
+			d := r.detail
+			return &d, nil
+		}
+	}
+	a.links.runsMu.Unlock()
+	return use(a, id, func(ctx context.Context, l *link) (*automation.Detail, error) {
+		if k := l.keeper(); k != nil {
+			return k.Detail(ctx, key, run)
+		}
+		return nil, errors.New("this run is not kept any more")
+	})
+}
+
+// forgetPlans removes the files of plans that wait on this computer or another.
+// Nobody can apply them after the program has ended, and they have secrets in
+// them.
+func (a *App) forgetPlans() {
+	a.links.mu.Lock()
+	var list []*automation.Configurations
+	for _, l := range a.links.open {
+		if c, ok := l.terraform.(*automation.Configurations); ok {
+			list = append(list, c)
+		}
+	}
+	a.links.mu.Unlock()
+	ctx, cancel := context.WithTimeout(quietly(a.ctx), 3*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, c := range list {
+		wg.Go(func() { c.Forget(ctx) })
+	}
+	wg.Wait()
+}
+
+func (l *link) keeper() automation.Keeper {
+	if k, ok := l.ansible.(automation.Keeper); ok {
+		return k
+	}
+	k, _ := l.terraform.(automation.Keeper)
+	return k
 }
 
 // run starts something and passes on its output as "run" events.
-func (a *App) run(l *link, key, name string, e Activity, fn func(context.Context, automation.Watch) (automation.Result, error)) string {
+func (a *App) run(l *link, key, name, kind string, e Activity, fn func(context.Context, automation.Watch) (automation.Result, error)) string {
 	r := &Run{Link: l.ID, Key: key, Name: name, State: "running", Start: time.Now()}
 	var mu sync.Mutex
-	var text strings.Builder
+	var text, all strings.Builder
+	var report *automation.Report
 	dirty, ready := true, make(chan struct{})
 	flush := func() {
 		mu.Lock()
@@ -56,8 +173,20 @@ func (a *App) run(l *link, key, name string, e Activity, fn func(context.Context
 			}
 		})
 		res, err := fn(ctx, automation.Watch{
-			Text: func(s string) { mu.Lock(); text.WriteString(s); dirty = true; mu.Unlock() },
-			Note: func(s string) { mu.Lock(); r.Note = s; dirty = true; mu.Unlock() },
+			Text: func(s string) {
+				mu.Lock()
+				defer mu.Unlock()
+				text.WriteString(s)
+				dirty = true
+				if all.WriteString(s); all.Len() > 2*maxRunText {
+					rest := all.String()[all.Len()-maxRunText:]
+					all.Reset()
+					all.WriteString(rest)
+				}
+			},
+			Note:   func(s string) { mu.Lock(); r.Note = s; dirty = true; mu.Unlock() },
+			ID:     func(s string) { mu.Lock(); r.Remote = s; dirty = true; mu.Unlock() },
+			Report: func(x *automation.Report) { mu.Lock(); report = x; mu.Unlock() },
 		})
 		close(stop)
 		wg.Wait()
@@ -68,12 +197,18 @@ func (a *App) run(l *link, key, name string, e Activity, fn func(context.Context
 		case err != nil:
 			res = automation.Result{State: "failed", Text: err.Error()}
 			text.WriteString("\n" + err.Error() + "\n")
+			all.WriteString("\n" + err.Error() + "\n")
 		}
 		r.State, r.End, dirty = res.State, time.Now(), true
 		if r.State == "running" { // it goes on without us
 			r.State = "stopped"
 		}
 		r.Note = strings.Trim(r.Note+", "+res.Text, ", ")
+		past := automation.Past{ID: r.ID, Kind: kind, State: r.State, Text: res.Text, At: r.Start, Seconds: r.End.Sub(r.Start).Seconds()}
+		if err != nil && res.State == "failed" {
+			past.Text = "Failed"
+		}
+		a.keepRun(&keptRun{Past: past, link: l.ID, key: key, remote: r.Remote, detail: automation.Detail{Output: all.String(), Report: report}})
 		mu.Unlock()
 		flush()
 		e.Failed, e.Result = res.State == "failed", res.Text
@@ -142,8 +277,9 @@ func (a *App) RunTemplate(id, name string, launch automation.Launch) (string, er
 	if err := l.needAnsible(); err != nil {
 		return "", err
 	}
-	what := "Playbook run"
+	what, kind := "Playbook run", ""
 	if launch.DryRun {
+		kind = "dry run"
 		name, what = name+", dry run", "Playbook dry run"
 	}
 	on := strings.Join(launch.Hosts, ", ")
@@ -154,7 +290,7 @@ func (a *App) RunTemplate(id, name string, launch automation.Launch) (string, er
 	if l.URL != "" {
 		target = name
 	}
-	return a.run(l, launch.Template, name, Activity{What: what, Target: target + " on " + on}, func(ctx context.Context, w automation.Watch) (automation.Result, error) {
+	return a.run(l, launch.Template, name, kind, Activity{What: what, Target: target + " on " + on}, func(ctx context.Context, w automation.Watch) (automation.Result, error) {
 		return l.ansible.Launch(ctx, launch, w)
 	}), nil
 }
@@ -195,7 +331,7 @@ func (a *App) StartPlan(id, workspace, name string) (string, error) {
 	if err := l.needTerraform(); err != nil {
 		return "", err
 	}
-	return a.run(l, workspace, "Plan for "+name, Activity{What: "Plan started", Target: name}, func(ctx context.Context, w automation.Watch) (automation.Result, error) {
+	return a.run(l, workspace, "Plan for "+name, "plan", Activity{What: "Plan started", Target: name}, func(ctx context.Context, w automation.Watch) (automation.Result, error) {
 		return l.terraform.Start(ctx, workspace, w)
 	}), nil
 }
@@ -222,7 +358,7 @@ func (a *App) ApplyPlan(id, workspace, name, plan, typed string) (string, error)
 	if (p.Destroy > 0 || !p.Known) && strings.TrimSpace(typed) != name {
 		return "", errors.New("type " + name + " to apply a plan that destroys something")
 	}
-	return a.run(l, workspace, "Apply to "+name, Activity{What: "Plan applied", Target: name + ", " + plan}, func(ctx context.Context, w automation.Watch) (automation.Result, error) {
+	return a.run(l, workspace, "Apply to "+name, "apply", Activity{What: "Plan applied", Target: name + ", " + plan}, func(ctx context.Context, w automation.Watch) (automation.Result, error) {
 		return l.terraform.Apply(ctx, workspace, plan, w)
 	}), nil
 }

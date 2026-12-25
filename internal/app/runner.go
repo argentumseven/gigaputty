@@ -242,3 +242,11 @@ func (thisComputer) Remove(_ context.Context, dir, name string) error {
 	}
 	return err
 }
+
+func (thisComputer) Folder(_ context.Context, dir, name string) error {
+	p := filepath.Join(localDir(dir), filepath.FromSlash(name))
+	if err := os.MkdirAll(p, 0o700); err != nil {
+		return err
+	}
+	return os.Chmod(p, 0o700)
+}

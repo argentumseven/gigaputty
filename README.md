@@ -67,6 +67,12 @@ Settings, *Storage* lists all that is kept, with its size and how long it stays:
 | Files of the web view, on Windows | its cache is limited, and it can be emptied |
 | Outputs kept to compare them | in memory only, the last 20, until the program ends |
 
+What a playbook or a plan returned is only kept in memory until the program ends,
+because it may have anything in it. Runs of a controller or a Terraform server
+are read from there. A plan that was made on the command line waits in a file for
+its owner alone, which is removed when the plan is applied or discarded, or when
+the program ends.
+
 Revocation lists, key files and downloads are yours. They are used where they
 are, and no copy is made. To remove every trace, delete the folder above and the
 one with the logs.

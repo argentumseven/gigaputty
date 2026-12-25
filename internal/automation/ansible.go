@@ -29,6 +29,11 @@ type Ansible interface {
 type Watch struct {
 	Text func(string) // output
 	Note func(string) // what it is doing, like the number of the job
+	// Report is called at the end, unless the server keeps the details itself.
+	// It may be nil.
+	Report func(*Report)
+	// ID is called with the number that the run has on the server. It may be nil.
+	ID func(string)
 }
 
 // Template is something that can be started.
@@ -560,6 +565,9 @@ func (a *AWX) Launch(ctx context.Context, l Launch, w Watch) (Result, error) {
 		return Result{}, fmt.Errorf("the controller did not take over the dry run or the choice of hosts. Job %s was canceled right away, look at it in the controller", id)
 	}
 	w.Note("Job " + id)
+	if w.ID != nil && kinds == "jobs" {
+		w.ID(id)
+	}
 	if kinds == "workflow_jobs" {
 		return Result{"running", "Job " + id + " runs in slices. Follow it in the browser"}, nil
 	}
@@ -622,6 +630,168 @@ func (a *AWX) follow(ctx context.Context, id string, cancel func(), w Watch) (Re
 		case <-ctx.Done():
 		}
 	}
+}
+
+// Runs lists the latest jobs of a template.
+func (a *AWX) Runs(ctx context.Context, template string) ([]Past, error) {
+	var v struct {
+		Results []struct {
+			ID       int       `json:"id"`
+			Status   string    `json:"status"`
+			JobType  string    `json:"job_type"`
+			Launched string    `json:"launch_type"`
+			Created  time.Time `json:"created"`
+			Started  time.Time `json:"started"`
+			Elapsed  float64   `json:"elapsed"`
+			Summary  struct {
+				By struct {
+					Username string `json:"username"`
+				} `json:"created_by"`
+				Schedule struct {
+					Name string `json:"name"`
+				} `json:"schedule"`
+				Hosts map[string]int `json:"host_status_counts"`
+			} `json:"summary_fields"`
+		} `json:"results"`
+	}
+	if err := a.do(ctx, http.MethodGet, "job_templates/"+path(template)+"/jobs/", url.Values{"order_by": {"-id"}, "page_size": {"30"}}, nil, &v); err != nil {
+		return nil, err
+	}
+	out := []Past{}
+	for _, j := range v.Results {
+		s := awxStates[j.Status]
+		if n := j.Summary.Hosts["changed"]; n > 0 && s.State == "ok" {
+			s = Result{"changed", "Changed " + strconv.Itoa(n)}
+		}
+		p := Past{ID: strconv.Itoa(j.ID), State: s.State, Text: s.Text, By: j.Summary.By.Username, At: j.Started, Seconds: j.Elapsed}
+		if p.At.IsZero() {
+			p.At = j.Created
+		}
+		if j.Launched == "scheduled" {
+			p.By = or(j.Summary.Schedule.Name, "a schedule")
+		}
+		if j.JobType == "check" {
+			p.Kind = "dry run"
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// awxEvent is the result of a task on a device.
+type awxEvent struct {
+	Event string `json:"event"`
+	Data  struct {
+		Play     string         `json:"play"`
+		Task     string         `json:"task"`
+		Module   string         `json:"task_action"`
+		Host     string         `json:"host"`
+		Role     string         `json:"role"`
+		Duration *float64       `json:"duration"`
+		Ignore   bool           `json:"ignore_errors"`
+		Res      map[string]any `json:"res"`
+
+		// At the end, by device.
+		OK      map[string]int `json:"ok"`
+		Changed map[string]int `json:"changed"`
+		Failed  map[string]int `json:"failures"`
+		Dark    map[string]int `json:"dark"`
+		Skipped map[string]int `json:"skipped"`
+	} `json:"event_data"`
+}
+
+var awxResults = map[string]string{"runner_on_ok": "ok", "runner_on_failed": "failed", "runner_on_unreachable": "unreachable", "runner_on_skipped": "skipped", "runner_item_on_ok": "ok", "runner_item_on_failed": "failed", "runner_item_on_skipped": "skipped"}
+
+// Detail tells what a job has done on each device.
+func (a *AWX) Detail(ctx context.Context, _, job string) (*Detail, error) {
+	d := &Detail{}
+	var log struct {
+		Content string `json:"content"`
+	}
+	if err := a.do(ctx, http.MethodGet, "jobs/"+path(job)+"/stdout/", url.Values{"format": {"json"}}, nil, &log); err != nil {
+		return nil, err
+	}
+	d.Output = ansi.ReplaceAllString(log.Content, "")
+	kinds := []string{"playbook_on_stats"}
+	for k := range awxResults {
+		kinds = append(kinds, k)
+	}
+	slices.Sort(kinds)
+	var all steps
+	var ends map[string]string
+	root, err := a.root(ctx)
+	if err != nil {
+		return nil, err
+	}
+	q := url.Values{"event__in": {strings.Join(kinds, ",")}, "order_by": {"counter"}, "page_size": {"200"}}
+	for p := root + "jobs/" + path(job) + "/job_events/"; p != "" && !all.full; q = nil {
+		var v struct {
+			Next    string     `json:"next"`
+			Results []awxEvent `json:"results"`
+		}
+		if err := a.c.Do(ctx, http.MethodGet, p, q, nil, &v); err != nil {
+			return nil, err
+		}
+		for i := range v.Results {
+			x := &v.Results[i].Data
+			if v.Results[i].Event == "playbook_on_stats" {
+				ends = map[string]string{}
+				for _, m := range []struct {
+					state string
+					hosts map[string]int
+				}{{"skipped", x.Skipped}, {"ok", x.OK}, {"changed", x.Changed}, {"failed", x.Failed}, {"unreachable", x.Dark}} {
+					for h, n := range m.hosts {
+						if n > 0 {
+							ends[h] = worse(ends[h], m.state)
+						}
+					}
+				}
+				continue
+			}
+			state := awxResults[v.Results[i].Event]
+			if state == "" || x.Host == "" {
+				continue
+			}
+			if state == "ok" && x.Res["changed"] == true {
+				state = "changed"
+			}
+			if state == "failed" && x.Ignore {
+				state = "ignored"
+			}
+			s := Step{Name: x.Task, Play: x.Play, Module: x.Module, State: state, Seconds: x.Duration}
+			if x.Role != "" {
+				s.Name = x.Role + " : " + x.Task
+			}
+			isItem := strings.HasPrefix(v.Results[i].Event, "runner_item_")
+			results, _ := x.Res["results"].([]any)
+			s.fill(x.Res)
+			if isItem {
+				all.add(x.Host, s, itemName(x.Res), true)
+				continue
+			}
+			// The end of a loop repeats its items.
+			if h := all.host(x.Host); len(results) > 0 && len(h.Steps) > 0 {
+				if last := &h.Steps[len(h.Steps)-1]; last.Items != nil && last.Name == s.Name && last.Play == s.Play {
+					last.State, last.Seconds, last.Message = s.State, s.Seconds, s.Message
+					continue
+				}
+			}
+			all.add(x.Host, s, "", false)
+		}
+		p = v.Next
+	}
+	if len(all.hosts) > 0 {
+		d.Report = all.report(ends)
+	}
+	return d, nil
+}
+
+func itemName(res map[string]any) string {
+	name, _ := res["ansible_loop_var"].(string)
+	if v, ok := res["_ansible_item_label"]; ok {
+		return said(v)
+	}
+	return said(res[or(name, "item")])
 }
 
 // ---- programs
@@ -760,7 +930,8 @@ func (p *Playbooks) Launch(ctx context.Context, l Launch, w Watch) (Result, erro
 	if err != nil {
 		return Result{}, err
 	}
-	args := p.inventory(p.tool("ansible-playbook"))
+	// -v prints what each task returned, which becomes the report.
+	args := p.inventory(p.tool("ansible-playbook"), "-v")
 	if limit != "" {
 		args = append(args, "--limit", limit)
 	}
@@ -773,9 +944,20 @@ func (p *Playbooks) Launch(ctx context.Context, l Launch, w Watch) (Result, erro
 	args = append(args, "--", l.Template)
 	w.Note("On " + p.Run.Where())
 	var t tally
-	o := &lines{func(s string) { t.add(s); w.Text(s) }, ""}
-	err = p.Run.Run(ctx, p.Dir, quietEnv, args, o, o)
+	read := &playbookOutput{now: time.Now}
+	o := &lines{func(s string) {
+		var out strings.Builder
+		for l := range strings.Lines(s) {
+			out.WriteString(read.line(strings.TrimSuffix(l, "\n")))
+		}
+		t.add(out.String())
+		w.Text(out.String())
+	}, ""}
+	err = p.Run.Run(ctx, p.Dir, append(slices.Clone(quietEnv), verbose...), args, o, o)
 	o.flush()
+	if w.Report != nil {
+		w.Report(read.report(read.ends))
+	}
 	if ctx.Err() != nil {
 		return Result{"stopped", "Stopped"}, ctx.Err()
 	}
