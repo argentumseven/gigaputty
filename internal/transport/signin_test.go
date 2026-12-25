@@ -205,7 +205,7 @@ func TestReasons(t *testing.T) {
 	s := *o.Session
 	s.Port = port
 	o.Session = &s
-	if _, err = Open(context.Background(), o); err == nil || !strings.Contains(err.Error(), "nothing accepts connections on port") {
+	if _, err = Open(context.Background(), o); err == nil || !strings.Contains(err.Error(), "refuses connections on port") {
 		t.Error(err)
 	}
 	for text, want := range map[string]string{"HTTP/1.1 400 Bad Request\r\n\r\n": "no SSH server", "": "closed the connection before the sign-in"} {

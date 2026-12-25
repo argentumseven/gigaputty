@@ -1,6 +1,6 @@
 // Everything that can be done from the command palette or with a shortcut.
 import { api, type Session, type TabInfo } from './api';
-import { barFor, stepBar } from './Buttons';
+import { barFor, stepBar, stepPage } from './Buttons';
 import { chord, mac } from './chord';
 import * as L from './layout';
 import type { Icon } from './icons';
@@ -169,6 +169,9 @@ export const commands: Command[] = [
   { id: 'rename-space', name: 'Rename the workspace…', icon: 'edit', group: 'Tiles', run: (_, s) => renameSpace(s.space) },
   { id: 'next-space', name: 'Next workspace', group: 'Tiles', keys: 'Ctrl+`', when: (_, s) => s.spaces.length > 1, run: () => stepSpace(1) },
   { id: 'previous-space', name: 'Previous workspace', group: 'Tiles', when: (_, s) => s.spaces.length > 1, run: () => stepSpace(-1) },
+  { id: 'next-page', name: 'Next page of the button bar', group: 'Tiles', keys: 'Ctrl+5', when: (_, s) => s.panels.bar && s.barPages > 1, run: () => stepPage(1, true) },
+  { id: 'previous-page', name: 'Previous page of the button bar', group: 'Tiles', when: (_, s) => s.panels.bar && s.barPages > 1, run: () => stepPage(-1, true) },
+  { id: 'bar-lines', name: 'Button bar with one, two or three lines', group: 'Window', when: (_, s) => s.panels.bar, run: () => set((s) => ({ panels: { ...s.panels, lines: (s.panels.lines % 3) + 1 } })) },
   { id: 'next-bar', name: 'Next button bar', group: 'Tiles', run: () => stepBar(1) },
   { id: 'previous-bar', name: 'Previous button bar', group: 'Tiles', run: () => stepBar(-1) },
   ...Array.from({ length: 9 }, (_, i): Command => ({ id: `space-${i + 1}`, name: `Workspace ${i + 1}`, group: 'Tiles', keys: `Alt+${i + 1}`, when: (_, s) => s.spaces[i], run: (_, s) => showSpace(s.spaces[i].id) })),

@@ -15,7 +15,7 @@ export interface Look {
   font?: string;
 }
 
-export interface Panels { side: boolean; bar: boolean; pane: string | null; sideWidth: number; paneWidth: number; locked: boolean; /** Folders that are folded. */ closed?: Record<string, boolean> }
+export interface Panels { side: boolean; bar: boolean; pane: string | null; sideWidth: number; paneWidth: number; locked: boolean; /** How many lines of the button bar are there at once. */ lines: number; /** Folders that are folded. */ closed?: Record<string, boolean> }
 
 export type Dialog =
   | { kind: 'session'; session: Session; folder?: string }
@@ -60,6 +60,9 @@ export interface AppState {
   panels: Panels;
   /** The button bar chosen by hand, by tab. Without a tab it is under ''. */
   barOf: Record<string, string>;
+  /** Which page of a button bar is there, and how many the one on screen has. */
+  barPage: Record<string, number>;
+  barPages: number;
   /** Tabs that want attention: a trigger fired or a bell rang. */
   alert: Record<string, boolean>;
   dialog: Dialog | null;
@@ -88,8 +91,8 @@ let state: AppState = {
   ready: false, failed: '', cfg: null as unknown as State, rules: { sets: [], palette: [], problems: [], dir: '' }, rulesVersion: 0,
   tabs: {}, spaces: [first], space: first.id, jobs: [], history: [], asks: [], toasts: [],
   look: { theme: 'faceplate', term: 'follow', custom: [] },
-  panels: { side: true, bar: true, pane: null, sideWidth: 214, paneWidth: 300, locked: true },
-  barOf: {}, alert: {}, dialog: null, popup: null, menu: null, drag: null, carry: null, find: null, broadcast: [], prints: [], automation: null, runs: [], answers: {},
+  panels: { side: true, bar: true, pane: null, sideWidth: 214, paneWidth: 300, locked: true, lines: 1 },
+  barOf: {}, barPage: {}, barPages: 1, alert: {}, dialog: null, popup: null, menu: null, drag: null, carry: null, find: null, broadcast: [], prints: [], automation: null, runs: [], answers: {},
 };
 const subs = new Set<() => void>();
 

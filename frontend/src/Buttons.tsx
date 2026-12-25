@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, type Button, type ButtonBar, type HelpSection, type Item, type MacroPreview, type TabInfo } from './api';
 import { chord } from './chord';
 import { colorOf } from './colors';
@@ -11,7 +11,7 @@ import { readable } from './clean';
 import { captured, PatternEditor, patternWords, Sample } from './regex/PatternEditor';
 import { attempt, focused, get, openSession, saveAndOpen, set, targets, toast, useApp, type AppState } from './state';
 import { stackOf, termOf } from './term';
-import { Btn, Field, Ic, IconBtn, Range, Select, Switch, Text, useFocus } from './ui';
+import { Btn, Field, Ic, IconBtn, Range, Seg, Select, Switch, Text, useFocus } from './ui';
 
 // ---- which bar belongs to a session
 
@@ -95,22 +95,61 @@ export function stepBar(by: number) {
   if (bars.length) set({ barOf: { ...s.barOf, [focused(s)?.id ?? '']: bars[(i + by + bars.length) % bars.length].id } });
 }
 
+/** Another page of the bar on screen. */
+export function stepPage(by: number, around = false) {
+  const s = get();
+  const id = barFor(s, focused(s))?.id;
+  if (!id) return;
+  const to = Math.min(s.barPage[id] ?? 0, s.barPages - 1) + by;
+  set({ barPage: { ...s.barPage, [id]: around ? (to + s.barPages) % s.barPages : Math.max(0, Math.min(s.barPages - 1, to)) } });
+}
+
 // ---- the ribbon, used in the bar and in the editor
 
-interface RibbonProps { bar: ButtonBar; unlocked: boolean; selected: number; onSelect: (i: number) => void; onChange: (b: Button[], sel: number) => void }
-export function Ribbon({ bar, unlocked, selected, onSelect, onChange }: RibbonProps) {
+const slot = 118; // the least width of a button, enough for the names of the prebuilt ones
+const high = 29;
+const gap = 6;
+
+interface RibbonProps { bar: ButtonBar; unlocked: boolean; /** So many lines at once, with pages for the others. 0 = all. */ lines?: number; selected: number; onSelect: (i: number) => void; onChange: (b: Button[], sel: number) => void }
+/** The buttons, all of the same size so that every one keeps its place. */
+export function Ribbon({ bar, unlocked, lines = 0, selected, onSelect, onChange }: RibbonProps) {
   const s = useApp((x) => x);
   const [drag, setDrag] = useState<number | null>(null);
   const list = bar.buttons ?? [];
   const t = focused(s);
+  const box = useRef<HTMLDivElement>(null);
+  const [cols, setCols] = useState(0);
+  useLayoutEffect(() => {
+    const el = box.current!;
+    const measure = () => setCols(Math.max(1, Math.floor((el.clientWidth + gap) / (slot + gap))));
+    measure();
+    const o = new ResizeObserver(measure);
+    o.observe(el);
+    return () => o.disconnect();
+  }, []);
+  const per = cols * lines; // buttons on a page
+  const pages = per ? Math.max(1, Math.ceil(list.length / per)) : 1;
+  const page = Math.min(s.barPage[bar.id] ?? 0, pages - 1);
+  const show = (i: number) => per && Math.floor(i / per) !== page && set((x) => ({ barPage: { ...x.barPage, [bar.id]: Math.floor(i / per) } }));
+  useEffect(() => void (lines && s.barPages !== pages && set({ barPages: pages })), [pages, lines, s.barPages]);
+  useEffect(() => void (unlocked && selected >= 0 && show(selected)), [unlocked, selected, list.length]);
+  // It moves to its place at once when something else than the page has changed.
+  const was = useRef('');
+  useLayoutEffect(() => {
+    if (!lines) return;
+    const same = was.current === `${bar.id} ${per}`;
+    was.current = `${bar.id} ${per}`;
+    box.current!.scrollTo({ top: page * lines * (high + gap), behavior: same && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant' });
+  }, [page, per, bar.id, lines]);
+  const empty = per ? pages * per - list.length : 0; // so that the last page is a whole one
   return (
-    <div role="toolbar" aria-label={`${bar.name} buttons`} style={{ display: 'flex', flexWrap: 'wrap', gap: 6, flex: 1, minWidth: 0, alignContent: 'flex-start' }}>
+    <div ref={box} role="toolbar" aria-label={`${bar.name} buttons`} className="ribbon" style={{ gridTemplateColumns: `repeat(${cols || 1},minmax(0,1fr))`, ...(lines && { height: lines * (high + gap) - gap, overflow: 'hidden' }) }}>
       {list.map((b, i) => {
         const c = b.action === 'command' ? commands.find((x) => x.id === b.value) : undefined;
         const on = !unlocked && !!c?.on?.(t, s);
         const off = !unlocked && !!c && !usable(c, s);
         const keys = b.hotkey || (c ? keysOf(c, s) : '');
-        const tip = [b.tooltip || c?.name || (b.action === 'send' ? readable(b.value) : ''), keys].filter(Boolean).join('  ');
+        const tip = [b.label.length > 13 ? b.label : '', b.tooltip || c?.name || (b.action === 'send' ? readable(b.value) : ''), keys].filter(Boolean).join('  ');
         return (
         <button
           type="button" key={b.id || i} className={'btn' + (on ? ' lit' : '') + (off ? ' dim' : '')} title={unlocked ? undefined : tip} draggable={unlocked} aria-pressed={unlocked ? i === selected : c?.on ? on : undefined} aria-disabled={off || undefined}
@@ -124,7 +163,7 @@ export function Ribbon({ bar, unlocked, selected, onSelect, onChange }: RibbonPr
               line, { name: 'Add a button here…', icon: 'plus', run: () => void saveAndOpen({ ...bar, buttons: [...list.slice(0, i + 1), freshButton(), ...list.slice(i + 1)] }, i + 1) },
             ]);
           }}
-          onClick={() => (unlocked ? onSelect(i) : void press(b))}
+          onFocus={() => show(i)} onClick={() => (unlocked ? onSelect(i) : void press(b))}
           onDoubleClick={() => unlocked && set({ dialog: { kind: 'buttons', bar: bar.id, button: b.id } })}
           onDragStart={(e) => (e.dataTransfer.setData('text/plain', b.label), (e.dataTransfer.effectAllowed = 'move'), setDrag(i), onSelect(i))}
           onDragEnter={() => {
@@ -137,14 +176,14 @@ export function Ribbon({ bar, unlocked, selected, onSelect, onChange }: RibbonPr
           onDragOver={(e) => drag !== null && e.preventDefault()} onDragEnd={() => setDrag(null)}
           style={{ cursor: unlocked ? 'grab' : 'pointer', ...(unlocked && i === selected && { borderColor: 'var(--acc)', background: 'var(--sel)' }), opacity: drag === i ? 0.45 : 1 }}
         >
-          {unlocked && <span className="g" style={{ display: 'flex', marginLeft: -6 }}><Ic n="drag" s={13} /></span>}
-          {b.color && <i aria-hidden="true" className="mark tall" style={{ marginLeft: unlocked ? 0 : -4, background: colorOf(b.color) }} />}
+          {b.color && <i aria-hidden="true" className="mark tall" style={{ background: colorOf(b.color) }} />}
           {c?.icon && <Ic n={c.icon} s={13} />}
-          {b.label}
+          <span className="cut">{b.label}</span>
         </button>
         );
       })}
-      {!list.length && <span className="g" style={{ lineHeight: '29px' }}>This bar is empty.</span>}
+      {Array.from({ length: list.length ? empty : 0 }, (_, i) => <i key={i} aria-hidden="true" className={unlocked ? 'free' : ''} />)}
+      {!list.length && <span className="g" style={{ lineHeight: '29px', gridColumn: '1/-1' }}>This bar is empty.</span>}
     </div>
   );
 }
@@ -158,12 +197,36 @@ export function Bar() {
   const [draft, setDraft] = useState<ButtonBar | null>(null);
   const [sel, setSel] = useState(0);
   const timer = useRef(0);
+  const flip = useRef(0);
+  const root = useRef<HTMLElement>(null);
   useEffect(() => setDraft(null), [s.cfg.bars, saved?.id]);
+  // The wheel turns the pages. A touchpad sends many small steps for one move.
+  useEffect(() => {
+    let sum = 0;
+    let last = 0;
+    const wheel = (e: WheelEvent) => {
+      if (e.ctrlKey || !e.deltaY || get().barPages < 2) return;
+      e.preventDefault();
+      const now = Date.now();
+      if (now - last > 250 || sum * e.deltaY < 0) sum = 0;
+      last = now;
+      sum += e.deltaMode ? e.deltaY * 40 : e.deltaY;
+      if (Math.abs(sum) < 60) return;
+      stepPage(Math.sign(sum));
+      sum = 0;
+    };
+    const el = root.current;
+    el?.addEventListener('wheel', wheel, { passive: false });
+    return () => el?.removeEventListener('wheel', wheel);
+  }, [!saved]);
   if (!saved) return null;
   const bar = draft?.id === saved.id ? draft : saved;
   const list = bar.buttons ?? [];
   const open = !s.panels.locked;
   const at = Math.min(sel, list.length - 1);
+  const lines = s.panels.lines || 1;
+  const pages = s.barPages;
+  const page = Math.min(s.barPage[bar.id] ?? 0, pages - 1);
   const change = (buttons: Button[], i: number) => {
     setSel(i);
     const next = { ...bar, buttons };
@@ -178,19 +241,18 @@ export function Bar() {
     change(l, to);
   };
   return (
-    <section className="tile" aria-label="Button bar" style={{ flex: 'none', padding: 9, gap: 9, maxHeight: '38%', overflow: 'auto', ...(open && { boxShadow: 'var(--focus)' }) }}>
-      <div style={{ display: 'flex', gap: 9 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 'none', width: 136 }}>
-          <button type="button" className="f pick" aria-haspopup="menu" aria-label={`Button bar: ${bar.name}`} title="Switch to another bar" onClick={(e) => barMenu(e.currentTarget)} style={{ height: 29, fontWeight: 600 }}><span>{bar.name}</span><Ic n="chev" s={11} /></button>
-          <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-            <Btn pri={open} label={open ? 'Lock the bar' : 'Unlock to move, add or edit buttons'} onClick={() => set({ panels: { ...s.panels, locked: open } })}>
-              <Ic n={open ? 'unlock' : 'lock'} s={14} />
-              {open ? 'Unlocked' : 'Locked'}
-            </Btn>
-            <IconBtn icon="bottom" label="Hide the button bar" onClick={() => set({ panels: { ...s.panels, bar: false } })} />
-          </div>
+    <section ref={root} className="tile" aria-label="Button bar" style={{ flex: 'none', padding: 9, gap: 9, ...(open && { boxShadow: 'var(--focus)' }) }}>
+      <div className="barline">
+        <button type="button" className="f pick" aria-haspopup="menu" aria-label={`Button bar: ${bar.name}`} title="Switch to another bar" onClick={(e) => barMenu(e.currentTarget)}><span>{bar.name}</span><Ic n="chev" s={11} /></button>
+        <Ribbon bar={bar} unlocked={open} lines={lines} selected={open ? at : -1} onSelect={setSel} onChange={change} />
+        <div className="pager" role="group" aria-label="Pages of the button bar" style={{ visibility: pages > 1 ? undefined : 'hidden' }}>
+          <span className="flip">
+            {([[-1, 'Previous page', 'chevu'], [1, 'Next page', 'chev']] as const).map(([by, name, icon]) => <button type="button" key={by} aria-label={name} title={`${name}. The mouse wheel does the same`} disabled={by < 0 ? page < 1 : page >= pages - 1} onClick={() => stepPage(by)} onDragEnter={() => (flip.current = window.setTimeout(() => stepPage(by), 350))} onDragLeave={() => window.clearTimeout(flip.current)}><Ic n={icon} s={11} /></button>)}
+          </span>
+          <span aria-live="polite">{page + 1}<span className="g">/{pages}</span></span>
         </div>
-        <Ribbon bar={bar} unlocked={open} selected={at} onSelect={setSel} onChange={change} />
+        <IconBtn icon={open ? 'unlock' : 'lock'} on={open} label={open ? 'Lock the bar' : 'Unlock to move, add or edit buttons'} onClick={() => set({ panels: { ...s.panels, locked: open } })} />
+        <IconBtn icon="bottom" label="Hide the button bar" onClick={() => set({ panels: { ...s.panels, bar: false } })} />
       </div>
       {open && (
         <div style={{ display: 'flex', gap: 7, alignItems: 'center', flexWrap: 'wrap', borderTop: '1px solid var(--line)', paddingTop: 9 }}>
@@ -208,6 +270,8 @@ export function Bar() {
             </>
           )}
           <span className="g hide" style={{ flex: 1, textAlign: 'right' }}>Drag to rearrange. Nothing is sent while unlocked.</span>
+          <span className="g">Lines</span>
+          <Seg label="Lines at once" value={String(lines)} onChange={(n) => set({ panels: { ...s.panels, lines: +n } })} options={[['1', '1'], ['2', '2'], ['3', '3']]} />
         </div>
       )}
     </section>

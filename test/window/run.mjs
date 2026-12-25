@@ -179,8 +179,21 @@ try {
   await sleep(4000);
   const has = () => page.evaluate(() => `${document.hasFocus()} ${document.activeElement?.tagName} ${document.activeElement?.className}`);
   console.log('     the keys go to', await has());
+  await page.evaluate(() => {
+    window.seen = [];
+    for (const n of ['keydown', 'keypress', 'input', 'blur', 'focus']) window.addEventListener(n, (e) => window.seen.push(`${n}:${e.key ?? e.data ?? ''}${e.defaultPrevented ? '!' : ''}`), true);
+  });
   press(p.pid, `echo works>${dir.replace(/[~]/g, '{~}')}\\keys.txt{ENTER}`);
-  ok('real keys reach the shell', await until(() => fs.existsSync(file('keys.txt')), 10000), `${await has()}\n${await page.locator('main .xterm-rows, main .xterm').last().innerText().catch(() => '')}`);
+  const typed = await until(() => fs.existsSync(file('keys.txt')), 10000);
+  ok('real keys reach the shell', typed, await has());
+  if (!typed) {
+    console.log('     events:', (await page.evaluate(() => window.seen.join(' '))).slice(0, 1500));
+    await page.keyboard.press('Alt+x');
+    await page.keyboard.type('Copy all of the output');
+    await page.keyboard.press('Enter');
+    await sleep(700);
+    console.log('     on the screen:', powershell('Get-Clipboard -Raw').trim().replace(/\s*\r?\n/g, '\n     | ').slice(0, 1500));
+  }
   await shot('07-real-keys');
   press(p.pid, '%w');
   await confirm();
