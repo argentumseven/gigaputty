@@ -71,6 +71,8 @@ html,body,#root{height:100%}body{overflow:hidden}
 .on>.hd .icon.g:hover{color:inherit;opacity:1;background:color-mix(in srgb,currentColor 18%,transparent)}
 .app .under{position:fixed;inset:0;z-index:80}
 .app .menu{position:fixed;padding:5px;overflow:auto;max-width:min(460px,96vw);outline:none;box-shadow:0 14px 44px rgba(0,0,0,.5),var(--edge)}.app .menu:focus-visible{outline:none}
+.app .menu:has(>.columns){max-width:min(780px,96vw)}.app .columns{columns:4 168px;column-gap:4px;border-top:1px solid var(--line);margin-top:4px;padding-top:2px}.app .columns>div{break-inside:avoid;padding-bottom:5px}.app .columns .item{min-height:26px}
+@media(max-width:700px){.app .columns{columns:auto 150px}}
 .app .item{display:flex;align-items:center;gap:9px;min-height:28px;padding:0 10px;border-radius:min(var(--r),5px);white-space:nowrap;cursor:pointer;flex:none}.app .item.at{background:var(--sel)}.app .item.dim{opacity:.45;cursor:default}
 .app .item .name{flex:1;overflow:hidden;text-overflow:ellipsis}.app .item .note{overflow:hidden;text-overflow:ellipsis;max-width:200px}.app .item .keys{font-size:12px;padding-left:16px}.app .item .tick{display:grid;place-items:center;width:15px;flex:none}
 .app .menu .rule{height:1px;margin:5px 4px;background:var(--line);flex:none}.app .menu .head{padding:7px 10px 3px;font-size:12.5px;flex:none}
@@ -134,3 +136,11 @@ html,body,#root{height:100%}body{overflow:hidden}
 .app .runbar{height:auto;min-height:44px;padding:6px 11px;gap:7px 9px;flex-wrap:wrap}
 .app .step{width:100%;display:grid;grid-template-columns:14px minmax(0,1fr) 112px 78px;gap:10px;align-items:center;height:34px;padding:0 12px;text-align:left}.app .step:hover{background:color-mix(in srgb,var(--sel) 45%,transparent)}.app .step .num{text-align:right;font-variant-numeric:tabular-nums}
 .app .side-list{flex:none;max-width:42%;border-right:1px solid var(--line);padding:8px;overflow:auto}
+.app .full .seg{display:flex}.app .full .seg button{flex:1;justify-content:center;text-align:center}
+.app .seek{display:flex;align-items:center;gap:8px}.app .seek input{flex:1;min-width:0;border:0;background:none;outline:none;padding:0;color:inherit;font:inherit;height:100%}.app .seek svg{color:var(--sub);flex:none}.app .seek:focus-within{border-color:var(--acc)}.app .seek button{display:grid;place-items:center;width:18px;height:18px}
+.app .past header{display:flex;flex-wrap:wrap;gap:0 5px;margin:8px 0 3px;padding:4px 6px;font-size:12px;position:sticky;top:0;background:linear-gradient(var(--field),var(--field)),var(--bg);border-radius:min(var(--r),5px);z-index:1}.app .past header .m{color:var(--sub);overflow-wrap:anywhere}.app .past header i{font-style:normal;padding-right:5px;opacity:.6}
+.app .past .did{padding:4px 6px;border-radius:min(var(--r),5px);cursor:pointer}.app .past .did:hover{background:color-mix(in srgb,var(--sub) 12%,transparent)}.app .past .did.y{background:var(--sel)}
+.app .past .did>div{display:flex;gap:9px;align-items:baseline}.app .past code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px}.app .past .y code{white-space:pre-wrap;overflow-wrap:anywhere}
+.app .past time{font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}.app .past .no{font-size:12px;color:var(--alert)}
+.app .past .did .acts{padding:6px 0 3px;gap:6px;flex-wrap:wrap}
+.app .past mark{background:var(--find);color:inherit;border-radius:2px}

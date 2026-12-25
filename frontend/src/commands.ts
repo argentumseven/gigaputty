@@ -1,4 +1,5 @@
 // Everything that can be done from the command palette or with a shortcut.
+import { toggleHistory } from './History';
 import { api, type LogStart, type Session, type TabInfo } from './api';
 import { barFor, stepBar, stepPage } from './Buttons';
 import { chord, mac } from './chord';
@@ -171,6 +172,7 @@ export const commands: Command[] = [
   { id: 'bigger', name: 'Larger text', group: 'Terminal', keys: 'Ctrl+=', run: () => zoom(1) },
   { id: 'smaller', name: 'Smaller text', group: 'Terminal', keys: 'Ctrl+-', run: () => zoom(-1) },
   { id: 'break', name: 'Send a break', icon: 'script', group: 'Terminal', keys: 'Ctrl+Pause', when: terminal, run: (t) => attempt(api.SendBreak(t.id)) },
+  { id: 'history', name: 'Command history', icon: 'history', group: 'Terminal', keys: 'Ctrl+F5', on: (_, s) => s.panels.pane === 'history', when: (t) => t, run: () => toggleHistory() },
   { id: 'config', name: 'Save the configuration…', icon: 'copy', group: 'Terminal', when: (t) => terminal(t) && t!.state === 'open', run: (t) => set({ popup: { kind: 'config', tab: t.id } }) },
   { id: 'log', name: 'Log to a file, on or off', icon: 'note', group: 'Terminal', keys: 'Ctrl+F3', on: (t) => t?.logging, when: terminal, run: (t) => t.logging ? stopLog(t) : startLog(t) },
   { id: 'log-start', name: 'Start logging to a file', icon: 'note', group: 'Terminal', when: (t) => terminal(t) && !t!.logging, run: (t) => startLog(t) },

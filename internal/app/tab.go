@@ -23,6 +23,7 @@ import (
 	"golang.org/x/text/encoding/htmlindex"
 
 	"github.com/argentumseven/gigaputty/internal/capture"
+	"github.com/argentumseven/gigaputty/internal/history"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/store"
 	"github.com/argentumseven/gigaputty/internal/termlog"
@@ -71,7 +72,14 @@ type Tab struct {
 	recorder *recorder
 	reader   *capture.Terminal // reads along while a configuration is saved
 	begun    string            // typed, but not sent off with Enter
+	begunAt  int               // the line where that was
 	onTyped  func()            // called when somebody types meanwhile
+	spots    []history.Spot    // where in the stream something was typed
+	sure     string            // a prompt of an unknown form that the user has confirmed
+	veil     veil              // who sees the output now
+	held     []byte            // what nobody has seen
+	late     string            // keys that wait until the veil is gone
+	came     time.Time         // the last output behind a veil
 	got      sync.Map          // user name and passwords from a vault server
 
 	sendMu sync.Mutex // one writer at a time
@@ -258,6 +266,7 @@ func (a *App) Start(tab string, cols, rows int) error {
 	if cols > 0 && rows > 0 {
 		t.mu.Lock()
 		t.cols, t.rows = cols, rows
+		t.stream.Resize(cols)
 		t.mu.Unlock()
 	}
 	t.configure()
@@ -424,6 +433,7 @@ func (t *Tab) connect(tries int) {
 	}
 	t.conn, t.connInfo, t.state, t.status, t.since, t.lastSent = conn, conn.Info(), "open", "", time.Now(), time.Now()
 	t.detected, t.bar, t.begun = "", "", ""
+	t.veil, t.held, t.late = seen, nil, ""
 	cols, rows, logging := t.cols, t.rows, or(t.session.Logging.Auto, t.settings.Logging.Auto) == "on" && t.log == nil
 	steps, made := t.session.LoginSteps, t.session
 	t.mu.Unlock()
@@ -557,6 +567,9 @@ func (t *Tab) read(ctx context.Context, conn transport.Conn) error {
 
 // output passes text to the log, the line stream and the window.
 func (t *Tab) output(raw, text []byte) {
+	if t.covered(text) {
+		return
+	}
 	t.mu.Lock()
 	log, reader := t.log, t.reader
 	t.mu.Unlock()
@@ -637,6 +650,7 @@ func (a *App) Resize(tab string, cols, rows int) {
 	t.mu.Lock()
 	same := t.cols == cols && t.rows == rows
 	t.cols, t.rows = cols, rows
+	t.stream.Resize(cols)
 	conn, log := t.conn, t.log
 	t.mu.Unlock()
 	if same {
@@ -716,7 +730,12 @@ func (t *Tab) write(text string) error {
 			echo = !e.RemoteEcho()
 		}
 	}
-	t.lastSent, t.begun = time.Now(), begun(t.begun, text)
+	t.mark(text)
+	echo = echo && t.veil != hidden
+	if t.lastSent = time.Now(); t.begun == "" {
+		t.begunAt = t.stream.Mark().Line
+	}
+	t.begun = begun(t.begun, text)
 	t.mu.Unlock()
 	if conn == nil {
 		return errNotConnected
@@ -748,6 +767,11 @@ func (a *App) Input(tab, data string) error {
 	}
 	t.mu.Lock()
 	rec, typed := t.recorder, t.onTyped
+	if t.veil == hidden { // it goes out when the device has answered
+		t.late += reports.ReplaceAllString(data, "")
+		t.mu.Unlock()
+		return nil
+	}
 	t.mu.Unlock()
 	if typed != nil && reports.ReplaceAllString(data, "") != "" {
 		typed()
@@ -943,6 +967,7 @@ func (t *Tab) detect(ctx context.Context) {
 		}
 		return
 	}
+	defer t.learn(ctx, version, set)
 	guess := t.app.rules.Detect(version, "")
 	for i := range 40 {
 		tail := t.stream.Tail(200)
@@ -955,6 +980,8 @@ func (t *Tab) detect(ctx context.Context) {
 			}
 		} else if guess == "linux-admin" && i < 3 {
 			// The next lines may tell more.
+		} else if guess == "linux-admin" && notShell.MatchString(tail) {
+			set("network-generic", "") // firewalls run the same server
 		} else if guess != "" {
 			set(guess, barOf(guess, version, tail))
 		} else if i == 5 && strings.TrimSpace(tail) != "" {
@@ -968,10 +995,68 @@ func (t *Tab) detect(ctx context.Context) {
 	}
 }
 
+// learn looks at what a device answers when the user asks it for its version.
+// Other output is no evidence: a list of neighbors names other devices.
+func (t *Tab) learn(ctx context.Context, version string, set func(id, bar string)) {
+	var seen textstream.Pos
+	for ctx.Err() == nil {
+		if now := t.stream.Mark(); now != seen {
+			seen = now
+			if text := aboutItself(t.stream.Tail(200)); text != "" {
+				t.mu.Lock()
+				id := t.detected
+				t.mu.Unlock()
+				if x := t.app.rules.Detect("", text); x != "" {
+					id = x
+				}
+				if bar := barOf(id, version, text); bar != "" || !strings.HasPrefix(id, "cisco-") && id != "juniper-junos" {
+					set(id, bar)
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// aboutItself returns the answer to the latest question for the version.
+func aboutItself(text string) string {
+	all := askVersion.FindAllStringSubmatchIndex(text, -1)
+	if all == nil {
+		return ""
+	}
+	last := all[len(all)-1]
+	prompt, answer := text[last[2]:last[3]], text[last[1]:]
+	if i := strings.Index(answer, "\n"+prompt); i >= 0 {
+		answer = answer[:i]
+	}
+	return answer
+}
+
 var (
 	nexus    = regexp.MustCompile(`(?i)NX-?OS|Cisco Nexus`)
 	xr       = regexp.MustCompile(`(?im)IOS[- ]XR|^RP/\d+/\w+/CPU\d:`)
 	xeRouter = regexp.MustCompile(`X86_64_LINUX_IOSD|\b(?:ISR|ASR1000|C(?:19|29|39)00) Software`)
+	xeAir    = regexp.MustCompile(`\bC9800[\w-]* Software`)
+	ftd      = regexp.MustCompile(`Threat Defense|Cisco Fire Linux OS`)
+	// The releases with X44 to X49 are of this family alone, and only it has nodes.
+	srx      = regexp.MustCompile(`(?m)^Model: v?srx|JUNOS 1[0-9]\.[0-9]X4[4-9]|\{(?:primary|secondary)[\w-]*:node\d\}`)
+	vrp      = regexp.MustCompile(`(?i)Huawei`)
+	comware  = regexp.MustCompile(`(?i)Comware|H3C`)
+	arubaCX  = regexp.MustCompile(`\b(?:Aruba|A)OS-CX\b`)
+	arubaSw  = regexp.MustCompile(`ProCurve|\b(?:HPE?|Aruba) J[A-Z]?\d{3,4}\w? .*[Ss]witch|Software revision [A-Z]{1,2}\.\d`)
+	arubaAir = regexp.MustCompile(`(?m)ArubaOS \(MODEL|^\([\w.-]+\) \^?\*?\[(?:mynode|mm|md|cluster)\b`)
+	exos     = regexp.MustCompile(`EXOS|ExtremeXOS|Switch Engine`)
+	voss     = regexp.MustCompile(`\bVOSS\b|Fabric Engine`)
+	os10     = regexp.MustCompile(`\bOS10\b|SmartFabric`)
+	sonic    = regexp.MustCompile(`SONiC|admin@sonic`)
+
+	// What a user types to ask a device what it is.
+	askVersion = regexp.MustCompile(`(?m)^(.*[#>$%\])]) ?(?:(?:tmsh )?sh(?:ow?)?|dis\w*|get) (?:(?:/?sys|system) )?(?:ver\w*|info\w*|status)\b.*$`)
+	// Prompts that no shell of Linux has by itself, but firewalls do.
+	notShell = regexp.MustCompile(`(?m)^(?:[\w.-]+@[\w.-]+(?:\([\w-]+\))?>|[\w.-]+ (?:\([\w.-]+\) )?[#$]) ?\z`)
 
 	debian  = regexp.MustCompile(`\b(?:Ubuntu|Debian|Raspbian|Linux Mint)\b`)
 	redhat  = regexp.MustCompile(`\b(?:Red Hat Enterprise Linux|Rocky Linux|AlmaLinux|CentOS|Oracle Linux|Fedora)\b|enable --now cockpit\.socket`)
@@ -983,15 +1068,59 @@ var (
 // their commands. It goes by what the system says of its own accord, and is
 // empty as long as that tells nothing.
 func barOf(id, version, output string) string {
+	has := func(re *regexp.Regexp) bool { return re.MatchString(output) }
 	switch {
 	case id == "cisco-ios":
 		switch {
-		case strings.Contains(version, "-Cisco-2.") || xr.MatchString(output):
+		case strings.Contains(version, "-Cisco-2.") || has(xr):
 			return "cisco-iosxr"
-		case nexus.MatchString(output):
+		case has(nexus):
 			return "cisco-nxos"
-		case xeRouter.MatchString(output):
+		case has(xeAir):
+			return "cisco-ios-wireless"
+		case has(xeRouter):
 			return "cisco-ios-router"
+		}
+	case id == "cisco-asa" && has(ftd):
+		return "cisco-ftd"
+	case id == "juniper-junos" && has(srx):
+		return "juniper-srx"
+	case id == "huawei-comware":
+		switch {
+		case comware.MatchString(version) || has(comware):
+			return "comware"
+		case vrp.MatchString(version) || has(vrp):
+			return "huawei"
+		}
+	case id == "aruba-hpe":
+		switch {
+		case has(arubaCX):
+			return "aruba-cx"
+		case has(arubaAir):
+			return "aruba-wireless"
+		case has(arubaSw):
+			return "aruba-sw"
+		}
+	case id == "extreme-networks":
+		switch {
+		case has(voss):
+			return "extreme-voss"
+		case has(exos):
+			return "extreme-exos"
+		}
+	case id == "dell-sonic":
+		switch {
+		case has(sonic):
+			return "sonic"
+		case has(os10):
+			return "dell-os10"
+		}
+	case id == "vyos-frr":
+		switch {
+		case strings.Contains(version+output, "VyOS") || strings.Contains(output, "vyos@"):
+			return "vyos"
+		case strings.Contains(output, "FRRouting"):
+			return "frr"
 		}
 	case id == "linux-admin":
 		switch {

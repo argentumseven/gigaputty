@@ -240,6 +240,7 @@ type Button struct {
 type ButtonBar struct {
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
+	Group   string   `json:"group,omitempty"` // of those that come with the program
 	Builtin bool     `json:"builtin,omitempty"`
 	Buttons []Button `json:"buttons"`
 }

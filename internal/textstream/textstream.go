@@ -44,13 +44,32 @@ type Stream struct {
 	partial []byte
 
 	lines   []string
-	base    int // index of lines[0]
+	times   []int64 // when each of them was finished, in milliseconds
+	base    int     // index of lines[0]
+	cols    int     // width of the terminal, 0 when it is not known
 	changed chan struct{}
 	last    time.Time
 
 	// OnLine is called for every finished line, without locks held by the
 	// caller but from within Write.
 	OnLine func(string)
+}
+
+// Resize tells how wide the terminal is. A line that is longer goes on in the
+// next row, and the cursor moves within these rows.
+func (s *Stream) Resize(cols int) {
+	s.mu.Lock()
+	s.cols = max(cols, 0)
+	s.mu.Unlock()
+}
+
+// row is where the row of the cursor starts in the line. After the last column
+// the cursor is still in this row.
+func (s *Stream) row() int {
+	if s.cols < 2 || s.col == 0 {
+		return 0
+	}
+	return (s.col - 1) / s.cols * s.cols
 }
 
 // Pos is a place in the stream.
@@ -141,9 +160,9 @@ func (s *Stream) put(r rune) (string, bool) {
 		}
 		return s.finish(), true
 	case r == '\r':
-		s.col = 0
+		s.col = s.row()
 	case r == '\b':
-		if s.col > 0 {
+		if s.col > s.row() {
 			s.col--
 		}
 	case r == '\t':
@@ -178,9 +197,10 @@ func (s *Stream) char(r rune) {
 func (s *Stream) finish() string {
 	l := strings.TrimRight(string(s.line), " ")
 	s.line, s.col = s.line[:0], 0
-	s.lines = append(s.lines, l)
+	s.lines, s.times = append(s.lines, l), append(s.times, time.Now().UnixMilli())
 	if len(s.lines) > maxLines+1000 {
 		s.lines = append([]string(nil), s.lines[1000:]...)
+		s.times = append([]int64(nil), s.times[1000:]...)
 		s.base += 1000
 	}
 	return l
@@ -207,25 +227,37 @@ func (s *Stream) csi(final byte) {
 	first, _, _ := strings.Cut(p, ";")
 	n, _ := strconv.Atoi(first)
 	one := min(max(n, 1), maxLine)
+	row, end := s.row(), len(s.line) // the row of the cursor
+	if s.cols > 1 {
+		end = min(row+s.cols, end)
+	}
 	switch final {
+	case 'A':
+		if s.cols > 1 && s.col >= s.cols {
+			s.col = max(s.col-one*s.cols, s.col%s.cols)
+		}
+	case 'B':
+		if s.cols > 1 && s.col+one*s.cols <= len(s.line)+s.cols {
+			s.col += one * s.cols
+		}
 	case 'C':
 		s.col = min(s.col+one, maxLine)
 	case 'D':
-		s.col = max(s.col-one, 0)
+		s.col = max(s.col-one, row)
 	case 'G':
-		s.col = one - 1
+		s.col = row + one - 1
 	case 'K':
-		switch n {
-		case 0:
-			if s.col < len(s.line) {
-				s.line = s.line[:s.col]
-			}
-		case 1:
-			for i := 0; i <= s.col && i < len(s.line); i++ {
-				s.line[i] = ' '
-			}
-		case 2:
-			s.line = s.line[:0]
+		from, to := s.col, end
+		if n == 1 {
+			from, to = row, min(s.col+1, end)
+		} else if n == 2 {
+			from = row
+		}
+		for i := from; i < to; i++ {
+			s.line[i] = ' '
+		}
+		if n != 1 && to == len(s.line) && from < to {
+			s.line = s.line[:from]
 		}
 	case 'P':
 		if s.col < len(s.line) {
@@ -241,7 +273,9 @@ func (s *Stream) csi(final byte) {
 			s.line[i] = ' '
 		}
 	case 'H', 'f', 'J':
-		if (final == 'J' && n >= 2) || (final != 'J' && n <= 1) {
+		if final == 'J' && n == 0 { // what is after the cursor
+			s.line = s.line[:min(s.col, len(s.line))]
+		} else if (final == 'J' && n >= 2) || (final != 'J' && n <= 1) {
 			s.line, s.col = s.line[:0], 0
 		}
 	}
@@ -302,6 +336,23 @@ func (s *Stream) Since(p Pos) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return strings.Join(s.from(p), "\n")
+}
+
+// Line is a finished line and when it was finished.
+type Line struct {
+	Text string
+	At   int64 // milliseconds since 1970
+}
+
+// All returns every line that is still there, and where the first one is.
+func (s *Stream) All() (first int, lines []Line) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lines = make([]Line, len(s.lines))
+	for i, l := range s.lines {
+		lines[i] = Line{l, s.times[i]}
+	}
+	return s.base, lines
 }
 
 // Tail returns the last n lines including the current one.

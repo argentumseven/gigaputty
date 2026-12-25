@@ -1,5 +1,5 @@
 import { stateLed } from './Tiles';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { api, type Session, type TabInfo } from './api';
 import { colorOf } from './colors';
@@ -112,6 +112,19 @@ function tabItems(tabs: TabInfo[]): (MenuItem | false)[] {
   ];
 }
 
+/** Shows the tab of an entry, if it has one. */
+function look(tabs: TabInfo[]) {
+  const t = tabs.find((x) => x.state === 'open') ?? tabs.at(-1);
+  if (t) (focusTab(t.id), termOf(t.id)?.term.focus());
+}
+/** Goes to the tab of an entry that is connected, or else connects its latest one again. */
+function goOn(tabs: TabInfo[]) {
+  const t = tabs.find((x) => x.state === 'open') ?? tabs.find((x) => x.state !== 'closed') ?? tabs.at(-1)!;
+  focusTab(t.id);
+  if (t.state === 'closed') termOf(t.id)?.start();
+  termOf(t.id)?.term.focus();
+}
+
 /** A connection that is not saved: open, or made some time ago. */
 interface Loose { key: string; x: Session; tabs: TabInfo[] }
 function looseOf(s: AppState): Loose[] {
@@ -128,7 +141,7 @@ function looseOf(s: AppState): Loose[] {
   return [...out.values()];
 }
 const loosely = ({ x, tabs }: Loose) => (x.protocol === 'local' ? (tabs[0]?.session.name ?? x.name) : calledBy(x));
-const goTo = (l: Loose) => (l.tabs.length ? (focusTab(l.tabs[0].id), termOf(l.tabs[0].id)?.term.focus()) : void openSession(l.x));
+const goTo = (l: Loose) => (l.tabs.length ? goOn(l.tabs) : void openSession(l.x));
 function forget(l: Loose) {
   const up = l.tabs.filter((t) => t.state === 'open').length;
   const go = () => {
@@ -231,13 +244,12 @@ export function Sidebar() {
       return setPicked([picked[0], ...ids.slice(a, b + 1).filter((y) => y !== picked[0])]);
     }
     setPicked([x.id]);
-    const t = open.find((y) => y.session.id === x.id);
-    if (t) (focusTab(t.id), termOf(t.id)?.term.focus());
+    look(open.filter((y) => y.session.id === x.id));
   };
   const enter = (x: Session) => {
     const l = chosen(x);
-    const t = l.length === 1 && open.find((y) => y.session.id === x.id);
-    if (t) (focusTab(t.id), termOf(t.id)?.term.focus());
+    const tabs = l.length === 1 ? open.filter((y) => y.session.id === x.id) : [];
+    if (tabs.length) goOn(tabs);
     else openAll(l);
   };
   // Of a long list only the rows near what is seen are drawn, all of them while one is dragged.
@@ -250,6 +262,20 @@ export function Sidebar() {
     if (m < from || m >= till) flushSync(() => setNear(Math.max(0, m - 80)));
     list.current?.querySelector<HTMLElement>(`[data-row="${m}"]`)?.focus();
   };
+  // A new session is shown and has the keyboard, so that Enter connects to it.
+  useEffect(() => {
+    const x = s.reveal && sessions.find((y) => y.id === s.reveal);
+    if (!x) return;
+    const parts = (x.folder ?? '').split('/').filter(Boolean);
+    const shut = parts.map((_, i) => parts.slice(0, i + 1).join('/')).filter((path) => closed[path]);
+    if (find) setFind('');
+    else if (shut.length) set({ panels: { ...s.panels, closed: { ...closed, ...Object.fromEntries(shut.map((path) => [path, false])) } } });
+    else {
+      setPicked([x.id]);
+      toRow(rows.findIndex((r) => r.key === x.id));
+      set({ reveal: null });
+    }
+  }, [s.reveal, rows]);
   /** The arrow keys go on from the sessions to what is below them. */
   const beside = (e: React.KeyboardEvent) => {
     const el = e.currentTarget;
@@ -356,7 +382,7 @@ export function Sidebar() {
         {!shut && loose.map((l) => (
           <button type="button"
             key={l.key} className={'row' + (picked[0] === l.key ? ' picked' : l.tabs.length ? ' used' : '')} title={[loosely(l), 'Not saved'].join('\n')} style={{ paddingLeft: 23 }}
-            onClick={() => (setPicked([l.key]), l.tabs.length && goTo(l))} onDoubleClick={() => l.tabs.length || goTo(l)}
+            onClick={() => (setPicked([l.key]), look(l.tabs))} onDoubleClick={() => goTo(l)}
             onContextMenu={(e) => (e.preventDefault(), setPicked([l.key]), looseMenu(e, l))}
             onKeyDown={(e) => {
               if (e.key === 'Enter') (e.preventDefault(), goTo(l));

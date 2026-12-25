@@ -69,6 +69,7 @@ Settings, *Storage* lists all that is kept, with its size and how long it stays:
 | Known hosts, authorities, passwords, sessions | until you remove them; a password goes with its session |
 | Files of the web view, on Windows | its cache is limited, and it can be emptied |
 | Outputs kept to compare them | in memory only, the last 20, until the program ends |
+| Command history | not kept: it is read from the window or asked from the device, and gone when the pane closes |
 
 What a playbook or a plan returned is only kept in memory until the program ends,
 because it may have anything in it. Runs of a controller or a Terraform server
@@ -79,6 +80,26 @@ the program ends.
 Revocation lists, key files and downloads are yours. They are used where they
 are, and no copy is made. To remove every trace, delete the folder above and the
 one with the logs.
+
+## Command history
+
+`Ctrl+F5` opens a pane that searches the commands of a session. Every command
+comes with its user, its level and its place in the configuration, such as
+`interface Gi1/0/3`, so a search for `shut 1/0/3` finds that shutdown. One click
+goes to its output. Nothing is run from there: a command is only put at the
+prompt.
+
+*This window* reads what the session has shown and still has in memory. *On the
+device* types a command such as `show history` into the session when you press
+the button, never by itself. It opens no other connection.
+
+A history often has passwords and keys in it. The answer of the device appears
+only in the pane: not in the terminal, the log of the session, scripts, or any
+file. Two things are outside of the program: the device may write down that it
+was asked, and what you copy is in the clipboard.
+
+If an answer does not end, it is stopped, and what came is shown in the terminal
+so that you see what the device is doing. It still stays out of the log.
 
 ## Certificates and smart cards
 

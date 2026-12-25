@@ -58,7 +58,7 @@ func (d *device) write(s string) {
 }
 
 func connect(prompt string) *device {
-	t := &Terminal{Quiet: 40 * time.Millisecond, Patience: 400 * time.Millisecond}
+	t := &Terminal{Settle: 40 * time.Millisecond, Patience: 400 * time.Millisecond}
 	d := &device{t: t, prompt: prompt, answer: map[string]func(){}}
 	t.Send = d.send
 	return d

@@ -84,6 +84,8 @@ export interface AppState {
   drag: string | null;
   /** Sessions that are dragged out of the list. */
   carry: string[] | null;
+  /** A session that the list has to show. */
+  reveal: string | null;
   /** The tab whose output is searched. */
   find: string | null;
   /** Tabs that get the same keys. */
@@ -106,7 +108,7 @@ let state: AppState = {
   look: { theme: 'faceplate', term: 'follow', custom: [] },
   browsing: [],
   panels: { side: true, bar: true, pane: null, sideWidth: 214, paneWidth: 300, locked: true, lines: 1 },
-  barOf: {}, barPage: {}, barPages: 1, alert: {}, kept: [], quiet: [], dialog: null, popup: null, menu: null, drag: null, carry: null, find: null, broadcast: [], prints: [], automation: null, runs: [], answers: {},
+  barOf: {}, barPage: {}, barPages: 1, alert: {}, kept: [], quiet: [], dialog: null, popup: null, menu: null, drag: null, carry: null, reveal: null, find: null, broadcast: [], prints: [], automation: null, runs: [], answers: {},
 };
 const subs = new Set<() => void>();
 

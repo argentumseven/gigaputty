@@ -394,10 +394,10 @@ func (s *Store) ButtonBars() ([]model.ButtonBar, error) {
 			}
 		}
 		if i := slices.IndexFunc(out, func(b model.ButtonBar) bool { return b.ID == u.ID }); i >= 0 {
-			u.Builtin = true
+			u.Builtin, u.Group = true, out[i].Group
 			out[i] = u
 		} else {
-			u.Builtin = false
+			u.Builtin, u.Group = false, ""
 			out = append(out, u)
 		}
 	}

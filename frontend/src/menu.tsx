@@ -87,6 +87,7 @@ function Menu({ m }: { m: MenuState }) {
     if (e.key === 'Escape' || e.key === 'Tab') close();
     else if (e.key === 'ArrowDown') step(1);
     else if (e.key === 'ArrowUp') step(-1);
+    else if (groups > 2 && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) across(e.key === 'ArrowRight' ? 1 : -1);
     else if (e.key === 'Home') setAt(usable[0]);
     else if (e.key === 'End') setAt(usable[usable.length - 1]);
     else if (e.key === 'Enter' || (e.key === ' ' && !typed.current.text)) run(m.items[at]);
@@ -101,6 +102,36 @@ function Menu({ m }: { m: MenuState }) {
     e.preventDefault();
   };
   const front = m.items.some((x) => x.on !== undefined || x.icon || x.mark);
+  // With many groups they lie next to each other. The arrows go across, too.
+  const groups = m.items.filter((x) => x.kind === 'head').length;
+  const across = (by: number) => {
+    const all = [...box.current!.querySelectorAll<HTMLElement>('.item')];
+    const from = box.current!.querySelector<HTMLElement>('[data-at]')?.getBoundingClientRect();
+    if (!from) return step(by);
+    const far = (e: HTMLElement) => {
+      const r = e.getBoundingClientRect();
+      return (r.left - from.left) * by > 20 && Math.abs(r.width - from.width) < 40 ? Math.abs(r.left - from.left) * 4 + Math.abs(r.top - from.top) : Infinity;
+    };
+    const to = all.filter((e) => !e.classList.contains('dim')).reduce<HTMLElement | null>((a, b) => (far(b) < (a ? far(a) : Infinity) ? b : a), null);
+    if (to) setAt(+to.dataset.i!);
+  };
+  const row = (i: number) => {
+    const x = m.items[i];
+    if (x.kind === 'line') return <div key={i} role="separator" className="rule" />;
+    if (x.kind === 'head') return <div key={i} className="g head">{x.name}</div>;
+    return (
+      <div
+        key={i} role={x.on === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={x.on} aria-disabled={x.off} data-at={i === at ? '' : undefined} data-i={i}
+        className={'item' + (i === at ? ' at' : '') + (x.off ? ' dim' : '') + (x.danger ? ' bad' : '')}
+        onPointerMove={() => !x.off && i !== at && setAt(i)} onClick={() => run(x)}
+      >
+        {front && <span className="tick">{x.on ? <Ic n="check" s={13} /> : x.mark ?? (x.icon && <Ic n={x.icon} s={14} />)}</span>}
+        <span className="name" style={x.look}>{x.name}</span>
+        {x.note && <span className="g note" style={x.noteLook}>{x.note}</span>}
+        {x.keys && <span className="g keys">{x.keys}</span>}
+      </div>
+    );
+  };
   return (
     <div
       className="under" onPointerDown={(e) => e.target === e.currentTarget && (e.preventDefault(), close())}
@@ -113,32 +144,31 @@ function Menu({ m }: { m: MenuState }) {
       }}
     >
       <div ref={box} role="menu" aria-label={m.label} tabIndex={-1} className="tile pop menu" onKeyDown={keys} style={{ ...pos, minWidth: Math.max(m.w ?? 0, 150) }}>
-        {m.items.map((x, i) =>
-          x.kind === 'line' ? <div key={i} role="separator" className="rule" />
-          : x.kind === 'head' ? <div key={i} className="g head">{x.name}</div>
-          : (
-            <div
-              key={i} role={x.on === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={x.on} aria-disabled={x.off} data-at={i === at ? '' : undefined}
-              className={'item' + (i === at ? ' at' : '') + (x.off ? ' dim' : '') + (x.danger ? ' bad' : '')}
-              onPointerMove={() => !x.off && i !== at && setAt(i)} onClick={() => run(x)}
-            >
-              {front && <span className="tick">{x.on ? <Ic n="check" s={13} /> : x.mark ?? (x.icon && <Ic n={x.icon} s={14} />)}</span>}
-              <span className="name" style={x.look}>{x.name}</span>
-              {x.note && <span className="g note" style={x.noteLook}>{x.note}</span>}
-              {x.keys && <span className="g keys">{x.keys}</span>}
-            </div>
-          ))}
+        {groups > 2 ? inGroups(m.items).map((part, n) => (part.columns ? <div key={n} className="columns">{part.groups.map((g, k) => <div key={k}>{g.map(row)}</div>)}</div> : part.groups[0].map(row))) : m.items.map((_, i) => row(i))}
       </div>
     </div>
   );
 }
 
+/** What comes before the first heading, the groups, and what comes after the line that ends them. */
+function inGroups(items: MenuItem[]) {
+  const out: { columns: boolean; groups: number[][] }[] = [{ columns: false, groups: [[]] }];
+  items.forEach((x, i) => {
+    let now = out.at(-1)!;
+    if (x.kind === 'head' && !now.columns) out.push((now = { columns: true, groups: [] }));
+    if (x.kind === 'line' && now.columns) out.push((now = { columns: false, groups: [[]] }));
+    if (x.kind === 'head') now.groups.push([]);
+    now.groups.at(-1)!.push(i);
+  });
+  return out;
+}
+
 export type Option = [value: string, text: string] | [value: string, text: string, more: Partial<MenuItem>];
 /** A choice from a list. What is chosen now is always shown, also when it is not in the list. */
 export function Select({ value, options, onChange, label, style, disabled }: { value: string; options: Option[]; onChange: (v: string) => void; label?: string; style?: CSSProperties; disabled?: boolean }) {
-  const now = options.find((o) => o[0] === value);
+  const now = options.find((o) => o[0] === value && !o[2]?.kind);
   const open = useApp((s) => !!s.menu && s.menu.label === (label ?? 'Choice') && s.menu.items.some((x) => x.on));
-  const show = (e: { currentTarget: HTMLElement }) => openMenu(e.currentTarget, label ?? 'Choice', (now ? options : [[value, value || 'Not chosen'] as Option, ...options]).map(([v, name, more]) => ({ name, ...more, on: v === value, run: () => onChange(v) })));
+  const show = (e: { currentTarget: HTMLElement }) => openMenu(e.currentTarget, label ?? 'Choice', (now ? options : [[value, value || 'Not chosen'] as Option, ...options]).map(([v, name, more]) => (more?.kind ? { name, ...more } : { name, ...more, on: v === value, run: () => onChange(v) })));
   return (
     <button
       type="button" role="combobox" aria-haspopup="menu" aria-expanded={open} aria-label={label} disabled={disabled} className="f pick" style={style} data-value={value} onClick={show}

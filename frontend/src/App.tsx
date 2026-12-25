@@ -5,6 +5,7 @@ import { broadcastHere, commands, keysFor, keysOf, runKeys, stopRecording, pane 
 import { Dialogs } from './Dialogs';
 import { FilesPane } from './Files';
 import { HighlightPane } from './Highlighting';
+import { HistoryPane } from './History';
 import { windowFont } from './fonts';
 import { watchKeyboard } from './keyboard';
 import { MenuHost } from './menu';
@@ -55,6 +56,7 @@ export function App() {
           {s.panels.bar ? <Bar /> : <button type="button" className="tile reveal" onClick={() => panel({ bar: true })} style={{ height: 21 }}><Ic n="chevu" s={11} />Show the button bar</button>}
         </main>
         {s.panels.pane === 'eye' && <HighlightPane />}
+        {s.panels.pane === 'history' && <HistoryPane />}
         {s.panels.pane === 'files' && <FilesPane />}
         {s.panels.pane === 'servers' && !isOff('servers', s) && <ServersPane />}
         {s.panels.pane === 'tunnels' && <TunnelsPane />}
@@ -97,7 +99,7 @@ function Toasts() {
     </div>
   );
 }
-const panes = [['eye', 'eye', 'Highlighting'], ['files', 'files', 'Files'], ['tunnels', 'tunnel', 'Tunnels'], ['servers', 'server', 'Servers on this computer']] as const;
+const panes = [['eye', 'eye', 'Highlighting'], ['history', 'history', 'Command history'], ['files', 'files', 'Files'], ['tunnels', 'tunnel', 'Tunnels'], ['servers', 'server', 'Servers on this computer']] as const;
 const paneKeys = (k: string, s: AppState) => keysFor(k === 'eye' ? 'highlighting' : k, s);
 const foot = { display: 'flex', gap: 6, alignItems: 'center' } as const;
 

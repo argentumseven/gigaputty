@@ -321,7 +321,7 @@ function terminalMenu(e: React.MouseEvent, tab: string, t: Term) {
     { ...cmd('copy'), off: !picked }, cmd('paste'), { name: 'Look at the clipboard, then paste…', run: () => t.paste(undefined, true) }, cmd('select-all'), cmd('copy-all'),
     line, cmd('keep', picked ? 'Keep the selection to compare' : undefined), cmd('compare'), { ...cmd('quiet'), on: s.quiet.includes(tab) || undefined },
     line, cmd('find'), address && { name: `Connect to ${picked}`, icon: 'plus', run: () => openSession({ ...address, username: address.username || info.session.username }) }, cmd('clear'), cmd('reset'),
-    line, cmd('config'), info.logging ? cmd('log-stop') : cmd('log-start'), !info.logging && cmd('log-to'), cmd('break'), info.state === 'open' ? cmd('disconnect') : cmd('connect'), cmd('session-settings'),
+    line, cmd('history'), cmd('config'), info.logging ? cmd('log-stop') : cmd('log-start'), !info.logging && cmd('log-to'), cmd('break'), info.state === 'open' ? cmd('disconnect') : cmd('connect'), cmd('session-settings'),
     line, cmd('split-right'), cmd('split-below'),
     line, { name: 'Right click pastes at once', note: pastes ? 'Ctrl for this menu' : '', on: pastes, run: () => (saveSettings({ rightClick: pastes ? 'menu' : 'paste' }), pastes || toast('Right click pastes now. Hold Ctrl for the menu.')) },
   ]);

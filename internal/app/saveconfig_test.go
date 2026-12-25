@@ -72,6 +72,34 @@ func router(t *testing.T, extra *atomic.Value) int {
 						}
 					}
 				}
+			case "show history", " show history":
+				io.WriteString(c, "  enable\r\n  username lab secret Hunter2\r\n  show version\r\n --More-- ")
+				k, _ := in.ReadByte()
+				io.WriteString(c, "\r          \r")
+				if k != 'q' {
+					io.WriteString(c, "  configure terminal\r\n  show history\r\n")
+				}
+				time.Sleep(300 * time.Millisecond)
+			case "endless":
+				stop := make(chan bool)
+				go func() {
+					for b, _ := in.ReadByte(); b != 3; b, _ = in.ReadByte() {
+					}
+					close(stop)
+				}()
+				for on := true; on; {
+					io.WriteString(c, "secret Hunter3\r\n")
+					select {
+					case <-stop:
+						on = false
+					case <-time.After(20 * time.Millisecond):
+					}
+				}
+			case "reload":
+				io.WriteString(c, "Proceed with reload? [confirm]")
+				b, _ := in.ReadByte()
+				extra.Store(fmt.Sprintf("answered %q", b))
+				io.WriteString(c, "\r\n")
 			case "slow":
 				io.WriteString(c, "one\r\n")
 				time.Sleep(1500 * time.Millisecond)

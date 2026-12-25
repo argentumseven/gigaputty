@@ -1,11 +1,12 @@
 // The settings of one session.
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { api, type AlgorithmCatalog, type AlgorithmSet, type CodePreview, type Passwords, type Session, type StoreCertificate } from './api';
+import { barOptions } from './Buttons';
 import { ColorPick } from './ColorPick';
 import { protocolPorts, protocolsFor } from './commands';
 import { FontPick } from './FontPick';
 import { proxyKinds } from './Import';
-import { attempt, openSession, set, useApp } from './state';
+import { attempt, get, openSession, set, toast, useApp } from './state';
 import { Btn, Field, Ic, IconBtn, Modal, Scale, Select, Switch, Text, type Icon } from './ui';
 
 export const charsets: [string, string][] = [['utf-8', 'UTF-8'], ['iso-8859-1', 'Latin 1'], ['windows-1252', 'Windows 1252'], ['cp437', 'DOS 437'], ['shift_jis', 'Shift JIS'], ['gbk', 'GBK'], ['koi8-r', 'KOI8-R']];
@@ -164,12 +165,16 @@ export function SessionDialog({ first }: { first: Session }) {
   const files = ['sftp', 'ftp', 'ftps'].includes(x.protocol);
   const named = net && x.protocol !== 'raw';
   const missing = net && !ready.host ? 'The address is missing' : x.protocol === 'serial' && !x.serial.device ? 'The port is missing' : '';
-  const save = async (connect: boolean) => {
+  // Making a session never connects to it. It is shown in the list, from where it can be opened.
+  const save = async () => {
     if (missing) return setPage('main');
     const s = await attempt(api.SaveSession(ready, secrets));
     if (!s) return;
-    close();
-    if (connect) void openSession(s.id);
+    if (first.id) return close();
+    const { tabs, panels } = get();
+    const there = Object.values(tabs).some((t) => t.session.id === s.id || (!t.session.id && t.session.host === s.host && t.session.username === s.username && s.protocol !== 'local'));
+    set({ dialog: null, reveal: panels.side ? s.id : null });
+    toast(there ? `${s.name} is saved.` : panels.side ? `${s.name} is created. Double-click it to connect.` : `${s.name} is created. Quick connect finds it.`);
   };
   const once = () => {
     if (missing) return setPage('main');
@@ -182,12 +187,12 @@ export function SessionDialog({ first }: { first: Session }) {
   const sessions = (cfg.sessions ?? []).filter((s) => s.protocol === 'ssh' && s.id !== x.id);
   const jumpName = (j: string) => cfg.sessions?.find((s) => s.id === j)?.name ?? j;
   return (
-    <Modal width={900} title={first.id ? first.name : 'New session'} onClose={leave} onSubmit={() => void save(true)}
+    <Modal width={900} title={first.id ? first.name : 'New session'} onClose={leave} onSubmit={() => void save()}
       foot={<>
         {first.id && !first.source && <Btn onClick={() => set({ popup: { kind: 'confirm', title: `Delete ${first.name}?`, text: 'Its saved password is removed too.', ok: 'Delete', danger: true, run: () => (close(), void attempt(api.DeleteSessions([first.id]))) } })}>Delete…</Btn>}
         <span className="warn" style={{ flex: 1 }}>{missing && page !== 'main' ? missing : ''}</span><Btn onClick={leave}>Cancel</Btn>
         {!first.id && <Btn onClick={once}>Connect without saving</Btn>}
-        <Btn onClick={() => void save(false)}>Save</Btn><Btn pri type="submit">Save and connect</Btn>
+        <Btn pri type="submit">{first.id ? 'Save' : 'Create'}</Btn>
       </>}>
       <div className="pages">
         <nav aria-label="Pages">{pages.filter((p) => p[3]).map(([k, n, icon]) => <button type="button" key={k} className={'nav' + (now === k ? ' y' : '')} aria-current={now === k} onClick={() => setPage(k)}><Ic n={icon} s={14} />{n}</button>)}</nav>
@@ -312,7 +317,7 @@ export function SessionDialog({ first }: { first: Session }) {
             {!files && <>
               <div style={row}>
                 <Field label="Highlighting" style={{ flex: '1 1 220px' }}><Select label="Highlighting" value={x.highlight.mode === 'sets' ? (x.highlight.sets?.[0]?.id ?? '') : x.highlight.mode === 'off' ? 'off' : ''} options={[['', 'Recognize the device'], ['off', 'Off'], ...sets.map((s): [string, string] => [s.id, s.name])]} onChange={(v) => up({ highlight: v === '' ? {} : v === 'off' ? { mode: 'off' } : { mode: 'sets', sets: [{ id: v, level: 3 }] } })} /></Field>
-                <Field label="Button bar" style={{ flex: '1 1 160px' }}><Select label="Button bar" value={x.buttonBar ?? ''} options={[['', 'Fits the device'], ...(cfg.bars ?? []).map((b): [string, string] => [b.id, b.name])]} onChange={(buttonBar) => up({ buttonBar })} /></Field>
+                <Field label="Button bar" style={{ flex: '1 1 160px' }}><Select label="Button bar" value={x.buttonBar ?? ''} options={[['', 'Fits the device'], ...barOptions(cfg.bars ?? [])]} onChange={(buttonBar) => up({ buttonBar })} /></Field>
               </div>
               <div style={row}>
                 <Field label="Font" style={{ flex: '1 1 220px' }}><FontPick value={x.terminal.fontFamily ?? ''} inherit={g.fontFamily || 'JetBrains Mono'} onChange={(fontFamily) => term({ fontFamily: fontFamily || undefined })} /></Field>

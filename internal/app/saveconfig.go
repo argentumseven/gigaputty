@@ -157,13 +157,9 @@ func (t *Tab) capture(ctx context.Context, j *job, commands []string) (string, e
 	defer cancel(nil)
 	r := &capture.Terminal{Send: t.write}
 	t.mu.Lock()
-	if t.conn == nil || t.state != "open" {
+	if err := t.free(t.stream.Current()); err != nil {
 		t.mu.Unlock()
-		return "", errNotConnected
-	}
-	if t.begun != "" {
-		t.mu.Unlock()
-		return "", errors.New("something is typed there without Enter. Run it, or clear the line with Ctrl+U, and try again")
+		return "", err
 	}
 	t.reader, t.onTyped = r, func() { cancel(errTyped) }
 	t.mu.Unlock()

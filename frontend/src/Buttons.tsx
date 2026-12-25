@@ -6,10 +6,10 @@ import { ColorPick } from './ColorPick';
 import { commands, gets, keysOf, usable } from './commands';
 import { MacroEditor } from './macro/MacroEditor';
 import { readAsk, readFor, readIf, readPause, readWait, tokenize, writeAsk, writeFor, writeIf, writePause, writeWait, type Token } from './macro/tokens';
-import { line, openMenu, type MenuItem } from './menu';
+import { head, line, openMenu, type MenuItem, type Option } from './menu';
 import { readable } from './clean';
 import { captured, PatternEditor, patternWords, Sample } from './regex/PatternEditor';
-import { attempt, focused, get, openSession, saveAndOpen, set, targets, toast, useApp, type AppState } from './state';
+import { attempt, focused, get, openSession, saveAndOpen, set, subscribe, targets, toast, useApp, type AppState } from './state';
 import { stackOf, termOf } from './term';
 import { Btn, Field, Ic, IconBtn, Range, Seg, Select, Switch, Text, useFocus } from './ui';
 
@@ -17,14 +17,32 @@ import { Btn, Field, Ic, IconBtn, Range, Seg, Select, Switch, Text, useFocus } f
 
 // Only systems that take the commands. The others get the buttons for the program itself.
 const families: [RegExp, string][] = [
-  [/juniper/, 'juniper'], [/windows/, 'windows'], [/linux|vyos/, 'linux'], [/cisco-asa/, 'cisco-asa'], [/cisco/, 'cisco-ios'], [/arista/, 'arista'],
+  [/juniper/, 'juniper'], [/windows/, 'windows'], [/linux/, 'linux'], [/cisco-asa/, 'cisco-asa'], [/cisco/, 'cisco-ios'], [/arista/, 'arista'],
+  [/paloalto/, 'paloalto'], [/fortinet/, 'fortinet'], [/checkpoint/, 'checkpoint'], [/f5/, 'f5'], [/nokia/, 'nokia'], [/mikrotik/, 'mikrotik'], [/ruckus/, 'ruckus'],
 ];
-export function barFor(s: AppState, t: TabInfo | null): ButtonBar | undefined {
+/** The bar that fits what the device is. */
+function fitting(s: AppState, t: TabInfo | null): ButtonBar | undefined {
   const bars = s.cfg.bars ?? [];
   const kind = t && (t.detected || stackOf(s, t).find((x) => !x.off)?.id);
-  const id = s.barOf[t?.id ?? ''] || t?.session.buttonBar || (kind === t?.detected && t?.bar) || families.find(([re]) => kind && re.test(kind))?.[1] || 'general';
+  const id = (kind === t?.detected && t?.bar) || families.find(([re]) => kind && re.test(kind))?.[1] || 'general';
   return bars.find((b) => b.id === id) ?? bars[0];
 }
+/** The one that was set for this session for good. */
+const fixedBar = (s: AppState, t: TabInfo | null) => (s.cfg.bars ?? []).find((b) => b.id === t?.session.buttonBar);
+/** The bar on screen: picked by hand just now, set for the session, or fitting the device. */
+export function barFor(s: AppState, t: TabInfo | null): ButtonBar | undefined {
+  return (s.cfg.bars ?? []).find((b) => b.id === s.barOf[t?.id ?? '']) ?? fixedBar(s, t) ?? fitting(s, t);
+}
+// A bar that was set for a session is there whenever one goes to it. Another one that was looked at in between does not stay.
+let been: string | undefined;
+subscribe(() => {
+  const s = get();
+  const t = s.ready ? focused(s) : null;
+  if (t?.id === been) return;
+  been = t?.id;
+  if (t && s.barOf[t.id] && fixedBar(s, t)) set({ barOf: without(s.barOf, [t.id]) });
+});
+const without = (o: Record<string, string>, ids: string[]) => Object.fromEntries(Object.entries(o).filter(([k]) => !ids.includes(k)));
 
 /** Sends a web request with the values of a session and tells how it went. */
 export async function request(id: string, tab: string, ask = '') {
@@ -69,6 +87,19 @@ export function asks(b: Button, tabs: string[], s: AppState): boolean {
 }
 export const askChoices: [string, string][] = [['', 'In production and for several sessions'], ['many', 'Only for several sessions'], ['always', 'Always'], ['never', 'Never']];
 
+/** The bars by group, for menus and choices. */
+export function barGroups(bars: ButtonBar[]): [string, ButtonBar[]][] {
+  const out: [string, ButtonBar[]][] = [];
+  for (const b of bars) {
+    const name = b.builtin ? (b.group ?? '') : 'Yours';
+    const g = out.find((x) => x[0] === name);
+    if (g) g[1].push(b);
+    else out.push([name, [b]]);
+  }
+  return out;
+}
+export const barOptions = (bars: ButtonBar[]): Option[] => barGroups(bars).flatMap(([name, list]) => [...(name ? [['', name, { kind: 'head' }] as Option] : []), ...list.map((b): Option => [b.id, b.name])]);
+
 /** The menu that switches between the bars. */
 export function barMenu(at: HTMLElement) {
   const s = get();
@@ -76,15 +107,29 @@ export function barMenu(at: HTMLElement) {
   const key = t?.id ?? '';
   const now = barFor(s, t);
   const own = s.barOf[key];
-  const { [key]: _, ...rest } = s.barOf;
-  const fits = barFor({ ...s, barOf: rest }, t);
-  const bars = s.cfg.bars ?? [];
-  const pick = (b: ButtonBar): MenuItem => ({ name: b.name, on: b.id === now?.id && !!own, run: () => set({ barOf: { ...rest, [key]: b.id } }) });
-  const mine = bars.filter((b) => !b.builtin);
+  const rest = without(s.barOf, [key]);
+  const fits = fitting(s, t);
+  const fixed = fixedBar(s, t);
+  const name = t?.session.name ?? '';
+  const show = (id: string) => set({ barOf: { ...rest, [key]: id } });
+  const pick = (b: ButtonBar): MenuItem => ({ name: b.name, on: b.id === own, mark: b === fixed && <Ic n="pin" s={13} />, run: () => (b === fixed ? set({ barOf: rest }) : show(b.id)) });
+  // It counts for all tabs of this session, from now on.
+  const always = (id: string, text: string) => async () => {
+    const done = await attempt(api.EditSessions([t!.session.id], { buttonBar: id }).then(() => true));
+    if (!done) return;
+    set((x) => ({ barOf: without(x.barOf, Object.values(x.tabs).filter((o) => o.session.id === t!.session.id).map((o) => o.id)) }));
+    toast(text);
+  };
+  const groups = barGroups((s.cfg.bars ?? []).filter((b) => b.id !== 'general'));
+  const general = (s.cfg.bars ?? []).find((b) => b.id === 'general');
   openMenu(at, 'Button bar', [
-    { name: t ? 'Fits the device' : 'General', note: t ? fits?.name : '', on: !own, run: () => set({ barOf: rest }) },
-    line, ...bars.filter((b) => b.builtin).map(pick), mine.length > 0 && line, ...mine.map(pick),
-    line, own && t?.session.id && { name: `Always use it for ${t.session.name}`, icon: 'check', run: () => attempt(api.EditSessions([t.session.id], { buttonBar: own }).then(() => toast(`${t.session.name} always opens with ${now?.name}`))) },
+    fixed && { name: `Set for ${name}`, note: fixed.name, on: !own, run: () => set({ barOf: rest }) },
+    t && { name: 'Fits the device', note: fits?.name, on: fixed ? own === fits?.id : !own, run: () => (fixed && fits ? show(fits.id) : set({ barOf: rest })) },
+    general && fits !== general && pick(general), !t && general && { ...pick(general), on: !own },
+    ...groups.flatMap(([g, list]) => [head(g), ...list.map(pick)]), line,
+    t && now && (!t.session.id ? { name: `Always use ${now.name} here`, note: 'Save the session first', icon: 'pin' as const, off: true }
+      : now === fixed ? { name: `Stop always using ${now.name} for ${name}`, icon: 'pin' as const, run: always('', `${name} opens with the bar that fits the device`) }
+      : { name: `Always use ${now.name} for ${name}`, icon: 'pin' as const, run: always(now.id, `${name} always opens with ${now.name}`) }),
     now && { name: `Edit ${now.name}…`, icon: 'edit', run: () => set({ dialog: { kind: 'buttons', bar: now.id } }) }, { name: 'New bar…', icon: 'plus', run: () => newBar() },
   ]);
 }
@@ -218,6 +263,7 @@ export function Bar() {
   if (!saved) return null;
   const bar = draft?.id === saved.id ? draft : saved;
   const list = bar.buttons ?? [];
+  const fixed = !!t && fixedBar(s, t)?.id === bar.id;
   const open = !s.panels.locked;
   const at = Math.min(sel, list.length - 1);
   const lines = s.panels.lines || 1;
@@ -239,7 +285,7 @@ export function Bar() {
   return (
     <section ref={root} className="tile" aria-label="Button bar" style={{ flex: 'none', padding: 9, gap: 9, ...(open && { boxShadow: 'var(--focus)' }) }}>
       <div className="barline">
-        <button type="button" className="f pick" aria-haspopup="menu" aria-label={`Button bar: ${bar.name}`} title="Switch to another bar" onClick={(e) => barMenu(e.currentTarget)}><span>{bar.name}</span><Ic n="chev" s={11} /></button>
+        <button type="button" className="f pick" aria-haspopup="menu" aria-label={`Button bar: ${bar.name}`} title={fixed ? `${bar.name} is set for ${t!.session.name}. Click to switch to another bar` : 'Switch to another bar'} onClick={(e) => barMenu(e.currentTarget)}>{fixed && <Ic n="pin" s={12} />}<span>{bar.name}</span><Ic n="chev" s={11} /></button>
         <Ribbon bar={bar} unlocked={open} lines={lines} selected={open ? at : -1} onSelect={setSel} onChange={change} />
         <div className="pager" role="group" aria-label="Pages of the button bar" style={{ visibility: pages > 1 ? undefined : 'hidden' }}>
           <span className="flip">
@@ -295,6 +341,8 @@ samples['active-directory'] = samples.windows;
 samples.general = samples['linux-debian'] = samples['linux-redhat'] = samples['linux-other'] = samples.linux;
 samples['cisco-ios-router'] = ['rt#show interfaces Gi0/0/0 | include line protocol|drops', 'GigabitEthernet0/0/0 is up, line protocol is up', '  Input queue: 0/375/0/0 (size/max/drops/flushes); Total output drops: 14', 'rt#'];
 samples['cisco-asa'] = ['fw-01# show nameif', 'Interface                Name                     Security', 'GigabitEthernet0/0       outside                    0', 'GigabitEthernet0/1       inside                   100', 'fw-01# show conn count', '1284 in use, 9120 most used', 'fw-01#'];
+samples['juniper-srx'] = samples.juniper;
+samples.sonic = samples.linux;
 samples.arista = ['leaf-01#show interfaces status', 'Port       Name        Status       Vlan     Duplex Speed  Type', 'Et1        srv-01      connected    10       full   10G    10GBASE-SR', 'leaf-01#'];
 
 const stepColor: Record<string, string> = { ask: 'info', wait: 'warn', if: 'keyword', else: 'keyword', for: 'route', sleep: 'muted', break: 'muted' };
@@ -398,9 +446,13 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
       </header>
       <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 'var(--gap)' }}>
         <nav className="tile hide" aria-label="Bars" style={{ width: 204, flex: 'none', padding: 8, overflow: 'auto' }}>
-          {bars.filter((x) => x.builtin).map((x) => <button type="button" key={x.id} className={'nav' + (x.id === bar.id ? ' y' : '')} style={{ height: 30 }} onClick={() => openBar(x)}>{x.name}</button>)}
-          <div className="g" style={{ padding: '12px 9px 4px' }}>Yours</div>
-          {bars.filter((x) => !x.builtin).map((x) => <button type="button" key={x.id} className={'nav' + (x.id === bar.id ? ' y' : '')} style={{ height: 30 }} onClick={() => openBar(x)}>{x.name}</button>)}
+          {barGroups(bars).map(([name, list]) => (
+            <div key={name} role="group" aria-label={name || undefined} style={{ flex: 'none', display: 'flex', flexDirection: 'column' }}>
+              {name && <div className="g" style={{ padding: '12px 9px 4px' }}>{name}</div>}
+              {list.map((x) => <button type="button" key={x.id} aria-current={x.id === bar.id || undefined} className={'nav' + (x.id === bar.id ? ' y' : '')} style={{ height: 30 }} onClick={() => openBar(x)}>{x.name}</button>)}
+            </div>
+          ))}
+          <div style={{ height: 8, flex: 'none' }} />
           <button type="button" className="nav" style={{ height: 30 }} onClick={() => !dirty ? void attempt(api.SaveBar({ id: '', name: 'New bar', buttons: [freshButton()] })).then((n) => n && (setBar(structuredClone(n)), pickButton(0))) : toast('Save or close first. This bar has changes.', true)}>
             <Ic n="plus" s={12} />New bar
           </button>

@@ -206,6 +206,39 @@ export class Term {
     return null;
   }
 
+  private shown: { dispose(): void }[] = [];
+  /** Goes to a line, counted from the end when there are several of the same, and marks it. */
+  showLine(x: { text: string; after: number } | null): boolean {
+    for (const d of this.shown.splice(0)) d.dispose();
+    const b = this.term.buffer.active;
+    if (!x || !x.text || b.type !== 'normal') return false;
+    let n = x.after;
+    for (let end = b.length - 1; end >= 0; end--) {
+      let y = end;
+      while (y > 0 && b.getLine(y)?.isWrapped) y--;
+      let text = '';
+      for (let k = y; k <= end; k++) text += b.getLine(k)!.translateToString(k === end);
+      if (text.trimEnd() === x.text && n-- === 0) {
+        this.term.scrollToLine(Math.max(0, y - 3));
+        for (let k = y; k <= end; k++) {
+          const m = this.term.registerMarker(k - b.baseY - b.cursorY);
+          const d = m && this.term.registerDecoration({ marker: m, width: this.term.cols, layer: 'bottom', backgroundColor: this.shade });
+          if (m) this.shown.push(m);
+          if (d) this.shown.push(d);
+        }
+        return true;
+      }
+      end = y;
+    }
+    return false;
+  }
+  /** A background for a line that is shown, between that of the terminal and the one of a selection. */
+  private get shade() {
+    const [r, g, b] = (this.term.options.theme?.background ?? '#000000').match(/[\da-f]{2}/gi)!.map((h) => parseInt(h, 16));
+    const to = (r * 3 + g * 6 + b) / 10 > 128 ? 0 : 255;
+    return '#' + [r, g, b].map((c) => Math.round(c + (to - c) * 0.2).toString(16).padStart(2, '0')).join('');
+  }
+
   private still = 0;
   /** Looks whether anything still comes, for the ones that wait for the end of a long command. */
   private heard() {

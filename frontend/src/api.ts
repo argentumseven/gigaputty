@@ -15,7 +15,7 @@ export interface AutomationAttribute { name: string; before?: string; after?: st
 export interface AutomationQuestion { variable: string; label: string; about?: string; kind: string; choices?: string[]; default?: string; required?: boolean; password?: boolean; }
 export interface AutomationView { connections: ConnectionView[] | null; requests: RequestView[] | null; api: APIView; wsl: boolean; problem?: string; }
 export interface Button { id: string; label: string; tooltip?: string; color?: string; action: string; value: string; target?: string; hotkey?: string; ask?: string; confirm?: boolean; }
-export interface ButtonBar { id: string; name: string; builtin?: boolean; buttons: Button[] | null; }
+export interface ButtonBar { id: string; name: string; group?: string; builtin?: boolean; buttons: Button[] | null; }
 export interface Change { address: string; action: string; state: string; id?: string; seconds?: number; attributes?: AutomationAttribute[]; problems?: Problem[]; }
 export interface CodePreview { code: string; until: number; name?: string; issuer?: string; }
 export interface ConfigPlan { commands: string; path: string; exists: string; last?: string; }
@@ -26,6 +26,7 @@ export interface Credential { id: string; name: string; username: string; identi
 export interface CredentialStore { name: string; works: boolean; problem?: string; }
 export interface Detail { output: string; report?: Report; }
 export interface DeviceCommand { title: string; text: string; }
+export interface DeviceHistory { entries: Typed[] | null; prompt: string; }
 export interface Entry { name: string; dir?: boolean; link?: boolean; size: number; time: number; mode: string; }
 export interface Event { t: number; k: string; d: string; }
 export interface Explored { total: number; counts: number[] | null; samples: string[][] | null; attributes: Attribute[] | null; }
@@ -37,6 +38,7 @@ export interface Health { state: string; text: string; }
 export interface HelpEntry { syntax: string; text: string; example?: string; result?: string; }
 export interface HelpSection { title: string; entries: HelpEntry[] | null; }
 export interface HighlightOptions { mode?: string; sets?: RuleSet[]; level?: number; }
+export interface HistoryPlan { sources: Source[] | null; line: string; why?: string; unsure?: boolean; }
 export interface HostKey { host: string; type: string; line: string; }
 export interface HostResult { name: string; state: string; changed: number; steps: Step[] | null; }
 export interface Include { id: string; from?: number; }
@@ -102,6 +104,7 @@ export interface SessionPatch { folder?: string; username?: string; credentialId
 export interface Set { id: string; name: string; description?: string; category?: string; builtin: boolean; wordMode?: boolean; matchCase?: boolean; include?: Include[]; detect?: string; detectOutput?: string; rules: Rule[] | null; samples?: string[]; }
 export interface Settings { appearance: string; accent?: string; terminal: TerminalOptions; highlight: HighlightOptions; overAnsi: boolean; logging: LogOptions; algorithms: string; authorities: AuthorityOptions; keepAlive: KeepAlive; connectSec: number; copyOnSelect: boolean; rightClick: string; middleClick: string; pasteGuard: string; bellStyle: string; confirmClose: boolean; onEnd: string; restoreTabs: boolean; scriptDir?: string; pythonPath?: string; keymap?: Record<string, string>; wordChars: string; vaultLockMin: number; keepLogDays?: number; }
 export interface Snippet { id: string; name: string; folder?: string; body: string; tags?: string[]; }
+export interface Source { name: string; note: string; command: string; }
 export interface State { version: string; dir: string; settings: Settings; folders: string[] | null; sessions: Session[] | null; credentials: Credential[] | null; bars: ButtonBar[] | null; snippets: Snippet[] | null; triggers: Trigger[] | null; vault: Status; shells: LocalShell[] | null; tabs: TabInfo[] | null; recent: Recent[] | null; problems: string[] | null; policy: Policy; }
 export interface Status { mode: string; bound?: boolean; locked: boolean; weak?: boolean; items: number; error?: string; }
 export interface Step { name: string; play?: string; module?: string; state: string; seconds?: number; hidden?: boolean; message?: string; diff?: string; sent?: string[]; output?: string; errors?: string; code?: number; rest?: string; items?: Step[]; }
@@ -114,6 +117,7 @@ export interface TerminalOptions { type?: string; encoding?: string; scrollback?
 export interface TextFile { name: string; text: string; }
 export interface Theme { name: string; colors: Record<string, string> | null; }
 export interface Trigger { id: string; name: string; pattern: string; matchCase?: boolean; action: string; value?: string; cooldownSec?: number; disabled?: boolean; }
+export interface Typed { command: string; user?: string; host?: string; level?: string; path?: string[]; known?: boolean; dir?: string; at?: number; when?: string; refused?: string; cut?: boolean; line?: string; after?: number; }
 export interface Workspace { id: string; name: string; state: string; text: string; at?: string; url?: string; }
 export interface X509Authority { id: string; subject: string; issuer: string; until: number; expired?: boolean; }
 
@@ -128,6 +132,7 @@ export const api = {
   Algorithms: () => call<AlgorithmCatalog>('Algorithms', []),
   Answer: (id: string, answer: unknown) => call<void>('Answer', [id, answer]),
   ApplyPlan: (id: string, workspace: string, name: string, plan: string, typed: string) => call<string>('ApplyPlan', [id, workspace, name, plan, typed]),
+  AskHistory: (tab: string, command: string, sure: boolean) => call<DeviceHistory | null>('AskHistory', [tab, command, sure]),
   Automation: () => call<AutomationView>('Automation', []),
   Certificates: () => call<StoreCertificate[]>('Certificates', []),
   CheckAnswer: (pattern: string, answer: string) => call<string>('CheckAnswer', [pattern, answer]),
@@ -136,6 +141,7 @@ export const api = {
   ClearActivity: () => call<void>('ClearActivity', []),
   ClearKept: (id: string) => call<void>('ClearKept', [id]),
   CloseTab: (tab: string) => call<void>('CloseTab', [tab]),
+  Commands: (tab: string) => call<Typed[]>('Commands', [tab]),
   ConvertKey: (src: string, dst: string, passphrase: string, comment: string) => call<GeneratedKey | null>('ConvertKey', [src, dst, passphrase, comment]),
   DeleteBar: (id: string) => call<void>('DeleteBar', [id]),
   DeleteConnection: (id: string) => call<void>('DeleteConnection', [id]),
@@ -196,6 +202,7 @@ export const api = {
   PickSave: (title: string, name: string) => call<string>('PickSave', [title, name]),
   Plan: (id: string, workspace: string) => call<Plan | null>('Plan', [id, workspace]),
   PlanConfig: (tab: string) => call<ConfigPlan>('PlanConfig', [tab]),
+  PlanHistory: (tab: string) => call<HistoryPlan>('PlanHistory', [tab]),
   PlanLibraries: (folder: string) => call<LibraryPlan | null>('PlanLibraries', [folder]),
   PreviewMacro: (text: string, answers: Record<string, string>) => call<MacroPreview>('PreviewMacro', [text, answers]),
   PublicKey: (path: string) => call<string>('PublicKey', [path]),

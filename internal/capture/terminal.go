@@ -18,8 +18,8 @@ import (
 type Terminal struct {
 	// Send writes to the device.
 	Send func(string) error
-	// Quiet is how long an unfinished line must stay as it is to be a prompt.
-	Quiet time.Duration
+	// Settle is how long an unfinished line must stay as it is to be a prompt.
+	Settle time.Duration
 	// Patience is how long a device may say nothing at all.
 	Patience time.Duration
 
@@ -337,8 +337,8 @@ func (t *Terminal) idle(ctx context.Context, ok func(line string) bool, longest 
 }
 
 func (t *Terminal) quiet() time.Duration {
-	if t.Quiet > 0 {
-		return t.Quiet
+	if t.Settle > 0 {
+		return t.Settle
 	}
 	return 250 * time.Millisecond
 }
@@ -361,6 +361,14 @@ var no = regexp.MustCompile(`(?im)^\s*(?:` +
 	`|error: .*|syntax error.*|unknown command.*|invalid (?:input|command|syntax).*|unrecognized command.*|command (?:fail|not found|authorization failed).*` +
 	`|.*: (?:command )?not found|permission denied.*|command fail\. return code.*|parsing error.*|(?:minor|major|critical): (?:cli|mgmt).*` +
 	`)$`)
+
+// Complaint returns how a device said no in a short answer, or nothing.
+func Complaint(answer string) string {
+	if m := no.FindString(answer); m != "" {
+		return clip(m)
+	}
+	return ""
+}
 
 // Run sends a command and returns what the device answers until its prompt comes
 // back.
@@ -471,6 +479,20 @@ func (t *Terminal) Lines() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.lines
+}
+
+// Quiet is how long nothing has come.
+func (t *Terminal) Quiet() time.Duration {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return time.Since(t.last)
+}
+
+// At tells whether the device waits at this prompt.
+func (t *Terminal) At(prompt string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return same(text(t.line), prompt)
 }
 
 // Leave ends a question for the next page that is still there, so that nobody

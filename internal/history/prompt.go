@@ -1,0 +1,165 @@
+// Package history finds the commands in what a session has shown, with the user
+// and the level of the configuration they were given at, and reads the lists of
+// commands that devices keep themselves. It keeps nothing.
+package history
+
+import (
+	"regexp"
+	"strings"
+)
+
+type kind int
+
+const (
+	shell kind = iota + 1
+	windows
+	cisco // and all that have the same form: name(mode)#
+	junos // the level is in the line before: [edit interfaces]
+	fortios
+	vrp // <name> and [name-GigabitEthernet0/0/1]
+	sros
+	routeros
+	tmsh
+)
+
+// prompt is what a device shows when it waits for a command.
+type prompt struct {
+	kind       kind
+	host, user string
+	mode       string // as it stands in the prompt
+	dir        string
+	sign       string // the character at the end
+	start      int    // where the command begins, in characters
+	command    string
+}
+
+var (
+	reShell    = regexp.MustCompile(`^(?:\([\w.\- ]+\) ?)?(\[?)([\w.\-\\]+)@([\w.\-]+)(?::(~|~?/[^#$%>]*|\d+|)|[ ]([^\]#$%>]*?))? ?\]?([#$%]) ?(.*)$`)
+	reCisco    = regexp.MustCompile(`^(?:RP/\d+/\w+/CPU\d+:)?([\w.\-/@:+]*\w)(?:\(([\w.\-:/ +]+)\))?([#>])\s?(.*)$`)
+	reAruba    = regexp.MustCompile(`^\(([\w.\-]+)\) [*^]{0,2}\[[\w/\-]+\] ?(?:\(([^()]+)\) ?)?([#>])\s?(.*)$`)
+	reFortinet = regexp.MustCompile(`^([\w.\-]+) (?:\(([^()]+)\) )?([#$]) ?(.*)$`)
+	reExtreme  = regexp.MustCompile(`^(?:[*!] ?)*(?:\([^()]*\) ?)?([\w.\-]+)\.\d+ ([#>]) ?(.*)$`)
+	reUserView = regexp.MustCompile(`^<([\w.\-]+)>\s?(.*)$`)
+	reSysView  = regexp.MustCompile(`^\[[~*]?([^\[\]@ ]+)\]\s?(.*)$`)
+	reNokia    = regexp.MustCompile(`^\*?[A-D]:([\w.\-]+)((?:>[\w.\-]+)*)([#$]) ?(.*)$`)
+	reNokiaMD  = regexp.MustCompile(`^\*?[A-D]:([\w.\-]+)@([\w.\-]+)([#$]) ?(.*)$`)
+	reMikrotik = regexp.MustCompile(`^\[([\w.\-+]+)@([^\]]+)\] (?:<SAFE> ?)?(/?[\w/\- ]*?)(>) ?(.*)$`)
+	reF5       = regexp.MustCompile(`^([\w.\-]+)@\(([^()]*)\)(?:\([^()]*\))*\((tmos[^()]*|cfg[^()]*)\)(#) ?(.*)$`)
+	reExpert   = regexp.MustCompile(`^\[(Expert)@([\w.\-]+):\d+\](#) ?(.*)$`)
+	rePower    = regexp.MustCompile(`^(?:\[([\w.\-]+)\]: )?PS ([^<>|]+)(>) ?(.*)$`)
+	reCmd      = regexp.MustCompile(`^(?:([\w.\-\\]+)@([\w.\-]+) )?([A-Za-z]:\\[^<>|]*)(>) ?(.*)$`)
+
+	haState  = regexp.MustCompile(`^(?:active|passive|non-functional|suspended|initial|tentative|active-primary|active-secondary)`)
+	question = regexp.MustCompile(`(?i)(?:login|user ?name|password|passcode|passphrase)[^:]{0,40}:\s*$|\?\s*$|[\[(](?:y(?:es)?/n(?:o)?|confirm)[^\])]*[\])]:?\s*$|--\s*more\s*--|\((?:END|more)`)
+)
+
+// read tells whether a line has the form of a prompt, with or without a command.
+// Text can have it by chance, so more than the form is needed to believe it.
+func read(line string) (p prompt, ok bool) {
+	if !strings.ContainsAny(line, "#>$%]") {
+		return p, false
+	}
+	rest := func(k kind, sign, command string) (prompt, bool) {
+		p.kind, p.sign = k, sign
+		p.start = len([]rune(line)) - len([]rune(command))
+		p.command = strings.TrimSpace(command)
+		return p, true
+	}
+	switch line[0] {
+	case '<':
+		if m := reUserView.FindStringSubmatch(line); m != nil {
+			p.host = m[1]
+			return rest(vrp, ">", m[2])
+		}
+		return p, false
+	case '[':
+		if m := reExpert.FindStringSubmatch(line); m != nil {
+			p.user, p.host = "root", m[2]
+			return rest(shell, m[3], m[4])
+		}
+		if m := reMikrotik.FindStringSubmatch(line); m != nil {
+			p.user, p.host, p.mode = m[1], m[2], strings.TrimSpace(m[3])
+			return rest(routeros, m[4], m[5])
+		}
+		if m := reShell.FindStringSubmatch(line); m != nil && m[1] != "" {
+			break
+		}
+		if m := rePower.FindStringSubmatch(line); m != nil {
+			break
+		}
+		if m := reSysView.FindStringSubmatch(line); m != nil {
+			p.host = m[1] // with the view behind it, which only the name tells apart
+			return rest(vrp, "]", m[2])
+		}
+	case '(':
+		if m := reAruba.FindStringSubmatch(line); m != nil {
+			p.host, p.mode = m[1], strings.Trim(m[2], " ")
+			return rest(cisco, m[3], m[4])
+		}
+	}
+	if m := rePower.FindStringSubmatch(line); m != nil {
+		p.host, p.dir = m[1], m[2]
+		return rest(windows, m[3], m[4])
+	}
+	if m := reCmd.FindStringSubmatch(line); m != nil {
+		p.user, p.host, p.dir = m[1], m[2], m[3]
+		return rest(windows, m[4], m[5])
+	}
+	if m := reF5.FindStringSubmatch(line); m != nil {
+		p.user, p.host, p.mode = m[1], m[2], m[3]
+		return rest(tmsh, m[4], m[5])
+	}
+	if m := reNokiaMD.FindStringSubmatch(line); m != nil {
+		p.user, p.host = m[1], m[2]
+		return rest(sros, m[3], m[4])
+	}
+	if m := reNokia.FindStringSubmatch(line); m != nil {
+		p.host, p.mode = m[1], strings.TrimPrefix(m[2], ">")
+		return rest(sros, m[3], m[4])
+	}
+	if m := reShell.FindStringSubmatch(line); m != nil {
+		// A router with "user@host#" has no folder, and its commands stand behind a blank as well.
+		bare := m[4] == "" && m[5] == "" && m[1] == "" && !strings.Contains(line, ":")
+		if !bare || m[6] != "#" {
+			p.user, p.host, p.dir = m[2], m[3], strings.TrimSpace(m[4]+m[5])
+			return rest(shell, m[6], m[7])
+		}
+	}
+	if m := reExtreme.FindStringSubmatch(line); m != nil {
+		p.host = m[1]
+		return rest(cisco, m[2], m[3])
+	}
+	if m := reCisco.FindStringSubmatch(line); m != nil {
+		p.host, p.mode = m[1], m[2]
+		if user, host, ok := strings.Cut(p.host, "@"); ok {
+			p.user, p.host = user, host
+			if haState.MatchString(p.mode) {
+				p.mode = ""
+			}
+			return rest(junos, m[3], m[4])
+		}
+		return rest(cisco, m[3], m[4])
+	}
+	if m := reFortinet.FindStringSubmatch(line); m != nil {
+		p.host, p.mode = m[1], m[2]
+		return rest(fortios, m[3], m[4])
+	}
+	return p, false
+}
+
+// IsPrompt tells whether a device waits for a command: the line is a prompt with
+// nothing behind it.
+func IsPrompt(line string) bool {
+	line = strings.TrimRight(line, " ")
+	if line == "" || question.MatchString(line) {
+		return false
+	}
+	p, ok := read(line)
+	if !ok {
+		p, ok = read(line + " ")
+	}
+	return ok && p.command == ""
+}
+
+// Asks tells whether the line is a question that Enter would answer.
+func Asks(line string) bool { return question.MatchString(strings.TrimRight(line, " ")) }
