@@ -40,7 +40,11 @@ html,body,#root{height:100%}body{overflow:hidden}
 .app .rowtools{display:none;padding-right:4px}.app .row:hover .rowtools,.app .row:focus-within .rowtools{display:flex}
 .critical{color:var(--critical)}.bad{color:var(--bad)}.warn{color:var(--warn)}.good{color:var(--good)}.expected{color:var(--expected)}.info{color:var(--info)}.muted{color:var(--muted)}.address{color:var(--address)}.netmask{color:var(--netmask)}.interface{color:var(--interface)}.vlan{color:var(--vlan)}.route{color:var(--route)}.protocol{color:var(--protocol)}.identity{color:var(--identity)}.user{color:var(--user)}.number{color:var(--number)}.time{color:var(--time)}.keyword{color:var(--keyword)}.command{color:var(--command)}.string{color:var(--string)}.comment{color:var(--comment)}.prompt{color:var(--prompt)}
 .app .pop{background:var(--bg);isolation:isolate}.app .pop::before{content:'';position:absolute;inset:0;z-index:-1;background:var(--side);border-radius:inherit}
-.app .filepair{container-type:inline-size}.app .filepair>section{container-type:inline-size}@container (max-width:470px){.app .mode{display:none}}
+.app .filepair{container-type:inline-size}.app .filepair>section{container-type:inline-size}
+.app .filelist{flex:1;min-height:0;overflow:auto;border-top:1px solid var(--line);user-select:none}.app .filelist .heads,.app .filelist [role=option]{display:grid;grid-template-columns:16px minmax(0,1fr) 66px 104px 78px;gap:12px;align-items:center;height:27px;padding:0 11px;border-bottom:1px solid var(--line);white-space:nowrap;cursor:default}
+.app .filelist .heads{position:sticky;top:0;z-index:1;background:color-mix(in srgb,var(--ink) 6%,var(--field));color:var(--sub);font-size:12.5px}.app .filelist .num{text-align:right;justify-content:flex-end;font-variant-numeric:tabular-nums}
+.app .filelist .heads button{display:flex;align-items:center;gap:6px;height:26px;color:inherit;font:inherit}.app .filelist .heads button:hover{color:var(--ink)}.app .filelist .heads i{border:4px solid transparent;flex:none}.app .filelist .heads .up{border-bottom-color:currentColor;margin-top:-4px}.app .filelist .heads .down{border-top-color:currentColor;margin-top:4px}
+@container (max-width:470px){.app .mode{display:none}.app .filelist .heads,.app .filelist [role=option]{grid-template-columns:16px minmax(0,1fr) 66px 104px}}
 .overlay:focus{outline:none}
 .app .crit{flex:none;font-size:11.5px;font-weight:700;line-height:17px;white-space:nowrap;font-variant-numeric:tabular-nums;color:color-mix(in oklab,var(--lv) 66%,var(--ink))}
 .app .crit>span{font-weight:500;opacity:.78}

@@ -1,5 +1,6 @@
 import { stateLed } from './Tiles';
 import { useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { api, type Session } from './api';
 import { colorOf } from './colors';
 import { askColor } from './ColorPick';
@@ -184,9 +185,19 @@ export function Sidebar() {
     if (t) (focusTab(t.id), termOf(t.id)?.term.focus());
     else openAll(l);
   };
+  // Of a long list only the rows near what is seen are drawn, all of them while one is dragged.
+  const [near, setNear] = useState(0);
+  const long = rows.length > 400 && !s.carry;
+  const from = long ? Math.min(near, rows.length - 200) : 0;
+  const till = long ? from + 200 : rows.length;
+  const toRow = (n: number) => {
+    const m = Math.max(0, Math.min(rows.length - 1, n));
+    if (m < from || m >= till) flushSync(() => setNear(Math.max(0, m - 80)));
+    list.current?.querySelector<HTMLElement>(`[data-row="${m}"]`)?.focus();
+  };
   const keys = (e: React.KeyboardEvent, i: number) => {
     const r = rows[i];
-    const to = (n: number) => (list.current?.querySelectorAll<HTMLElement>('[data-row]')[Math.max(0, Math.min(rows.length - 1, n))]?.focus(), e.preventDefault());
+    const to = (n: number) => (toRow(n), e.preventDefault());
     if (e.key === 'ArrowDown') to(i + 1);
     else if (e.key === 'ArrowUp') to(i - 1);
     else if (e.key === 'Home') to(0);
@@ -234,17 +245,18 @@ export function Sidebar() {
       <form onSubmit={(e) => (e.preventDefault(), find && go())} style={{ display: 'flex', gap: 5, padding: 9, alignItems: 'center' }}>
         <input
           ref={field} className="f" aria-label="Filter sessions or connect to an address" placeholder="Filter or address" value={find} spellCheck={false} autoComplete="off" style={{ height: 29, flex: 1 }} onChange={(e) => setFind(e.target.value)}
-          onKeyDown={(e) => (e.key === 'ArrowDown' ? (e.preventDefault(), list.current?.querySelector<HTMLElement>('[data-row]')?.focus()) : e.key === 'Escape' && find && (e.stopPropagation(), setFind('')))}
+          onKeyDown={(e) => (e.key === 'ArrowDown' ? (e.preventDefault(), toRow(0)) : e.key === 'Escape' && find && (e.stopPropagation(), setFind('')))}
         />
         <Btn icon="plus" label="New session or folder" style={{ padding: 0, width: 29, justifyContent: 'center', flex: 'none' }} onClick={add} />
         <IconBtn icon="left" label="Hide the session list" onClick={() => set({ panels: { ...s.panels, side: false } })} />
       </form>
       <div
-        ref={list} className="tree" style={{ flex: 1, overflow: 'auto', padding: '0 6px 8px' }} {...drop(null)} onClick={(e) => e.target === e.currentTarget && setPicked([])}
+        ref={list} className="tree" onScroll={(e) => setNear(Math.max(0, Math.floor(e.currentTarget.scrollTop / 27 / 20) * 20 - 80))} style={{ flex: 1, overflow: 'auto', padding: '0 6px 8px' }} {...drop(null)} onClick={(e) => e.target === e.currentTarget && setPicked([])}
         onContextMenu={(e) => e.target === e.currentTarget && (e.preventDefault(), openMenu(e, 'Sessions', [{ name: 'New session…', icon: 'plus', run: () => newSession() }, { name: 'New folder…', icon: 'folder', run: () => newFolder() }, { name: 'Import sessions…', icon: 'files', run: () => set({ dialog: { kind: 'import' } }) }]))}
       >
-        {rows.map((r, i) => r.f ? (
-          <button type="button" key={r.key} data-row className={'row' + (over === r.f.path ? ' over' : '')} aria-expanded={!!words.length || !closed[r.f.path]} style={{ paddingLeft: 6 + r.d * 14, color: 'var(--sub)' }} onKeyDown={(e) => keys(e, i)} onClick={() => fold(r.f.path, !closed[r.f.path])} onContextMenu={(e) => (e.preventDefault(), folderMenu(e, r.f))} {...drop(r.f.path)}>
+        {from > 0 && <div style={{ height: from * 27 }} />}
+        {rows.slice(from, till).map((r, k) => [r, from + k] as const).map(([r, i]) => r.f ? (
+          <button type="button" key={r.key} data-row={i} className={'row' + (over === r.f.path ? ' over' : '')} aria-expanded={!!words.length || !closed[r.f.path]} style={{ paddingLeft: 6 + r.d * 14, color: 'var(--sub)' }} onKeyDown={(e) => keys(e, i)} onClick={() => fold(r.f.path, !closed[r.f.path])} onContextMenu={(e) => (e.preventDefault(), folderMenu(e, r.f))} {...drop(r.f.path)}>
             <Ic n={closed[r.f.path] && !words.length ? 'chevr' : 'chev'} s={11} />
             <Ic n="folder" s={14} />
             <span>{r.f.name}</span>
@@ -254,7 +266,7 @@ export function Sidebar() {
           const tabs = open.filter((t) => t.session.id === x.id);
           return (
             <button type="button"
-              key={r.key} data-row draggable className={'row' + (picked.includes(x.id) || x === first ? ' picked' : tabs.length ? ' used' : '')} title={[x.name, [x.username, x.host].filter(Boolean).join('@'), x.notes].filter(Boolean).join('\n')} style={{ paddingLeft: 9 + r.d * 14 }}
+              key={r.key} data-row={i} draggable className={'row' + (picked.includes(x.id) || x === first ? ' picked' : tabs.length ? ' used' : '')} title={[x.name, [x.username, x.host].filter(Boolean).join('@'), x.notes].filter(Boolean).join('\n')} style={{ paddingLeft: 9 + r.d * 14 }}
               onClick={(e) => pick(e, x)} onDoubleClick={() => enter(x)} onKeyDown={(e) => keys(e, i)}
               onContextMenu={(e) => (e.preventDefault(), picked.includes(x.id) || setPicked([x.id]), sessionMenu(e, chosen(x)))}
               onDragStart={(e) => (e.dataTransfer.setData('text/plain', x.name), (e.dataTransfer.effectAllowed = 'copyMove'), setTimeout(() => set({ carry: chosen(x).map((y) => y.id) })))} onDragEnd={() => (set({ carry: null }), setOver(null))}
@@ -266,6 +278,7 @@ export function Sidebar() {
             </button>
           );
         })())}
+        {till < rows.length && <div style={{ height: (rows.length - till) * 27 }} />}
         {!sessions.length && <p className="g" style={{ padding: '4px 8px' }}>Saved sessions appear here. Type an address above and press Enter to connect right away.</p>}
         {!sessions.length && <div style={{ padding: '0 8px' }}><Btn icon="folder" onClick={() => set({ dialog: { kind: 'import' } })}>Import sessions…</Btn></div>}
         {words.length > 0 && !hits.length && <p className="g" style={{ padding: '4px 8px' }}>{address ? `Enter connects to ${find}.` : 'Nothing found.'}</p>}

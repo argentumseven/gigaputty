@@ -194,8 +194,12 @@ func (a *App) tidy(now time.Time) {
 	}
 	if old != nil {
 		n, _ := a.DeleteLogs(old)
+		text := fmt.Sprintf("%d old logs were deleted, as the settings say", n)
+		if n == 1 {
+			text = "One old log was deleted, as the settings say"
+		}
 		if n > 0 {
-			a.shell.Emit("notice", map[string]string{"text": fmt.Sprintf("%d old logs were deleted, as the settings say", n)})
+			a.shell.Emit("notice", map[string]string{"text": text})
 		}
 	}
 }

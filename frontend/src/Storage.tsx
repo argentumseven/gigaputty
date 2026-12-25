@@ -8,7 +8,7 @@ import { Btn, Table } from './ui';
 /** What it is, how much of it there can be, and what empties it: a question, or the page where it is. */
 const kinds: Record<string, { name: string; limit: string; ask?: string; page?: string }> = {
   logs: { name: 'Logs of sessions', limit: 'Until you delete them', page: 'logging' },
-  activity: { name: 'Record of other tools', limit: '4 MB, then the oldest goes', ask: 'Who started which job, plan or change from here is forgotten.' },
+  activity: { name: 'Activity log of other tools', limit: '4 MB, then the oldest goes', ask: 'Who started which job, plan or change from here is forgotten.' },
   crashes: { name: 'Reports of crashes', limit: 'The last five', ask: 'They only help to find out why the program ended on its own.' },
   hosts: { name: 'Known hosts', limit: 'Until you forget them', page: 'hosts' },
   authorities: { name: 'Trusted authorities', limit: 'Until you forget them', page: 'authorities' },

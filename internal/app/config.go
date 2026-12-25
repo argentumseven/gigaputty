@@ -23,8 +23,12 @@ import (
 
 // SaveSettings stores the global settings and applies them to open tabs.
 func (a *App) SaveSettings(s model.Settings) error {
+	days := a.settings().KeepLogDays
 	err := a.changed("settings", a.store.SaveSettings(s))
 	a.refresh()
+	if err == nil && s.KeepLogDays > 0 && s.KeepLogDays != days {
+		a.tidy(time.Now())
+	}
 	return err
 }
 

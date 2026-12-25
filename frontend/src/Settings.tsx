@@ -34,7 +34,7 @@ export function SettingsDialog({ first }: { first: string }) {
   const put = (p: Partial<Values>) => saveSettings(p);
   const term = (p: Partial<Values['terminal']>) => put({ terminal: { ...t, ...p } });
   const keepLogs = (n: number) => (n && (!v.keepLogDays || n < v.keepLogDays)
-    ? set({ popup: { kind: 'confirm', title: `Keep logs for ${n} days?`, text: `Logs that were last written more than ${n} days ago are deleted, soon after each start and then once a day. That includes the ones that are here now.`, ok: 'Delete old logs', danger: true, run: () => put({ keepLogDays: n }) } })
+    ? set({ popup: { kind: 'confirm', title: `Keep logs for ${n} days?`, text: `Logs that were last written more than ${n} days ago are deleted, now and from then on every day. Files that something else wrote are left alone.`, ok: 'Delete old logs', danger: true, run: () => put({ keepLogDays: n }) } })
     : put({ keepLogDays: n || undefined }));
   const log = (p: Partial<Values['logging']>) => put({ logging: { ...v.logging, ...p } });
   return (
@@ -159,7 +159,7 @@ function LogFiles() {
           ]}
         />
       </>}
-      <div className="entry"><span style={{ flex: 1 }}>Record of what was done with other tools <span className="g">{all.activity ? bytes(all.activity) : 'is empty'}</span></span><Btn disabled={!all.activity} onClick={() => set({ popup: { kind: 'confirm', title: 'Empty the record?', text: 'Who started which job, plan or change from here is forgotten.', ok: 'Empty it', danger: true, run: () => void attempt(api.ClearActivity()).then(read) } })}>Empty it…</Btn></div>
+      <div className="entry"><span style={{ flex: 1 }}>Activity log of other tools <span className="g">{all.activity ? bytes(all.activity) : 'is empty'}</span></span><Btn disabled={!all.activity} onClick={() => set({ popup: { kind: 'confirm', title: 'Empty the record?', text: 'Who started which job, plan or change from here is forgotten.', ok: 'Empty it', danger: true, run: () => void attempt(api.ClearActivity()).then(read) } })}>Empty it…</Btn></div>
       <span className="g">Deleting removes the files from the disk. It does not overwrite what lay there: on a disk that is not encrypted, special tools can sometimes still find parts of it.</span>
     </>
   );

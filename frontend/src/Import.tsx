@@ -135,7 +135,7 @@ export function ImportDialog() {
           {Check([x.id], x.name)}
           <span style={{ ...cut, flex: '0 0 190px' }}>{x.name}</span>
           <span className="g" style={{ ...cut, flex: 1 }}>{x.protocol} {[x.username, x.host || x.serial.device].filter(Boolean).join('@')}{x.port ? `:${x.port}` : ''}{x.ssh.jump?.length ? ` through ${x.ssh.jump.map((j) => names.get(j) ?? j).join(', ')}` : ''}{x.ssh.forwards?.length ? `, ${x.ssh.forwards.length} ${x.ssh.forwards.length === 1 ? 'tunnel' : 'tunnels'}` : ''}</span>
-          <span className="g" style={{ ...cut, maxWidth: 150 }}>{there(x.id) ? 'already here' : x.folder}</span>
+          <span className="g" style={{ ...cut, flex: '0 0 130px' }}>{there(x.id) ? 'already here' : x.folder}</span>
         </label>
       )), true)}
       {(r.proxies ?? []).filter((p) => p.sessions?.some((id) => !off.has(id))).map((p) => {

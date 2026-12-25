@@ -157,6 +157,7 @@ function Log() {
     <section className="tile" aria-label="Activity log" style={{ flex: 1 }}>
       <Head title="Activity log" sub="What was done with other tools, and what programs did here. Tokens and passwords from the vault are never in it."><Text label="Filter" placeholder="Filter" value={find} onChange={setFind} style={{ width: 200, height: 29 }} /></Head>
       <div style={{ flex: 1, overflow: 'auto' }}>
+        {shown.length > 0 && <div className="g" style={{ ...grid(cols), position: 'sticky', top: 0, zIndex: 1, padding: '6px 14px', fontSize: 12.5, borderBottom: '1px solid var(--line)', background: 'color-mix(in srgb,var(--ink) 6%,var(--field))' }}><span>When</span><span>With</span><span>What</span><span>Where</span><span>Result</span></div>}
         {shown.map((a, i) => <div key={i} style={{ ...grid(cols), alignItems: 'start', padding: '8px 14px', borderBottom: '1px solid var(--line)', overflowWrap: 'anywhere' }}><span className="g" title={new Date(a.time).toLocaleString()}>{ago(a.time)}</span><strong style={{ fontWeight: 600 }}>{a.source}</strong><span>{a.what}</span><span>{a.target}</span><span className={a.failed ? 'bad' : 'g'}>{a.result}</span></div>)}
         {list && !shown.length && <p className="g" style={{ padding: '4px 14px' }}>{find ? 'Nothing found.' : 'Nothing has happened yet.'}</p>}
       </div>

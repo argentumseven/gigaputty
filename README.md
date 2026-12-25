@@ -59,7 +59,7 @@ Settings, *Storage* lists all that is kept, with its size and how long it stays:
 | What | Limit |
 | --- | --- |
 | Logs of sessions | none, or deleted after a time that you choose in *Logs* |
-| Record of what other tools did | 4 MB, then the oldest goes |
+| Activity log of other tools | 4 MB, then the oldest goes |
 | Reports of crashes | the last five |
 | Recently opened | the last 30 |
 | Known hosts, authorities, passwords, sessions | until you remove them; a password goes with its session |

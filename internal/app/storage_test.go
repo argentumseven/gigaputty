@@ -123,7 +123,6 @@ func TestTidy(t *testing.T) {
 	if err := a.SaveSettings(s); err != nil {
 		t.Fatal(err)
 	}
-	a.tidy(now)
 	if isFile(old) || !isFile(young) || !isFile(mine[3]) || index() != "young far" {
 		t.Fatal(isFile(old), isFile(young), isFile(mine[3]), index())
 	}

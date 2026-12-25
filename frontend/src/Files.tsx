@@ -1,7 +1,7 @@
 // Files on this computer and on the server of a tab, side by side. Works the
 // same over SFTP, FTP and FTPS. Devices without them get SCP, TFTP and the
 // transfers through the terminal.
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Entry, type Listing, type TabInfo } from './api';
 import { copy, when } from './bridge';
 import { attempt, focused, set, toast, useApp } from './state';
@@ -45,13 +45,27 @@ function useSide(read: ((dir: string) => Promise<Listing>) | null, key: string):
   return { list, error, busy, picked, open, pick };
 }
 
+/** As in the styles. */
+const rowHeight = 27;
+const drawn = 180;
+
 function Column({ name, side, activate, onDrop, mine }: { name: string; side: Side; activate: (e: Entry) => void; onDrop: () => void; mine: 'local' | 'remote' }) {
   const [path, setPath] = useState('');
   const [over, setOver] = useState(false);
   const last = useRef(0);
   const { list, picked } = side;
   useEffect(() => setPath(list?.path ?? ''), [list?.path]);
-  const entries = list?.entries ?? [];
+  const [sort, setSort] = useState<{ by: 'name' | 'size' | 'time'; down: boolean }>({ by: 'name', down: false });
+  // Folders stay on top, whatever the order.
+  const entries = useMemo(() => (list?.entries ?? []).toSorted((a, b) => Number(b.dir) - Number(a.dir) || (sort.by === 'name' ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a[sort.by] - b[sort.by]) * (sort.down ? -1 : 1)), [list, sort]);
+  // Only the rows near what is seen are drawn: a folder of logs can hold thousands of files.
+  const [from, setFrom] = useState(0);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { box.current?.scrollTo(0, 0); setFrom(0); }, [list?.path, sort]);
+  // The first click on a size or a time shows the largest or the newest.
+  const heading = (by: typeof sort.by, text: string) => (
+    <button type="button" className={by === 'size' ? 'num' : undefined} aria-label={`Sort by ${text.toLowerCase()}`} aria-pressed={sort.by === by} onClick={() => (setSort({ by, down: sort.by === by ? !sort.down : by !== 'name' }), (last.current = 0))}>{text}{sort.by === by && <i className={sort.down ? 'down' : 'up'} />}</button>
+  );
   const click = (e: React.MouseEvent, i: number) => {
     const n = entries[i].name;
     if (e.shiftKey) side.pick(entries.slice(Math.min(last.current, i), Math.max(last.current, i) + 1).map((x) => x.name));
@@ -71,29 +85,30 @@ function Column({ name, side, activate, onDrop, mine }: { name: string; side: Si
         <Text mono label={`Folder on ${name}`} value={path} onChange={setPath} style={{ height: 28, fontSize: 12.5 }} />
         <IconBtn icon="again" size={27} label={`${name}: read again`} onClick={() => side.open(list?.path ?? '')} />
       </form>
-      <div className="g" style={{ ...cols, borderTop: '1px solid var(--line)' }}><span /><span>Name</span><span style={{ textAlign: 'right' }}>Size</span><span>Changed</span><span className="mode">Mode</span></div>
-      <div role="listbox" aria-multiselectable aria-label={`Files on ${name}`} style={{ flex: 1, overflow: 'auto', opacity: side.busy ? 0.6 : 1, userSelect: 'none' }}>
+      <div ref={box} className="filelist" onScroll={(e) => setFrom(Math.max(0, Math.floor(e.currentTarget.scrollTop / rowHeight / 20) * 20 - 40))} style={{ opacity: side.busy ? 0.6 : 1 }}>
+        <div className="heads"><span />{heading('name', 'Name')}{heading('size', 'Size')}{heading('time', 'Changed')}<span className="mode">Mode</span></div>
+        <div role="listbox" aria-multiselectable aria-label={`Files on ${name}`} style={{ paddingTop: from * rowHeight, paddingBottom: Math.max(0, entries.length - from - drawn) * rowHeight }}>
         {side.error && <p className="bad" style={{ padding: '4px 12px', overflowWrap: 'anywhere' }}>{side.error}</p>}
-        {entries.map((e, i) => (
+        {entries.slice(from, from + drawn).map((e, k) => (
           <div
             key={e.name} role="option" aria-selected={picked.includes(e.name)} tabIndex={0} draggable
-            onClick={(v) => click(v, i)} onDoubleClick={() => activate(e)} onKeyDown={(v) => v.key === 'Enter' && activate(e)}
+            aria-posinset={from + k + 1} aria-setsize={entries.length} onClick={(v) => click(v, from + k)} onDoubleClick={() => activate(e)} onKeyDown={(v) => v.key === 'Enter' && activate(e)}
             onDragStart={(v) => (v.dataTransfer.setData(`x-gp/${mine}`, '1'), (v.dataTransfer.effectAllowed = 'copy'), picked.includes(e.name) || side.pick([e.name]))}
-            style={{ ...cols, background: picked.includes(e.name) ? 'var(--sel)' : undefined }}
+            style={{ background: picked.includes(e.name) ? 'var(--sel)' : undefined }}
           >
             <span className={e.dir ? 'info' : 'g'} style={{ display: 'flex' }}><Ic n={e.dir ? 'folder' : 'files'} s={13} /></span>
             <span title={e.name} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{e.name}{e.link && <span className="g"> →</span>}</span>
-            <span className="g" style={{ textAlign: 'right' }}>{e.dir ? '' : size(e.size)}</span>
+            <span className="g num">{e.dir ? '' : size(e.size)}</span>
             <span className="g" style={{ overflow: 'hidden' }}>{when(e.time)}</span>
             <span className="g m mode" style={{ fontSize: 11.5 }}>{e.mode}</span>
           </div>
         ))}
+        </div>
         {list && !entries.length && !side.error && <p className="g" style={{ padding: '4px 12px' }}>Empty folder.</p>}
       </div>
     </section>
   );
 }
-const cols: CSSProperties = { display: 'grid', gridTemplateColumns: '16px minmax(0,1fr) 62px 98px auto', gap: 8, alignItems: 'center', height: 27, padding: '0 11px', borderBottom: '1px solid var(--line)', whiteSpace: 'nowrap', cursor: 'default' };
 
 export function Files({ tab }: { tab: TabInfo }) {
   const jobs = useApp((s) => s.jobs);
