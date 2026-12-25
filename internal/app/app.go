@@ -58,13 +58,14 @@ type App struct {
 	rules    *keywords.Library
 	hosts    *transport.HostStore
 
-	mu       sync.Mutex
-	tabs     map[string]*Tab
-	asks     map[string]chan json.RawMessage
-	stopKey  context.CancelFunc // ends the making of a key on a security key
-	jobs     map[string]*job
-	triggers []*trigger
-	sftps    map[*transport.SSHClient]*sftp.Client
+	refreshMu sync.Mutex
+	mu        sync.Mutex
+	tabs      map[string]*Tab
+	asks      map[string]chan json.RawMessage
+	stopKey   context.CancelFunc // ends the making of a key on a security key
+	jobs      map[string]*job
+	triggers  []*trigger
+	sftps     map[*transport.SSHClient]*sftp.Client
 
 	servers     map[string]*serve.Server
 	serverStart map[string]time.Time
@@ -294,6 +295,23 @@ type job struct {
 // start runs fn in the background and reports its progress as "job" events.
 func (a *App) start(ctx context.Context, tab, kind, name string, fn func(ctx context.Context, j *job) error) *job {
 	ctx, cancel := context.WithCancel(ctx)
+	// Tie queued and running work to this attempt even if a tab ID is reused.
+	var detach func() bool
+	if tab != "" {
+		if t, err := a.tab(tab); err == nil {
+			t.mu.Lock()
+			life := t.life
+			t.mu.Unlock()
+			if life != nil {
+				detach = context.AfterFunc(life, cancel)
+				if life.Err() != nil {
+					cancel()
+				}
+			}
+		} else {
+			cancel()
+		}
+	}
 	j := &job{ID: store.NewID(), Tab: tab, Name: name, Kind: kind, State: "running", Start: time.Now(), cancel: cancel, ended: make(chan struct{})}
 	a.mu.Lock()
 	a.jobs[j.ID] = j
@@ -301,7 +319,13 @@ func (a *App) start(ctx context.Context, tab, kind, name string, fn func(ctx con
 	a.shell.Emit("job", *j)
 	go func() {
 		defer cancel()
-		err := fn(ctx, j)
+		if detach != nil {
+			defer detach()
+		}
+		err := ctx.Err()
+		if err == nil {
+			err = fn(ctx, j)
+		}
 		a.mu.Lock()
 		delete(a.jobs, j.ID)
 		switch {

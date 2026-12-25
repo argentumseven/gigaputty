@@ -68,6 +68,7 @@ export class Term {
   private webgl: WebglAddon | null = null;
   private started = false;
   private queue = '';
+  private queuedFor = 0;
   private busy = false;
   private ackN = 0;
   private lookKey = '';
@@ -250,6 +251,10 @@ export class Term {
   }
   /** Keys go out one call at a time, so that they arrive in order. */
   input(data: string) {
+    const generation = get().tabs[this.tab]?.generation;
+    if (!generation) return;
+    if (this.queuedFor !== generation) this.queue = '';
+    this.queuedFor = generation;
     this.queue += data;
     if (!this.busy) void this.flush();
   }
@@ -259,7 +264,7 @@ export class Term {
       const d = this.queue;
       this.queue = '';
       try {
-        await api.Input(this.tab, d);
+        await api.InputAt(this.tab, this.queuedFor, d);
       } catch {
         // Typing into a closed connection is no error worth showing.
       }

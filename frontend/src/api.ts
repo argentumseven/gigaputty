@@ -44,7 +44,7 @@ export interface HistoryPlan { sources: Source[] | null; line: string; why?: str
 export interface HostKey { host: string; type: string; line: string; }
 export interface HostResult { name: string; state: string; changed: number; steps: Step[] | null; }
 export interface Include { id: string; from?: number; }
-export interface Info { protocol: string; remote: string; local?: string; serverVersion?: string; kex?: string; hostKeyAlgo?: string; hostKeySha256?: string; cipherIn?: string; cipherOut?: string; macIn?: string; macOut?: string; banner?: string; weak?: string[]; postQuantum?: boolean; encrypted: boolean; }
+export interface Info { peer?: string; protocol: string; remote: string; local?: string; serverVersion?: string; kex?: string; hostKeyAlgo?: string; hostKeySha256?: string; cipherIn?: string; cipherOut?: string; macIn?: string; macOut?: string; banner?: string; weak?: string[]; postQuantum?: boolean; encrypted: boolean; }
 export interface Item { kind: string; text?: string; ms?: number; soft?: boolean; depth: number; }
 export interface KeepAlive { seconds?: number; send?: string; }
 export interface Kept { id: string; path: string; count: number; size: number; next?: boolean; }
@@ -112,7 +112,7 @@ export interface State { version: string; dir: string; settings: Settings; folde
 export interface Status { mode: string; bound?: boolean; locked: boolean; weak?: boolean; items: number; error?: string; }
 export interface Step { name: string; play?: string; module?: string; state: string; seconds?: number; hidden?: boolean; message?: string; diff?: string; sent?: string[]; output?: string; errors?: string; code?: number; rest?: string; items?: Step[]; }
 export interface StoreCertificate { id: string; subject: string; issuer: string; until: number; expired?: boolean; keyType: string; publicKey: string; card?: boolean; x509?: boolean; }
-export interface TabInfo { id: string; session: Session; terminal: TerminalOptions; state: string; status?: string; hint?: boolean; error?: string; info: Info; detected?: string; bar?: string; logging?: string; since?: number; files: boolean; recording?: boolean; ended?: boolean; commands: string; }
+export interface TabInfo { generation: number; pending?: Session; deleted?: boolean; endpoint: string; id: string; session: Session; terminal: TerminalOptions; state: string; status?: string; hint?: boolean; error?: string; info: Info; detected?: string; bar?: string; logging?: string; since?: number; files: boolean; recording?: boolean; ended?: boolean; commands: string; }
 export interface TelnetOptions { passive?: boolean; noTlsAuth?: boolean; breakIac?: boolean; }
 export interface Template { id: string; name: string; about?: string; playbook?: string; state?: string; text?: string; at?: string; url?: string; dryRun: boolean; limit: boolean; diff: boolean; always?: string; checks?: boolean; }
 export interface TemplateDetail { id: string; name: string; about?: string; playbook?: string; state?: string; text?: string; at?: string; url?: string; dryRun: boolean; limit: boolean; diff: boolean; always?: string; checks?: boolean;  questions: AutomationQuestion[] | null; hosts: Known[] | null; }
@@ -185,6 +185,7 @@ export const api = {
   ImportSessions: (source: string, path: string) => call<Result>('ImportSessions', [source, path]),
   Input: (tab: string, data: string) => call<void>('Input', [tab, data]),
   InputAll: (tabs: string[], data: string) => call<void>('InputAll', [tabs, data]),
+  InputAt: (tab: string, generation: number, data: string) => call<void>('InputAt', [tab, generation, data]),
   InstallKey: (tab: string, path: string) => call<void>('InstallKey', [tab, path]),
   InstallLibraries: (id: string) => call<void>('InstallLibraries', [id]),
   JoinLocal: (dir: string, name: string) => call<string>('JoinLocal', [dir, name]),

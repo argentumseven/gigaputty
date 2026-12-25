@@ -193,7 +193,9 @@ function Tile({ l, w }: { l: L.Leaf; w: Workspace }) {
         )}
         {t?.session.production && <Production />}
         {!!t?.session.criticality && <Criticality full n={t.session.criticality} onClick={() => askCriticality([t.session], t.session.name)} />}
-        <span className="address">{t && !several && <><i /><span className="g">{[t.session.username, t.session.host].filter(Boolean).join('@')}</span></>}</span>
+        {t?.pending && <button type="button" className="todo" title={`Next connection: ${t.pending.name} · ${t.pending.host || t.pending.serial.device || t.pending.protocol}. Review settings`} onClick={() => set({dialog:{kind:'session',session:t.pending!}})}>Reconnect to apply</button>}
+        {t?.deleted && <span className="bad">Removed</span>}
+        <span className="address">{t && <><i /><span className="g" title={[t.info.protocol || t.session.protocol, t.endpoint, t.info.peer || t.info.remote, t.session.production ? 'Production' : 'Not marked production'].filter(Boolean).join(' · ')}>{t.info.protocol || t.session.protocol} {[t.session.username, t.endpoint].filter(Boolean).join('@')}{t.info.peer && t.info.peer !== t.endpoint ? ` · ${t.info.peer}` : ''}</span></>}</span>
         {t && cast.length > 0 && gets(t) && (
           <button type="button" aria-pressed={cast.includes(t.id)} onClick={() => share(t)} title="Keys typed into one of these tiles go to all of them" style={{ fontSize: 12, fontWeight: 600, padding: '1px 8px', borderRadius: 'min(var(--r),4px)', flex: 'none', ...(cast.includes(t.id) ? { background: 'var(--bcast)', color: '#111' } : { border: '1px solid currentColor', opacity: 0.8 }) }}>{cast.includes(t.id) ? 'Shares keys' : 'Left out'}</button>
         )}
@@ -298,7 +300,7 @@ function Status({ t }: { t: TabInfo }) {
       <span className={t.error ? 'bad' : ''} style={{ overflowWrap: 'anywhere' }}>{t.error || t.status || (busy ? 'Connecting…' : t.ended ? 'The session has ended' : 'Not connected')}</span>
       <div style={{ display: 'flex', gap: 7, justifyContent: 'flex-end' }}>
         {busy ? <Btn onClick={() => void api.Disconnect(t.id)}>Stop</Btn> : <>
-          <Btn onClick={() => set({ dialog: { kind: 'session', session: t.session } })}>Settings</Btn>
+          <Btn onClick={() => set({ dialog: { kind: 'session', session: t.pending ?? t.session } })}>Settings</Btn>
           <Btn onClick={() => closeTab(t.id)}>Close</Btn>
           <Btn pri icon="again" label="Enter connects again as well" onClick={() => termOf(t.id)?.start()}>Connect</Btn>
         </>}

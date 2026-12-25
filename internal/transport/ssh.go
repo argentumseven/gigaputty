@@ -148,7 +148,7 @@ func connectSSH(ctx context.Context, o *Options, dial dialFunc, addr, preset str
 	stop := context.AfterFunc(ctx, func() { nc.Close() })
 	defer stop()
 
-	info := Info{Protocol: "ssh", Remote: addr, Encrypted: true}
+	info := Info{Protocol: "ssh", Remote: addr, Peer: nc.RemoteAddr().String(), Encrypted: true}
 	if o.Session.SSH.Algorithms != "custom" {
 		set.HostKeys = o.Hosts.preferKnown(o.Settings, addr, set.HostKeys)
 	}

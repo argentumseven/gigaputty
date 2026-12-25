@@ -47,7 +47,10 @@ type Tab struct {
 	emitMu sync.Mutex
 
 	mu       sync.Mutex
-	session  model.Session
+	session  model.Session // frozen connection options until the next attempt
+	pending  *model.Session
+	life     context.Context
+	deleted  bool
 	settings model.Settings
 	term     model.TerminalOptions // session options over the global ones
 	state    string                // new, connecting, open, closed
@@ -91,37 +94,42 @@ type Tab struct {
 	stream textstream.Stream
 	enc    encoding.Encoding // nil = UTF-8
 
-	outMu   sync.Mutex
-	outCond *sync.Cond
-	out     []byte
-	unacked int
-	timer   bool
+	outMu     sync.Mutex
+	outClosed bool // protected by outMu
+	outCond   *sync.Cond
+	out       []byte
+	unacked   int
+	timer     bool
 }
 
 // TabInfo describes a tab for the user interface.
 type TabInfo struct {
-	ID        string                `json:"id"`
-	Session   model.Session         `json:"session"`
-	Terminal  model.TerminalOptions `json:"terminal"`
-	State     string                `json:"state"`
-	Status    string                `json:"status,omitempty"`
-	Hint      bool                  `json:"hint,omitempty"` // the status is something to do, as touching a security key
-	Error     string                `json:"error,omitempty"`
-	Info      transport.Info        `json:"info"`
-	Detected  string                `json:"detected,omitempty"`
-	Bar       string                `json:"bar,omitempty"`       // the buttons that fit, when the rules do not tell
-	Logging   string                `json:"logging,omitempty"`   // path of the log
-	Since     int64                 `json:"since,omitempty"`     // ms
-	Files     bool                  `json:"files"`               // has a file browser
-	Recording bool                  `json:"recording,omitempty"` // what is typed becomes a macro
-	Ended     bool                  `json:"ended,omitempty"`     // closed by its own program, as with exit
-	Commands  string                `json:"commands"`            // how long the commands of a device are kept
+	Generation int                   `json:"generation"`
+	Pending    *model.Session        `json:"pending,omitempty"`
+	Deleted    bool                  `json:"deleted,omitempty"`
+	Endpoint   string                `json:"endpoint"`
+	ID         string                `json:"id"`
+	Session    model.Session         `json:"session"`
+	Terminal   model.TerminalOptions `json:"terminal"`
+	State      string                `json:"state"`
+	Status     string                `json:"status,omitempty"`
+	Hint       bool                  `json:"hint,omitempty"` // the status is something to do, as touching a security key
+	Error      string                `json:"error,omitempty"`
+	Info       transport.Info        `json:"info"`
+	Detected   string                `json:"detected,omitempty"`
+	Bar        string                `json:"bar,omitempty"`       // the buttons that fit, when the rules do not tell
+	Logging    string                `json:"logging,omitempty"`   // path of the log
+	Since      int64                 `json:"since,omitempty"`     // ms
+	Files      bool                  `json:"files"`               // has a file browser
+	Recording  bool                  `json:"recording,omitempty"` // what is typed becomes a macro
+	Ended      bool                  `json:"ended,omitempty"`     // closed by its own program, as with exit
+	Commands   string                `json:"commands"`            // how long the commands of a device are kept
 }
 
 func (t *Tab) info() TabInfo {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	i := TabInfo{ID: t.ID, Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Hint: t.hint && t.state == "connecting", Error: t.err, Info: t.connInfo, Detected: t.detected, Bar: t.bar, Recording: t.recorder != nil, Ended: t.ended, Commands: t.keeps()}
+	i := TabInfo{ID: t.ID, Generation: t.gen, Pending: t.pending, Deleted: t.deleted, Endpoint: endpoint(t.session), Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Hint: t.hint && t.state == "connecting", Error: t.err, Info: t.connInfo, Detected: t.detected, Bar: t.bar, Recording: t.recorder != nil, Ended: t.ended, Commands: t.keeps()}
 	if t.log != nil {
 		i.Logging = t.log.Path
 	}
@@ -240,30 +248,57 @@ func (t *Tab) configure() {
 	t.enc = charset(t.term.Encoding)
 }
 
+func endpoint(s model.Session) string {
+	switch s.Protocol {
+	case model.ProtoSerial:
+		return s.Serial.Device
+	case model.ProtoLocal:
+		return s.Local.Command
+	}
+	port := orN(s.Port, model.DefaultPort(or(s.Protocol, "ssh")))
+	if port == 0 {
+		return s.Host
+	}
+	return net.JoinHostPort(strings.Trim(s.Host, "[]"), itoa(port))
+}
+
 // refresh reloads options after a change in the settings or the session.
 func (a *App) refresh() {
-	a.mu.Lock()
-	tabs := make([]*Tab, 0, len(a.tabs))
-	for _, t := range a.tabs {
-		tabs = append(tabs, t)
+	a.refreshMu.Lock()
+	defer a.refreshMu.Unlock()
+	tree, err := a.store.Sessions()
+	byID := make(map[string]*model.Session, len(tree.Sessions))
+	for i := range tree.Sessions {
+		x := &tree.Sessions[i]
+		byID[x.ID] = x
 	}
-	a.mu.Unlock()
-	for _, t := range tabs {
-		t.mu.Lock()
-		id := t.session.ID
-		t.mu.Unlock()
-		if id != "" {
-			if s, err := a.session(id); err == nil {
-				t.mu.Lock()
-				t.session = *s
-				t.mu.Unlock()
-			}
-		}
+	settings := a.settings()
+	for _, t := range a.allTabs() {
 		t.mu.Lock()
 		before := t.keeps()
-		t.mu.Unlock()
-		t.configure()
-		t.mu.Lock()
+		if id := t.session.ID; id != "" && err == nil {
+			x := byID[id]
+			t.deleted = x == nil
+			t.pending = nil
+			if x != nil {
+				if t.state == "new" {
+					t.session = *x
+				} else {
+					// Display preferences may safely follow edits on a live terminal.
+					t.session.Highlight, t.session.Color, t.session.ButtonBar = x.Highlight, x.Color, x.ButtonBar
+					t.session.Terminal, t.session.Logging, t.session.KeepAlive = x.Terminal, x.Logging, x.KeepAlive
+					t.session.AutoReconnect = x.AutoReconnect
+					if !same(t.session, *x) {
+						t.pending = x
+					}
+				}
+			}
+		}
+		t.settings = settings
+		t.term = mergeTerminal(t.session.Terminal, settings.Terminal)
+		if t.state != "open" {
+			t.enc = charset(t.term.Encoding)
+		}
 		now, open := t.keeps(), t.state == "open"
 		if now == keepOff {
 			t.purge()
@@ -298,7 +333,10 @@ func (a *App) Start(tab string, cols, rows int) error {
 		t.mu.Unlock()
 	}
 	t.configure()
-	go t.connect(0)
+	t.mu.Lock()
+	gen := t.gen
+	t.mu.Unlock()
+	go t.connect(0, gen)
 	return nil
 }
 
@@ -411,13 +449,28 @@ func (a *App) credential(s *model.Session) {
 
 // connect opens the connection and serves it until it ends. tries counts
 // automatic reconnects.
-func (t *Tab) connect(tries int) {
+func (t *Tab) connect(tries, expected int) {
 	t.mu.Lock()
-	if t.closed || t.state == "connecting" || t.state == "open" {
+	if t.closed || t.gen != expected || t.app.ctx.Err() != nil || t.state == "connecting" || t.state == "open" {
 		t.mu.Unlock()
 		return
 	}
+	if t.deleted || (tries > 0 && t.pending != nil) {
+		t.state, t.status, t.err = "closed", "", "Session changed or removed. Review its settings before connecting."
+		t.mu.Unlock()
+		t.emit()
+		return
+	}
+	if t.pending != nil {
+		t.session = *t.pending
+		t.pending = nil
+		t.user = ""
+		t.got.Clear()
+	}
+	t.connInfo = transport.Info{}
+	t.since = time.Time{}
 	ctx, cancel := context.WithCancel(t.app.ctx)
+	t.life = ctx
 	t.gen++
 	gen := t.gen
 	t.state, t.status, t.err, t.ended, t.cancel = "connecting", "", "", false, cancel
@@ -455,7 +508,7 @@ func (t *Tab) connect(tries int) {
 		cancel()
 		t.emit()
 		if again {
-			t.retry(tries)
+			t.retry(tries, gen)
 		}
 		return
 	}
@@ -525,15 +578,18 @@ func (t *Tab) connect(tries int) {
 		if lasted > time.Minute {
 			tries = 0
 		}
-		t.retry(tries)
+		t.retry(tries, gen)
 	}
 }
 
 // retry connects again after a growing pause.
-func (t *Tab) retry(tries int) {
+func (t *Tab) retry(tries, gen int) {
 	wait := []time.Duration{2, 5, 10, 20, 30}[min(tries, 4)] * time.Second
 	t.mu.Lock()
-	gen := t.gen
+	if t.gen != gen || t.closed {
+		t.mu.Unlock()
+		return
+	}
 	t.status = fmt.Sprintf("Reconnecting in %d seconds", int(wait.Seconds()))
 	t.mu.Unlock()
 	t.emit()
@@ -546,7 +602,7 @@ func (t *Tab) retry(tries int) {
 	same := t.gen == gen && t.state == "closed" && !t.closed
 	t.mu.Unlock()
 	if same {
-		t.connect(tries + 1)
+		t.connect(tries+1, gen)
 	}
 }
 
@@ -621,8 +677,12 @@ func (t *Tab) output(raw, text []byte) {
 // show queues text for the window.
 func (t *Tab) show(text []byte) {
 	t.outMu.Lock()
-	for len(t.out) > maxBuffered && !t.closed {
+	for len(t.out) > maxBuffered && !t.outClosed {
 		t.outCond.Wait()
+	}
+	if t.outClosed {
+		t.outMu.Unlock()
+		return
 	}
 	t.out = append(t.out, text...)
 	if len(t.out) >= flushSize {
@@ -646,7 +706,7 @@ func (t *Tab) flush() {
 }
 
 func (t *Tab) flushLocked() {
-	if len(t.out) == 0 || t.unacked > maxUnacked {
+	if len(t.out) == 0 || t.outClosed || t.unacked >= maxUnacked {
 		return
 	}
 	n := len(t.out)
@@ -666,7 +726,9 @@ func (a *App) Ack(tab string, n int) {
 		return
 	}
 	t.outMu.Lock()
-	t.unacked = max(0, t.unacked-n)
+	if n > 0 {
+		t.unacked = max(0, t.unacked-n)
+	}
 	if !t.timer {
 		t.flushLocked()
 	}
@@ -735,10 +797,16 @@ func (a *App) CloseTab(tab string) {
 
 func (t *Tab) close() {
 	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return
+	}
 	t.closed = true
 	conn, cancel := t.conn, t.cancel
 	t.mu.Unlock()
 	t.outMu.Lock()
+	t.outClosed = true
+	t.out = nil
 	t.outCond.Broadcast()
 	t.outMu.Unlock()
 	if cancel != nil {
@@ -761,8 +829,17 @@ func (t *Tab) close() {
 var errNotConnected = errors.New("not connected")
 
 // write encodes and sends text to the server.
-func (t *Tab) write(text string) error {
+func (t *Tab) write(text string) error { return t.writeContext(t.app.ctx, text) }
+
+func (t *Tab) writeContext(ctx context.Context, text string) error {
 	t.mu.Lock()
+	if ctx.Err() != nil || t.closed || (t.life != nil && t.life.Err() != nil) || t.conn == nil {
+		t.mu.Unlock()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errNotConnected
+	}
 	conn, enc, enter := t.conn, t.enc, t.term.EnterSends
 	echo := t.term.LocalEcho == "on"
 	if t.term.LocalEcho == "auto" || t.term.LocalEcho == "" {
@@ -795,17 +872,28 @@ func (t *Tab) write(text string) error {
 			b = x
 		}
 	}
-	_, err := conn.Write(b)
+	n, err := conn.Write(b)
+	if err == nil && n != len(b) {
+		return io.ErrShortWrite
+	}
 	return err
 }
 
 // Input sends what the user typed.
-func (a *App) Input(tab, data string) error {
+func (a *App) Input(tab, data string) error { return a.InputAt(tab, 0, data) }
+
+// InputAt rejects keystrokes queued for an earlier connection.
+func (a *App) InputAt(tab string, generation int, data string) error {
 	t, err := a.tab(tab)
 	if err != nil {
 		return err
 	}
 	t.mu.Lock()
+	if generation != 0 && t.gen != generation {
+		t.mu.Unlock()
+		return errNotConnected
+	}
+	life := t.life
 	rec, typed := t.recorder, t.onTyped
 	if t.veil == hidden { // it goes out when the device has answered
 		t.late += reports.ReplaceAllString(data, "")
@@ -825,7 +913,10 @@ func (a *App) Input(tab, data string) error {
 	if rec != nil {
 		rec.typed(data, t.stream.Current())
 	}
-	return t.write(data)
+	if life == nil {
+		return errNotConnected
+	}
+	return t.writeContext(life, data)
 }
 
 // InputAll types into several tabs at once.
@@ -838,8 +929,17 @@ func (a *App) InputAll(tabs []string, data string) {
 // send writes text at the configured pace, waiting for the prompt between
 // lines when a pattern is set.
 func (t *Tab) send(ctx context.Context, text string) error {
+	t.mu.Lock()
+	life := t.life
+	t.mu.Unlock()
 	t.sendMu.Lock()
 	defer t.sendMu.Unlock()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if life != nil && life.Err() != nil {
+		return errNotConnected
+	}
 	t.mu.Lock()
 	o := t.term
 	t.mu.Unlock()
@@ -866,7 +966,7 @@ func (t *Tab) send(ctx context.Context, text string) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := t.write(text[:n]); err != nil {
+			if err := t.writeContext(ctx, text[:n]); err != nil {
 				return err
 			}
 			text = text[n:]
@@ -881,14 +981,14 @@ func (t *Tab) send(ctx context.Context, text string) error {
 		pos := t.stream.Mark()
 		if o.CharDelayMs > 0 {
 			for _, c := range l {
-				if err := t.write(string(c)); err != nil {
+				if err := t.writeContext(ctx, string(c)); err != nil {
 					return err
 				}
 				if err := pause(o.CharDelayMs, len(string(c))); err != nil {
 					return err
 				}
 			}
-		} else if err := t.write(l); err != nil {
+		} else if err := t.writeContext(ctx, l); err != nil {
 			return err
 		}
 		if i == len(lines)-1 || !strings.HasSuffix(l, "\r") {
@@ -1005,6 +1105,10 @@ func (t *Tab) keepAlive(ctx context.Context, conn transport.Conn) {
 func (t *Tab) detect(ctx context.Context) {
 	set := func(id, bar string) {
 		t.mu.Lock()
+		if ctx.Err() != nil {
+			t.mu.Unlock()
+			return
+		}
 		changed := t.detected != id || t.bar != bar
 		t.detected, t.bar = id, bar
 		t.mu.Unlock()

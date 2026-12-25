@@ -42,7 +42,7 @@ func openTelnet(ctx context.Context, o *Options) (Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	info := Info{Protocol: o.Session.Protocol, Remote: sessionAddr(o.Session), Local: nc.LocalAddr().String()}
+	info := Info{Protocol: o.Session.Protocol, Remote: sessionAddr(o.Session), Peer: nc.RemoteAddr().String(), Local: nc.LocalAddr().String()}
 	if o.Session.Protocol == model.ProtoTelnetS {
 		tc, err := tlsClient(ctx, o, nc)
 		if err != nil {

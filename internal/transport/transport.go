@@ -34,6 +34,7 @@ type NoOper interface{ NoOp() error }
 
 // Info describes an open connection.
 type Info struct {
+	Peer          string   `json:"peer,omitempty"` // immediate network peer, possibly a proxy
 	Protocol      string   `json:"protocol"`
 	Remote        string   `json:"remote"`
 	Local         string   `json:"local,omitempty"`

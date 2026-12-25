@@ -381,7 +381,7 @@ export async function boot() {
     on('tab', (t) => {
       if (!state.tabs[t.id]) return;
       const over = t.state === 'closed' && t.ended && state.tabs[t.id].state !== 'closed';
-      set((s) => ({ tabs: { ...s.tabs, [t.id]: t } }));
+      set((s) => ({ tabs: { ...s.tabs, [t.id]: t }, broadcast: t.state !== 'open' || s.tabs[t.id].generation !== t.generation ? cut(s.broadcast, t.id) : s.broadcast }));
       // A shell that was left with "exit" has nothing more to show.
       const how = state.cfg.settings.onEnd;
       if (over && (how === 'close' || (how !== 'stay' && t.session.protocol === 'local'))) closeTab(t.id, true);

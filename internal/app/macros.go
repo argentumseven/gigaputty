@@ -304,10 +304,20 @@ func (a *App) RunMacro(tabs []string, name, text, selection string) error {
 		return errors.New("no terminal is selected")
 	}
 	list := make([]*Tab, 0, len(tabs))
+	lives := map[*Tab]context.Context{}
 	for _, id := range tabs {
 		t, err := a.tab(id)
 		if err != nil {
 			return err
+		}
+		if _, ok := lives[t]; ok {
+			continue
+		}
+		t.mu.Lock()
+		lives[t] = t.life
+		t.mu.Unlock()
+		if lives[t] == nil {
+			return errNotConnected
 		}
 		list = append(list, t)
 	}
@@ -320,7 +330,7 @@ func (a *App) RunMacro(tabs []string, name, text, selection string) error {
 		}
 		seen := &looked{}
 		for _, t := range list {
-			a.start(a.ctx, t.ID, "macro", or(name, "Macro"), func(ctx context.Context, _ *job) error {
+			a.start(lives[t], t.ID, "macro", or(name, "Macro"), func(ctx context.Context, _ *job) error {
 				return t.runMacro(ctx, text, &macroEnv{selection: selection, answers: answers, looked: seen})
 			})
 		}

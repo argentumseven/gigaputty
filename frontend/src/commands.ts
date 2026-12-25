@@ -152,7 +152,7 @@ export const commands: Command[] = [
   { id: 'disconnect', name: 'Disconnect', icon: 'x', group: 'Sessions', when: isOpen, run: (t) => attempt(api.Disconnect(t.id)) },
   { id: 'close', name: 'Close the tab', icon: 'x', group: 'Sessions', keys: 'Alt+W', when: (_, s) => spaceOf(s).focus, run: (_, s) => closeTab(spaceOf(s).focus!) },
   { id: 'close-others', name: 'Close all other tabs of the workspace…', group: 'Sessions', when: (_, s) => L.tabsOf(spaceOf(s).root).length > 1, run: closeOthers },
-  { id: 'session-settings', name: 'Settings of this session…', icon: 'gear', group: 'Sessions', when: (t) => t, run: (t) => set({ dialog: { kind: 'session', session: t.session } }) },
+  { id: 'session-settings', name: 'Settings of this session…', icon: 'gear', group: 'Sessions', when: (t) => t, run: (t) => set({ dialog: { kind: 'session', session: t.pending ?? t.session } }) },
   { id: 'criticality', name: 'Set the criticality of this device…', icon: 'gauge', group: 'Sessions', when: (t) => t?.session.id, run: (t) => askCriticality([t.session], t.session.name) },
   { id: 'import', name: 'Import sessions…', icon: 'folder', group: 'Sessions', run: () => set({ dialog: { kind: 'import' } }) },
   { id: 'export', name: 'Export all sessions as CSV…', group: 'Sessions', when: (_, s) => s.cfg.sessions?.length, run: async (_, s) => {

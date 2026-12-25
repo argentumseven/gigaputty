@@ -76,7 +76,7 @@ func openSSH1(ctx context.Context, o *Options) (Conn, error) {
 		return nil, err
 	}
 	return &ssh1Conn{Client: c, info: Info{
-		Protocol: "ssh1", Remote: addr, Local: nc.LocalAddr().String(), ServerVersion: c.ServerVersion,
+		Protocol: "ssh1", Remote: addr, Peer: nc.RemoteAddr().String(), Local: nc.LocalAddr().String(), ServerVersion: c.ServerVersion,
 		KeyExchange: "rsa (SSH-1)", HostKeyAlgo: "rsa1", HostKeySHA256: fp,
 		CipherIn: c.CipherName, CipherOut: c.CipherName, MACIn: "crc32", MACOut: "crc32",
 		Weak: []string{"SSH protocol 1", c.CipherName, "crc32"}, Encrypted: true,
