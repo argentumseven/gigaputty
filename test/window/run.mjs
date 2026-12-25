@@ -42,12 +42,22 @@ async function start() {
     } catch {
       return false;
     }
-  }, 90000))) throw new Error(`no window, the program ${p.alive() ? 'runs' : `ended with ${p.exitCode}`}`);
+  }, 60000))) {
+    screen('00-no-window');
+    console.log(powershell(`Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq ${p.pid} -or $_.ParentProcessId -eq ${p.pid} -or $_.Name -eq 'msedgewebview2.exe' } | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name) $($_.CommandLine)" }`).slice(0, 6000));
+    console.log(powershell(`(Get-Process -Id ${p.pid}).MainWindowTitle; Get-NetTCPConnection -State Listen | Where-Object LocalPort -eq ${port} | Format-List LocalAddress, OwningProcess; Get-ChildItem 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients' -ErrorAction SilentlyContinue | ForEach-Object { "$((Get-ItemProperty $_.PSPath).name) $((Get-ItemProperty $_.PSPath).pv)" }`));
+    console.log(fs.readdirSync(dir).join(' '));
+    p.kill();
+    throw new Error(`no window, the program ${p.alive() ? 'runs' : `ended with ${p.exitCode}`}`);
+  }
   const page = browser.contexts()[0].pages()[0];
   page.setDefaultTimeout(8000);
   page.on('pageerror', (e) => ok('no error in the page', false, e.message));
   return { p, page, browser };
 }
+
+// The same option by the other documented way, for loaders that ignore the variable.
+powershell(`$k='HKCU:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments'; New-Item -Path $k -Force | Out-Null; Set-ItemProperty -Path $k -Name '${path.basename(exe)}' -Value '--remote-debugging-port=${port}'`);
 
 let { p, page, browser } = await start();
 const shot = (n) => page.screenshot({ path: path.join(out, `${n}.png`) });

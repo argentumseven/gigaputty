@@ -379,10 +379,10 @@ func (a *App) SaveScript(path, text string) (string, error) {
 	if e := strings.ToLower(filepath.Ext(path)); e != ".js" && e != ".py" {
 		path += ".js"
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", err
 	}
-	return path, a.changed("scripts", os.WriteFile(path, []byte(text), 0o644))
+	return path, a.changed("scripts", os.WriteFile(path, []byte(text), 0o600))
 }
 
 // RunScript starts a script in a tab. A relative path is looked up in the
@@ -390,6 +390,9 @@ func (a *App) SaveScript(path, text string) (string, error) {
 func (a *App) RunScript(tab, path string, args []string) error {
 	t, err := a.tab(tab)
 	if err != nil {
+		return err
+	}
+	if err := a.allowed("scripts"); err != nil {
 		return err
 	}
 	if !filepath.IsAbs(path) {
@@ -467,13 +470,15 @@ func (a *App) pythonPath() (string, error) {
 // python runs the script in a Python process that talks JSON lines over its
 // standard streams.
 func (s *scriptAPI) python(ctx context.Context) error {
-	bin, err := s.a.pythonPath()
+	if err := s.a.allowed("python"); err != nil {
+		return err
+	}
+	bin, err := s.a.scriptPython()
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, bin, append([]string{"-u", "-c", pythonModule, s.file}, s.args...)...)
+	cmd := exec.CommandContext(ctx, bin, append([]string{"-I", "-X", "utf8", "-u", "-c", pythonModule, s.file}, s.args...)...)
 	cmd.Dir = filepath.Dir(s.file)
-	cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
 	hideWindow(cmd)
 	in, err1 := cmd.StdinPipe()
 	out, err2 := cmd.StdoutPipe()

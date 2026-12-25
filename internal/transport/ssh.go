@@ -74,6 +74,9 @@ func dialSSH(ctx context.Context, o *Options, dial dialFunc) (*SSHClient, error)
 	set := algorithmSet(preset, s.SSH.Custom)
 	smallGroups := preset == "legacy"
 	strict := preset == "modern" || preset == "custom" // the choice is final, nobody is asked
+	if o.StrongOnly {
+		preset, set, smallGroups, strict = "modern", withoutWeak(set), false, true
+	}
 	if !strict {
 		set = join(set, named(s.SSH.Allow, set))
 		smallGroups = smallGroups || slices.Contains(s.SSH.Allow, SmallGroups)

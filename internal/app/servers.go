@@ -55,6 +55,9 @@ func (a *App) Servers() ServerView {
 // StartServer runs a file server until StopServer, its time limit or the end
 // of the program.
 func (a *App) StartServer(o serve.Options) error {
+	if err := a.allowed("servers"); err != nil {
+		return err
+	}
 	a.mu.Lock()
 	busy := a.servers[o.Kind] != nil
 	a.mu.Unlock()
@@ -63,7 +66,7 @@ func (a *App) StartServer(o serve.Options) error {
 	}
 	o.KeyDir = a.store.Dir
 	if o.Dir == filepath.Join(a.store.Dir, "shared") {
-		if err := os.MkdirAll(o.Dir, 0o755); err != nil {
+		if err := os.MkdirAll(o.Dir, 0o700); err != nil {
 			return err
 		}
 	}

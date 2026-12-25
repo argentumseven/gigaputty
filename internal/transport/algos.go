@@ -106,6 +106,23 @@ func algorithmSet(preset string, custom model.AlgorithmSet) model.AlgorithmSet {
 	return set
 }
 
+// withoutWeak removes the obsolete algorithms. A list that would be empty then
+// becomes the one of the strong algorithms.
+func withoutWeak(set model.AlgorithmSet) model.AlgorithmSet {
+	w, strong := ssh.InsecureAlgorithms(), algorithmSet("modern", model.AlgorithmSet{})
+	keep := func(list, weak, other []string) []string {
+		out := slices.DeleteFunc(slices.Clone(list), func(n string) bool { return slices.Contains(weak, n) })
+		if len(out) == 0 {
+			return other
+		}
+		return out
+	}
+	return model.AlgorithmSet{
+		KeyExchanges: keep(set.KeyExchanges, w.KeyExchanges, strong.KeyExchanges), Ciphers: keep(set.Ciphers, w.Ciphers, strong.Ciphers),
+		MACs: keep(set.MACs, w.MACs, strong.MACs), HostKeys: keep(set.HostKeys, w.HostKeys, strong.HostKeys),
+	}
+}
+
 // weakAlgorithms lists the negotiated algorithms considered obsolete.
 func weakAlgorithms(a ssh.NegotiatedAlgorithms) (weak []string) {
 	w := ssh.InsecureAlgorithms()

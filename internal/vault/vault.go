@@ -118,8 +118,9 @@ func (f *file) header(what string) []byte {
 
 // Vault implements transport.Secrets.
 type Vault struct {
-	path string
-	ring Keyring
+	path      string
+	ring      Keyring
+	forbidden error // why nothing may be stored, set once at the start
 
 	mu      sync.Mutex
 	writing bool
@@ -644,8 +645,14 @@ func (v *Vault) Has(key string) bool {
 	return err == nil && m[key] != nil
 }
 
+// Forbid makes Set fail with this error, unless it is nil.
+func (v *Vault) Forbid(err error) { v.forbidden = err }
+
 // Set stores a secret.
 func (v *Vault) Set(key, value string) error {
+	if v.forbidden != nil {
+		return v.forbidden
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	err := v.change(func(m map[string][]byte) (err error) {

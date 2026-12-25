@@ -52,7 +52,7 @@ function Hidden({ w, one }: { w: Workspace; one: L.Leaf }) {
         {all.map((l) => {
           const on = l === one;
           return (
-            <button key={l.id} role="tab" aria-selected={on} className="chip" onClick={() => focusTab(l.active)} title={l.tabs.map((t) => nameOf(tabs[t], t)).join(', ')}>
+            <button type="button" key={l.id} role="tab" aria-selected={on} className="chip" onClick={() => focusTab(l.active)} title={l.tabs.map((t) => nameOf(tabs[t], t)).join(', ')}>
               {l.tabs.some((t) => alert[t]) ? <Led c="alert" /> : L.isEmpty(l.active) ? <Off /> : stateLed(tabs[l.active])}
               <span>{nameOf(tabs[l.active], l.active)}{l.tabs.length > 1 ? ` and ${l.tabs.length - 1} more` : ''}</span>
             </button>
@@ -177,7 +177,7 @@ function Tile({ l, w }: { l: L.Leaf; w: Workspace }) {
             {l.tabs.map((id) => (
               <span key={id} data-tab={id} className={'tab' + (id === l.active ? ' y' : '')} {...handle(id)} onAuxClick={(e) => e.button === 1 && closeTab(id)}>
                 {tabs[id]?.session.color && <i className="flag" style={{ background: colorOf(tabs[id].session.color!) }} />}
-                <button role="tab" aria-selected={id === l.active} onClick={() => focusTab(id)}>
+                <button type="button" role="tab" aria-selected={id === l.active} onClick={() => focusTab(id)}>
                   {alert[id] ? <Led c="alert" /> : L.isEmpty(id) ? <Off /> : stateLed(tabs[id])}
                   <span>{nameOf(tabs[id], id)}</span>
                 </button>
@@ -196,7 +196,7 @@ function Tile({ l, w }: { l: L.Leaf; w: Workspace }) {
         {t && !several && <span className="g hide" style={{ flex: '0 1000 auto', overflow: 'hidden', textOverflow: 'ellipsis' }}>{[t.session.username, t.session.host].filter(Boolean).join('@')}</span>}
         <span style={{ flex: 1 }} />
         {t && cast.length > 0 && gets(t) && (
-          <button aria-pressed={cast.includes(t.id)} onClick={() => share(t)} title="Keys typed into one of these tiles go to all of them" style={{ fontSize: 12, fontWeight: 600, padding: '1px 8px', borderRadius: 'min(var(--r),4px)', flex: 'none', ...(cast.includes(t.id) ? { background: 'var(--bcast)', color: '#111' } : { border: '1px solid currentColor', opacity: 0.8 }) }}>{cast.includes(t.id) ? 'Shares keys' : 'Left out'}</button>
+          <button type="button" aria-pressed={cast.includes(t.id)} onClick={() => share(t)} title="Keys typed into one of these tiles go to all of them" style={{ fontSize: 12, fontWeight: 600, padding: '1px 8px', borderRadius: 'min(var(--r),4px)', flex: 'none', ...(cast.includes(t.id) ? { background: 'var(--bcast)', color: '#111' } : { border: '1px solid currentColor', opacity: 0.8 }) }}>{cast.includes(t.id) ? 'Shares keys' : 'Left out'}</button>
         )}
         {t && t.info.protocol && t.state === 'open' && <Security t={t} />}
         <span className="tools">
@@ -276,7 +276,7 @@ function Security({ t }: { t: TabInfo }) {
   if (!text) return null;
   const more = [i.serverVersion, i.kex && `Key exchange ${i.kex}`, i.hostKeyAlgo && `Host key ${i.hostKeyAlgo} ${i.hostKeySha256}`, i.cipherOut && `Cipher ${i.cipherOut}`, i.macOut && `MAC ${i.macOut}`, i.weak?.length && `Weak: ${i.weak.join(', ')}`].filter(Boolean).join('\n');
   return (
-    <button className="hide" title={more} onClick={() => void copy(more)} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12.5, flex: 'none' }}>
+    <button type="button" className="hide" title={more} onClick={() => void copy(more)} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12.5, flex: 'none' }}>
       <Ic n={i.encrypted ? 'lock' : 'unlock'} s={12} />
       {text}
     </button>

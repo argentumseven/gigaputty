@@ -17,6 +17,7 @@ import (
 
 	"github.com/argentumseven/gigaputty/internal/keywords"
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/policy"
 	"github.com/argentumseven/gigaputty/internal/serve"
 	"github.com/argentumseven/gigaputty/internal/store"
 	"github.com/argentumseven/gigaputty/internal/transport"
@@ -42,6 +43,8 @@ type App struct {
 	stop  context.CancelFunc
 	shell Shell
 	crash string // about the last run, not told yet
+	libs  libraries
+	admin policy.Policy // what the administrator of the computer decided
 
 	store    *store.Store
 	vault    *vault.Vault
@@ -69,8 +72,9 @@ type App struct {
 
 // Options configure New.
 type Options struct {
-	Dir     string        // configuration directory
-	Keyring vault.Keyring // nil = the system's
+	Dir     string         // configuration directory
+	Keyring vault.Keyring  // nil = the system's
+	Policy  *policy.Policy // nil = the one of this computer
 }
 
 // New opens the configuration.
@@ -93,6 +97,12 @@ func New(shell Shell, o Options) (*App, error) {
 	if home, err := os.UserHomeDir(); err == nil {
 		a.hosts.System = filepath.Join(home, ".ssh", "known_hosts")
 	}
+	if o.Policy == nil {
+		p := policy.Load()
+		o.Policy = &p
+	}
+	a.admin = *o.Policy
+	a.vault.Forbid(a.allowed("savedPasswords"))
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	a.loadTriggers()
 	a.startLinks()
@@ -139,12 +149,33 @@ type State struct {
 	Tabs        []TabInfo              `json:"tabs"`
 	Recent      []string               `json:"recent"` // sessions, the last opened first
 	Problems    []string               `json:"problems"`
+	Policy      policy.Policy          `json:"policy"` // what the administrator decided
+}
+
+// allowed returns an error when the administrator has turned a feature off.
+func (a *App) allowed(what string) error { return a.admin.Check(what) }
+
+// mayConnect checks the protocol of a session.
+func (a *App) mayConnect(s *model.Session) error {
+	switch s.Protocol {
+	case model.ProtoLocal:
+		return a.allowed("localShells")
+	case model.ProtoTelnet, model.ProtoRlogin, model.ProtoRaw, model.ProtoFTP, model.ProtoSSH1:
+		return a.allowed("insecureProtocols")
+	}
+	return nil
 }
 
 // State returns the configuration. A file that cannot be read is reported in
 // Problems and never overwritten.
 func (a *App) State() State {
-	s := State{Version: Version, Dir: a.store.Dir, Recent: a.store.Recent(), Vault: a.vault.Status(), Shells: transport.LocalShells()}
+	s := State{Version: Version, Dir: a.store.Dir, Recent: a.store.Recent(), Vault: a.vault.Status(), Shells: transport.LocalShells(), Policy: a.admin}
+	if a.allowed("localShells") != nil {
+		s.Shells = nil
+	}
+	if a.admin.Problem != "" {
+		s.Problems = append(s.Problems, a.admin.Problem)
+	}
 	note := func(err error) {
 		if err != nil {
 			s.Problems = append(s.Problems, err.Error())

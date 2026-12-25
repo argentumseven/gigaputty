@@ -106,14 +106,14 @@ export function RuleEditor({ first }: { first: string }) {
             <Fragment key={name}>
               <div className="g" style={{ padding: '9px 9px 3px' }}>{name}</div>
               {l.map((y) => (
-                <button key={y.id} className={'nav' + (y.id === x.id ? ' y' : '')} aria-current={y.id === x.id} title={y.description} onClick={() => go(y.id)} style={{ height: 26 }}>
+                <button type="button" key={y.id} className={'nav' + (y.id === x.id ? ' y' : '')} aria-current={y.id === x.id} title={y.description} onClick={() => go(y.id)} style={{ height: 26 }}>
                   {isCollection(y) && <Ic n="folder" s={13} />}
                   <span style={cut}>{y.name}</span>
                 </button>
               ))}
             </Fragment>
           ))}
-          <button className="nav" style={{ height: 26 }} onClick={() => text('New rule set', 'Name', '', (name) => void attempt(api.SaveRuleSet({ id: '', name, builtin: false, rules: [{ id: 'first', name: 'First rule', pattern: 'text', color: 'info', level: 1 }] })).then((i) => i && go(i, 'first')))}>
+          <button type="button" className="nav" style={{ height: 26 }} onClick={() => text('New rule set', 'Name', '', (name) => void attempt(api.SaveRuleSet({ id: '', name, builtin: false, rules: [{ id: 'first', name: 'First rule', pattern: 'text', color: 'info', level: 1 }] })).then((i) => i && go(i, 'first')))}>
             <Ic n="plus" s={12} />New set
           </button>
         </nav>
@@ -135,9 +135,9 @@ export function RuleEditor({ first }: { first: string }) {
               <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
                 <div style={{ width: 172, flex: 'none', borderRight: '1px solid var(--line)', overflow: 'auto', padding: 6 }}>
                   {[['', 'All rules', rules.length] as const, ...topics.map((t) => [t, t, rules.filter((r) => (r.topic || 'Other') === t).length] as const)].map(([k, name, c]) => (
-                    <button key={k} className={'nav' + (topic === k ? ' y' : '')} onClick={() => setTopic(k)} style={{ height: 26, justifyContent: 'space-between' }}><span style={cut}>{name}</span><span className="g">{c}</span></button>
+                    <button type="button" key={k} className={'nav' + (topic === k ? ' y' : '')} onClick={() => setTopic(k)} style={{ height: 26, justifyContent: 'space-between' }}><span style={cut}>{name}</span><span className="g">{c}</span></button>
                   ))}
-                  {x.include?.map((i) => <button key={i.id} className="nav g" title="Rules this set takes over" onClick={() => go(i.id)} style={{ height: 26 }}>+ {sets.find((y) => y.id === i.id)?.name ?? i.id}</button>)}
+                  {x.include?.map((i) => <button type="button" key={i.id} className="nav g" title="Rules this set takes over" onClick={() => go(i.id)} style={{ height: 26 }}>+ {sets.find((y) => y.id === i.id)?.name ?? i.id}</button>)}
                 </div>
                 <div role="table" aria-label="Rules" style={{ flex: 1, minWidth: 0, overflow: 'auto' }}>
                   <div role="row" className="g" style={{ ...line, position: 'sticky', top: 0, background: 'var(--field)', zIndex: 1 }}><span>On</span><span>Rule</span><span>Example</span><span>Shown from step</span></div>
@@ -146,7 +146,7 @@ export function RuleEditor({ first }: { first: string }) {
                       <span onClick={(e) => e.stopPropagation()}><Switch label={`Use ${r.name || r.id}`} on={!r.disabled} onChange={(on) => void save({ ...r, disabled: !on })} /></span>
                       <span title={r.description} style={cut}>{(r.name || r.id).replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase())}{(r.overridden || r.own) && <span className="info" title={r.own ? 'Your rule' : 'Changed by you'}> •</span>}</span>
                       <span className="t" style={{ ...cut, fontSize: 12 }}><span style={lookOf(r)}>{examples.get(`${x.id}/${r.id}`) ?? ''}</span></span>
-                      <span style={{ display: 'flex', gap: 3 }} onClick={(e) => e.stopPropagation()}>{steps.map((name, i) => <button key={i} aria-label={`From step ${i + 1}, ${name}`} title={name} onClick={() => void save({ ...r, level: i + 1 })} style={{ width: 17, height: 17, borderRadius: 'min(var(--r),4px)', border: '1px solid var(--line)', background: i + 1 >= stepOf(r) ? 'var(--acc)' : 'var(--field)' }} />)}</span>
+                      <span style={{ display: 'flex', gap: 3 }} onClick={(e) => e.stopPropagation()}>{steps.map((name, i) => <button type="button" key={i} aria-label={`From step ${i + 1}, ${name}`} title={name} onClick={() => void save({ ...r, level: i + 1 })} style={{ width: 17, height: 17, borderRadius: 'min(var(--r),4px)', border: '1px solid var(--line)', background: i + 1 >= stepOf(r) ? 'var(--acc)' : 'var(--field)' }} />)}</span>
                     </div>
                   ))}
                   {!shown.length && <p className="g" style={{ padding: '0 13px' }}>No rules here.</p>}
@@ -237,7 +237,7 @@ function RuleForm({ set: x, r, save, words, setWords, gone }: { set: RuleSet; r:
           <span className="g">{palette.find((c) => c.name === now)?.label ?? (now || 'None')}</span>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
-          {palette.map((c) => <button key={c.name} aria-label={c.label} title={c.label} aria-pressed={now === c.name} onClick={() => edit(back ? { background: c.name } : { color: c.name })} style={{ ...swatch, background: `var(--${c.name})`, ...(now === c.name && ring) }} />)}
+          {palette.map((c) => <button type="button" key={c.name} aria-label={c.label} title={c.label} aria-pressed={now === c.name} onClick={() => edit(back ? { background: c.name } : { color: c.name })} style={{ ...swatch, background: `var(--${c.name})`, ...(now === c.name && ring) }} />)}
           <Swatch className="any" label="Any color" value={now?.[0] === '#' ? now : '#ff8800'} onChange={(c) => edit(back ? { background: c } : { color: c })} style={{ ...swatch, display: 'grid', placeItems: 'center', ...(now?.[0] === '#' ? ring : { background: 'none', border: '1px dashed var(--sub)' }) }}>{now?.[0] !== '#' && '+'}</Swatch>
           {back && <Btn style={{ height: 27 }} onClick={() => edit({ background: '' })}>None</Btn>}
         </div>
@@ -267,11 +267,11 @@ function Collection({ x, sets, step, open }: { x: RuleSet; sets: RuleSet[]; step
       {list.map((inc, i) => (
         <div key={inc.id} style={cols}>
           <IconBtn icon="up" size={22} label={`Move ${inc.id} up`} onClick={() => { if (!i) return; const l = [...list]; [l[i - 1], l[i]] = [l[i], l[i - 1]]; put(l); }} />
-          <button onClick={() => open(inc.id)} style={{ ...cut, textAlign: 'left' }}>{sets.find((y) => y.id === inc.id)?.name ?? `${inc.id} is missing`}</button>
+          <button type="button" onClick={() => open(inc.id)} style={{ ...cut, textAlign: 'left' }}>{sets.find((y) => y.id === inc.id)?.name ?? `${inc.id} is missing`}</button>
           <span className="g">{countRules(sets, inc.id, 5)}</span>
           {steps.map((name, k) => {
             const on = k + 1 >= (inc.from ?? 1);
-            return <button key={k} aria-label={`${inc.id} from step ${k + 1}, ${name}`} aria-pressed={on} onClick={() => put(list.map((y, m) => (m === i ? { ...y, from: k + 1 } : y)))} style={{ height: 25, textAlign: 'center', borderRadius: 'min(var(--r),6px)', border: '1px solid var(--line)', background: !on ? 'var(--field)' : k + 1 <= step ? 'var(--fill)' : 'var(--sel)', color: on && k + 1 <= step ? 'var(--on)' : undefined }}>{on ? countRules(sets, inc.id, k + 1, inc.from ?? 1) : ''}</button>;
+            return <button type="button" key={k} aria-label={`${inc.id} from step ${k + 1}, ${name}`} aria-pressed={on} onClick={() => put(list.map((y, m) => (m === i ? { ...y, from: k + 1 } : y)))} style={{ height: 25, textAlign: 'center', borderRadius: 'min(var(--r),6px)', border: '1px solid var(--line)', background: !on ? 'var(--field)' : k + 1 <= step ? 'var(--fill)' : 'var(--sel)', color: on && k + 1 <= step ? 'var(--on)' : undefined }}>{on ? countRules(sets, inc.id, k + 1, inc.from ?? 1) : ''}</button>;
           })}
           <IconBtn icon="x" size={22} label={`Remove ${inc.id}`} onClick={() => put(list.filter((_, m) => m !== i))} />
         </div>

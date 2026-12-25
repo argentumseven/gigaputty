@@ -469,3 +469,58 @@ func TestWeakIsAllowedOneByOne(t *testing.T) {
 		}
 	}
 }
+
+// The question for a password says why the key did not do. One that was
+// accepted as the first of two steps is not called refused.
+func TestRefusedKeyIsNamed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key")
+	if _, err := GenerateKey(path, "ed25519", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, accept := range []bool{false, true} {
+		cfg := ssh.ServerConfig{}
+		cfg.PublicKeyCallback = func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
+			if !accept {
+				return nil, errors.New("unknown")
+			}
+			return nil, &ssh.PartialSuccessError{Next: ssh.ServerAuthCallbacks{PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) { return nil, nil }}}
+		}
+		d := startDevice(t, cfg, "pw")
+		o, p := options(t, model.Session{Protocol: "ssh", Host: "127.0.0.1", Port: d.port, Username: "admin", SSH: model.SSHOptions{IdentityFiles: []string{path}, NoAgent: true}})
+		p.secret = "pw"
+		c, err := Open(context.Background(), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Close()
+		if len(p.secrets) != 1 {
+			t.Fatalf("asked %d times", len(p.secrets))
+		}
+		said := strings.Contains(strings.Join(p.secrets[0].Notes, "\n"), "does not accept it for admin")
+		if said == accept {
+			t.Errorf("accepted %v, but the question says %q", accept, p.secrets[0].Notes)
+		}
+	}
+}
+
+// StrongOnly wins over what a session allows.
+func TestStrongOnly(t *testing.T) {
+	cfg := ssh.ServerConfig{}
+	cfg.KeyExchanges = []string{"diffie-hellman-group14-sha1"}
+	d := startDevice(t, cfg, "pw")
+	o, p := quick(t, d, "admin")
+	o.Session.SSH.Algorithms, p.secret, p.allow = "legacy", "pw", Once
+	c, err := Open(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	o.StrongOnly = true
+	if c, err := Open(context.Background(), o); err == nil {
+		c.Close()
+		t.Error("obsolete encryption is used")
+	}
+	if len(p.weak) != 0 {
+		t.Error("the user is asked about something that is turned off")
+	}
+}

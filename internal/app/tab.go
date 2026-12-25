@@ -280,7 +280,7 @@ func (t *Tab) options(ctx context.Context) *transport.Options {
 func (a *App) options(s *model.Session, g *model.Settings, p *prompter, got *sync.Map) *transport.Options {
 	a.credential(s)
 	return &transport.Options{
-		Session: s, Settings: g, Cols: 80, Rows: 24, Prompter: p, Secrets: secrets{a.vault, a, p.tab, got}, Hosts: a.hosts,
+		Session: s, Settings: g, Cols: 80, Rows: 24, Prompter: p, Secrets: secrets{a.vault, a, p.tab, got}, Hosts: a.hosts, StrongOnly: a.allowed("oldEncryption") != nil,
 		Lookup: func(ref string) *model.Session {
 			hop, err := a.session(ref)
 			if err != nil {
@@ -373,7 +373,10 @@ func (t *Tab) connect(tries int) {
 
 	var conn transport.Conn
 	o := t.options(ctx)
-	err := o.Prepare(ctx, o)
+	err := t.app.mayConnect(o.Session)
+	if err == nil {
+		err = o.Prepare(ctx, o)
+	}
 	if err != nil {
 	} else if model.FilesOnly(o.Session.Protocol) {
 		conn, err = openFiles(ctx, o)
@@ -1024,6 +1027,7 @@ func (p *prompter) Secret(ctx context.Context, q transport.SecretQuestion) (stri
 		Value string `json:"value"`
 		Save  bool   `json:"save"`
 	}
+	q.CanSave = q.CanSave && p.a.allowed("savedPasswords") == nil
 	err := p.a.ask(ctx, p.tab, "secret", q, &x)
 	return x.Value, x.Save, err
 }

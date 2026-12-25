@@ -67,6 +67,7 @@ type authenticator struct {
 	canceled bool
 	methods  []method
 	notes    []string // why keys were left out
+	offered  []string // keys that the session names and the server was shown
 }
 
 type method struct {
@@ -82,7 +83,7 @@ func (a *authenticator) close() {
 
 // begin starts over for a new connection.
 func (a *authenticator) begin() {
-	a.tries, a.allowed, a.canceled, a.coded, a.methods, a.notes = 0, nil, false, false, nil, nil
+	a.tries, a.allowed, a.canceled, a.coded, a.methods, a.notes, a.offered = 0, nil, false, false, nil, nil, nil
 }
 
 // note tells the user something that explains the next question.
@@ -139,6 +140,12 @@ func (a *authenticator) next(c *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
 		return nil, ErrCanceled
 	}
 	a.allowed = c.AllowedMethods
+	if len(a.offered) > 0 && slices.Contains(c.TriedMethods, "publickey") {
+		for _, k := range a.offered {
+			a.note("%s: the server does not accept it for %s", k, c.Metadata.User())
+		}
+		a.offered = nil
+	}
 	if a.methods == nil {
 		a.methods = a.order()
 	}
@@ -174,7 +181,7 @@ func (a *authenticator) signers() ([]ssh.Signer, error) {
 			a.note("The certificate of this session cannot be used: %v", err)
 			return out, nil
 		}
-		a.closers = append(a.closers, closer)
+		a.closers, a.offered = append(a.closers, closer), []string{"The certificate of this session"}
 		return append(out, signer), nil
 	}
 	files := s.SSH.IdentityFiles
@@ -200,6 +207,7 @@ func (a *authenticator) signers() ([]ssh.Signer, error) {
 				continue
 			}
 			out = append(out, fromAgent[i])
+			a.offered = append(a.offered, "Key "+f)
 			continue
 		}
 		signer, err := LoadIdentity(f, a.passphrase(f))
@@ -208,6 +216,9 @@ func (a *authenticator) signers() ([]ssh.Signer, error) {
 			continue
 		}
 		out = append(out, signer)
+		if len(s.SSH.IdentityFiles) > 0 { // nobody chose the usual ones
+			a.offered = append(a.offered, "Key "+f)
+		}
 		if cert, err := readCertificate(expandHome(f) + "-cert.pub"); err == nil {
 			out = a.certify(out, f+"-cert.pub", cert)
 		}

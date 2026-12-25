@@ -1,6 +1,7 @@
 // The script folder: a list, a plain editor, what scripts print, and what they can call.
 import { useEffect, useRef, useState } from 'react';
 import { api, type ScriptList } from './api';
+import { Libraries } from './Libraries';
 import { attempt, focused, set, toast, useApp } from './state';
 import { Btn, Text, useFocus } from './ui';
 
@@ -30,6 +31,7 @@ export function Scripts({ first }: { first?: string }) {
   const [text, setText] = useState('');
   const [args, setArgs] = useState('');
   const [dirty, setDirty] = useState(false);
+  const [libs, setLibs] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   const root = useFocus();
   const lang = /\.py$/i.test(name) ? 'py' : 'js';
@@ -96,9 +98,10 @@ export function Scripts({ first }: { first?: string }) {
       </header>
       <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 'var(--gap)' }}>
         <nav className="tile" aria-label="Scripts" style={{ width: 220, flex: 'none', padding: 8, overflow: 'auto' }}>
-          {files.map((f) => <button key={f.path} className={'nav' + (f.path === path ? ' y' : '')} title={f.about} onClick={() => guard(() => void open(f.path))} style={{ height: 'auto', padding: '6px 9px', flexDirection: 'column', alignItems: 'flex-start', gap: 0 }}><span>{f.name}</span>{f.about && <span className="g" style={{ fontSize: 12.5, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.about}</span>}</button>)}
+          {files.map((f) => <button type="button" key={f.path} className={'nav' + (f.path === path ? ' y' : '')} title={f.about} onClick={() => guard(() => void open(f.path))} style={{ height: 'auto', padding: '6px 9px', flexDirection: 'column', alignItems: 'flex-start', gap: 0 }}><span>{f.name}</span>{f.about && <span className="g" style={{ fontSize: 12.5, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.about}</span>}</button>)}
           {list && !files.length && <p className="g" style={{ margin: '4px 9px 10px' }}>No scripts yet. They can be written in JavaScript, which is built in, or in Python, if it is installed.</p>}
           <div style={{ display: 'flex', gap: 8, padding: '10px 4px 4px' }}><Btn icon="plus" onClick={() => fresh('js')}>JavaScript</Btn><Btn icon="plus" onClick={() => fresh('py')}>Python</Btn></div>
+          <div style={{ padding: '4px 4px' }}><Btn onClick={() => setLibs(true)}>Python and libraries…</Btn></div>
         </nav>
         <section style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 'var(--gap)' }}>
           <div className="tile" style={{ flex: 2 }}>
@@ -115,7 +118,7 @@ export function Scripts({ first }: { first?: string }) {
             </> : <div style={{ flex: 1, display: 'grid', placeItems: 'center' }} className="g">Choose a script, or make a new one.</div>}
           </div>
           <div className="tile" style={{ flex: 1 }}>
-            <div className="hd"><strong style={{ fontWeight: 600, flex: 1 }}>Output</strong>{s.prints.length > 0 && <button onClick={() => set({ prints: [] })}>Clear</button>}</div>
+            <div className="hd"><strong style={{ fontWeight: 600, flex: 1 }}>Output</strong>{s.prints.length > 0 && <button type="button" onClick={() => set({ prints: [] })}>Clear</button>}</div>
             <div className="scr m" role="log" aria-label="Output" ref={(e) => void (e && (e.scrollTop = e.scrollHeight))} style={{ flex: 1, overflow: 'auto', padding: '8px 13px', fontSize: 12.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{s.prints.length ? s.prints.join('\n') : <span className="g">What scripts print appears here.</span>}</div>
           </div>
         </section>
@@ -124,10 +127,11 @@ export function Scripts({ first }: { first?: string }) {
           <p className="g" style={{ margin: '2px 0 8px' }}>Click one to put it into the script.</p>
           {calls.filter(([g]) => g !== 'Files' || lang === 'js').map(([group, l]) => <div key={group} style={{ paddingBottom: 8 }}><span className="g">{group}</span>{l.map(([call, what]) => {
             const c = lang === 'py' ? snake(call) : call;
-            return <button key={call} className="row" disabled={!name} onClick={() => insert(c)} style={{ display: 'block', width: '100%', padding: '3px 6px', borderRadius: 5 }}><span className="m" style={{ fontSize: 12.5 }}>{c}</span><br /><span className="g" style={{ fontSize: 12.5 }}>{what}</span></button>;
+            return <button type="button" key={call} className="row" disabled={!name} onClick={() => insert(c)} style={{ display: 'block', width: '100%', padding: '3px 6px', borderRadius: 5 }}><span className="m" style={{ fontSize: 12.5 }}>{c}</span><br /><span className="g" style={{ fontSize: 12.5 }}>{what}</span></button>;
           })}</div>)}
         </aside>
       </div>
+      {libs && <Libraries onClose={() => setLibs(false)} />}
     </div>
   );
 }

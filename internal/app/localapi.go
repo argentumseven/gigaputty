@@ -70,6 +70,9 @@ type APIChange struct {
 
 // SetLocalAPI changes what programs on this computer may do.
 func (a *App) SetLocalAPI(c APIChange) error {
+	if err := a.allowed("localAPI"); err != nil && c.On != nil && *c.On {
+		return err
+	}
 	return a.changeAPI(func(v *model.LocalAPI) error {
 		for _, x := range []struct{ to, from *bool }{{&v.On, c.On}, {&v.Open, c.Open}, {&v.Read, c.Read}, {&v.Send, c.Send}, {&v.Files, c.Files}} {
 			if x.from != nil {
@@ -139,7 +142,7 @@ func (a *App) stopAPI() {
 func (a *App) startAPI() {
 	a.stopAPI()
 	v, err := a.store.Automation()
-	if err != nil || !v.API.On || v.API.Hash == "" {
+	if err != nil || a.allowed("localAPI") != nil || !v.API.On || v.API.Hash == "" {
 		return
 	}
 	l := &a.links.api

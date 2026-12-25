@@ -187,6 +187,9 @@ type Answered struct {
 // SendRequest sends a stored web request with the values of a tab, which may
 // be empty. The answer comes back and as an "answer" event for the window.
 func (a *App) SendRequest(id, tab string) (*automation.Answer, error) {
+	if err := a.allowed("automation"); err != nil {
+		return nil, err
+	}
 	v, err := a.store.Automation()
 	if err != nil {
 		return nil, err

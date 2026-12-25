@@ -63,21 +63,21 @@ export function App() {
         </nav>
       </div>
       <footer className="bar" style={{ display: 'flex', alignItems: 'center', gap: 16, height: 29, flex: 'none', padding: '0 8px', borderRadius: 'var(--r)', fontSize: 12.5, whiteSpace: 'nowrap', overflow: 'hidden' }}>
-        <button className={s.panels.side ? '' : 'g'} aria-pressed={s.panels.side} onClick={() => panel({ side: !s.panels.side })} style={foot}><Ic n="folder" s={13} />Sessions</button>
-        <button className={s.panels.bar ? '' : 'g'} aria-pressed={s.panels.bar} onClick={() => panel({ bar: !s.panels.bar })} style={foot}><Ic n="script" s={13} />Buttons</button>
-        <button className={s.panels.pane === 'eye' ? '' : 'g'} aria-pressed={s.panels.pane === 'eye'} onClick={() => panel({ pane: s.panels.pane === 'eye' ? null : 'eye' })} style={foot}><Ic n="eye" s={13} />Highlighting</button>
+        <button type="button" className={s.panels.side ? '' : 'g'} aria-pressed={s.panels.side} onClick={() => panel({ side: !s.panels.side })} style={foot}><Ic n="folder" s={13} />Sessions</button>
+        <button type="button" className={s.panels.bar ? '' : 'g'} aria-pressed={s.panels.bar} onClick={() => panel({ bar: !s.panels.bar })} style={foot}><Ic n="script" s={13} />Buttons</button>
+        <button type="button" className={s.panels.pane === 'eye' ? '' : 'g'} aria-pressed={s.panels.pane === 'eye'} onClick={() => panel({ pane: s.panels.pane === 'eye' ? null : 'eye' })} style={foot}><Ic n="eye" s={13} />Highlighting</button>
         <span style={{ width: 1, height: 14, background: 'var(--line)' }} />
         <span className="g" style={foot}>{up > 0 && <Led c="up" s={7} />}{up} connected</span>
-        {s.broadcast.length > 0 && <button onClick={broadcastHere} style={{ ...foot, fontWeight: 600, background: 'var(--bcast)', color: '#111', padding: '1px 9px', borderRadius: 'min(var(--r),4px)' }}>Typing into {s.broadcast.length} sessions. Stop</button>}
-        {open.filter((t) => t.recording).map((t) => <button key={t.id} onClick={() => void stopRecording(t)} style={{ ...foot, fontWeight: 600 }}><Led c="alert" s={7} />Recording {t.session.name}. Stop</button>)}
+        {s.broadcast.length > 0 && <button type="button" onClick={broadcastHere} style={{ ...foot, fontWeight: 600, background: 'var(--bcast)', color: '#111', padding: '1px 9px', borderRadius: 'min(var(--r),4px)' }}>Typing into {s.broadcast.length} sessions. Stop</button>}
+        {open.filter((t) => t.recording).map((t) => <button type="button" key={t.id} onClick={() => void stopRecording(t)} style={{ ...foot, fontWeight: 600 }}><Led c="alert" s={7} />Recording {t.session.name}. Stop</button>)}
         {logs > 0 && <span className="g hide">Logging {logs}</span>}
-        {s.jobs.map((j) => <span key={j.id} style={foot}><Led c="alert" s={7} />{j.name}{j.size ? ` ${Math.round(((j.done ?? 0) / j.size) * 100)} %` : ''}<button onClick={() => void api.StopJob(j.id)} className="g">Stop</button></span>)}
+        {s.jobs.map((j) => <span key={j.id} style={foot}><Led c="alert" s={7} />{j.name}{j.size ? ` ${Math.round(((j.done ?? 0) / j.size) * 100)} %` : ''}<button type="button" onClick={() => void api.StopJob(j.id)} className="g">Stop</button></span>)}
         <span style={{ flex: 1 }} />
-        {['open', 'palette', 'find', 'broadcast', 'fill'].map((id) => commands.find((c) => c.id === id)!).map((c) => <button key={c.id} className="g hide" onClick={() => void c.run(focused(s)!, s)} disabled={!!c.when && !c.when(focused(s), s)}>{keysOf(c, s)} {c.name.toLowerCase()}</button>)}
+        {['open', 'palette', 'find', 'broadcast', 'fill'].map((id) => commands.find((c) => c.id === id)!).map((c) => <button type="button" key={c.id} className="g hide" onClick={() => void c.run(focused(s)!, s)} disabled={!!c.when && !c.when(focused(s), s)}>{keysOf(c, s)} {c.name.toLowerCase()}</button>)}
       </footer>
-      <div aria-live="polite" style={{ position: 'absolute', right: 60, bottom: 50, zIndex: 60, display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 460 }}>
+      <div aria-live="polite" className="toasts">
         {s.toasts.map((t) => (
-          <button key={t.id} className="tile pop" onClick={() => set({ toasts: s.toasts.filter((x) => x !== t) })} style={{ flexDirection: 'row', gap: 10, alignItems: 'center', padding: '10px 13px', position: 'relative', boxShadow: '0 12px 40px rgba(0,0,0,.5),var(--edge)', overflowWrap: 'anywhere' }}>
+          <button type="button" key={t.id} className="tile pop" onClick={() => set({ toasts: s.toasts.filter((x) => x !== t) })} style={{ flexDirection: 'row', gap: 10, alignItems: 'center', padding: '10px 13px', position: 'relative', boxShadow: '0 12px 40px rgba(0,0,0,.5),var(--edge)', overflowWrap: 'anywhere' }}>
             <Led c={t.bad ? 'bad' : 'acc'} />{t.text}
           </button>
         ))}

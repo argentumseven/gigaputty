@@ -206,7 +206,7 @@ export function Sidebar() {
         onContextMenu={(e) => e.target === e.currentTarget && (e.preventDefault(), openMenu(e, 'Sessions', [{ name: 'New session…', icon: 'plus', run: () => newSession() }, { name: 'New folder…', icon: 'folder', run: () => newFolder() }, { name: 'Import sessions…', icon: 'files', run: () => set({ dialog: { kind: 'import' } }) }]))}
       >
         {rows.map((r, i) => r.f ? (
-          <button key={r.key} data-row className={'row' + (over === r.f.path ? ' over' : '')} aria-expanded={!!words.length || !closed[r.f.path]} style={{ paddingLeft: 6 + r.d * 14, color: 'var(--sub)' }} onKeyDown={(e) => keys(e, i)} onClick={() => fold(r.f.path, !closed[r.f.path])} onContextMenu={(e) => (e.preventDefault(), folderMenu(e, r.f))} {...drop(r.f.path)}>
+          <button type="button" key={r.key} data-row className={'row' + (over === r.f.path ? ' over' : '')} aria-expanded={!!words.length || !closed[r.f.path]} style={{ paddingLeft: 6 + r.d * 14, color: 'var(--sub)' }} onKeyDown={(e) => keys(e, i)} onClick={() => fold(r.f.path, !closed[r.f.path])} onContextMenu={(e) => (e.preventDefault(), folderMenu(e, r.f))} {...drop(r.f.path)}>
             <Ic n={closed[r.f.path] && !words.length ? 'chevr' : 'chev'} s={11} />
             <Ic n="folder" s={14} />
             <span>{r.f.name}</span>
@@ -215,7 +215,7 @@ export function Sidebar() {
           const x = r.x!;
           const tabs = open.filter((t) => t.session.id === x.id);
           return (
-            <button
+            <button type="button"
               key={r.key} data-row draggable className={'row' + (picked.includes(x.id) ? ' picked' : tabs.length ? ' used' : '')} title={[x.name, [x.username, x.host].filter(Boolean).join('@'), x.notes].filter(Boolean).join('\n')} style={{ paddingLeft: 9 + r.d * 14 }}
               onClick={(e) => pick(e, x)} onDoubleClick={() => enter(x)} onKeyDown={(e) => keys(e, i)}
               onContextMenu={(e) => (e.preventDefault(), picked.includes(x.id) || setPicked([x.id]), sessionMenu(e, chosen(x)))}
@@ -233,7 +233,7 @@ export function Sidebar() {
         {words.length > 0 && !hits.length && <p className="g" style={{ padding: '4px 8px' }}>{address ? `Enter connects to ${find}.` : 'Nothing found.'}</p>}
         {loose.length > 0 && <div className="g" style={{ padding: '9px 8px 3px' }}>Not saved</div>}
         {loose.map((t) => (
-          <button
+          <button type="button"
             key={t.id} className="row used" style={{ paddingLeft: 9 }} onClick={() => (focusTab(t.id), termOf(t.id)?.term.focus())}
             onContextMenu={(e) => (e.preventDefault(), openMenu(e, t.session.name, [{ name: 'Save as a session…', icon: 'plus', run: () => set({ dialog: { kind: 'session', session: t.session } }) }, { name: 'Open it again', icon: 'copy', run: () => openSession(t.session) }, { name: 'Close', icon: 'x', run: () => (focusTab(t.id), attempt(api.CloseTab(t.id))) }]))}
           >
@@ -256,7 +256,7 @@ function Vault() {
     else void attempt(api.VaultLock());
   };
   return (
-    <button className="g" title={v.error || (v.locked ? 'Unlock it' : own ? `${v.items} saved passwords. Click to lock` : 'Settings of the vault')} onClick={click} style={{ borderTop: '1px solid var(--line)', padding: '9px 13px', display: 'flex', gap: 8, alignItems: 'center' }}>
+    <button type="button" className="g" title={v.error || (v.locked ? 'Unlock it' : own ? `${v.items} saved passwords. Click to lock` : 'Settings of the vault')} onClick={click} style={{ borderTop: '1px solid var(--line)', padding: '9px 13px', display: 'flex', gap: 8, alignItems: 'center' }}>
       <Ic n={v.locked || !v.mode ? 'lock' : 'unlock'} s={14} />
       {text}
       {v.weak && <span className="warn">weak passphrase</span>}

@@ -333,10 +333,10 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
       </header>
       <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 'var(--gap)' }}>
         <nav className="tile hide" aria-label="Bars" style={{ width: 204, flex: 'none', padding: 8, overflow: 'auto' }}>
-          {bars.filter((x) => x.builtin).map((x) => <button key={x.id} className={'nav' + (x.id === bar.id ? ' y' : '')} style={{ height: 30 }} onClick={() => openBar(x)}>{x.name}</button>)}
+          {bars.filter((x) => x.builtin).map((x) => <button type="button" key={x.id} className={'nav' + (x.id === bar.id ? ' y' : '')} style={{ height: 30 }} onClick={() => openBar(x)}>{x.name}</button>)}
           <div className="g" style={{ padding: '12px 9px 4px' }}>Yours</div>
-          {bars.filter((x) => !x.builtin).map((x) => <button key={x.id} className={'nav' + (x.id === bar.id ? ' y' : '')} style={{ height: 30 }} onClick={() => openBar(x)}>{x.name}</button>)}
-          <button className="nav" style={{ height: 30 }} onClick={() => !dirty ? void attempt(api.SaveBar({ id: '', name: 'New bar', buttons: [freshButton()] })).then((n) => n && (setBar(structuredClone(n)), pickButton(0))) : toast('Save or close first. This bar has changes.', true)}>
+          {bars.filter((x) => !x.builtin).map((x) => <button type="button" key={x.id} className={'nav' + (x.id === bar.id ? ' y' : '')} style={{ height: 30 }} onClick={() => openBar(x)}>{x.name}</button>)}
+          <button type="button" className="nav" style={{ height: 30 }} onClick={() => !dirty ? void attempt(api.SaveBar({ id: '', name: 'New bar', buttons: [freshButton()] })).then((n) => n && (setBar(structuredClone(n)), pickButton(0))) : toast('Save or close first. This bar has changes.', true)}>
             <Ic n="plus" s={12} />New bar
           </button>
         </nav>

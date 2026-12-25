@@ -158,7 +158,7 @@ export function Files({ tab }: { tab: TabInfo }) {
                 <div style={{ display: 'flex', gap: 9, whiteSpace: 'nowrap' }}>
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{j.name}</span>
                   <span className="g" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{j.state === 'running' ? j.file : ''}</span>
-                  {j.state === 'running' ? <><span className="g">{size(j.done ?? 0)}{j.size ? ` of ${size(j.size)}` : ''}</span><button onClick={() => void api.StopJob(j.id)} style={{ color: 'var(--acc)' }}>Stop</button></>
+                  {j.state === 'running' ? <><span className="g">{size(j.done ?? 0)}{j.size ? ` of ${size(j.size)}` : ''}</span><button type="button" onClick={() => void api.StopJob(j.id)} style={{ color: 'var(--acc)' }}>Stop</button></>
                     : <span className={j.state === 'done' ? 'good' : 'bad'} title={j.error} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{j.state === 'done' ? `Done${j.size ? `, ${size(j.size)}` : ''}` : j.error || 'Stopped'}</span>}
                 </div>
                 {j.state === 'running' && <div role="progressbar" aria-valuenow={Math.round(part * 100)} aria-label={j.name} style={{ height: 4, borderRadius: 2, background: 'var(--line)', marginTop: 4 }}><div style={{ height: 4, borderRadius: 2, width: `${part * 100}%`, background: 'var(--acc)' }} /></div>}

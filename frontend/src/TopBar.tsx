@@ -46,7 +46,7 @@ export function TopBar({ mode }: { mode: Mode }) {
               key={x.id} className={'space' + (on ? ' y' : '') + (over === x.id ? ' over' : '')} onAuxClick={(e) => e.button === 1 && closeSpace(x.id)} onContextMenu={(e) => spaceMenu(e, x)} onDoubleClick={() => renameSpace(x.id)}
               onDragOver={(e) => s.drag && (e.preventDefault(), setOver(x.id))} onDragLeave={() => setOver('')} onDrop={() => (setOver(''), s.drag && sendTo(s.drag, x.id))}
             >
-              <button aria-pressed={on} title={i < 9 ? keysFor(`space-${i + 1}`, s) : undefined} onClick={() => showSpace(x.id)}>{alert && <Led c="alert" s={7} />}<span>{x.name}</span></button>
+              <button type="button" aria-pressed={on} title={i < 9 ? keysFor(`space-${i + 1}`, s) : undefined} onClick={() => showSpace(x.id)}>{alert && <Led c="alert" s={7} />}<span>{x.name}</span></button>
               {(s.spaces.length > 1 || x.root) && <IconBtn icon="x" size={18} label={`Close ${x.name}`} onClick={() => closeSpace(x.id)} />}
             </span>
           );
@@ -56,12 +56,12 @@ export function TopBar({ mode }: { mode: Mode }) {
       <span style={{ flex: 1 }} />
       <div className="seg hide" role="group" aria-label="Tiling layout" style={{ flex: 'none' }}>
         {drawings.map(([k, n, p]) => (
-          <button key={k} aria-label={n} title={n} aria-pressed={now === k} className={now === k ? 'y' : ''} style={{ padding: '0 7px' }} onClick={() => layout(w, k)}>
+          <button type="button" key={k} aria-label={n} title={n} aria-pressed={now === k} className={now === k ? 'y' : ''} style={{ padding: '0 7px' }} onClick={() => layout(w, k)}>
             <svg aria-hidden="true" width="17" height="14" viewBox="0 0 17 14" fill="none" stroke="currentColor" strokeWidth="1.5"><path d={p} /></svg>
           </button>
         ))}
       </div>
-      <button className="btn" aria-expanded={pop} aria-label="Window theme" title="Window theme" onClick={() => setPop(!pop)} style={{ height: 31, flex: 'none' }}>
+      <button type="button" className="btn" aria-expanded={pop} aria-label="Window theme" title="Window theme" onClick={() => setPop(!pop)} style={{ height: 31, flex: 'none' }}>
         <span aria-hidden="true" style={{ display: 'flex' }}>{['bg', 'acc', 'ink'].map((v, i) => <span key={v} style={{ width: 13, height: 13, borderRadius: '50%', background: `var(--${v})`, border: '1px solid var(--line)', marginLeft: i ? -5 : 0 }} />)}</span>
         Theme<Ic n="chev" s={11} />
       </button>
@@ -75,7 +75,7 @@ export function TopBar({ mode }: { mode: Mode }) {
             {[...themes.map((t) => [t[0], t[1]]), ...s.look.custom.map((c) => [c.id, c.name])].map(([id, n]) => {
               const v = themeStyle(id, s.look.custom, mode, termModeOf(s), []);
               return (
-                <button key={id} aria-pressed={id === s.look.theme} onClick={() => look({ theme: id })} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <button type="button" key={id} aria-pressed={id === s.look.theme} onClick={() => look({ theme: id })} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                   <span className="app" aria-hidden="true" style={{ ...v, display: 'flex', flexDirection: 'column', gap: 3, height: 70, width: '100%', padding: 5, borderRadius: 6, outline: `2px solid ${id === s.look.theme ? style('--acc') : 'transparent'}`, outlineOffset: 2 } as React.CSSProperties}>
                     <span className="bar" style={{ height: 11, borderRadius: 'min(var(--r),4px)', display: 'flex', alignItems: 'center', padding: '0 3px' }}><span style={{ width: 16, height: 6, borderRadius: 'min(var(--r),2px)', background: 'var(--fill)' }} /></span>
                     <span style={{ flex: 1, display: 'flex', gap: 4 }}>{[1.5, 1].map((f, i) => <span key={f} className={'tile' + (i ? '' : ' on')} style={{ flex: f, borderRadius: 'min(var(--r),4px)' }}><span style={{ height: 9, background: i ? 'var(--th)' : 'var(--thf)' }} /><span style={{ flex: 1, background: 'var(--term)' }} /></span>)}</span>

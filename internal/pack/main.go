@@ -122,8 +122,25 @@ func pack(goos, arch, ver string, skip bool) error {
 			return err
 		}
 	}
+	list, err := parts(exe)
+	if err != nil {
+		return err
+	}
+	if err := licenses(filepath.Join(out, "LICENSES.txt"), list); err != nil {
+		return err
+	}
+	if err := bill(filepath.Join(out, "sbom.cdx.json"), exe, ver, list); err != nil {
+		return err
+	}
 	name, err := archive(out, goos != "linux")
 	if err != nil {
+		return err
+	}
+	sum, err := sha(name)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(name+".sha256", fmt.Appendf(nil, "%s  %s\n", sum, filepath.Base(name)), 0o644); err != nil {
 		return err
 	}
 	log.Print("built ", name)

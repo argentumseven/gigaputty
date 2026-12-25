@@ -18,6 +18,7 @@ import (
 
 	"github.com/argentumseven/gigaputty/internal/importer"
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/policy"
 	"github.com/argentumseven/gigaputty/internal/transport"
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
@@ -126,6 +127,8 @@ func open(t *testing.T) (*App, *window) {
 		t.Fatal(err)
 	}
 	w.app = a
+	a.admin = policy.Policy{} // nor the rules of its administrator
+	a.vault.Forbid(nil)
 	a.hosts.System = "" // not the developer's own known hosts
 	t.Cleanup(a.Shutdown)
 	return a, w

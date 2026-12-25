@@ -70,6 +70,8 @@ type Options struct {
 	Named func(s *model.Session, name string, save bool)
 	// Allowed keeps the obsolete algorithms that the user accepted for good.
 	Allowed func(s *model.Session, algorithms []string)
+	// StrongOnly refuses obsolete encryption, whatever the session says.
+	StrongOnly bool
 }
 
 // forever is how long a connection is tried for that has no time limit.

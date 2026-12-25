@@ -285,10 +285,10 @@ export const modeOf = (s: AppState): Mode => {
   return a === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : a === 'light' ? 'light' : 'dark';
 };
 export const termModeOf = (s: AppState): Mode => (s.look.term === 'follow' ? modeOf(s) : s.look.term);
-export function saveSettings(p: Partial<Settings>) {
+export function saveSettings(p: Partial<Settings>): Promise<unknown> {
   const settings = { ...state.cfg.settings, ...p };
   set((s) => ({ cfg: { ...s.cfg, settings } }));
-  void attempt(api.SaveSettings(settings));
+  return attempt(api.SaveSettings(settings));
 }
 
 export const blank = (protocol = 'ssh'): Session => ({ id: '', name: '', protocol, ssh: { custom: {} }, telnet: {}, serial: {}, local: {}, proxy: {}, terminal: {} as TerminalOptions, highlight: {}, logging: {}, keepAlive: {} });

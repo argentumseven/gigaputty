@@ -40,7 +40,7 @@ export function ServersPane() {
   }, [key, tab?.id, tab?.detected, host, file]);
   const begin = async (kind: string, port: number) => {
     const user = kind === 'scp' || kind === 'ftp' ? 'files' : '';
-    setForm({ kind, dir: v?.dir ?? '', port, user, password: user ? await api.NewPassword() : '', minutes: 60 });
+    setForm({ kind, dir: v?.dir ?? '', port, user, password: user ? await api.NewPassword() : '', minutes: 60, host: v?.addresses?.length === 1 ? v.addresses[0] : undefined });
   };
   return (
     <aside className="tile" aria-label="Servers" style={{ width: Math.max(panels.paneWidth, 380), flex: 'none' }}>
@@ -67,12 +67,12 @@ export function ServersPane() {
                   {kind !== 'syslog' && <div style={{ display: 'flex', gap: 7, alignItems: 'flex-end' }}><Field label="Folder, nothing outside is visible" style={{ flex: 1 }}><Text mono value={f.dir} onChange={(dir) => setForm({ ...f, dir })} /></Field><Btn style={{ height: 31 }} onClick={() => void attempt(api.PickDir('Folder to share')).then((dir) => dir && setForm({ ...f, dir }))}>Browse</Btn></div>}
                   <div style={{ display: 'flex', gap: 9 }}>
                     <Field label="Port" style={{ width: 74 }}><Text mono value={String(f.port ?? '')} onChange={(p) => setForm({ ...f, port: +p.replace(/\D/g, '') || undefined })} /></Field>
-                    <Field label="Listen on" style={{ flex: 1 }}><Select value={f.host ?? ''} options={[['', 'All addresses'], ...(v?.addresses ?? []).map((a) => [a, a] as [string, string])]} onChange={(h) => setForm({ ...f, host: h })} /></Field>
+                    <Field label="Listen on" style={{ flex: 1 }}><Select value={f.host ?? '?'} options={[...(f.host === undefined ? [['?', 'Choose one'] as [string, string]] : []), ...(v?.addresses ?? []).map((a) => [a, a] as [string, string]), ['', 'All addresses']]} onChange={(h) => setForm({ ...f, host: h })} /></Field>
                     <Field label="Stop after" style={{ width: 108 }}><Select value={String(f.minutes ?? 0)} options={[['15', '15 minutes'], ['60', '1 hour'], ['480', '8 hours'], ['0', 'Never']]} onChange={(m) => setForm({ ...f, minutes: +m })} /></Field>
                   </div>
                   {['ftp', 'scp', 'http'].includes(kind) && <div style={{ display: 'flex', gap: 9 }}><Field label={kind === 'scp' ? 'User' : 'User, empty for anyone'} style={{ flex: 1 }}><Text mono value={f.user ?? ''} onChange={(user) => setForm({ ...f, user })} /></Field><Field label="Password" style={{ flex: 1 }}><Text mono value={f.password ?? ''} onChange={(password) => setForm({ ...f, password })} /></Field></div>}
                   {kind !== 'syslog' && <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap' }}><Switch on={!!f.write} onChange={(write) => setForm({ ...f, write })}>Accept files</Switch>{f.write && <Switch on={!!f.overwrite} onChange={(overwrite) => setForm({ ...f, overwrite })}>Replace existing</Switch>}</div>}
-                  <div style={{ display: 'flex', gap: 7, justifyContent: 'flex-end' }}><Btn onClick={() => setForm(null)}>Cancel</Btn><Btn pri type="submit">Start</Btn></div>
+                  <div style={{ display: 'flex', gap: 7, justifyContent: 'flex-end' }}><Btn onClick={() => setForm(null)}>Cancel</Btn><Btn pri type="submit" disabled={f.host === undefined}>Start</Btn></div>
                 </form>
               )}
               {r && <>

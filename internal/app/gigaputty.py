@@ -1,5 +1,7 @@
 # Runs a script with the same objects as in JavaScript. Times are in seconds.
-import json, re, runpy, sys, types
+# Python runs isolated: the folder of the script comes last, so that no file in
+# it takes the place of a module of Python itself.
+import json, os, re, runpy, sys, types
 
 _in, _out = sys.stdin, sys.stdout
 
@@ -80,6 +82,7 @@ if __name__ == "__main__":
     path = sys.argv[1]
     sys.argv = sys.argv[1:]
     sys.stdout = _Print()
+    sys.path.append(os.path.dirname(os.path.abspath(path)))
     runpy.run_path(
         path,
         init_globals={"term": term, "session": session, "ui": ui, "args": sys.argv[1:], "sleep": lambda s: _call("sleep", s)},

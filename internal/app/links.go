@@ -161,6 +161,9 @@ func needsSecret(c *model.Connection) bool {
 
 // link prepares a connection and asks for its token if that is not stored.
 func (a *App) link(ctx context.Context, id string) (*link, error) {
+	if err := a.allowed("automation"); err != nil {
+		return nil, err
+	}
 	locks := a.locks.Load()
 	c, err := a.connection(id)
 	if err != nil {
