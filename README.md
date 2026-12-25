@@ -3,6 +3,9 @@
 A terminal for people who look after networks, Linux and Windows: SSH, telnet,
 serial and more in tiles, output colored by rules, and buttons that do work.
 
+GigaPuTTY is a separate project. It is not affiliated with PuTTY or its
+developers, and not endorsed by them.
+
 ## No network needed
 
 The program contacts only what you connect to. It looks for no updates, sends
