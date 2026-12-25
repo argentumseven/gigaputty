@@ -47,7 +47,7 @@ func TestSaved(t *testing.T) {
 			t.Errorf("%s can be read", x)
 		}
 	}
-	if st, _ := os.Stat(path); st.Mode().Perm()&0o077 != 0 {
+	if st, _ := os.Stat(path); st.Mode().Perm()&0o077 != 0 && os.PathSeparator == '/' {
 		t.Error(st.Mode())
 	}
 	// Another key, another session, and one changed character.
