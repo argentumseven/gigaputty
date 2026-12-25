@@ -2,7 +2,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { api, type AlgorithmCatalog, type AlgorithmSet, type CodePreview, type Passwords, type Session, type StoreCertificate } from './api';
 import { ColorPick } from './ColorPick';
-import { protocolNames, protocolPorts } from './commands';
+import { protocolPorts, protocolsFor } from './commands';
 import { FontPick } from './FontPick';
 import { proxyKinds } from './Import';
 import { attempt, openSession, set, useApp } from './state';
@@ -195,7 +195,7 @@ export function SessionDialog({ first }: { first: Session }) {
           {from && <span className="g">{from.name} keeps this session up to date. What you change here stays.</span>}
           {now === 'main' && <>
             <div style={row}>
-              <Field label="Protocol" style={{ flex: '0 0 170px' }}><Select label="Protocol" value={x.protocol} options={protocolNames} onChange={(protocol) => up({ protocol, port: undefined })} /></Field>
+              <Field label="Protocol" style={{ flex: '0 0 170px' }}><Select label="Protocol" value={x.protocol} options={protocolsFor(x.protocol)} onChange={(protocol) => up({ protocol, port: undefined })} /></Field>
               {net && <Field label="Address" style={{ flex: '1 1 200px' }}><Text mono auto value={x.host ?? ''} placeholder="Name or IP address" onChange={(host) => up({ host })} /></Field>}
               {net && <Field label="Port" style={{ flex: '0 0 86px' }}><Text mono value={x.port ? String(x.port) : ''} placeholder={String(protocolPorts[x.protocol] ?? '')} onChange={(p) => up({ port: Math.min(65535, +p.replace(/\D/g, '')) || undefined })} /></Field>}
               {x.protocol === 'serial' && <>

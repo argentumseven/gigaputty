@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type CredentialStore, type Protection, type Rating, type SavedSecret } from './api';
 import type { Ask } from './bridge';
-import { attempt, set, toast, useApp } from './state';
+import { isOff, attempt, set, toast, useApp } from './state';
 import { Btn, Field, Modal, Select, Switch, Text } from './ui';
 
 const bothNeeded = 'Also tie it to this computer';
@@ -137,6 +137,7 @@ export function Passwords({ minutes, setMinutes }: { minutes: number; setMinutes
   const v = useApp((s) => s.cfg.vault);
   const [now, setNow] = useState('');
   const [open, setOpen] = useState(false);
+  const off = useApp((s) => isOff('savedPasswords', s));
   const c = useProtection();
   const where = c.store?.name ?? 'credential store of this computer';
   const kept = v.mode === 'passphrase' ? `Encrypted with your passphrase${v.bound ? ` and with a key in the ${where}` : ''}.` : `Encrypted with a key in the ${where}. Every program that you start can read that key.`;
@@ -149,12 +150,12 @@ export function Passwords({ minutes, setMinutes }: { minutes: number; setMinutes
     <>
       <div className="state">
         <strong>{v.error ? 'The vault has a problem' : v.mode === '' ? 'No vault yet' : v.locked ? 'The vault is locked' : plural(v.items, 'password is saved', 'passwords are saved')}</strong>
-        <span className="g">{v.mode === '' ? 'It is made when you save the first password. You can also set it up now.' : kept}</span>
+        <span className="g">{v.mode === '' && off ? 'The administrator of this computer does not allow saving passwords. What you type is kept until the program ends.' : v.mode === '' ? 'It is made when you save the first password. You can also set it up now.' : kept}</span>
         {v.error && <span className="bad">{v.error}</span>}
         {v.weak && <span className="warn">Your passphrase is easy to guess. Choose a stronger one.</span>}
         <span style={{ display: 'flex', gap: 8, paddingTop: 5 }}>
           {v.mode === 'passphrase' && (v.locked ? <Btn pri onClick={() => set({ popup: { kind: 'unlock' } })}>Unlock…</Btn> : <Btn icon="lock" onClick={() => void attempt(api.VaultLock())}>Lock it now</Btn>)}
-          {!open && !v.error && <Btn pri={v.mode === ''} onClick={() => setOpen(true)}>{v.mode === '' ? 'Set it up…' : 'Change the protection…'}</Btn>}
+          {!open && !v.error && !(off && v.mode === '') && <Btn pri={v.mode === ''} onClick={() => setOpen(true)}>{v.mode === '' ? 'Set it up…' : 'Change the protection…'}</Btn>}
         </span>
       </div>
       {open && (
@@ -165,7 +166,7 @@ export function Passwords({ minutes, setMinutes }: { minutes: number; setMinutes
         </div>
       )}
       {v.mode === 'passphrase' && <Field label="Lock it when the program is not used" style={{ width: 240 }}><Select label="Lock it when the program is not used" value={String(minutes)} options={[['1', 'After 1 minute'], ['5', 'After 5 minutes'], ['15', 'After 15 minutes'], ['30', 'After 30 minutes'], ['60', 'After an hour'], ['0', 'Never']]} onChange={(n) => setMinutes(+n)} /></Field>}
-      {!open && <Store used={v.mode === 'keyring' || !!v.bound} />}
+      {!open && !(off && v.mode === '') && <Store used={v.mode === 'keyring' || !!v.bound} />}
       {v.mode !== '' && !v.locked && <Saved count={v.items} />}
       {v.mode !== '' && <div style={{ borderTop: '1px solid var(--line)', paddingTop: 14 }}><Btn onClick={() => set({ popup: { kind: 'confirm', title: 'Delete all saved passwords?', text: 'They cannot be brought back. Sessions stay.', ok: 'Delete', danger: true, run: () => void attempt(api.VaultReset()) } })}>Delete all passwords…</Btn></div>}
     </>

@@ -5,7 +5,7 @@ import { chord, mac } from './chord';
 import * as L from './layout';
 import type { Icon } from './icons';
 import { head, line, type MenuItem } from './menu';
-import { addSpace, attempt, blank, closeSpace, closeTab, cut, focusTab, focused, get, modeOf, openSession, renameSpace, saveAndOpen, saveSettings, set, setSpace, showSpace, spaceOf, split, stepSpace, toast, type AppState } from './state';
+import { addSpace, attempt, blank, closeSpace, closeTab, cut, focusTab, focused, get, isOff, modeOf, openSession, renameSpace, saveAndOpen, saveSettings, set, setSpace, showSpace, spaceOf, split, stepSpace, toast, type AppState } from './state';
 import { copy } from './bridge';
 import { termOf } from './term';
 
@@ -75,6 +75,9 @@ export function share(t: TabInfo) {
 
 /** The protocols, as they are offered. */
 export const protocolNames: [string, string][] = [['ssh', 'SSH'], ['telnet', 'Telnet'], ['telnets', 'Telnet over TLS'], ['serial', 'Serial'], ['local', 'Local shell'], ['sftp', 'SFTP, files only'], ['ftps', 'FTP over TLS'], ['ftp', 'FTP'], ['ssh1', 'SSH-1'], ['rlogin', 'RLogin'], ['raw', 'Raw TCP']];
+const insecure = ['telnet', 'ftp', 'ssh1', 'rlogin', 'raw'];
+/** The ones to choose from: what the administrator has turned off is only there when it is chosen already. */
+export const protocolsFor = (now: string) => protocolNames.filter(([k]) => k === now || !(k === 'local' ? isOff('localShells') : insecure.includes(k) && isOff('insecureProtocols')));
 export const protocolPorts: Record<string, number> = { ssh: 22, ssh1: 22, sftp: 22, telnet: 23, telnets: 992, rlogin: 513, ftp: 21, ftps: 21 };
 
 export const newSession = (folder?: string) => set({ dialog: { kind: 'session', session: { ...blank(), folder } } });
@@ -174,9 +177,9 @@ export const commands: Command[] = [
   { id: 'highlighting', name: 'Highlighting pane', icon: 'eye', on: (_, s) => s.panels.pane === 'eye', group: 'Window', keys: 'Ctrl+F2', run: pane('eye') },
   { id: 'files', name: 'Files pane', icon: 'files', on: (_, s) => s.panels.pane === 'files', group: 'Window', keys: 'Ctrl+F1', run: pane('files') },
   { id: 'tunnels', name: 'Tunnels pane', icon: 'tunnel', on: (_, s) => s.panels.pane === 'tunnels', group: 'Window', run: pane('tunnels') },
-  { id: 'servers', name: 'Servers on this computer', icon: 'server', on: (_, s) => s.panels.pane === 'servers', group: 'Window', run: pane('servers') },
-  { id: 'scripts', name: 'Scripts…', group: 'Window', run: () => set({ dialog: { kind: 'scripts' } }) },
-  { id: 'automation', name: 'Automation…', group: 'Window', run: () => set({ dialog: { kind: 'automation' } }) },
+  { id: 'servers', name: 'Servers on this computer', icon: 'server', on: (_, s) => s.panels.pane === 'servers', group: 'Window', when: (_, s) => !isOff('servers', s), run: pane('servers') },
+  { id: 'scripts', name: 'Scripts…', group: 'Window', when: (_, s) => !isOff('scripts', s), run: () => set({ dialog: { kind: 'scripts' } }) },
+  { id: 'automation', name: 'Automation…', group: 'Window', when: (_, s) => !isOff('automation', s), run: () => set({ dialog: { kind: 'automation' } }) },
   { id: 'play', name: 'Play a recorded session…', group: 'Window', run: async () => { const p = (await attempt(api.PickFiles('Recordings, .cast', false)))?.[0]; if (p) set({ dialog: { kind: 'play', path: p } }); } },
   { id: 'buttons', name: 'Edit buttons and macros…', group: 'Window', run: (t, s) => set({ dialog: { kind: 'buttons', bar: (t && s.barOf[t.id]) || 'general' } }) },
   { id: 'rules', name: 'Edit highlighting rules…', group: 'Window', run: (t) => set({ dialog: { kind: 'rules', set: t?.detected || 'cisco-ios' } }) },

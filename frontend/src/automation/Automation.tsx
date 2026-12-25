@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type Activity, type APIChange, type APIView, type Connection, type ConnectionView } from '../api';
 import { copy, on } from '../bridge';
-import { attempt, modeOf, saveSettings, set, toast, useApp } from '../state';
+import { isOff, attempt, modeOf, saveSettings, set, toast, useApp } from '../state';
 import { Btn, Field, Ic, Led, Modal, Moon, Off, Seg, Sun, Switch, Text, useFocus } from '../ui';
 import { blankConnection, ConnectionPage, kinds } from './Connection';
 import { ago, grid, Head } from './parts';
@@ -93,6 +93,7 @@ const abilities: ['open' | 'read' | 'send' | 'files', string][] = [['open', 'Ope
 function LocalAPI({ v }: { v: APIView }) {
   const [token, setToken] = useState('');
   const [port, setPort] = useState(String(v.port ?? ''));
+  const off = useApp((s) => isOff('localAPI', s));
   const save = (p: APIChange) => attempt(api.SetLocalAPI(p));
   const fresh = async () => {
     const t = await attempt(api.NewAPIToken());
@@ -106,7 +107,7 @@ function LocalAPI({ v }: { v: APIView }) {
   const at = v.address || `http://127.0.0.1:${v.port}/v1`;
   return (
     <section className="tile" style={{ flex: 'none', maxHeight: '100%' }}>
-      <Head title="Local API" sub="Lets playbooks and scripts on this computer drive the app"><Switch on={v.on} label="Local API" onChange={(on) => void turn(on)} /></Head>
+      <Head title="Local API" sub="Lets playbooks and scripts on this computer drive the app">{off ? <span className="g">Turned off by the administrator of this computer</span> : <Switch on={v.on} label="Local API" onChange={(on) => void turn(on)} />}</Head>
       <div style={{ padding: '13px 14px', display: 'flex', flexDirection: 'column', gap: 12, overflow: 'auto' }}>
         <span>Off by default. When on, it listens on this computer only and needs a token. Web pages cannot use it.</span>
         {v.problem && <span className="warn">It does not listen: {v.problem}.</span>}

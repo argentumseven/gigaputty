@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type Session } from './api';
 import { chord } from './chord';
-import { keysFor, newSession, protocolPorts, protocolNames, startShell } from './commands';
+import { keysFor, newSession, protocolPorts, protocolNames, protocolsFor, startShell } from './commands';
 import { matches } from './filter';
 import type { Side } from './layout';
 import { addSpace, blank, focusTab, get, openSession, parseAddress, set, spaceOf, useApp } from './state';
@@ -90,7 +90,7 @@ export function Launcher({ tab, active, place }: { tab?: string; active: boolean
     <div className="launch" onMouseDown={(e) => e.target === e.currentTarget && setTimeout(() => box.current?.focus())}>
       <form aria-label="Connect" onSubmit={(e) => (e.preventDefault(), go())}>
         <div className="ask">
-          <Select label="Protocol" value={protocol} options={protocolNames.filter(([k]) => k !== 'local')} onChange={(p) => (setProtocol(p), setTimeout(() => box.current?.focus()))} style={{ height: 33 }} />
+          <Select label="Protocol" value={protocol} options={protocolsFor(protocol).filter(([k]) => k !== 'local')} onChange={(p) => (setProtocol(p), setTimeout(() => box.current?.focus()))} style={{ height: 33 }} />
           {!serial && <input
             ref={box} className="f m" style={{ height: 33, flex: 1, minWidth: 0 }} aria-label="Address or name of a session" placeholder={protocolPorts[protocol] ? `user@host or host:${protocolPorts[protocol]}` : 'host:port'} value={text} spellCheck={false} autoComplete="off"
             onChange={(e) => (setText(e.target.value), setAt(0))}

@@ -303,6 +303,9 @@ export function parseAddress(text: string): Session | null {
   return { ...s, name: m[3].replace(/^\[|\]$/g, ''), host: m[3].replace(/^\[|\]$/g, ''), username: m[2], port: m[4] ? +m[4] : undefined };
 }
 
+/** Whether the administrator of this computer has turned a feature off. */
+export const isOff = (what: string, s: AppState = get()) => !!s.cfg.policy.off?.includes(what);
+
 // ---- what was open
 
 interface Memory { at: number; spaces: Pick<Workspace, 'name' | 'root' | 'focus' | 'full'>[]; /** The saved session of a tab, or the session itself when it is not saved. */ tabs: Record<string, string | Session> }
