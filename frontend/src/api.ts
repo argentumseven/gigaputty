@@ -48,6 +48,7 @@ export interface LocalOptions { command?: string; args?: string[]; dir?: string;
 export interface LocalShell { name: string; command: string; args?: string[]; }
 export interface LogFile { path: string; session: string; time: string; size: number; open: boolean; }
 export interface LogOptions { auto?: string; path?: string; format?: string; timestamps?: string; overwrite?: string; }
+export interface LogStart { path: string; format: string; timestamps: string; exists: string; }
 export interface Login { folder: string; kind: string; path: string; field?: string; username?: string; keepMin?: number; valid?: string; }
 export interface LoginStep { expect: string; send: string; timeoutSec?: number; optional?: boolean; }
 export interface Logs { files: LogFile[] | null; activity: number; folder: string; }
@@ -169,6 +170,7 @@ export const api = {
   KnownHosts: () => call<KnownHost[]>('KnownHosts', []),
   ListLocal: (dir: string) => call<Listing>('ListLocal', [dir]),
   ListRemote: (tab: string, dir: string) => call<Listing>('ListRemote', [tab, dir]),
+  LogPlan: (tab: string) => call<LogStart>('LogPlan', [tab]),
   Logs: () => call<Logs>('Logs', []),
   MacroHelp: () => call<HelpSection[]>('MacroHelp', []),
   MakeLocalDir: (p: string) => call<void>('MakeLocalDir', [p]),
@@ -230,7 +232,7 @@ export const api = {
   SetPaletteColor: (name: string, dark: string, light: string) => call<void>('SetPaletteColor', [name, dark, light]),
   SetUIState: (key: string, v: unknown) => call<void>('SetUIState', [key, v]),
   Start: (tab: string, cols: number, rows: number) => call<void>('Start', [tab, cols, rows]),
-  StartLog: (tab: string, path: string, format: string) => call<void>('StartLog', [tab, path, format]),
+  StartLog: (tab: string, c: LogStart) => call<string>('StartLog', [tab, c]),
   StartPlan: (id: string, workspace: string, name: string) => call<string>('StartPlan', [id, workspace, name]),
   StartServer: (o: Options) => call<void>('StartServer', [o]),
   StartTunnel: (tab: string, f: PortForward, save: boolean) => call<void>('StartTunnel', [tab, f, save]),

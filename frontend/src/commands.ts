@@ -1,5 +1,5 @@
 // Everything that can be done from the command palette or with a shortcut.
-import { api, type Session, type TabInfo } from './api';
+import { api, type LogStart, type Session, type TabInfo } from './api';
 import { barFor, stepBar, stepPage } from './Buttons';
 import { chord, mac } from './chord';
 import * as L from './layout';
@@ -124,6 +124,14 @@ export const startShell = (name?: string, side?: L.Side) => {
   if (x) return openSession({ ...blank(), name: x.name, protocol: 'local', local: { command: x.command, args: x.args } }, side);
 };
 
+/** Says where the output goes, because nobody sees it otherwise. */
+export const startLog = async (t: TabInfo, c: Partial<LogStart> = {}) => {
+  const path = await attempt(api.StartLog(t.id, { path: '', format: '', timestamps: '', exists: '', ...c }));
+  if (path) toast(`The output of ${t.session.name || t.session.host} goes to ${path}`);
+  return path;
+};
+const stopLog = async (t: TabInfo) => (await attempt(api.StopLog(t.id).then(() => true))) && toast(`Logging stopped. The file is ${t.logging}`);
+
 /** Asks how critical devices are. */
 export const askCriticality = (list: Session[], name: string) => {
   const all = [...new Set(list.map((x) => x.criticality ?? 0))];
@@ -163,9 +171,10 @@ export const commands: Command[] = [
   { id: 'bigger', name: 'Larger text', group: 'Terminal', keys: 'Ctrl+=', run: () => zoom(1) },
   { id: 'smaller', name: 'Smaller text', group: 'Terminal', keys: 'Ctrl+-', run: () => zoom(-1) },
   { id: 'break', name: 'Send a break', icon: 'script', group: 'Terminal', keys: 'Ctrl+Pause', when: terminal, run: (t) => attempt(api.SendBreak(t.id)) },
-  { id: 'log', name: 'Log to a file, on or off', icon: 'note', group: 'Terminal', keys: 'Ctrl+F3', on: (t) => t?.logging, when: terminal, run: (t) => attempt(t.logging ? api.StopLog(t.id) : api.StartLog(t.id, '', '')) },
-  { id: 'log-start', name: 'Start logging to a file', icon: 'note', group: 'Terminal', when: (t) => terminal(t) && !t!.logging, run: (t) => attempt(api.StartLog(t.id, '', '')) },
-  { id: 'log-stop', name: 'Stop logging', icon: 'note', group: 'Terminal', when: (t) => t?.logging, run: (t) => attempt(api.StopLog(t.id)) },
+  { id: 'log', name: 'Log to a file, on or off', icon: 'note', group: 'Terminal', keys: 'Ctrl+F3', on: (t) => t?.logging, when: terminal, run: (t) => t.logging ? stopLog(t) : startLog(t) },
+  { id: 'log-start', name: 'Start logging to a file', icon: 'note', group: 'Terminal', when: (t) => terminal(t) && !t!.logging, run: (t) => startLog(t) },
+  { id: 'log-stop', name: 'Stop logging', icon: 'note', group: 'Terminal', when: (t) => t?.logging, run: (t) => stopLog(t) },
+  { id: 'log-to', name: 'Log to a file of your choice…', icon: 'note', group: 'Terminal', when: (t) => terminal(t) && !t!.logging, run: (t) => set({ popup: { kind: 'log', tab: t.id } }) },
   { id: 'record', name: 'Record what I type as a button', icon: 'edit', group: 'Terminal', on: (t) => t?.recording, when: terminal, run: (t) => (t.recording ? stopRecording(t) : attempt(api.Record(t.id, true))) },
   { id: 'record-stop', name: 'Stop recording', group: 'Terminal', when: (t) => t?.recording, run: stopRecording },
   { id: 'broadcast', name: 'Type into all tiles', icon: 'all', group: 'Terminal', on: (_, s) => s.broadcast.length, keys: 'Alt+G', when: (t, s) => t || s.broadcast.length, run: broadcastHere },

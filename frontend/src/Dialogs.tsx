@@ -1,6 +1,6 @@
 import { Automation } from './automation/Automation';
-import { useState } from 'react';
-import { api, type Question } from './api';
+import { useEffect, useState } from 'react';
+import { api, type LogStart, type Question } from './api';
 import type { Ask } from './bridge';
 import { ButtonEditor } from './Buttons';
 import { ImportDialog } from './Import';
@@ -8,7 +8,8 @@ import { QuickConnect } from './Launcher';
 import { Palette } from './Palette';
 import { RuleEditor } from './Rules';
 import { SettingsDialog } from './Settings';
-import { attempt, set, useApp, type Popup } from './state';
+import { startLog } from './commands';
+import { attempt, get, set, useApp, type Popup } from './state';
 import { Appearance } from './Appearance';
 import { Swatches } from './ColorPick';
 import { Player } from './Player';
@@ -17,7 +18,7 @@ import { CompareDialog } from './Compare';
 import { PasteDialog, SendDialog, ShareDialog } from './Send';
 import { SessionDialog } from './SessionDialog';
 import { termOf } from './term';
-import { Btn, Field, Modal, Scale, Select, Switch, Text } from './ui';
+import { Btn, Field, Modal, Part, Scale, Seg, Select, Switch, Text } from './ui';
 import { NewVault, Unlock, UnlockPopup } from './Vault';
 
 export function Dialogs() {
@@ -50,6 +51,7 @@ export function Dialogs() {
       {q?.kind === 'send' && <SendDialog q={q} />}
       {q?.kind === 'share' && <ShareDialog ids={q.tabs} />}
       {q?.kind === 'color' && <ColorDialog q={q} />}
+      {q?.kind === 'log' && <LogDialog tab={q.tab} />}
       {q?.kind === 'text' && <TextDialog title={q.title} label={q.label} value={q.value} run={q.run} />}
       {ask && <AskDialog key={ask.id} a={ask} />}
     </>
@@ -65,6 +67,30 @@ function CriticalityDialog({ q }: { q: Extract<Popup, { kind: 'criticality' }> }
     <Modal title={q.title} onClose={close} onSubmit={() => (close(), void attempt(api.EditSessions(q.ids, { criticality: n })))} foot={<><Btn onClick={close}>Cancel</Btn><Btn pri type="submit">{q.ids.length > 1 ? `Set for ${q.ids.length} sessions` : 'Set'}</Btn></>}>
       <Scale value={n} onChange={setN} />
       <span className="g">{q.note} Type crit:7 into the filter of the session list to see 7 and higher.</span>
+    </Modal>
+  );
+}
+
+function LogDialog({ tab }: { tab: string }) {
+  const t = get().tabs[tab];
+  const [c, setC] = useState<LogStart | null>(null);
+  const close = () => set({ popup: null });
+  useEffect(() => void attempt(api.LogPlan(tab)).then((x) => x && setC(x)), [tab]);
+  if (!c || !t) return null;
+  const go = async () => (await startLog(t, c)) && close();
+  const browse = async () => {
+    const path = await attempt(api.PickSave('Log to a file', c.path.split(/[\\/]/).at(-1)!));
+    if (path) setC({ ...c, path });
+  };
+  return (
+    <Modal title={`Log ${t.session.name || t.session.host} to a file`} onClose={close} onSubmit={() => void go()} foot={<><Btn onClick={close}>Cancel</Btn><Btn pri type="submit" disabled={!c.path.trim()}>Start logging</Btn></>}>
+      <Field label="File"><span style={{ display: 'flex', gap: 7 }}><Text mono auto label="File" value={c.path} onChange={(path) => setC({ ...c, path })} style={{ flex: 1, minWidth: 0 }} /><Btn onClick={() => void browse()}>Browse…</Btn></span></Field>
+      <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+        <Part label="When the file exists"><Seg label="When the file exists" value={c.format === 'cast' ? 'replace' : c.exists} options={c.format === 'cast' ? [['replace', 'Replace it']] : [['add', 'Add to it'], ['replace', 'Replace it']]} onChange={(exists) => setC({ ...c, exists })} /></Part>
+        <Field label="Content" style={{ flex: '1 1 170px' }}><Select label="Content" value={c.format} options={[['clean', 'Clean text'], ['raw', 'Everything, with control codes'], ['cast', 'Recording to play back']]} onChange={(format) => setC({ ...c, format })} /></Field>
+      </div>
+      {c.format !== 'cast' && <Switch on={c.timestamps === 'on'} onChange={(on) => setC({ ...c, timestamps: on ? 'on' : 'off' })}>Time before every line</Switch>}
+      <span className="g">It holds what comes from now on, passwords that a device shows included. What the switch uses without a question is in Settings, Logs.</span>
     </Modal>
   );
 }

@@ -427,7 +427,7 @@ func (t *Tab) connect(tries int) {
 		t.app.changed("recent", nil)
 	}
 	if logging {
-		if err := t.startLog("", "", false); err != nil {
+		if _, err := t.startLog(LogStart{}); err != nil {
 			t.app.shell.Emit("notice", map[string]any{"tab": t.ID, "text": "Logging could not start: " + err.Error()})
 		}
 	}
@@ -971,29 +971,52 @@ func ciscoBar(id, version, output string) string {
 	return ""
 }
 
-func (t *Tab) startLog(path, format string, appendTo bool) error {
+// LogStart is how a log begins. What is empty comes from the session, then from
+// the settings.
+type LogStart struct {
+	Path       string `json:"path"`
+	Format     string `json:"format"`
+	Timestamps string `json:"timestamps"` // on, off
+	Exists     string `json:"exists"`     // when the file is there: add, replace
+}
+
+// logStart fills in what is not chosen.
+func (t *Tab) logStart(c LogStart) LogStart {
+	o, g := t.session.Logging, t.settings.Logging
+	if c.Path = strings.TrimSpace(c.Path); c.Path == "" {
+		c.Path = or(o.Path, g.Path)
+	}
+	c.Path = termlog.Expand(c.Path, &t.session, time.Now())
+	if !filepath.IsAbs(c.Path) {
+		c.Path = filepath.Join(t.app.logFolder(), c.Path)
+	}
+	c.Format = or(c.Format, or(o.Format, or(g.Format, termlog.Clean)))
+	c.Timestamps = or(c.Timestamps, or(o.Timestamps, or(g.Timestamps, "off")))
+	if c.Exists == "" {
+		c.Exists = "add"
+		if or(o.Overwrite, g.Overwrite) == "on" {
+			c.Exists = "replace"
+		}
+	}
+	return c
+}
+
+func (t *Tab) startLog(c LogStart) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.log != nil {
-		return nil
+		return t.log.Path, nil
 	}
-	o, g := t.session.Logging, t.settings.Logging
-	if path == "" {
-		path = termlog.Expand(or(o.Path, g.Path), &t.session, time.Now())
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(t.app.logFolder(), path)
-		}
-	}
+	c = t.logStart(c)
 	l, err := termlog.Open(termlog.Options{
-		Path: path, Format: or(format, or(o.Format, g.Format)), Timestamps: or(o.Timestamps, g.Timestamps) == "on",
-		Overwrite: !appendTo && or(o.Overwrite, g.Overwrite) == "on", Cols: t.cols, Rows: t.rows, Title: t.session.Name,
+		Path: c.Path, Format: c.Format, Timestamps: c.Timestamps == "on", Overwrite: c.Exists == "replace", Cols: t.cols, Rows: t.rows, Title: t.session.Name,
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
 	t.log = l
-	t.app.store.AddLogFile(path, t.session.Name)
-	return nil
+	t.app.store.AddLogFile(c.Path, t.session.Name)
+	return c.Path, nil
 }
 
 func (t *Tab) stopLog() {
@@ -1006,17 +1029,29 @@ func (t *Tab) stopLog() {
 	}
 }
 
-// StartLog begins logging. Empty values use the settings of the session.
-func (a *App) StartLog(tab, path, format string) error {
+// StartLog begins logging and returns the file.
+func (a *App) StartLog(tab string, c LogStart) (string, error) {
 	t, err := a.tab(tab)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if err := t.startLog(path, format, true); err != nil {
-		return err
+	path, err := t.startLog(c)
+	if err != nil {
+		return "", err
 	}
 	t.emit()
-	return nil
+	return path, nil
+}
+
+// LogPlan tells how a log would begin now, to change it.
+func (a *App) LogPlan(tab string) (LogStart, error) {
+	t, err := a.tab(tab)
+	if err != nil {
+		return LogStart{}, err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.logStart(LogStart{}), nil
 }
 
 // StopLog ends logging.

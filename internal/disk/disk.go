@@ -91,3 +91,20 @@ func Update(path string, fn func(old []byte) ([]byte, error)) error {
 	}
 	return patient(func() error { return os.Rename(f.Name(), path) })
 }
+
+// Hold takes something for as long as the program needs it, and reports false
+// when another program has it. The system gives it back after a crash.
+func Hold(path string) (release func(), held bool, err error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, false, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, false, err
+	}
+	if held, err = hold(f); !held {
+		f.Close()
+		return nil, false, err
+	}
+	return func() { f.Close() }, true, nil
+}

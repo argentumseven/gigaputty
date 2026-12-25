@@ -9,7 +9,7 @@ import { PatternEditor } from './regex/PatternEditor';
 import { fromExample, print } from './regex/pieces';
 import { attempt, focused, modeOf, saveSettings, set, toast, useApp } from './state';
 import { termOf } from './term';
-import { Btn, Field, Ic, IconBtn, Moon, Range, Seg, Select, Sun, Switch, Text, useFocus } from './ui';
+import { Btn, Field, Part, Ic, IconBtn, Moon, Range, Seg, Select, Sun, Switch, Text, useFocus } from './ui';
 
 const stepOf = (r: Rule, from = 1) => Math.max(r.level || 1, from, 1);
 const isCollection = (s: RuleSet) => !s.builtin && !s.rules?.length && !!s.include;
@@ -245,7 +245,7 @@ function RuleForm({ set: x, r, save, words, setWords, gone }: { set: RuleSet; r:
           {([['bold', 'Bold', { fontWeight: 700 }], ['underline', 'Underline', { textDecoration: 'underline' }], ['reverse', 'Reversed', {}]] as const).map(([k, name, st]) => <Btn key={k} pri={has(k)} style={st} onClick={() => style(k)}>{name}</Btn>)}
         </div>
       </div>
-      <Field label={`Shown from step: ${steps[(d.level || 1) - 1]}`}><Seg label="Shown from step" value={String(d.level || 1)} onChange={(v) => edit({ level: +v })} options={steps.map((_, i) => [String(i + 1), String(i + 1)])} /></Field>
+      <Part label={`Shown from step: ${steps[(d.level || 1) - 1]}`}><Seg label="Shown from step" value={String(d.level || 1)} onChange={(v) => edit({ level: +v })} options={steps.map((_, i) => [String(i + 1), String(i + 1)])} /></Part>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         {(d.own || !x.builtin) && <Btn onClick={() => (window.clearTimeout(timer.current), (pending.current = null), gone(), void attempt(api.DeleteRule(x.id, r.id)))}>Delete rule</Btn>}
         {r.overridden && <Btn onClick={() => (window.clearTimeout(timer.current), (pending.current = null), void attempt(api.DeleteRule(x.id, r.id)))}>Restore the original</Btn>}

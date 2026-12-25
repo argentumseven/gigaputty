@@ -60,6 +60,13 @@ export const Field = ({ label, children, style }: { label: string; children: Rea
     {children}
   </label>
 );
+/** A Field for several buttons. A click on the text of a label would press the first of them. */
+export const Part = ({ label, children, style }: { label: string; children: ReactNode; style?: CSSProperties }) => (
+  <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0, ...style }}>
+    <span className="g">{label}</span>
+    {children}
+  </div>
+);
 interface TextProps { value: string; onChange: (v: string) => void; mono?: boolean; placeholder?: string; type?: string; label?: string; auto?: boolean; style?: CSSProperties; list?: string }
 export const Text = ({ value, onChange, mono, placeholder, type, label, auto, style, list }: TextProps) => (
   <input className={'f' + (mono ? ' m' : '')} type={type ?? 'text'} value={value} placeholder={placeholder} aria-label={label} autoFocus={auto} list={list} spellCheck={false} autoComplete="off" onChange={(e) => onChange(e.target.value)} style={style} />

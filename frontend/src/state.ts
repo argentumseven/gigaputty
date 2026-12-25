@@ -39,6 +39,8 @@ export type Popup =
   | { kind: 'send'; title: string; text: string; tabs: string[]; danger?: boolean; ok?: string; run: () => void }
   /** Which of these tabs get the same keys. */
   | { kind: 'share'; tabs: string[] }
+  /** Where the output of a tab is written to. */
+  | { kind: 'log'; tab: string }
   | { kind: 'color'; title: string; value: string; run: (c: string) => void }
   | { kind: 'text'; title: string; label: string; value: string; run: (v: string) => void };
 

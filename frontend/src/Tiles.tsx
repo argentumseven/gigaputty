@@ -117,7 +117,7 @@ function tileMenu(at: HTMLElement | { clientX: number; clientY: number }, id: st
   };
   openMenu(at, 'Tile', [
     t && (t.state === 'open' ? cmd('disconnect') : cmd('connect')),
-    t && cmd('duplicate'), t && cmd('session-settings'), t && cmd('log-start').off === false && cmd('log-start'), t && cmd('log-stop').off === false && cmd('log-stop'),
+    t && cmd('duplicate'), t && cmd('session-settings'), t && cmd('log-start').off === false && cmd('log-start'), t && cmd('log-to').off === false && cmd('log-to'), t && cmd('log-stop').off === false && cmd('log-stop'),
     line, cmd('split-right'), cmd('split-below'), cmd('new-tab'),
     line, L.leaves(w.root).length > 1 && cmd('fill', w.full ? 'Show all tiles' : 'Fill the workspace'),
     l && l.tabs.length > 1 && { name: 'Move into a tile of its own', icon: 'split', run: () => setSpace((x) => ({ ...x, full: false, root: L.move(x.root!, id, l.id, 'right'), focus: id })) },
@@ -321,7 +321,7 @@ function terminalMenu(e: React.MouseEvent, tab: string, t: Term) {
     { ...cmd('copy'), off: !picked }, cmd('paste'), { name: 'Look at the clipboard, then paste…', run: () => t.paste(undefined, true) }, cmd('select-all'), cmd('copy-all'),
     line, cmd('keep', picked ? 'Keep the selection to compare' : undefined), cmd('compare'), { ...cmd('quiet'), on: s.quiet.includes(tab) || undefined },
     line, cmd('find'), address && { name: `Connect to ${picked}`, icon: 'plus', run: () => openSession({ ...address, username: address.username || info.session.username }) }, cmd('clear'), cmd('reset'),
-    line, info.logging ? cmd('log-stop') : cmd('log-start'), cmd('break'), info.state === 'open' ? cmd('disconnect') : cmd('connect'), cmd('session-settings'),
+    line, info.logging ? cmd('log-stop') : cmd('log-start'), !info.logging && cmd('log-to'), cmd('break'), info.state === 'open' ? cmd('disconnect') : cmd('connect'), cmd('session-settings'),
     line, cmd('split-right'), cmd('split-below'),
     line, { name: 'Right click pastes at once', note: pastes ? 'Ctrl for this menu' : '', on: pastes, run: () => (saveSettings({ rightClick: pastes ? 'menu' : 'paste' }), pastes || toast('Right click pastes now. Hold Ctrl for the menu.')) },
   ]);
