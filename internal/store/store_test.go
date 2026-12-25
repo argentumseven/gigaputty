@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -92,16 +93,31 @@ func TestDefaultsAndItems(t *testing.T) {
 		}
 	}
 	s.SetUIState("layout", json.RawMessage(`{"a":1}`))
-	s.Touch("x")
-	s.Touch("y")
-	s.Touch("x")
+	x, y := &model.Session{ID: "x"}, &model.Session{ID: "y"}
+	loose := &model.Session{Protocol: "ssh", Host: "10.0.0.1", Username: "admin", LoginSteps: []model.LoginStep{{Send: "secret"}}}
+	for _, c := range []*model.Session{x, loose, y, x, {Protocol: "ssh", Host: "10.0.0.1", Port: 22, Username: "admin"}, {Protocol: "ssh", Host: "10.0.0.1", Username: "root", LoginSteps: loose.LoginSteps}, {Protocol: "local"}} {
+		if err := s.Touch(c); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if v, _ := s.UIState("layout"); string(v) == "" {
 		t.Error("state lost")
 	}
-	var recent []struct{ ID string }
-	v, _ := s.UIState("recent")
-	if json.Unmarshal(v, &recent); len(recent) != 2 || recent[0].ID != "x" {
-		t.Errorf("%s", v)
+	r := s.Recent()
+	if len(r) != 4 || r[0].Session.Username != "root" || r[1].Session.Username != "admin" || r[2].ID != "x" || r[3].ID != "y" || r[0].Session.LoginSteps != nil {
+		t.Fatalf("%+v", r)
+	}
+	// Saved, it is one of the sessions. Then the other is taken off the list.
+	s.Adopt(loose, &model.Session{ID: "z"})
+	s.Forget(r[0].Session)
+	if r = s.Recent(); len(r) != 3 || r[0].ID != "z" || r[0].Session != nil {
+		t.Errorf("%+v", r)
+	}
+	for i := range 40 {
+		s.Touch(&model.Session{Protocol: "ssh", Host: fmt.Sprint("10.0.1.", i)})
+	}
+	if r = s.Recent(); len(r) != 33 || r[0].Session.Host != "10.0.1.39" || r[32].ID != "y" {
+		t.Errorf("%d, first %+v", len(r), r[0])
 	}
 }
 

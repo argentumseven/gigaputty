@@ -67,6 +67,7 @@ export interface ProxyOptions { kind?: string; host?: string; port?: number; use
 export interface PythonInfo { path: string; version: string; problem?: string; dir: string; fetch?: string; packages: Library[] | null; }
 export interface Question { label: string; default?: string; choices?: string[]; secret?: boolean; pattern?: string; }
 export interface Rating { ok: boolean; share: number; text: string; }
+export interface Recent { id?: string; session?: Session; at: string; }
 export interface Recording { width: number; height: number; title: string; events: Event[] | null; }
 export interface Ref { id: string; level?: number; }
 export interface Request { id: string; name: string; method: string; url: string; headers?: Header[]; body?: string; auth?: string; authName?: string; confirm?: boolean; }
@@ -91,7 +92,7 @@ export interface SessionPatch { folder?: string; username?: string; credentialId
 export interface Set { id: string; name: string; description?: string; category?: string; builtin: boolean; wordMode?: boolean; matchCase?: boolean; include?: Include[]; detect?: string; detectOutput?: string; rules: Rule[] | null; samples?: string[]; }
 export interface Settings { appearance: string; accent?: string; terminal: TerminalOptions; highlight: HighlightOptions; overAnsi: boolean; logging: LogOptions; algorithms: string; authorities: AuthorityOptions; keepAlive: KeepAlive; connectSec: number; copyOnSelect: boolean; rightClick: string; middleClick: string; pasteGuard: string; bellStyle: string; confirmClose: boolean; onEnd: string; restoreTabs: boolean; scriptDir?: string; pythonPath?: string; keymap?: Record<string, string>; wordChars: string; vaultLockMin: number; keepLogDays?: number; }
 export interface Snippet { id: string; name: string; folder?: string; body: string; tags?: string[]; }
-export interface State { version: string; dir: string; settings: Settings; folders: string[] | null; sessions: Session[] | null; credentials: Credential[] | null; bars: ButtonBar[] | null; snippets: Snippet[] | null; triggers: Trigger[] | null; vault: Status; shells: LocalShell[] | null; tabs: TabInfo[] | null; recent: string[] | null; problems: string[] | null; policy: Policy; }
+export interface State { version: string; dir: string; settings: Settings; folders: string[] | null; sessions: Session[] | null; credentials: Credential[] | null; bars: ButtonBar[] | null; snippets: Snippet[] | null; triggers: Trigger[] | null; vault: Status; shells: LocalShell[] | null; tabs: TabInfo[] | null; recent: Recent[] | null; problems: string[] | null; policy: Policy; }
 export interface Status { mode: string; bound?: boolean; locked: boolean; weak?: boolean; items: number; error?: string; }
 export interface StoreCertificate { id: string; subject: string; issuer: string; until: number; expired?: boolean; keyType: string; publicKey: string; card?: boolean; x509?: boolean; }
 export interface TabInfo { id: string; session: Session; terminal: TerminalOptions; state: string; status?: string; hint?: boolean; error?: string; info: Info; detected?: string; bar?: string; logging?: string; since?: number; files: boolean; recording?: boolean; ended?: boolean; }
@@ -151,6 +152,7 @@ export const api = {
   Fonts: () => call<string[]>('Fonts', []),
   ForgetHost: (line: number, sha256: string) => call<void>('ForgetHost', [line, sha256]),
   ForgetHosts: (authorities: boolean) => call<number>('ForgetHosts', [authorities]),
+  ForgetRecent: (list: Session[]) => call<void>('ForgetRecent', [list]),
   ForgetX509Authority: (id: string) => call<void>('ForgetX509Authority', [id]),
   GenerateKey: (path: string, kind: string, comment: string, passphrase: string) => call<GeneratedKey | null>('GenerateKey', [path, kind, comment, passphrase]),
   GenerateSecurityKey: (path: string, kind: string, comment: string, passphrase: string, pin: boolean) => call<GeneratedKey | null>('GenerateSecurityKey', [path, kind, comment, passphrase, pin]),

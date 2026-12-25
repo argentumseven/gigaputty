@@ -439,36 +439,109 @@ func (s *Store) SetUIState(key string, v json.RawMessage) error {
 	})
 }
 
-// Recent returns the sessions that were opened last, newest first.
-func (s *Store) Recent() []string {
-	raw, _ := s.UIState("recent")
-	var r []struct {
-		ID string `json:"id"`
-	}
-	json.Unmarshal(raw, &r)
-	out := make([]string, 0, len(r))
-	for _, x := range r {
-		out = append(out, x.ID)
-	}
-	return out
+// Recent is a connection that was made. A saved session is named by its ID, any
+// other is kept with its address and settings, never with a password.
+type Recent struct {
+	ID      string         `json:"id,omitempty"`
+	Session *model.Session `json:"session,omitempty"`
+	At      time.Time      `json:"at"`
 }
 
-// Touch records that a session was opened, newest first.
-func (s *Store) Touch(id string) error {
+// maxRecent is how many are kept, of the saved and of the others.
+const maxRecent = 30
+
+// same tells whether x stands for the connection s.
+func (x Recent) same(s *model.Session) bool {
+	if s.ID != "" || x.Session == nil {
+		return s.ID != "" && x.ID == s.ID
+	}
+	return Address(x.Session) == Address(s)
+}
+
+// Address tells connections apart that are not saved.
+func Address(s *model.Session) string {
+	if s.Protocol == model.ProtoSerial {
+		return s.Protocol + " " + s.Serial.Device
+	}
+	port := s.Port
+	if port == 0 {
+		port = model.DefaultPort(s.Protocol)
+	}
+	return fmt.Sprintf("%s %s@%s %d", s.Protocol, s.Username, strings.ToLower(s.Host), port)
+}
+
+// Covers tells whether x is a connection to what s describes. Without a user
+// name s is for any.
+func Covers(s, x *model.Session) bool {
+	c := *s
+	if c.Username == "" {
+		c.Username = x.Username
+	}
+	return Address(&c) == Address(x)
+}
+
+// Recent returns the connections that were made last, newest first.
+func (s *Store) Recent() []Recent {
+	raw, _ := s.UIState("recent")
+	var r []Recent
+	json.Unmarshal(raw, &r)
+	return slices.DeleteFunc(r, func(x Recent) bool { return x.ID == "" && x.Session == nil })
+}
+
+func (s *Store) editRecent(f func([]Recent) []Recent) error {
 	m := map[string]json.RawMessage{}
 	return update(s, fileState, &m, func() error {
-		type recent struct {
-			ID string    `json:"id"`
-			At time.Time `json:"at"`
-		}
-		var r []recent
+		var r []Recent
 		json.Unmarshal(m["recent"], &r)
-		r = slices.DeleteFunc(r, func(x recent) bool { return x.ID == id })
-		r = append([]recent{{id, time.Now()}}, r...)
-		if len(r) > 30 {
-			r = r[:30]
-		}
+		saved, others := 0, 0
+		r = slices.DeleteFunc(f(r), func(x Recent) bool {
+			n := &saved
+			if x.ID == "" {
+				n = &others
+			}
+			*n++
+			return *n > maxRecent
+		})
 		m["recent"], _ = json.Marshal(r)
 		return nil
+	})
+}
+
+// Touch records that a connection was made.
+func (s *Store) Touch(x *model.Session) error {
+	if x.ID == "" && x.Protocol == model.ProtoLocal {
+		return nil
+	}
+	entry := Recent{ID: x.ID, At: time.Now()}
+	if x.ID == "" {
+		c := *x
+		c.LoginSteps = nil // may hold a password that was typed for once
+		entry.Session = &c
+	}
+	return s.editRecent(func(r []Recent) []Recent {
+		return append([]Recent{entry}, slices.DeleteFunc(r, func(y Recent) bool { return y.same(x) })...)
+	})
+}
+
+// Forget removes a connection from those that were made last.
+func (s *Store) Forget(x *model.Session) error {
+	return s.editRecent(func(r []Recent) []Recent { return slices.DeleteFunc(r, func(y Recent) bool { return y.same(x) }) })
+}
+
+// Adopt names a connection that is saved now by the ID of its session.
+func (s *Store) Adopt(from, to *model.Session) error {
+	return s.editRecent(func(r []Recent) []Recent {
+		var out []Recent
+		there := false
+		for _, x := range r {
+			if x.ID == to.ID || x.ID == "" && x.Session != nil && Covers(from, x.Session) {
+				if there {
+					continue
+				}
+				x.ID, x.Session, there = to.ID, nil, true
+			}
+			out = append(out, x)
+		}
+		return out
 	})
 }

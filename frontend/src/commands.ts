@@ -84,6 +84,13 @@ const insecure = ['telnet', 'ftp', 'ssh1', 'rlogin', 'raw'];
 export const protocolsFor = (now: string) => protocolNames.filter(([k]) => k === now || !(k === 'local' ? isOff('localShells') : insecure.includes(k) && isOff('insecureProtocols')));
 export const protocolPorts: Record<string, number> = { ssh: 22, ssh1: 22, sftp: 22, telnet: 23, telnets: 992, rlogin: 513, ftp: 21, ftps: 21 };
 
+/** Tells connections apart that are not saved. */
+export const addressOf = (x: Session) => (x.protocol === 'serial' ? `serial ${x.serial.device}` : x.protocol === 'local' ? `local ${x.name}` : `${x.protocol} ${x.username ?? ''}@${(x.host ?? '').toLowerCase()} ${x.port || protocolPorts[x.protocol] || ''}`);
+/** What a connection is called that was opened by its address. */
+export const calledBy = (x: Session) => (x.name && x.name !== x.host ? x.name : x.host ? `${x.username ? `${x.username}@` : ''}${x.host}${x.port && x.port !== protocolPorts[x.protocol] ? `:${x.port}` : ''}` : x.serial.device || 'Shell');
+/** What was connected to, the latest first. Those that are not saved have no ID. */
+export const recents = (s: AppState = get()): Session[] => (s.cfg.recent ?? []).map((r) => r.session ?? s.cfg.sessions?.find((x) => x.id === r.id)).filter((x): x is Session => !!x);
+
 export const newSession = (folder?: string) => set({ dialog: { kind: 'session', session: { ...blank(), folder } } });
 
 /** Quick connect. An empty tile in front has the address field already, everywhere else a small window has it. */
@@ -102,11 +109,11 @@ export function newMenu(where: 'tile' | 'window'): MenuItem[] {
   };
   const side = where === 'tile' ? 'center' : undefined;
   const shells = (s.cfg.shells ?? []).map((x, i): MenuItem => ({ name: x.name, icon: 'script', keys: i ? '' : keysOf(commands.find((c) => c.id === 'local-shell')!, s), run: () => startShell(x.name, side) }));
-  const recent = (s.cfg.recent ?? []).map((id) => s.cfg.sessions?.find((x) => x.id === id)).filter((x): x is Session => !!x).slice(0, 7);
+  const recent = recents(s).slice(0, 7);
   return [
     ...(where === 'tile' ? [cmd('new-tab'), cmd('split-right'), cmd('split-below')] : [cmd('open'), cmd('new-session')]),
     line, head('On this computer'), ...shells,
-    ...(recent.length ? [line, head('Recent'), ...recent.map((x): MenuItem => ({ name: x.name || x.host || '', note: [x.username, x.host].filter(Boolean).join('@'), icon: 'server', run: () => openSession(x.id, side) }))] : []),
+    ...(recent.length ? [line, head('Recent'), ...recent.map((x): MenuItem => (x.id ? { name: x.name || x.host || '', note: [x.username, x.host].filter(Boolean).join('@'), icon: 'server', run: () => openSession(x.id, side) } : { name: calledBy(x), icon: 'server', run: () => openSession(x, side) }))] : []),
     line, ...(where === 'tile' ? [cmd('duplicate'), cmd('new-session')] : [cmd('new-space'), cmd('import')]),
   ];
 }

@@ -151,7 +151,7 @@ type State struct {
 	Vault       vault.Status           `json:"vault"`
 	Shells      []transport.LocalShell `json:"shells"`
 	Tabs        []TabInfo              `json:"tabs"`
-	Recent      []string               `json:"recent"` // sessions, the last opened first
+	Recent      []store.Recent         `json:"recent"` // connections, the latest first
 	Problems    []string               `json:"problems"`
 	Policy      policy.Policy          `json:"policy"` // what the administrator decided
 }

@@ -1,15 +1,15 @@
 import { stateLed } from './Tiles';
 import { useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { api, type Session } from './api';
+import { api, type Session, type TabInfo } from './api';
 import { colorOf } from './colors';
 import { askColor } from './ColorPick';
-import { askCriticality, newSession } from './commands';
+import { addressOf, askCriticality, calledBy, newSession, recents } from './commands';
 import { copy } from './bridge';
 import { level, matches } from './filter';
 import * as L from './layout';
 import { line, openMenu, type MenuItem } from './menu';
-import { addSpace, attempt, focusTab, get, openSession, parseAddress, set, spaceOf, toast, useApp } from './state';
+import { addSpace, attempt, closeTab, focusTab, get, openSession, parseAddress, set, spaceOf, toast, useApp, type AppState } from './state';
 import { termOf } from './term';
 import { Btn, Criticality, Ic, IconBtn } from './ui';
 
@@ -78,7 +78,6 @@ export function sessionMenu(at: HTMLElement | { clientX: number; clientY: number
   const one = list.length === 1;
   const ids = list.map((y) => y.id);
   const tabs = Object.values(s.tabs).filter((t) => ids.includes(t.session.id));
-  const open = tabs.filter((t) => t.state === 'open');
   const fixed = list.every((y) => y.source);
   openMenu(at, one ? x.name : `${list.length} sessions`, [
     { name: one ? 'Open' : `Open ${list.length} sessions`, icon: 'chevr', keys: 'Enter', run: () => openAll(list) },
@@ -86,7 +85,7 @@ export function sessionMenu(at: HTMLElement | { clientX: number; clientY: number
     one && { name: 'Open as a tab of the focused tile', icon: 'plus', run: () => openSession(x.id, 'center') },
     { name: 'Open in a new workspace', icon: 'split', run: () => openAll(list, true) },
     tabs.length > 0 && one && { name: 'Go to it', icon: 'right', run: () => focusTab(tabs[0].id) },
-    open.length > 0 && { name: open.length === 1 ? 'Disconnect' : `Disconnect ${open.length}`, icon: 'x', run: () => open.forEach((t) => void attempt(api.Disconnect(t.id))) },
+    ...tabItems(tabs),
     line,
     one && { name: 'Settings…', icon: 'gear', run: () => set({ dialog: { kind: 'session', session: x } }) },
     one && { name: 'Copy as a new session…', icon: 'copy', run: () => set({ dialog: { kind: 'session', session: { ...x, id: '', source: undefined, name: `${x.name} copy` } } }) },
@@ -99,6 +98,58 @@ export function sessionMenu(at: HTMLElement | { clientX: number; clientY: number
     one && x.host && { name: 'Copy as an SSH command', off: !['ssh', 'sftp'].includes(x.protocol), run: () => copy(sshCommand(x)) },
     line,
     !fixed && { name: 'Delete…', icon: 'trash', keys: 'Delete', danger: true, run: () => askDelete(list) },
+  ]);
+}
+
+/** What can be done with the open tabs of an entry. Disconnecting keeps the tab and its output. */
+function tabItems(tabs: TabInfo[]): (MenuItem | false)[] {
+  const up = tabs.filter((t) => t.state !== 'closed' && t.state !== 'new');
+  const down = tabs.filter((t) => !up.includes(t));
+  return [
+    up.length > 0 && { name: up.length > 1 ? `Disconnect ${up.length}` : up[0].state === 'open' ? 'Disconnect' : 'Stop connecting', icon: 'x', run: () => up.forEach((t) => void attempt(api.Disconnect(t.id))) },
+    down.length > 0 && { name: down.length > 1 ? `Reconnect ${down.length}` : 'Reconnect', icon: 'again', run: () => down.forEach((t) => termOf(t.id)?.start()) },
+    tabs.length > 0 && { name: tabs.length > 1 ? `Close its ${tabs.length} tabs` : 'Close its tab', run: () => (tabs.length > 1 ? tabs.forEach((t) => closeTab(t.id, true)) : closeTab(tabs[0].id)) },
+  ];
+}
+
+/** A connection that is not saved: open, or made some time ago. */
+interface Loose { key: string; x: Session; tabs: TabInfo[] }
+function looseOf(s: AppState): Loose[] {
+  const saved = new Set((s.cfg.sessions ?? []).map((x) => x.id));
+  const out = new Map<string, Loose>();
+  for (const t of Object.values(s.tabs)) {
+    if (saved.has(t.session.id)) continue;
+    const key = t.session.protocol === 'local' ? t.id : addressOf(t.session);
+    const l = out.get(key);
+    if (l) l.tabs.push(t);
+    else out.set(key, { key, x: t.session, tabs: [t] });
+  }
+  for (const x of recents(s)) if (!x.id && !out.has(addressOf(x))) out.set(addressOf(x), { key: addressOf(x), x, tabs: [] });
+  return [...out.values()];
+}
+const loosely = ({ x, tabs }: Loose) => (x.protocol === 'local' ? (tabs[0]?.session.name ?? x.name) : calledBy(x));
+const goTo = (l: Loose) => (l.tabs.length ? (focusTab(l.tabs[0].id), termOf(l.tabs[0].id)?.term.focus()) : void openSession(l.x));
+function forget(l: Loose) {
+  const up = l.tabs.filter((t) => t.state === 'open').length;
+  const go = () => {
+    l.tabs.forEach((t) => closeTab(t.id, true));
+    if (l.x.protocol !== 'local') void attempt(api.ForgetRecent([l.x]));
+  };
+  if (!up) return go();
+  set({ popup: { kind: 'confirm', title: `Remove ${loosely(l)}?`, text: up > 1 ? `Its ${up} open connections are closed.` : 'Its open connection is closed.', ok: 'Remove', danger: true, run: go } });
+}
+function looseMenu(at: HTMLElement | { clientX: number; clientY: number }, l: Loose) {
+  const local = l.x.protocol === 'local';
+  openMenu(at, loosely(l), [
+    l.tabs.length > 0 ? { name: 'Go to it', icon: 'right', keys: 'Enter', run: () => goTo(l) } : { name: 'Connect', icon: 'chevr', keys: 'Enter', run: () => goTo(l) },
+    l.tabs.length > 0 && { name: local ? 'Open another one' : 'Connect a second time', icon: 'copy', run: () => openSession(l.x) },
+    ...tabItems(l.tabs),
+    line,
+    { name: 'Save as a session…', icon: 'plus', run: () => set({ dialog: { kind: 'session', session: { ...l.x, id: '' } } }) },
+    !local && l.x.host && { name: 'Copy the address', run: () => copy(l.x.host!) },
+    !local && l.x.host && { name: 'Copy as an SSH command', off: !['ssh', 'sftp'].includes(l.x.protocol), run: () => copy(sshCommand(l.x)) },
+    line,
+    !local && { name: 'Remove from the list', icon: 'trash', keys: 'Delete', danger: true, run: () => forget(l) },
   ]);
 }
 
@@ -159,6 +210,10 @@ export function Sidebar() {
     return out;
   }, [s.cfg.sessions, s.cfg.folders, closed, find]);
   const open = Object.values(s.tabs);
+  // Connections that are not saved lie below the sessions. A long history is cut, not the open ones.
+  const all = useMemo(() => looseOf(s), [s.tabs, s.cfg.recent, s.cfg.sessions]);
+  const loose = words.length ? all.filter((l) => matches(l.x, words)) : all.filter((l, i) => l.tabs.length || i < 12);
+  const shut = !!closed[' recent'] && !words.length;
   // What Enter in the field opens. It is marked in the list.
   const first = words.length && !(address && /[@:]/.test(find)) ? rows.find((r) => r.x)?.x : undefined;
   const fold = (path: string, shut: boolean) => set({ panels: { ...s.panels, closed: { ...closed, [path]: shut } } });
@@ -195,10 +250,20 @@ export function Sidebar() {
     if (m < from || m >= till) flushSync(() => setNear(Math.max(0, m - 80)));
     list.current?.querySelector<HTMLElement>(`[data-row="${m}"]`)?.focus();
   };
+  /** The arrow keys go on from the sessions to what is below them. */
+  const beside = (e: React.KeyboardEvent) => {
+    const el = e.currentTarget;
+    const next = e.key === 'ArrowDown' ? el.nextElementSibling : e.key === 'ArrowUp' ? el.previousElementSibling : null;
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    if (next?.matches('.row:not([data-row])')) (next as HTMLElement).focus();
+    else if (e.key === 'ArrowUp' && rows.length) toRow(rows.length - 1);
+  };
   const keys = (e: React.KeyboardEvent, i: number) => {
     const r = rows[i];
     const to = (n: number) => (toRow(n), e.preventDefault());
-    if (e.key === 'ArrowDown') to(i + 1);
+    if (e.key === 'ArrowDown' && i === rows.length - 1) (e.preventDefault(), list.current?.querySelector<HTMLElement>('.row:not([data-row])')?.focus());
+    else if (e.key === 'ArrowDown') to(i + 1);
     else if (e.key === 'ArrowUp') to(i - 1);
     else if (e.key === 'Home') to(0);
     else if (e.key === 'End') to(rows.length - 1);
@@ -228,7 +293,6 @@ export function Sidebar() {
     { name: 'New session…', icon: 'plus', run: () => newSession() }, { name: 'New folder…', icon: 'folder', run: () => newFolder() }, line, { name: 'Import sessions…', icon: 'files', run: () => set({ dialog: { kind: 'import' } }) },
   ] satisfies MenuItem[]);
   const wide = (w: number) => set((x) => ({ panels: { ...x.panels, sideWidth: Math.round(Math.max(170, Math.min(520, window.innerWidth / 2, w))) } }));
-  const loose = open.filter((t) => !t.session.id);
   return (
     <aside className="tile" aria-label="Sessions" style={{ width: s.panels.sideWidth, flex: 'none', position: 'relative', overflow: 'visible' }}>
       <div
@@ -245,7 +309,7 @@ export function Sidebar() {
       <form onSubmit={(e) => (e.preventDefault(), find && go())} style={{ display: 'flex', gap: 5, padding: 9, alignItems: 'center' }}>
         <input
           ref={field} className="f" aria-label="Filter sessions or connect to an address" placeholder="Filter or address" value={find} spellCheck={false} autoComplete="off" style={{ height: 29, flex: 1 }} onChange={(e) => setFind(e.target.value)}
-          onKeyDown={(e) => (e.key === 'ArrowDown' ? (e.preventDefault(), toRow(0)) : e.key === 'Escape' && find && (e.stopPropagation(), setFind('')))}
+          onKeyDown={(e) => (e.key === 'ArrowDown' ? (e.preventDefault(), rows.length ? toRow(0) : list.current?.querySelector<HTMLElement>('.row')?.focus()) : e.key === 'Escape' && find && (e.stopPropagation(), setFind('')))}
         />
         <Btn icon="plus" label="New session or folder" style={{ padding: 0, width: 29, justifyContent: 'center', flex: 'none' }} onClick={add} />
         <IconBtn icon="left" label="Hide the session list" onClick={() => set({ panels: { ...s.panels, side: false } })} />
@@ -281,14 +345,27 @@ export function Sidebar() {
         {till < rows.length && <div style={{ height: (rows.length - till) * 27 }} />}
         {!sessions.length && <p className="g" style={{ padding: '4px 8px' }}>Saved sessions appear here. Type an address above and press Enter to connect right away.</p>}
         {!sessions.length && <div style={{ padding: '0 8px' }}><Btn icon="folder" onClick={() => set({ dialog: { kind: 'import' } })}>Import sessions…</Btn></div>}
-        {words.length > 0 && !hits.length && <p className="g" style={{ padding: '4px 8px' }}>{address ? `Enter connects to ${find}.` : 'Nothing found.'}</p>}
-        {loose.length > 0 && <div className="g" style={{ padding: '9px 8px 3px' }}>Not saved</div>}
-        {loose.map((t) => (
+        {words.length > 0 && !hits.length && !loose.length && <p className="g" style={{ padding: '4px 8px' }}>{address ? `Enter connects to ${find}.` : 'Nothing found.'}</p>}
+        {loose.length > 0 && (
+          <button type="button" className="row" aria-expanded={!shut} style={{ paddingLeft: 6, marginTop: 8, color: 'var(--sub)' }} onKeyDown={beside} onClick={() => fold(' recent', !shut)} onContextMenu={(e) => (e.preventDefault(), openMenu(e, 'Recent, not saved', [
+            { name: 'Remove all that are not open', icon: 'trash', danger: true, off: !all.some((l) => !l.tabs.length), run: () => attempt(api.ForgetRecent(all.filter((l) => !l.tabs.length).map((l) => l.x))) },
+          ]))}>
+            <Ic n={shut ? 'chevr' : 'chev'} s={11} /><Ic n="clock" s={14} /><span>Recent, not saved</span>
+          </button>
+        )}
+        {!shut && loose.map((l) => (
           <button type="button"
-            key={t.id} className="row used" style={{ paddingLeft: 9 }} onClick={() => (focusTab(t.id), termOf(t.id)?.term.focus())}
-            onContextMenu={(e) => (e.preventDefault(), openMenu(e, t.session.name, [{ name: 'Save as a session…', icon: 'plus', run: () => set({ dialog: { kind: 'session', session: t.session } }) }, { name: 'Open it again', icon: 'copy', run: () => openSession(t.session) }, { name: 'Close', icon: 'x', run: () => (focusTab(t.id), attempt(api.CloseTab(t.id))) }]))}
+            key={l.key} className={'row' + (picked[0] === l.key ? ' picked' : l.tabs.length ? ' used' : '')} title={[loosely(l), 'Not saved'].join('\n')} style={{ paddingLeft: 23 }}
+            onClick={() => (setPicked([l.key]), l.tabs.length && goTo(l))} onDoubleClick={() => l.tabs.length || goTo(l)}
+            onContextMenu={(e) => (e.preventDefault(), setPicked([l.key]), looseMenu(e, l))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') (e.preventDefault(), goTo(l));
+              else if (e.key === 'Delete') l.x.protocol === 'local' ? closeTab(l.tabs[0].id) : forget(l);
+              else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) (e.preventDefault(), looseMenu(e.currentTarget, l));
+              else beside(e);
+            }}
           >
-            {stateLed(t)}<span>{t.session.name || t.session.host}</span>
+            {stateLed(l.tabs.find((t) => t.state === 'open') ?? l.tabs.at(-1))}<span>{loosely(l)}</span>
           </button>
         ))}
       </div>

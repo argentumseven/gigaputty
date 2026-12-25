@@ -42,6 +42,8 @@ type Tab struct {
 	ID  string
 	app *App
 
+	emitMu sync.Mutex
+
 	mu       sync.Mutex
 	session  model.Session
 	settings model.Settings
@@ -115,7 +117,13 @@ func (t *Tab) info() TabInfo {
 	return i
 }
 
-func (t *Tab) emit() { t.app.shell.Emit("tab", t.info()) }
+// emit tells the window how the tab is. One after the other: a state that was
+// read earlier must not arrive later, or the window keeps showing it.
+func (t *Tab) emit() {
+	t.emitMu.Lock()
+	defer t.emitMu.Unlock()
+	t.app.shell.Emit("tab", t.info())
+}
 
 func (a *App) tab(id string) (*Tab, error) {
 	a.mu.Lock()
@@ -135,8 +143,6 @@ func (a *App) NewTab(id string, s *model.Session) (TabInfo, error) {
 			return TabInfo{}, err
 		}
 		s = found
-		a.store.Touch(id)
-		a.changed("recent", nil)
 	}
 	if s == nil {
 		return TabInfo{}, errors.New("no session given")
@@ -414,9 +420,12 @@ func (t *Tab) connect(tries int) {
 	t.conn, t.connInfo, t.state, t.status, t.since, t.lastSent = conn, conn.Info(), "open", "", time.Now(), time.Now()
 	t.detected, t.bar = "", ""
 	cols, rows, logging := t.cols, t.rows, or(t.session.Logging.Auto, t.settings.Logging.Auto) == "on" && t.log == nil
-	steps := t.session.LoginSteps
+	steps, made := t.session.LoginSteps, t.session
 	t.mu.Unlock()
 	conn.Resize(cols, rows)
+	if t.app.store.Touch(&made) == nil {
+		t.app.changed("recent", nil)
+	}
 	if logging {
 		if err := t.startLog("", "", false); err != nil {
 			t.app.shell.Emit("notice", map[string]any{"tab": t.ID, "text": "Logging could not start: " + err.Error()})
@@ -458,7 +467,7 @@ func (t *Tab) connect(tries int) {
 	// What ends right after its start has a message that must stay to be read.
 	_, quits := conn.(transport.Exiter)
 	t.ended = clean && quits && !t.closed && !stopped && lasted > 2*time.Second
-	again := t.session.AutoReconnect && !clean && !t.closed && t.app.ctx.Err() == nil
+	again := t.session.AutoReconnect && !clean && !stopped && !t.closed && t.app.ctx.Err() == nil
 	t.mu.Unlock()
 	t.emit()
 	if again {

@@ -46,13 +46,13 @@ export function App() {
     <div className={`app th-${from} ${mode}`} style={{ ...style, '--ui': windowFont(s.look.font), colorScheme: mode, height: '100%', padding: 'var(--gap)', display: 'flex', flexDirection: 'column', gap: 'var(--gap)', overflow: 'hidden', position: 'relative' } as React.CSSProperties}>
       <TopBar mode={mode} />
       <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 'var(--gap)' }}>
-        {s.panels.side && <Sidebar />}
+        {s.panels.side ? <Sidebar /> : <button type="button" className="tile reveal" aria-label="Show the session list" title="Show the session list" onClick={() => panel({ side: true })} style={{ width: 16 }}><Ic n="chevr" s={11} /></button>}
         <main style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 'var(--gap)' }}>
           <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
             <Tiles />
             <Toasts />
           </div>
-          {s.panels.bar && <Bar />}
+          {s.panels.bar ? <Bar /> : <button type="button" className="tile reveal" onClick={() => panel({ bar: true })} style={{ height: 21 }}><Ic n="chevu" s={11} />Show the button bar</button>}
         </main>
         {s.panels.pane === 'eye' && <HighlightPane />}
         {s.panels.pane === 'files' && <FilesPane />}
@@ -68,8 +68,8 @@ export function App() {
         </nav>
       </div>
       <footer className="bar" style={{ display: 'flex', alignItems: 'center', gap: 16, height: 29, flex: 'none', padding: '0 8px', borderRadius: 'var(--r)', fontSize: 12.5, whiteSpace: 'nowrap', overflow: 'hidden' }}>
-        <button type="button" className={s.panels.side ? '' : 'g'} aria-pressed={s.panels.side} onClick={() => panel({ side: !s.panels.side })} style={foot}><Ic n="folder" s={13} />Sessions</button>
-        <button type="button" className={s.panels.bar ? '' : 'g'} aria-pressed={s.panels.bar} onClick={() => panel({ bar: !s.panels.bar })} style={foot}><Ic n="script" s={13} />Buttons</button>
+        <button type="button" className={s.panels.side ? '' : 'g'} aria-pressed={s.panels.side} title={`${s.panels.side ? 'Hide' : 'Show'} the session list`} onClick={() => panel({ side: !s.panels.side })} style={foot}><Ic n="folder" s={13} />Sessions</button>
+        <button type="button" className={s.panels.bar ? '' : 'g'} aria-pressed={s.panels.bar} title={`${s.panels.bar ? 'Hide' : 'Show'} the button bar`} onClick={() => panel({ bar: !s.panels.bar })} style={foot}><Ic n="script" s={13} />Buttons</button>
         <button type="button" className={s.panels.pane === 'eye' ? '' : 'g'} aria-pressed={s.panels.pane === 'eye'} onClick={() => panel({ pane: s.panels.pane === 'eye' ? null : 'eye' })} style={foot}><Ic n="eye" s={13} />Highlighting</button>
         <span style={{ width: 1, height: 14, background: 'var(--line)' }} />
         <span className="g" style={foot}>{up > 0 && <Led c="up" s={7} />}{up} connected</span>

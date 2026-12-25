@@ -17,7 +17,7 @@ func TestKept(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(a.store.Dir, "crash-1.log"), []byte("oops"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	a.store.SetUIState("recent", json.RawMessage(`["x"]`))
+	a.store.SetUIState("recent", json.RawMessage(`[{"id":"x"}]`))
 	kept := func(id string) Kept {
 		t.Helper()
 		l, err := a.Kept()

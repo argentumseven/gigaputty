@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"runtime"
 	"slices"
@@ -58,6 +59,7 @@ func (a *App) SaveSession(s model.Session, p Passwords) (model.Session, error) {
 	}
 	// The passwords come first. When they cannot be kept nothing is saved, and
 	// the user can try again.
+	loose := s
 	s.ID = or(s.ID, store.NewID())
 	if p.Code != nil && *p.Code != "" {
 		if _, err := otp.Parse(*p.Code); err != nil {
@@ -73,9 +75,41 @@ func (a *App) SaveSession(s model.Session, p Passwords) (model.Session, error) {
 	if err != nil {
 		return s, err
 	}
+	if loose.ID == "" {
+		a.adopt(&loose, &saved[0])
+	}
 	a.changed("sessions", nil)
 	a.refresh()
 	return saved[0], nil
+}
+
+// adopt makes the open tabs of an address belong to the session that it is
+// saved as.
+func (a *App) adopt(loose, saved *model.Session) {
+	if loose.Protocol == model.ProtoLocal {
+		return
+	}
+	a.mu.Lock()
+	tabs := slices.Collect(maps.Values(a.tabs))
+	a.mu.Unlock()
+	for _, t := range tabs {
+		t.mu.Lock()
+		if t.session.ID == "" && store.Covers(loose, &t.session) {
+			t.session = *saved
+		}
+		t.mu.Unlock()
+	}
+	a.store.Adopt(loose, saved)
+}
+
+// ForgetRecent takes connections off the list of those that were made last.
+func (a *App) ForgetRecent(list []model.Session) error {
+	for i := range list {
+		if err := a.store.Forget(&list[i]); err != nil {
+			return a.changed("recent", err)
+		}
+	}
+	return a.changed("recent", nil)
 }
 
 func checkSession(s *model.Session) error {

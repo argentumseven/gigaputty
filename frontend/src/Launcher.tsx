@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type Session } from './api';
 import { chord } from './chord';
-import { keysFor, newSession, protocolPorts, protocolNames, protocolsFor, startShell } from './commands';
+import { addressOf, calledBy, keysFor, newSession, protocolPorts, protocolNames, protocolsFor, recents, startShell } from './commands';
 import { matches } from './filter';
 import type { Side } from './layout';
 import { addSpace, blank, focusTab, get, openSession, parseAddress, set, spaceOf, useApp } from './state';
@@ -72,19 +72,19 @@ export function Launcher({ tab, active, place }: { tab?: string; active: boolean
 
   const sessions = s.cfg.sessions ?? [];
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-  const recent = (s.cfg.recent ?? []).map((id) => sessions.find((x) => x.id === id)).filter((x): x is Session => !!x);
-  const hits = words.length ? sessions.filter((x) => matches(x, words)).slice(0, 8) : [...recent, ...sessions.filter((x) => !recent.includes(x))].slice(0, 8);
+  const recent = recents(s);
+  const hits = words.length ? [...sessions, ...recent.filter((x) => !x.id)].filter((x) => matches(x, words)).slice(0, 8) : [...recent, ...sessions.filter((x) => !recent.includes(x))].slice(0, 8);
   const parsed = parseAddress(text);
   const address = parsed && { ...parsed, protocol: /^\w+:\/\//.test(text.trim()) ? parsed.protocol : protocol };
   // An address goes first when it looks like one, or when no session fits.
   const first = address && (/[.@:]/.test(text) || !hits.length);
-  const rows: { key: string; run: () => unknown; x?: Session }[] = [...(first ? [{ key: 'address', run: () => open(address) }] : []), ...hits.map((x) => ({ key: x.id, x, run: () => open(x.id) })), ...(address && !first ? [{ key: 'address', run: () => open(address) }] : [])];
+  const rows: { key: string; run: () => unknown; x?: Session }[] = [...(first ? [{ key: 'address', run: () => open(address) }] : []), ...hits.map((x) => ({ key: x.id || addressOf(x), x, run: () => open(x.id || x) })), ...(address && !first ? [{ key: 'address', run: () => open(address) }] : [])];
   const i = Math.min(at, rows.length - 1);
   const go = () => {
     if (serial) return port && void open({ ...blank('serial'), name: port, serial: { device: port, baud: +baud } });
     if (text.trim()) void rows[i]?.run();
   };
-  const note = (x: Session) => [x.folder, [x.username, x.host].filter(Boolean).join('@')].filter(Boolean).join('  ');
+  const note = (x: Session) => !x.id ? 'not saved' : [x.folder, [x.username, x.host].filter(Boolean).join('@')].filter(Boolean).join('  ');
   const shells = s.cfg.shells ?? [];
   return (
     <div className="launch" onMouseDown={(e) => e.target === e.currentTarget && setTimeout(() => box.current?.focus())}>
@@ -108,12 +108,12 @@ export function Launcher({ tab, active, place }: { tab?: string; active: boolean
         {!serial && !!rows.length && <div role="listbox" aria-label="Sessions" className="rows">
           {!words.length && <span className="g head">{recent.length ? 'Recent' : 'Saved sessions'}</span>}
           {rows.map((r, k) => {
-            const up = r.x && Object.values(s.tabs).some((t) => t.session.id === r.x!.id && t.state === 'open');
+            const up = r.x && Object.values(s.tabs).some((t) => t.session.id === r.x!.id && (t.session.id || addressOf(t.session) === addressOf(r.x!)) && t.state === 'open');
             return (
               <button type="button" key={r.key} role="option" aria-selected={!!words.length && k === i} className="nav" style={{ height: 30, background: words.length && k === i ? 'var(--sel)' : undefined }} onClick={() => void r.run()}>
                 {r.x ? up ? <Led c="up" /> : <Off /> : <Ic n="plus" s={12} />}
-                <span style={{ flex: '0 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.x ? r.x.name || r.x.host : `Connect to ${text.trim()} with ${protocolNames.find((p) => p[0] === address!.protocol)?.[1]}`}</span>
-                {r.x && <span className="g m" style={{ flex: '1 10 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12 }}>{note(r.x)}</span>}
+                <span style={{ flex: '0 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.x ? r.x.id ? r.x.name || r.x.host : calledBy(r.x) : `Connect to ${text.trim()} with ${protocolNames.find((p) => p[0] === address!.protocol)?.[1]}`}</span>
+                {r.x && <span className={r.x.id ? 'g m' : 'g'} style={{ flex: '1 10 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12 }}>{note(r.x)}</span>}
                 {!!r.x?.criticality && <Criticality n={r.x.criticality} />}
               </button>
             );
