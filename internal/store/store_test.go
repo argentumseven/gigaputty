@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"reflect"
 	"sync"
 	"testing"
@@ -188,5 +189,18 @@ func TestOlderFiles(t *testing.T) {
 	}
 	if v, _ := s.Settings(); v.PasteGuard != "production" || v.ConnectSec != model.ConnectSec {
 		t.Errorf("%+v", v)
+	}
+}
+
+// The buttons that come with the program run with the rights of the login. Who
+// wants more has to say so.
+func TestBarsAskForNoRights(t *testing.T) {
+	more := regexp.MustCompile(`(?i)\b(sudo|doas|pkexec|runas|su -)`)
+	for _, bar := range BuiltinBars() {
+		for _, b := range bar.Buttons {
+			if more.MatchString(b.Value) {
+				t.Errorf("%s, %s: %s", bar.Name, b.Label, b.Value)
+			}
+		}
 	}
 }
