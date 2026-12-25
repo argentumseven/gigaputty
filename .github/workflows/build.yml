@@ -79,3 +79,23 @@ jobs:
             dist/*.zip
             dist/*.tar.gz
           if-no-files-found: error
+  # The program itself: shells, closing them, shortcuts, and how it looks.
+  window:
+    needs: program
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: gigaputty-windows-amd64, path: program }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: test/window
+      - shell: pwsh
+        run: |
+          Expand-Archive (Get-ChildItem program -Recurse -Filter *.zip)[0].FullName program/x
+          node test/window/run.mjs (Get-ChildItem program/x -Recurse -Filter GigaPuTTY.exe)[0].FullName pictures
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: pictures-windows, path: pictures }

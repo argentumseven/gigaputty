@@ -41,6 +41,7 @@ type App struct {
 	ctx   context.Context
 	stop  context.CancelFunc
 	shell Shell
+	crash string // about the last run, not told yet
 
 	store    *store.Store
 	vault    *vault.Vault
@@ -166,6 +167,10 @@ func (a *App) State() State {
 	_, bad := a.rules.List()
 	s.Problems = append(s.Problems, bad...)
 	a.mu.Lock()
+	if a.crash != "" {
+		s.Problems = append(s.Problems, a.crash)
+		a.crash = ""
+	}
 	for _, t := range a.tabs {
 		s.Tabs = append(s.Tabs, t.info())
 	}

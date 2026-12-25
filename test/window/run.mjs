@@ -1,0 +1,179 @@
+// Drives the real program on Windows: node run.mjs <GigaPuTTY.exe> <folder for pictures>
+// The pages are driven through WebView2's debugging port, and the shortcuts
+// with keys that Windows itself sends.
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium } from 'playwright-core';
+
+const exe = path.resolve(process.argv[2]);
+const out = path.resolve(process.argv[3] ?? 'pictures');
+fs.mkdirSync(out, { recursive: true });
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gigaputty-'));
+const port = 9333;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let bad = 0;
+const ok = (what, good, note = '') => {
+  console.log(`${good ? 'ok  ' : 'FAIL'} ${what}${good ? '' : ` ${note}`}`);
+  if (!good) bad++;
+};
+const until = async (test, ms = 15000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await test()) return true;
+  return false;
+};
+const powershell = (script) => {
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', timeout: 30000 });
+  if (r.status) console.log('powershell:', r.stderr.trim().slice(0, 400));
+  return (r.stdout ?? '').trim();
+};
+/** Presses keys the way a person does, in the window that is in front. */
+const press = (pid, keys) => powershell(`Add-Type -AssemblyName System.Windows.Forms, Microsoft.VisualBasic; [Microsoft.VisualBasic.Interaction]::AppActivate(${pid}); Start-Sleep -Milliseconds 300; [System.Windows.Forms.SendKeys]::SendWait('${keys}')`);
+const screen = (name) => powershell(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $i.Save('${path.join(out, name)}.png')`);
+
+async function start() {
+  const p = spawn(exe, ['-dir', dir], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` }, stdio: ['ignore', 'inherit', 'inherit'] });
+  p.alive = () => p.exitCode === null && p.signalCode === null;
+  let browser;
+  if (!(await until(async () => {
+    try {
+      browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+      return browser.contexts()[0]?.pages().length;
+    } catch {
+      return false;
+    }
+  }, 90000))) throw new Error(`no window, the program ${p.alive() ? 'runs' : `ended with ${p.exitCode}`}`);
+  const page = browser.contexts()[0].pages()[0];
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', (e) => ok('no error in the page', false, e.message));
+  return { p, page, browser };
+}
+
+let { p, page, browser } = await start();
+const shot = (n) => page.screenshot({ path: path.join(out, `${n}.png`) });
+const heads = () => page.locator('main .tilehd').count();
+/** Opens a shell with the button of an empty tile. */
+const shell = async (name) => {
+  await page.locator('.launch').first().getByRole('button', { name, exact: true }).click();
+  await page.locator('main .xterm').last().waitFor();
+};
+const confirm = async () => {
+  const d = page.getByRole('dialog');
+  if (await until(() => d.count(), 700)) await d.locator('button.pri').last().click();
+};
+const file = (n) => path.join(dir, n);
+
+try {
+  await page.waitForSelector('.launch', { timeout: 60000 });
+  await shot('01-start');
+  screen('02-screen');
+  const names = await page.locator('.launch').first().getByRole('button').allTextContents();
+  console.log('     offered:', names.join(', '));
+  ok('Command Prompt and PowerShell are offered', names.includes('Command Prompt') && names.some((n) => /PowerShell/.test(n)));
+
+  // Shells work, and closing them leaves the program running.
+  await shell('Command Prompt');
+  await sleep(1500);
+  await page.keyboard.type(`echo works> "${file('cmd.txt')}"\r`);
+  ok('Command Prompt runs a command', await until(() => fs.existsSync(file('cmd.txt'))));
+  await shot('03-cmd');
+  await page.keyboard.press('Control+1');
+  const ps = names.find((n) => /PowerShell/.test(n));
+  await shell(ps);
+  await sleep(3000);
+  await page.keyboard.type(`'works' > '${file('ps.txt')}'\r`);
+  ok('PowerShell runs a command', await until(() => fs.existsSync(file('ps.txt'))));
+  await shot('04-two');
+  for (let i = 0; i < 6; i++) {
+    while ((await heads()) < 3) {
+      await page.keyboard.press(i % 2 ? 'Control+2' : 'Control+1');
+      await sleep(200);
+      if (await page.locator('.launch').count()) await shell(i % 2 ? ps : 'Command Prompt');
+      await sleep(400);
+    }
+    if (i === 2) await page.keyboard.type('dir /s C:\\Windows\\System32\r'); // one that is writing
+    if (i === 3) await page.keyboard.type('exit\r'); // one that ended by itself
+    await sleep(i === 3 ? 1500 : 300);
+    await page.locator('main .tilehd').nth(i % 3).getByRole('button', { name: /^Close/ }).click();
+    await confirm();
+    await sleep(900);
+    ok(`the program runs after closing tile ${i + 1}`, p.alive(), `it ended with ${p.exitCode}`);
+    if (!p.alive()) throw new Error('the program is gone');
+  }
+  await shot('05-after-closing');
+
+  // Real keys. A letter with Alt would make Windows look for a menu.
+  const before = await heads();
+  press(p.pid, '%q');
+  ok('Alt+Q opens quick connect', await until(() => page.getByRole('dialog', { name: 'Quick connect' }).count(), 4000));
+  screen('06-quick-connect');
+  press(p.pid, '{ESC}');
+  ok('Escape closes it', await until(async () => !(await page.getByRole('dialog').count()), 4000));
+  press(p.pid, '%t');
+  ok('Alt+T opens a shell', await until(async () => (await heads()) > before, 6000));
+  await sleep(1200);
+  press(p.pid, '%w');
+  await confirm();
+  ok('Alt+W closes it', await until(async () => (await heads()) === before, 6000));
+  press(p.pid, '%x');
+  ok('Alt+X opens the command palette', await until(() => page.getByRole('dialog', { name: 'Command palette' }).count(), 4000));
+  press(p.pid, '{ESC}');
+  press(p.pid, '^4');
+  ok('Ctrl+4 opens a workspace', await until(async () => (await page.locator('.space').count()) === 2, 4000));
+  press(p.pid, '^4');
+  await until(async () => (await page.locator('.space').count()) === 3, 4000);
+  await page.locator('.space').last().getByRole('button', { name: /^Close/ }).click();
+  ok('a workspace closes', await until(async () => (await page.locator('.space').count()) === 2, 4000));
+  press(p.pid, '%1');
+  await sleep(500);
+  ok('the program still runs', p.alive());
+
+  // Looks and settings.
+  await page.keyboard.press('Control+,');
+  const d = page.getByRole('dialog', { name: 'Settings' });
+  await d.waitFor();
+  for (const n of ['Terminal', 'Mouse and paste', 'Connections', 'Shortcuts', 'Logs', 'Passwords', 'Logins', 'SSH keys', 'Known hosts', 'Triggers', 'Snippets']) {
+    await d.getByRole('button', { name: n, exact: true }).first().click();
+    await sleep(n === 'Passwords' ? 1200 : 250);
+    await shot(`10-settings-${n.toLowerCase().replaceAll(' ', '-')}`);
+    if (n === 'Passwords') ok('the credential store works', /works/i.test(await d.innerText()), (await d.innerText()).slice(0, 600));
+  }
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Light', exact: true }).click();
+  await sleep(400);
+  await shot('11-light');
+  screen('12-screen-light');
+  await page.getByRole('button', { name: 'Dark', exact: true }).click();
+
+  // Closing the workspace with everything in it, then the window.
+  await page.locator('.space').first().getByRole('button', { name: /^Close/ }).click();
+  await confirm();
+  await sleep(1500);
+  ok('the program runs after closing a workspace full of shells', p.alive(), `it ended with ${p.exitCode}`);
+  await shot('13-empty');
+  powershell(`(Get-Process -Id ${p.pid}).CloseMainWindow()`);
+  ok('the window closes', await until(() => !p.alive(), 15000));
+  ok('without an error', p.exitCode === 0, `code ${p.exitCode}`);
+  await browser.close().catch(() => {});
+
+  // The second start must not report a crash.
+  await sleep(1500);
+  ({ p, page, browser } = await start());
+  await page.waitForSelector('.launch, .xterm', { timeout: 60000 });
+  await sleep(800);
+  ok('no crash is reported at the next start', !(await page.getByText('ended on its own').count()));
+  ok('no crash report', !fs.readdirSync(dir).some((f) => /^crash-/.test(f)));
+  await shot('14-second-start');
+} catch (e) {
+  ok('the test runs to its end', false, `${e.message}, the program ${p.alive() ? 'runs' : `ended with ${p.exitCode}`}`);
+  await shot('99-failed').catch(() => {});
+  screen('99-screen');
+}
+for (const f of fs.readdirSync(dir).filter((f) => /^crash/.test(f))) {
+  const text = fs.readFileSync(file(f), 'utf8');
+  if (text) console.log(`${f}:\n${text.slice(0, 6000)}`);
+}
+await browser?.close().catch(() => {});
+if (p.alive()) p.kill();
+console.log(bad ? `${bad} failed` : 'all passed');
+process.exit(bad ? 1 : 0);

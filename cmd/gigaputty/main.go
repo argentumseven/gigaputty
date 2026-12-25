@@ -9,7 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -92,7 +91,8 @@ func main() {
 	}
 	vault.Harden()
 	if err := run(*dir); err != nil {
-		log.Fatal(err)
+		fail(err)
+		os.Exit(1)
 	}
 }
 
@@ -113,6 +113,7 @@ func run(dir string) error {
 	if err != nil {
 		return err
 	}
+	app.WatchCrashes(a)
 	frame := app.WindowFrame(a)
 	state := options.Normal
 	if frame.Maximized {
@@ -143,7 +144,7 @@ func run(dir string) error {
 		},
 		OnShutdown:         func(context.Context) { a.Shutdown() },
 		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: "gigaputty-" + dir, OnSecondInstanceLaunch: func(options.SecondInstanceData) { <-w.ready; runtime.WindowUnminimise(w.ctx); runtime.Show(w.ctx) }},
-		Windows:            &windows.Options{WebviewUserDataPath: filepath.Join(dir, "webview"), IsZoomControlEnabled: false},
+		Windows:            &windows.Options{WebviewUserDataPath: filepath.Join(dir, "webview"), IsZoomControlEnabled: false, DisablePinchZoom: true, DLLSearchPaths: windows.DLLSearchSystem32},
 		Mac:                &mac.Options{About: &mac.AboutInfo{Title: "GigaPuTTY", Message: "Version " + app.Version}},
 		Linux:              &linux.Options{ProgramName: "gigaputty"},
 	})
