@@ -111,15 +111,18 @@ export function Sidebar() {
 
 function Vault() {
   const v = useApp((s) => s.cfg.vault);
-  const text = v.error ? 'Vault has a problem' : v.locked ? 'Vault locked' : 'Vault unlocked';
+  const own = v.mode === 'passphrase';
+  const text = v.error ? 'Vault has a problem' : !v.mode ? 'No saved passwords' : v.locked ? 'Vault locked' : own ? 'Vault unlocked' : 'Vault open on this computer';
+  const click = () => {
+    if (v.error || !own) set({ dialog: { kind: 'settings', page: 'vault' } });
+    else if (v.locked) set({ popup: { kind: 'unlock' } });
+    else void attempt(api.VaultLock());
+  };
   return (
-    <button
-      className="g" title={v.error || `${v.items} saved passwords`}
-      onClick={() => (v.locked ? set({ popup: { kind: 'text', title: 'Unlock the vault', label: 'Passphrase', value: '', run: (p) => void attempt(api.VaultUnlock(p)) } }) : v.mode === 'passphrase' && void attempt(api.VaultLock()))}
-      style={{ borderTop: '1px solid var(--line)', padding: '9px 13px', display: 'flex', gap: 8, alignItems: 'center' }}
-    >
-      <Ic n={v.locked ? 'lock' : 'unlock'} s={14} />
+    <button className="g" title={v.error || (v.locked ? 'Unlock it' : own ? `${v.items} saved passwords. Click to lock` : 'Settings of the vault')} onClick={click} style={{ borderTop: '1px solid var(--line)', padding: '9px 13px', display: 'flex', gap: 8, alignItems: 'center' }}>
+      <Ic n={v.locked || !v.mode ? 'lock' : 'unlock'} s={14} />
       {text}
+      {v.weak && <span className="warn">weak passphrase</span>}
     </button>
   );
 }

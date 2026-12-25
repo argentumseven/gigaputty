@@ -57,3 +57,12 @@ html,body,#root{height:100%}body{overflow:hidden}
 .app .levels button:hover{color:var(--ink);background:color-mix(in srgb,var(--lv,var(--sub)) 20%,transparent)}
 .app .levels button[aria-checked=true]{background:var(--lv);color:#14161a;font-weight:700}
 .app .levels button:first-child[aria-checked=true]{background:color-mix(in srgb,var(--sub) 26%,transparent);color:var(--ink);font-weight:500}
+.app .card{display:flex;gap:11px;align-items:flex-start;text-align:left;padding:11px 13px;border:1px solid var(--line);border-radius:min(var(--r),9px);background:var(--field)}
+.app .card>span{display:flex;flex-direction:column;gap:3px;line-height:1.4}
+.app .card b{font-weight:600}
+.app .card>i{flex:none;width:15px;height:15px;margin-top:2px;border-radius:50%;border:1.5px solid var(--sub)}
+.app .card[aria-checked=true]{border-color:var(--acc)}
+.app .card[aria-checked=true]>i{border:4.5px solid var(--acc)}
+.app .card:disabled{opacity:.55}
+.app .strength{height:5px;border-radius:3px;background:var(--field);overflow:hidden}
+.app .strength i{display:block;height:100%;border-radius:3px;transition:width .15s}

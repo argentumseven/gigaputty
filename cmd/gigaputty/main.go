@@ -24,6 +24,7 @@ import (
 
 	gigaputty "github.com/argentumseven/gigaputty"
 	"github.com/argentumseven/gigaputty/internal/app"
+	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
 // window is the desktop window around the application.
@@ -89,6 +90,7 @@ func main() {
 		fmt.Println(app.Version)
 		return
 	}
+	vault.Harden()
 	if err := run(*dir); err != nil {
 		log.Fatal(err)
 	}

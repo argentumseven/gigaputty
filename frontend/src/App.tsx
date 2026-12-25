@@ -19,7 +19,13 @@ export function App() {
   const s = useApp((x) => x);
   useEffect(() => {
     window.addEventListener('keydown', keys, true);
-    return () => window.removeEventListener('keydown', keys, true);
+    let last = 0; // the vault stays open while someone works here
+    const active = () => {
+      if (Math.abs(Date.now() - last) > 5000) (last = Date.now(), void api.Active().catch(() => {}));
+    };
+    const all = ['keydown', 'pointerdown', 'pointermove', 'wheel'];
+    all.forEach((e) => window.addEventListener(e, active, { capture: true, passive: true }));
+    return () => (window.removeEventListener('keydown', keys, true), all.forEach((e) => window.removeEventListener(e, active, { capture: true })));
   }, []);
   if (s.failed) return <p style={{ font: '15px system-ui', padding: 30 }}>GigaPuTTY could not start: {s.failed}</p>;
   if (!s.ready) return null;

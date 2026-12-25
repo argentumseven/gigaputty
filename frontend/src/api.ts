@@ -52,9 +52,11 @@ export interface Passwords { login?: string; enable?: string; proxy?: string; }
 export interface PatternMatch { line: number; start: number; end: number; groups: string[] | null; names: string[] | null; }
 export interface Plan { run: string; state: string; text: string; add: number; change: number; destroy: number; import: number; known: boolean; apply: boolean; discard: boolean; output: string; outputs: Output[] | null; }
 export interface PortForward { id: string; name?: string; kind: string; bindHost?: string; bindPort: number; destHost?: string; destPort?: number; manual?: boolean; }
+export interface Protection { passphrase: string; bound: boolean; }
 export interface Proxy { name: string; sessions: string[] | null; }
 export interface ProxyOptions { kind?: string; host?: string; port?: number; username?: string; }
 export interface Question { label: string; default?: string; choices?: string[]; secret?: boolean; pattern?: string; }
+export interface Rating { ok: boolean; share: number; text: string; }
 export interface Recording { width: number; height: number; title: string; events: Event[] | null; }
 export interface Ref { id: string; level?: number; }
 export interface Request { id: string; name: string; method: string; url: string; headers?: Header[]; body?: string; auth?: string; authName?: string; confirm?: boolean; }
@@ -75,10 +77,10 @@ export interface ServerView { running: ServerStatus[] | null; log: ServeEvent[] 
 export interface Session { id: string; name: string; folder?: string; protocol: string; host?: string; port?: number; username?: string; credentialId?: string; tags?: string[]; notes?: string; color?: string; production?: boolean; criticality?: number; ssh: SSHOptions; telnet: TelnetOptions; serial: SerialOptions; local: LocalOptions; proxy: ProxyOptions; terminal: TerminalOptions; highlight: HighlightOptions; logging: LogOptions; loginSteps?: LoginStep[]; keepAlive: KeepAlive; autoReconnect?: boolean; buttonBar?: string; triggers?: string[]; source?: string; }
 export interface SessionPatch { folder?: string; username?: string; credentialId?: string; production?: boolean; criticality?: number; buttonBar?: string; algorithms?: string; highlight?: HighlightOptions; autoLog?: string; }
 export interface Set { id: string; name: string; description?: string; category?: string; builtin: boolean; wordMode?: boolean; matchCase?: boolean; include?: Include[]; detect?: string; detectOutput?: string; rules: Rule[] | null; samples?: string[]; }
-export interface Settings { appearance: string; accent?: string; terminal: TerminalOptions; highlight: HighlightOptions; overAnsi: boolean; logging: LogOptions; algorithms: string; keepAlive: KeepAlive; connectSec: number; copyOnSelect: boolean; rightClick: string; pasteGuard: string; bellStyle: string; confirmClose: boolean; restoreTabs: boolean; scriptDir?: string; pythonPath?: string; keymap?: Record<string, string>; keySends?: KeySend[]; wordChars: string; }
+export interface Settings { appearance: string; accent?: string; terminal: TerminalOptions; highlight: HighlightOptions; overAnsi: boolean; logging: LogOptions; algorithms: string; keepAlive: KeepAlive; connectSec: number; copyOnSelect: boolean; rightClick: string; pasteGuard: string; bellStyle: string; confirmClose: boolean; restoreTabs: boolean; scriptDir?: string; pythonPath?: string; keymap?: Record<string, string>; keySends?: KeySend[]; wordChars: string; vaultLockMin: number; }
 export interface Snippet { id: string; name: string; folder?: string; body: string; tags?: string[]; }
 export interface State { version: string; dir: string; settings: Settings; folders: string[] | null; sessions: Session[] | null; credentials: Credential[] | null; bars: ButtonBar[] | null; snippets: Snippet[] | null; triggers: Trigger[] | null; vault: Status; shells: LocalShell[] | null; tabs: TabInfo[] | null; problems: string[] | null; }
-export interface Status { mode: string; locked: boolean; items: number; error?: string; }
+export interface Status { mode: string; bound?: boolean; locked: boolean; weak?: boolean; items: number; error?: string; }
 export interface TabInfo { id: string; session: Session; terminal: TerminalOptions; state: string; status?: string; error?: string; info: Info; detected?: string; logging?: string; since?: number; files: boolean; recording?: boolean; }
 export interface TelnetOptions { passive?: boolean; noTlsAuth?: boolean; breakIac?: boolean; }
 export interface Template { id: string; name: string; about?: string; playbook?: string; state?: string; text?: string; at?: string; url?: string; dryRun: boolean; limit: boolean; diff: boolean; always?: string; checks?: boolean; }
@@ -90,6 +92,7 @@ export interface Workspace { id: string; name: string; state: string; text: stri
 
 export const api = {
   Ack: (tab: string, n: number) => call<void>('Ack', [tab, n]),
+  Active: () => call<void>('Active', []),
   ActivityLog: (n: number) => call<Activity[]>('ActivityLog', [n]),
   AddFolder: (path: string) => call<void>('AddFolder', [path]),
   AddImport: (r: Result, skip: string[], folder: string) => call<void>('AddImport', [r, skip, folder]),
@@ -149,6 +152,7 @@ export const api = {
   Plan: (id: string, workspace: string) => call<Plan | null>('Plan', [id, workspace]),
   PreviewMacro: (text: string, answers: Record<string, string>) => call<MacroPreview>('PreviewMacro', [text, answers]),
   PublicKey: (path: string) => call<string>('PublicKey', [path]),
+  RatePassphrase: (pass: string) => call<Rating>('RatePassphrase', [pass]),
   ReadRecording: (path: string) => call<Recording | null>('ReadRecording', [path]),
   ReadRemote: (tab: string, p: string) => call<string>('ReadRemote', [tab, p]),
   ReadScript: (path: string) => call<string>('ReadScript', [path]),
@@ -197,6 +201,7 @@ export const api = {
   StopLog: (tab: string) => call<void>('StopLog', [tab]),
   StopServer: (kind: string) => call<void>('StopServer', [kind]),
   StopTunnel: (tab: string, id: string) => call<void>('StopTunnel', [tab, id]),
+  SuggestPassphrase: () => call<string>('SuggestPassphrase', []),
   TFTPGet: (host: string, remote: string, local: string) => call<void>('TFTPGet', [host, remote, local]),
   TFTPPut: (host: string, local: string, remote: string) => call<void>('TFTPPut', [host, local, remote]),
   Template: (id: string, template: string) => call<TemplateDetail | null>('Template', [id, template]),
@@ -208,9 +213,10 @@ export const api = {
   UIState: (key: string) => call<unknown>('UIState', [key]),
   Upload: (tab: string, paths: string[], dir: string, policy: string) => call<void>('Upload', [tab, paths, dir, policy]),
   VaultLock: () => call<void>('VaultLock', []),
-  VaultPassphrase: (pass: string) => call<void>('VaultPassphrase', [pass]),
+  VaultProtect: (now: string, p: Protection) => call<void>('VaultProtect', [now, p]),
   VaultReset: () => call<void>('VaultReset', []),
   VaultStatus: () => call<Status>('VaultStatus', []),
+  VaultStore: () => call<boolean>('VaultStore', []),
   VaultUnlock: (pass: string) => call<void>('VaultUnlock', [pass]),
   Workspaces: (id: string) => call<Workspace[]>('Workspaces', [id]),
   WriteRemote: (tab: string, p: string, old: string, text: string) => call<void>('WriteRemote', [tab, p, old, text]),

@@ -1,0 +1,31 @@
+package vault
+
+import (
+	"os"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+func getPage() ([]byte, func()) {
+	n := uintptr(os.Getpagesize())
+	addr, err := windows.VirtualAlloc(0, n, windows.MEM_COMMIT|windows.MEM_RESERVE, windows.PAGE_READWRITE)
+	if err != nil {
+		return make([]byte, n), func() {}
+	}
+	windows.VirtualLock(addr, n)
+	return unsafe.Slice(*(**byte)(unsafe.Pointer(&addr)), n), func() { windows.VirtualFree(addr, 0, windows.MEM_RELEASE) }
+}
+
+// Harden keeps the memory of this program out of crash reports.
+func Harden() {
+	const noHeap = 1
+	k := windows.NewLazySystemDLL("kernel32.dll")
+	get, set := k.NewProc("WerGetFlags"), k.NewProc("WerSetFlags")
+	if get.Find() != nil || set.Find() != nil {
+		return
+	}
+	var flags uint32
+	get.Call(uintptr(windows.CurrentProcess()), uintptr(unsafe.Pointer(&flags)))
+	set.Call(uintptr(flags | noHeap))
+}

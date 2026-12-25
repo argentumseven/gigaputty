@@ -52,7 +52,7 @@ func server(t *testing.T, tls bool, h http.HandlerFunc) string {
 func TestFoldersFromAnInventory(t *testing.T) {
 	t.Parallel()
 	a, w := open(t)
-	w.says("vault", "open sesame")
+	w.says("vault-new", protection)
 	down := false
 	url := server(t, true, func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -161,7 +161,7 @@ func TestLoginsFromAVault(t *testing.T) {
 		}
 	})
 	a, w := open(t)
-	w.says("vault", "open sesame")
+	w.says("vault-new", protection)
 	c, err := a.SaveConnection(model.Connection{Kind: model.ConnVault, URL: url, Logins: []model.Login{
 		{Folder: "Servers", Kind: "certificate", Path: "ssh/sign/ops"},
 		{Folder: "Servers/Old", Kind: "password", Path: "kv/missing"},
@@ -378,7 +378,7 @@ esac`})
 func TestWebRequest(t *testing.T) {
 	t.Parallel()
 	a, w := open(t)
-	w.says("vault", "open sesame")
+	w.says("vault-new", protection)
 	w.says("macro", map[string]string{"Minutes": "30", "Reason": `say "hi"`})
 	var got []string
 	url := server(t, false, func(w http.ResponseWriter, r *http.Request) {

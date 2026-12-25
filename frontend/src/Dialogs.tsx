@@ -13,6 +13,7 @@ import { Player } from './Player';
 import { Scripts } from './Scripts';
 import { pasteTo, termOf } from './term';
 import { Btn, Field, Modal, Scale, Seg, Select, Switch, Text } from './ui';
+import { NewVault, Unlock, UnlockPopup } from './Vault';
 
 export function Dialogs() {
   const d = useApp((s) => s.dialog);
@@ -36,6 +37,7 @@ export function Dialogs() {
           <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{q.text}</span>
         </Modal>
       )}
+      {q?.kind === 'unlock' && <UnlockPopup key={q.problem} problem={q.problem} />}
       {q?.kind === 'criticality' && <CriticalityDialog key={q.title} q={q} />}
       {q?.kind === 'text' && <TextDialog title={q.title} label={q.label} value={q.value} run={q.run} />}
       {ask && <AskDialog key={ask.id} a={ask} />}
@@ -113,14 +115,9 @@ function AskDialog({ a }: { a: Ask }) {
         </Modal>
       );
     case 'vault':
-      return (
-        <Modal title={q.new ? 'Choose a passphrase for the vault' : 'Unlock the vault'} onClose={no} onSubmit={() => text && (!q.new || text === many.again) && answer(text)} foot={<><Btn onClick={no}>{q.new ? 'Do not save the password' : 'Leave it locked'}</Btn><Btn pri type="submit" disabled={!text || (q.new && (text.length < 8 || text !== many.again))}>{q.new ? 'Set passphrase' : 'Unlock'}</Btn></>}>
-          <span>{q.new ? 'This computer has no keyring that could protect saved passwords. A passphrase does it instead. You enter it once each time the program starts.' : 'Saved passwords are encrypted with your passphrase.'}</span>
-          {q.problem && <span className="bad">{q.problem}</span>}
-          <Field label={q.new ? 'Passphrase, 8 characters or more' : 'Passphrase'}><Text auto type="password" value={text} onChange={setText} /></Field>
-          {q.new && <Field label="Passphrase again"><Text type="password" value={many.again ?? ''} onChange={(again) => setMany({ ...many, again })} /></Field>}
-        </Modal>
-      );
+      return <Unlock key={a.id} problem={q.problem} answer={answer} />;
+    case 'vault-new':
+      return <NewVault key={a.id} a={a} answer={answer} />;
     case 'secret':
       return (
         <Modal title={q.title || name} onClose={no} onSubmit={() => answer({ value: text, save })} foot={<><Btn onClick={no}>Cancel</Btn><Btn pri type="submit">OK</Btn></>}>

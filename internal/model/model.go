@@ -279,6 +279,7 @@ type Settings struct {
 	Keymap       map[string]string `json:"keymap,omitempty"`   // command -> chord
 	KeySends     []KeySend         `json:"keySends,omitempty"` // chord -> macro
 	WordChars    string            `json:"wordChars"`
+	VaultLockMin int               `json:"vaultLockMin"` // minutes without use, 0 = never
 }
 
 type KeySend struct {
@@ -306,5 +307,6 @@ func DefaultSettings() Settings {
 		BellStyle:    "visual",
 		ConfirmClose: true,
 		WordChars:    " ()[]{}'\",;|",
+		VaultLockMin: 15,
 	}
 }

@@ -44,8 +44,10 @@ type App struct {
 
 	store    *store.Store
 	vault    *vault.Vault
-	vaultAsk sync.Mutex  // one question at a time
-	noUnlock atomic.Bool // the user does not want to unlock it
+	vaultAsk sync.Mutex   // one question at a time
+	noUnlock atomic.Bool  // the user does not want to unlock it
+	active   atomic.Int64 // when the user last did something, in seconds
+	locks    atomic.Int64 // how often the vault was locked
 	rules    *keywords.Library
 	hosts    *transport.HostStore
 
@@ -92,6 +94,8 @@ func New(shell Shell, o Options) (*App, error) {
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	a.loadTriggers()
 	a.startLinks()
+	a.touch()
+	go a.lockWhenIdle()
 	return a, nil
 }
 

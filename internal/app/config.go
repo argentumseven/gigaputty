@@ -274,25 +274,35 @@ func (a *App) DeleteTrigger(id string) error {
 
 func (a *App) VaultStatus() vault.Status { return a.vault.Status() }
 func (a *App) VaultUnlock(pass string) error {
+	a.touch()
 	return a.changed("vault", a.vault.Unlock(pass))
 }
 func (a *App) VaultLock() error {
-	a.vault.Lock()
-	a.noUnlock.Store(false)
+	a.lockVault()
 	return a.changed("vault", nil)
 }
 
-// VaultPassphrase protects stored passwords with a master passphrase, or with
-// the system's credential store when pass is empty.
-func (a *App) VaultPassphrase(pass string) error {
-	if pass == "" {
-		return a.changed("vault", a.vault.UseKeyring())
-	}
-	return a.changed("vault", a.vault.SetPassphrase(pass))
+// VaultProtect chooses what protects saved passwords. When a passphrase
+// protects them now, that one is needed.
+func (a *App) VaultProtect(now string, p vault.Protection) error {
+	a.touch()
+	return a.changed("vault", a.vault.Protect(now, p))
 }
 
+// VaultStore tells whether the credential store of the system works.
+func (a *App) VaultStore() bool { return a.vault.CanUseStore() }
+
+// RatePassphrase tells how well a passphrase withstands guessing.
+func (a *App) RatePassphrase(pass string) vault.Rating { return vault.Rate(pass) }
+
+// SuggestPassphrase makes a random one.
+func (a *App) SuggestPassphrase() string { return vault.Suggest() }
+
 // VaultReset deletes all stored passwords.
-func (a *App) VaultReset() error { return a.changed("vault", a.vault.Reset()) }
+func (a *App) VaultReset() error {
+	a.lockVault()
+	return a.changed("vault", a.vault.Reset())
+}
 
 // Keys and hosts.
 

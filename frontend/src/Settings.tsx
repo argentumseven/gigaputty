@@ -4,8 +4,9 @@ import { api, type KnownHost, type Settings as Values, type Trigger } from './ap
 import { chord } from './chord';
 import { commands, keysOf } from './commands';
 import { PatternEditor } from './regex/PatternEditor';
-import { attempt, saveSettings, set, toast, useApp } from './state';
+import { attempt, saveSettings, set, useApp } from './state';
 import { Btn, Field, Modal, Select, Switch, Text } from './ui';
+import { Passwords } from './Vault';
 
 const pages = [['terminal', 'Terminal'], ['mouse', 'Mouse and paste'], ['connections', 'Connections'], ['logging', 'Logging'], ['triggers', 'Triggers'], ['snippets', 'Snippets'], ['keys', 'Shortcuts'], ['logins', 'Logins'], ['sshkeys', 'SSH keys'], ['hosts', 'Known hosts'], ['vault', 'Passwords']] as const;
 const onOff = [['on', 'On'], ['off', 'Off']] as [string, string][];
@@ -78,7 +79,7 @@ export function SettingsDialog({ first }: { first: string }) {
           {page === 'hosts' && <Hosts />}
           {page === 'logins' && <Logins />}
           {page === 'sshkeys' && <SSHKeys />}
-          {page === 'vault' && <Passwords />}
+          {page === 'vault' && <Passwords minutes={v.vaultLockMin} setMinutes={(vaultLockMin) => put({ vaultLockMin })} />}
         </div>
       </div>
     </Modal>
@@ -179,19 +180,3 @@ function Hosts() {
   );
 }
 
-function Passwords() {
-  const v = useApp((s) => s.cfg.vault);
-  const [p, setP] = useState('');
-  const [q, setQ] = useState('');
-  return (
-    <>
-      <span>{v.items} passwords are saved. {v.mode === 'passphrase' ? 'They are encrypted with your passphrase.' : 'They are encrypted with a key in the keyring of this computer.'}</span>
-      {v.error && <span className="bad">{v.error}</span>}
-      {!v.locked && <>
-        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}><Field label={v.mode === 'passphrase' ? 'New passphrase' : 'Protect with a passphrase instead'} style={{ flex: '1 1 200px' }}><Text type="password" value={p} onChange={setP} /></Field><Field label="Again" style={{ flex: '1 1 200px' }}><Text type="password" value={q} onChange={setQ} /></Field></div>
-        <div style={{ display: 'flex', gap: 8 }}><Btn pri disabled={!p || p !== q} onClick={() => void attempt(api.VaultPassphrase(p).then(() => true)).then((ok) => ok && (setP(''), setQ(''), toast('The passphrase is set')))}>Set passphrase</Btn>{p && q && p !== q && <span className="warn">They differ.</span>}</div>
-      </>}
-      <div style={{ borderTop: '1px solid var(--line)', paddingTop: 14 }}><Btn onClick={() => set({ popup: { kind: 'confirm', title: 'Delete all saved passwords?', text: 'They cannot be brought back. Sessions stay.', ok: 'Delete', danger: true, run: () => void attempt(api.VaultReset()) } })}>Delete all passwords</Btn></div>
-    </>
-  );
-}

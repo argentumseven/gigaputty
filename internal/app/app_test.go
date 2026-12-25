@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/argentumseven/gigaputty/internal/importer"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/transport"
+	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
 // window is a user interface that answers questions by itself.
@@ -510,8 +512,10 @@ func TestRecorder(t *testing.T) {
 	}
 }
 
-// Without a keyring the vault needs a passphrase, and asks for it when a
-// password is to be kept or used.
+var protection = vault.Protection{Passphrase: "purple otter climbs 47 fjords"}
+
+// The vault asks what protects it before the first password is kept, and for
+// the passphrase when a password is to be used.
 func TestVaultAsks(t *testing.T) {
 	t.Parallel()
 	a, w := open(t)
@@ -524,7 +528,7 @@ func TestVaultAsks(t *testing.T) {
 		t.Errorf("a login without its password was saved: %+v", l)
 	}
 	w.mu.Lock()
-	w.reply["vault"] = "open sesame"
+	w.reply["vault-new"], w.reply["vault"] = protection, protection.Passphrase
 	w.mu.Unlock()
 	c, err := a.SaveCredential(model.Credential{Name: "x", Username: "u"}, &pw)
 	if err != nil {
@@ -548,5 +552,82 @@ func TestVaultAsks(t *testing.T) {
 	w.mu.Unlock()
 	if get("session:"+s.ID+":password") != "" || get("session:"+s.ID+":password") != "" || len(w.asked) != 4 {
 		t.Errorf("a refusal is not remembered: %v", w.asked)
+	}
+}
+
+// After a while without use nothing is left that opens anything.
+func TestVaultLocksItself(t *testing.T) {
+	t.Parallel()
+	a, w := open(t)
+	w.says("vault-new", protection)
+	pw := "pw"
+	if _, err := a.SaveCredential(model.Credential{Name: "x", Username: "u"}, &pw); err != nil {
+		t.Fatal(err)
+	}
+	id := connect(t, a, w, shell(t))
+	a.mu.Lock()
+	tab := a.tabs[id]
+	a.mu.Unlock()
+	fill := func() {
+		tab.got.Store("k", "v")
+		a.links.got.Store("k", "v")
+		a.links.mu.Lock()
+		a.links.open["x"] = &link{secret: "token"}
+		a.links.logins["x"] = fetchedLogin{password: "p"}
+		a.links.mu.Unlock()
+	}
+	left := func() (n int) {
+		count := func(any, any) bool { n++; return true }
+		tab.got.Range(count)
+		a.links.got.Range(count)
+		a.links.mu.Lock()
+		defer a.links.mu.Unlock()
+		return n + len(a.links.open) + len(a.links.logins)
+	}
+	fill()
+	now := wallClock()
+	a.lockIfIdle(now + 14*60)
+	if a.vault.Status().Locked || left() != 4 {
+		t.Error("locked too early")
+	}
+	a.lockIfIdle(now + 16*60)
+	if !a.vault.Status().Locked || left() != 0 {
+		t.Errorf("still open after 16 minutes, %d left", left())
+	}
+	if w.tabs[id].State != "open" {
+		t.Error("a connection was closed")
+	}
+	open := func() {
+		t.Helper()
+		if err := a.VaultUnlock(protection.Passphrase); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Moving the mouse after the computer has slept does not keep it open.
+	open()
+	a.active.Store(now - 3600)
+	a.Active()
+	if !a.vault.Status().Locked {
+		t.Error("open after a night of sleep")
+	}
+	// Nor does a clock that is set back.
+	open()
+	a.lockIfIdle(now - 3600)
+	if !a.vault.Status().Locked {
+		t.Error("open although the clock went back")
+	}
+	open()
+	s := a.settings()
+	s.VaultLockMin = 0
+	if err := a.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	a.lockIfIdle(now + 1e6)
+	if a.vault.Status().Locked {
+		t.Error("locked although that is switched off")
+	}
+	// Changing the protection needs the passphrase, also while it is open.
+	if err := a.VaultProtect("", vault.Protection{Passphrase: a.SuggestPassphrase()}); !errors.Is(err, vault.ErrPassphrase) {
+		t.Errorf("changed without the passphrase: %v", err)
 	}
 }

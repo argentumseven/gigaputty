@@ -1,22 +1,44 @@
-// Package vault stores passwords encrypted at rest.
+// Package vault keeps passwords encrypted.
 //
-// All secrets live in one XChaCha20-Poly1305 sealed blob. Its random key is
-// kept in the operating system's credential store or wrapped with a key
-// derived from a master passphrase by Argon2id.
+// What protects them, from the outside in:
+//
+//   - The user's passphrase goes through Argon2id, a slow function that needs
+//     much memory. Or a random secret in the credential store of the system
+//     takes its place, or both are needed together.
+//   - The result opens the key of the vault, 32 random bytes.
+//   - That one encrypts the list of entries, so that not even their names can
+//     be read, and each entry in it. Reading one password does not decrypt
+//     the others.
+//
+// Everything is sealed with XChaCha20-Poly1305 and a random nonce of 192
+// bits, long enough to use one key for any number of things. Each is labelled
+// with what it is, so that none can take the place of another. The
+// parameters in the file are part of what is sealed, so nobody can weaken or
+// mix them unnoticed. Sizes are padded, so the length of a password cannot be
+// seen. While the vault is open its key lies in memory that is not swapped to
+// disk and not part of crash dumps, and Lock wipes it.
+//
+// What it cannot do: a program that runs as the same user, or as the
+// administrator, while the vault is open can get at what this program can
+// get at. With the credential store alone that is true at any time. And who
+// can write to the file can put back an older copy of it, or delete it.
 package vault
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 
 	"github.com/zalando/go-keyring"
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/argentumseven/gigaputty/internal/store"
 )
@@ -29,12 +51,14 @@ const (
 )
 
 var (
-	// ErrLocked means the master passphrase is needed.
+	// ErrLocked means the passphrase is needed.
 	ErrLocked = errors.New("the password vault is locked")
-	// ErrSetup means no key protection could be chosen automatically.
-	ErrSetup = errors.New("no system credential store is available, choose a master passphrase first")
+	// ErrSetup means the user has not chosen yet what protects the vault.
+	ErrSetup = errors.New("choose first what protects saved passwords")
 	// ErrPassphrase is returned for a wrong passphrase.
-	ErrPassphrase = errors.New("wrong master passphrase")
+	ErrPassphrase = errors.New("this is not the passphrase")
+	errDamaged    = errors.New("vault.json is damaged, or someone has changed it")
+	errNoStore    = errors.New("the credential store of this system cannot be used")
 )
 
 // Keyring is the operating system's credential store.
@@ -52,16 +76,43 @@ func (osKeyring) Delete(s, u string) error        { return keyring.Delete(s, u) 
 
 const service = "GigaPuTTY"
 
+// The cost of trying one passphrase, in passes and KiB. It is four times the
+// memory of the second recommended option of RFC 9106. Vaults with less are
+// brought up to it when they are opened.
+const (
+	costTime    = 3
+	costMemory  = 256 << 10
+	costThreads = 4
+	leastMemory = 64 << 10
+	mostMemory  = 2 << 20
+)
+
+const version = 2
+
 type file struct {
 	Version int    `json:"version"`
-	ID      string `json:"id"` // keyring entry
 	Mode    string `json:"mode"`
+	Bound   bool   `json:"bound,omitempty"` // needs the passphrase and the credential store
+	ID      string `json:"id,omitempty"`    // entry in the credential store
 	Time    uint32 `json:"time,omitempty"`
 	Memory  uint32 `json:"memory,omitempty"`
 	Threads uint8  `json:"threads,omitempty"`
 	Salt    []byte `json:"salt,omitempty"`
-	Wrapped []byte `json:"wrapped,omitempty"`
-	Data    []byte `json:"data,omitempty"`
+	Wrapped []byte `json:"wrapped,omitempty"` // the key of the vault
+	Data    []byte `json:"data,omitempty"`    // the list of entries
+}
+
+// header is what is sealed together with the key and with the list. For the
+// list that includes the sealed key, so that no part of the file can be
+// replaced alone.
+func (f *file) header(what string) []byte {
+	h := *f
+	h.Data = nil
+	if what == "key" {
+		h.Wrapped = nil
+	}
+	b, _ := json.Marshal(h)
+	return append([]byte("gigaputty vault "+what+"\n"), b...)
 }
 
 // Vault implements transport.Secrets.
@@ -69,9 +120,12 @@ type Vault struct {
 	path string
 	ring Keyring
 
-	mu     sync.Mutex
-	key    []byte
-	memory map[string]string // for this run only
+	mu      sync.Mutex
+	writing bool
+	key     *hidden           // of the open vault
+	weak    bool              // the passphrase is easy to guess
+	once    *hidden           // key for what is remembered during this run only
+	memory  map[string][]byte // sealed with it
 }
 
 // Open returns the vault stored at path. A nil keyring uses the system's.
@@ -79,13 +133,15 @@ func Open(path string, ring Keyring) *Vault {
 	if ring == nil {
 		ring = osKeyring{}
 	}
-	return &Vault{path: path, ring: ring, memory: map[string]string{}}
+	return &Vault{path: path, ring: ring, memory: map[string][]byte{}}
 }
 
 // Status describes the vault for the UI.
 type Status struct {
 	Mode   string `json:"mode"`
+	Bound  bool   `json:"bound,omitempty"`
 	Locked bool   `json:"locked"`
+	Weak   bool   `json:"weak,omitempty"`
 	Items  int    `json:"items"`
 	Error  string `json:"error,omitempty"`
 }
@@ -93,7 +149,7 @@ type Status struct {
 func (v *Vault) load() (*file, error) {
 	data, err := os.ReadFile(v.path)
 	if errors.Is(err, os.ErrNotExist) {
-		return &file{Version: 1}, nil
+		return parse(nil)
 	}
 	if err != nil {
 		return nil, err
@@ -102,75 +158,224 @@ func (v *Vault) load() (*file, error) {
 }
 
 func parse(data []byte) (*file, error) {
-	f := &file{Version: 1}
-	if data == nil {
+	f := &file{Version: version}
+	if len(data) == 0 {
 		return f, nil
 	}
 	if err := json.Unmarshal(data, f); err != nil {
-		return nil, fmt.Errorf("vault.json is damaged: %w", err)
+		return nil, fmt.Errorf("vault.json cannot be read: %w", err)
 	}
-	if f.Version != 1 {
+	if f.Version > version {
 		return nil, errors.New("vault.json was written by a newer version")
+	}
+	switch f.Mode {
+	case ModeNone:
+		if len(f.Data) > 0 {
+			return nil, errDamaged
+		}
+	case ModeKeyring:
+	case ModePassphrase:
+		// Only this program writes the file. Less than it ever used means that
+		// someone else did.
+		if f.Time < costTime || f.Time > 100 || f.Memory < leastMemory || f.Memory > mostMemory || f.Threads == 0 || len(f.Salt) < 16 {
+			return nil, errDamaged
+		}
+	default:
+		return nil, errDamaged
 	}
 	return f, nil
 }
 
-func seal(key, plain, aad []byte) ([]byte, error) {
+func seal(key, plain, header []byte) (out []byte, err error) {
+	apart(func() { out, err = sealHere(key, plain, header) })
+	return out, err
+}
+
+func unseal(key, data, header []byte) (plain []byte, err error) {
+	apart(func() { plain, err = unsealHere(key, data, header) })
+	return plain, err
+}
+
+func sealHere(key, plain, header []byte) ([]byte, error) {
 	c, err := chacha20poly1305.NewX(key)
 	if err != nil {
 		return nil, err
 	}
+	defer wipeCipher(c, key)
 	nonce := make([]byte, c.NonceSize(), c.NonceSize()+len(plain)+c.Overhead())
-	rand.Read(nonce)
-	return c.Seal(nonce, nonce, plain, aad), nil
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	return c.Seal(nonce, nonce, plain, header), nil
 }
 
-func unseal(key, data, aad []byte) ([]byte, error) {
+func unsealHere(key, data, header []byte) ([]byte, error) {
 	c, err := chacha20poly1305.NewX(key)
 	if err != nil {
 		return nil, err
 	}
+	defer wipeCipher(c, key)
 	if len(data) < c.NonceSize() {
-		return nil, errors.New("truncated data")
+		return nil, errDamaged
 	}
-	return c.Open(nil, data[:c.NonceSize()], data[c.NonceSize():], aad)
+	return c.Open(nil, data[:c.NonceSize()], data[c.NonceSize():], header)
 }
 
-// unlock makes the data key available without asking the user.
-func (v *Vault) unlock(f *file) error {
-	if v.key != nil {
-		return nil
+func random() []byte {
+	b := make([]byte, 32)
+	rand.Read(b) // never fails, see crypto/rand
+	return b
+}
+
+// An entry is padded to a multiple of 64 bytes, the list to 4 KiB.
+
+func sealEntry(key []byte, name, value string) ([]byte, error) {
+	plain := make([]byte, (len(value)/64+1)*64)
+	defer clear(plain)
+	plain[copy(plain, value)] = 0x80
+	return seal(key, plain, entryLabel(name))
+}
+
+func entryLabel(name string) []byte { return []byte("gigaputty vault entry\n" + name) }
+
+func openEntry(key []byte, name string, data []byte) (string, error) {
+	plain, err := unseal(key, data, entryLabel(name))
+	if err != nil {
+		return "", errDamaged
 	}
-	switch f.Mode {
-	case ModePassphrase:
-		return ErrLocked
-	case ModeKeyring:
-		s, err := v.ring.Get(service, "vault-"+f.ID)
+	defer clear(plain)
+	end := bytes.LastIndexByte(plain, 0x80)
+	if end < 0 || len(bytes.Trim(plain[end+1:], "\x00")) > 0 {
+		return "", errDamaged
+	}
+	return string(plain[:end]), nil
+}
+
+func (f *file) setList(key []byte, list map[string][]byte) error {
+	plain, err := json.Marshal(list)
+	if err != nil {
+		return err
+	}
+	plain = append(plain, bytes.Repeat([]byte(" "), 4096-len(plain)%4096)...)
+	defer clear(plain)
+	f.Data, err = seal(key, plain, f.header("list"))
+	return err
+}
+
+func (f *file) list(key []byte) (list map[string][]byte, err error) {
+	plain, err := unseal(key, f.Data, f.header("list"))
+	if err != nil {
+		return nil, errDamaged
+	}
+	return list, json.Unmarshal(plain, &list)
+}
+
+// fromStore reads the secret in the credential store.
+func (v *Vault) fromStore(f *file) ([]byte, error) {
+	s, err := v.ring.Get(service, "vault-"+f.ID)
+	if err != nil {
+		return nil, fmt.Errorf("the credential store of this system does not give out the key of the vault: %w", err)
+	}
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil || len(b) != 32 {
+		return nil, errors.New("the key of the vault in the credential store of this system is damaged")
+	}
+	return b, nil
+}
+
+// outer runs fn with the key that opens the key of the vault: the secret of
+// the credential store, or what Argon2id makes of the passphrase. When both
+// are needed the secret is a part of the salt.
+func (v *Vault) outer(f *file, pass string, fn func(key []byte) error) error {
+	var secret []byte
+	if f.Mode == ModeKeyring || f.Bound {
+		s, err := v.fromStore(f)
 		if err != nil {
-			return fmt.Errorf("cannot read the vault key from the system credential store: %w", err)
+			return err
 		}
-		if v.key, err = base64.StdEncoding.DecodeString(s); err != nil || len(v.key) != 32 {
-			v.key = nil
-			return errors.New("the vault key in the system credential store is damaged")
-		}
+		secret = s
+		defer clear(secret)
 	}
-	return nil
+	if f.Mode == ModeKeyring {
+		return fn(secret)
+	}
+	var key []byte
+	defer func() { clear(key) }()
+	apart(func() {
+		p := norm.NFC.Bytes([]byte(pass)) // the same on every system, however it types an accent
+		salt := slices.Concat(f.Salt, secret)
+		key = argon2.IDKey(p, salt, f.Time, f.Memory, f.Threads, 32)
+		clear(p)
+		clear(salt)
+	})
+	Scrub() // Argon2 leaves what it made of the passphrase behind
+	return fn(key)
 }
 
-func (v *Vault) items(f *file) (map[string]string, error) {
-	m := map[string]string{}
-	if len(f.Data) == 0 {
-		return m, nil
+// open gets the key of the vault.
+func (v *Vault) open(f *file, pass string) error {
+	if f.Version < version {
+		if v.writing { // the file would be locked twice
+			return errors.New("an older version of this program is using the vault")
+		}
+		if err := v.upgrade(f, pass); err != nil {
+			return err
+		}
+		n, err := v.load()
+		if err == nil {
+			*f = *n
+		}
+		return err
 	}
-	if err := v.unlock(f); err != nil {
+	return v.outer(f, pass, func(k []byte) error {
+		key, err := unseal(k, f.Wrapped, f.header("key"))
+		if err != nil || len(key) != 32 {
+			if f.Mode == ModePassphrase {
+				return ErrPassphrase
+			}
+			return errDamaged
+		}
+		v.setKey(key)
+		return nil
+	})
+}
+
+// setKey takes over the key and wipes where it was.
+func (v *Vault) setKey(key []byte) {
+	v.key.free()
+	v.key = nil
+	if key != nil {
+		v.key = hide(key)
+	}
+}
+
+// access makes the key available without asking the user.
+func (v *Vault) access(f *file) error {
+	switch {
+	case v.key != nil && f.Version == version:
+		return nil
+	case f.Mode == ModeNone:
+		return ErrSetup
+	case f.Mode == ModePassphrase:
+		return ErrLocked
+	}
+	return v.open(f, "")
+}
+
+// entries gives the sealed entries by name.
+func (v *Vault) entries(f *file) (map[string][]byte, error) {
+	if err := v.access(f); err != nil {
 		return nil, err
 	}
-	plain, err := unseal(v.key, f.Data, []byte("items"))
-	if err != nil {
-		v.key = nil // the vault was re-keyed by another window
-		return nil, ErrLocked
+	m, err := f.list(v.key.bytes())
+	if err != nil { // another window may have given the vault a new key
+		v.setKey(nil)
+		if err := v.access(f); err != nil {
+			return nil, err
+		}
+		m, err = f.list(v.key.bytes())
 	}
-	return m, json.Unmarshal(plain, &m)
+	return m, err
 }
 
 // Status reports whether the vault can be used.
@@ -181,56 +386,57 @@ func (v *Vault) Status() Status {
 	if err != nil {
 		return Status{Error: err.Error(), Locked: true}
 	}
-	s := Status{Mode: f.Mode}
-	m, err := v.items(f)
-	s.Items = len(m)
-	if errors.Is(err, ErrLocked) {
-		s.Locked = true
-	} else if err != nil {
-		s.Locked, s.Error = true, err.Error()
+	s := Status{Mode: f.Mode, Bound: f.Bound, Weak: v.weak && f.Mode == ModePassphrase && v.key != nil}
+	if f.Mode == ModeNone {
+		return s
 	}
-	if f.Mode == ModePassphrase && v.key == nil {
-		s.Locked = true
+	m, err := v.entries(f)
+	s.Items, s.Locked = len(m), err != nil
+	if err != nil && !errors.Is(err, ErrLocked) {
+		s.Error = err.Error()
 	}
 	return s
 }
 
-func derive(f *file, pass string) []byte {
-	return argon2.IDKey([]byte(pass), f.Salt, f.Time, f.Memory, f.Threads, 32)
-}
-
-// Unlock opens a passphrase protected vault.
+// Unlock opens a vault that has a passphrase.
 func (v *Vault) Unlock(pass string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	f, err := v.load()
-	if err != nil {
+	if err != nil || f.Mode == ModeNone {
 		return err
 	}
-	if f.Mode != ModePassphrase {
-		return v.unlock(f)
+	if err := v.open(f, pass); err != nil {
+		return err
 	}
-	if f.Memory > 4<<20 || f.Time > 100 || f.Time == 0 || f.Threads == 0 {
-		return errors.New("vault.json has invalid parameters")
+	if _, err := f.list(v.key.bytes()); err != nil {
+		v.setKey(nil)
+		return err
 	}
-	key, err := unseal(derive(f, pass), f.Wrapped, []byte("key"))
-	if err != nil {
-		return ErrPassphrase
+	v.weak = f.Mode == ModePassphrase && !Rate(pass).OK
+	if f.Mode == ModePassphrase && f.Memory < costMemory {
+		return v.protect(Protection{Passphrase: pass, Bound: f.Bound}, v.weak)
 	}
-	v.key = key
 	return nil
 }
 
-// Lock forgets the key and everything remembered for this run.
+// Lock wipes the key and everything remembered for this run.
 func (v *Vault) Lock() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	clear(v.key)
-	v.key = nil
+	v.forget()
+}
+
+func (v *Vault) forget() {
+	v.setKey(nil)
+	v.once.free()
+	v.once = nil
 	clear(v.memory)
 }
 
 func (v *Vault) update(fn func(f *file) error) error {
+	v.writing = true
+	defer func() { v.writing = false }()
 	return store.UpdateFile(v.path, func(old []byte) ([]byte, error) {
 		f, err := parse(old)
 		if err != nil {
@@ -243,77 +449,122 @@ func (v *Vault) update(fn func(f *file) error) error {
 	})
 }
 
-func (v *Vault) reseal(f *file, m map[string]string) error {
-	plain, err := json.Marshal(m)
+// Protection is what the user chooses to protect the vault with.
+type Protection struct {
+	Passphrase string `json:"passphrase"` // empty = the credential store of the system alone
+	Bound      bool   `json:"bound"`      // the credential store as well, so that a copy of the file is of no use elsewhere
+}
+
+// CanUseStore tells whether the system has a credential store that works.
+func (v *Vault) CanUseStore() bool {
+	id, value := "test-"+store.NewID(), store.NewID()
+	if v.ring.Set(service, id, value) != nil {
+		return false
+	}
+	got, err := v.ring.Get(service, id)
+	return v.ring.Delete(service, id) == nil && err == nil && got == value
+}
+
+// Protect chooses what protects the vault. When a passphrase protects it now
+// that one is needed, also while the vault is open.
+func (v *Vault) Protect(now string, p Protection) error {
+	if r := Rate(p.Passphrase); p.Passphrase != "" && !r.OK {
+		return errors.New(r.Text)
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	f, err := v.load()
 	if err != nil {
 		return err
 	}
-	f.Data, err = seal(v.key, plain, []byte("items"))
-	return err
-}
-
-func (v *Vault) useKeyring(f *file) error {
-	key := make([]byte, 32)
-	rand.Read(key)
-	id := store.NewID()
-	if err := v.ring.Set(service, "vault-"+id, base64.StdEncoding.EncodeToString(key)); err != nil {
-		return ErrSetup
-	}
-	*f = file{Version: 1, ID: id, Mode: ModeKeyring}
-	v.key = key
-	return nil
-}
-
-// SetPassphrase protects the vault with a master passphrase. The vault must be
-// unlocked if it holds anything.
-func (v *Vault) SetPassphrase(pass string) error {
-	if len(pass) < 8 {
-		return errors.New("use at least 8 characters")
-	}
-	return v.rekey(func(f *file) error {
-		key := make([]byte, 32)
-		rand.Read(key)
-		*f = file{Version: 1, Mode: ModePassphrase, Time: 3, Memory: 64 << 10, Threads: 4, Salt: make([]byte, 16)}
-		rand.Read(f.Salt)
-		var err error
-		if f.Wrapped, err = seal(derive(f, pass), key, []byte("key")); err != nil {
+	if f.Mode == ModePassphrase {
+		if err := v.open(f, now); err != nil {
 			return err
 		}
-		v.key = key
-		return nil
+	} else if f.Mode != ModeNone {
+		if err := v.access(f); err != nil { // which writes an old file anew
+			return err
+		}
+	}
+	return v.protect(p, false)
+}
+
+// protect gives the vault a new key and seals every entry again.
+func (v *Vault) protect(p Protection, weak bool) error {
+	key := random()
+	defer clear(key)
+	return v.swap(p, weak, key, func(f *file) (map[string][]byte, error) {
+		if f.Mode == ModeNone {
+			return map[string][]byte{}, nil
+		}
+		old, err := v.entries(f)
+		if err != nil {
+			return nil, err
+		}
+		list := map[string][]byte{}
+		for name, data := range old {
+			value, err := openEntry(v.key.bytes(), name, data)
+			if err != nil {
+				return nil, err
+			}
+			if list[name], err = sealEntry(key, name, value); err != nil {
+				return nil, err
+			}
+		}
+		return list, nil
 	})
 }
 
-// UseKeyring protects the vault with the system credential store.
-func (v *Vault) UseKeyring() error { return v.rekey(v.useKeyring) }
-
-func (v *Vault) rekey(fn func(f *file) error) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	var old file
-	oldKey := v.key
+// swap writes a vault with a new key. The old one stays as it is when
+// anything goes wrong.
+func (v *Vault) swap(p Protection, weak bool, key []byte, entries func(f *file) (map[string][]byte, error)) error {
+	var before, after file
 	err := v.update(func(f *file) error {
-		if err := v.unlock(f); err != nil {
-			return err
-		}
-		m, err := v.items(f)
+		list, err := entries(f)
 		if err != nil {
 			return err
 		}
-		old, oldKey = *f, v.key
-		if err := fn(f); err != nil {
+		before = *f
+		after = file{Version: version, Mode: ModePassphrase, Bound: p.Bound, Time: costTime, Memory: costMemory, Threads: costThreads, Salt: random()}
+		if p.Passphrase == "" {
+			after = file{Version: version, Mode: ModeKeyring}
+		}
+		if after.Bound || after.Mode == ModeKeyring {
+			after.ID = store.NewID()
+			secret := random()
+			defer clear(secret)
+			if err := v.ring.Set(service, "vault-"+after.ID, base64.StdEncoding.EncodeToString(secret)); err != nil {
+				return fmt.Errorf("%w: %w", errNoStore, err)
+			}
+			// Read it back before anything depends on it.
+			if got, err := v.fromStore(&after); err != nil || !bytes.Equal(got, secret) {
+				return errNoStore
+			}
+		}
+		if err := v.outer(&after, p.Passphrase, func(k []byte) (err error) {
+			after.Wrapped, err = seal(k, key, after.header("key"))
+			return err
+		}); err != nil {
 			return err
 		}
-		return v.reseal(f, m)
+		if err := after.setList(key, list); err != nil {
+			return err
+		}
+		*f = after
+		return nil
 	})
 	if err != nil {
-		v.key = oldKey
+		if after.ID != "" {
+			v.ring.Delete(service, "vault-"+after.ID)
+		}
 		return err
 	}
-	// Only drop the previous key once the new file is safely in place.
-	if old.Mode == ModeKeyring {
-		v.ring.Delete(service, "vault-"+old.ID)
+	// Only drop the previous secret once the new file is safely in place.
+	if before.ID != "" {
+		v.ring.Delete(service, "vault-"+before.ID)
 	}
+	v.setKey(bytes.Clone(key))
+	v.weak = weak
 	return nil
 }
 
@@ -321,14 +572,14 @@ func (v *Vault) rekey(fn func(f *file) error) error {
 func (v *Vault) Reset() error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if f, err := v.load(); err == nil && f.Mode == ModeKeyring {
-		v.ring.Delete(service, "vault-"+f.ID)
-	}
-	v.key = nil
-	clear(v.memory)
-	if err := os.Remove(v.path); !errors.Is(err, os.ErrNotExist) {
+	f, _ := v.load()
+	if err := os.Remove(v.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	if f != nil && f.ID != "" {
+		v.ring.Delete(service, "vault-"+f.ID)
+	}
+	v.forget()
 	return nil
 }
 
@@ -336,49 +587,80 @@ func (v *Vault) Reset() error {
 func (v *Vault) Get(key string) (string, bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if s, ok := v.memory[key]; ok {
-		return s, true
+	if data, ok := v.memory[key]; ok && v.once != nil {
+		s, err := openEntry(v.once.bytes(), key, data)
+		return s, err == nil
 	}
 	f, err := v.load()
 	if err != nil {
 		return "", false
 	}
-	m, err := v.items(f)
-	if err != nil {
+	m, err := v.entries(f)
+	if err != nil || m[key] == nil {
 		return "", false
 	}
-	s, ok := m[key]
-	return s, ok
+	s, err := openEntry(v.key.bytes(), key, m[key])
+	return s, err == nil
 }
 
-// Set stores a secret. On first use the system credential store is tried.
+// Has reports whether a secret is available, without decrypting it.
+func (v *Vault) Has(key string) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.memory[key] != nil {
+		return true
+	}
+	f, err := v.load()
+	if err != nil {
+		return false
+	}
+	m, err := v.entries(f)
+	return err == nil && m[key] != nil
+}
+
+// Set stores a secret.
 func (v *Vault) Set(key, value string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	err := v.change(func(m map[string][]byte) (err error) {
+		m[key], err = sealEntry(v.key.bytes(), key, value)
+		return err
+	})
+	if err == nil {
+		delete(v.memory, key)
+	}
+	return err
+}
+
+func (v *Vault) change(fn func(m map[string][]byte) error) error {
+	// An old file is written anew first, which cannot be done inside of update.
+	if f, err := v.load(); err != nil {
+		return err
+	} else if _, err := v.entries(f); err != nil {
+		return err
+	}
 	return v.update(func(f *file) error {
-		if f.Mode == ModeNone {
-			if err := v.useKeyring(f); err != nil {
-				return err
-			}
-		}
-		if err := v.unlock(f); err != nil {
-			return err
-		}
-		m, err := v.items(f)
+		m, err := v.entries(f)
 		if err != nil {
 			return err
 		}
-		m[key] = value
-		delete(v.memory, key)
-		return v.reseal(f, m)
+		if err := fn(m); err != nil {
+			return err
+		}
+		return f.setList(v.key.bytes(), m)
 	})
 }
 
-// Remember keeps a secret until the program exits.
+// Remember keeps a secret until the vault is locked or the program ends.
 func (v *Vault) Remember(key, value string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.memory[key] = value
+	if v.once == nil {
+		v.once = hide(random())
+	}
+	if data, err := sealEntry(v.once.bytes(), key, value); err == nil {
+		v.memory[key] = data
+	}
 }
 
 // Delete removes a secret.
@@ -387,28 +669,12 @@ func (v *Vault) Delete(key string) error {
 	defer v.mu.Unlock()
 	delete(v.memory, key)
 	f, err := v.load()
-	if err != nil {
+	if err != nil || f.Mode == ModeNone {
 		return err
 	}
-	if len(f.Data) == 0 {
-		return nil
-	}
-	m, err := v.items(f)
-	if err != nil {
+	m, err := v.entries(f)
+	if err != nil || m[key] == nil {
 		return err
 	}
-	if _, ok := m[key]; !ok {
-		return nil
-	}
-	return v.update(func(f *file) error {
-		m, err := v.items(f)
-		if err != nil {
-			return err
-		}
-		delete(m, key)
-		return v.reseal(f, m)
-	})
+	return v.change(func(m map[string][]byte) error { delete(m, key); return nil })
 }
-
-// Has reports whether a secret is available without revealing it.
-func (v *Vault) Has(key string) bool { _, ok := v.Get(key); return ok }

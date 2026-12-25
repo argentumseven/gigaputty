@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
@@ -59,23 +60,96 @@ func (a *App) openVault(ctx context.Context, tab string) error {
 	problem := ""
 	for {
 		s := a.vault.Status()
-		if s.Mode == vault.ModePassphrase && !s.Locked {
+		if s.Mode != vault.ModeNone && !s.Locked {
 			return nil // answered in the meantime
 		}
-		first := s.Mode != vault.ModePassphrase
-		var pass string
-		if err := a.ask(ctx, tab, "vault", map[string]any{"new": first, "problem": problem}, &pass); err != nil {
-			return err
+		if s.Error != "" {
+			return errors.New(s.Error)
 		}
-		open := a.vault.Unlock
-		if first {
-			open = a.vault.SetPassphrase
+		var err error
+		if s.Mode == vault.ModeNone {
+			var p vault.Protection
+			if err := a.ask(ctx, tab, "vault-new", map[string]any{"problem": problem}, &p); err != nil {
+				return err
+			}
+			err = a.vault.Protect("", p)
+		} else {
+			var pass string
+			if err := a.ask(ctx, tab, "vault", map[string]any{"problem": problem}, &pass); err != nil {
+				return err
+			}
+			err = a.vault.Unlock(pass)
 		}
-		err := open(pass)
 		if err == nil {
+			a.touch()
 			a.noUnlock.Store(false)
 			return a.changed("vault", nil)
 		}
 		problem = err.Error()
 	}
+}
+
+// lockVault locks the vault and forgets every password and token that was
+// read from it or fetched with it. Open connections stay.
+func (a *App) lockVault() {
+	a.locks.Add(1)
+	a.vault.Lock()
+	a.noUnlock.Store(false)
+	a.links.got.Clear()
+	a.links.mu.Lock()
+	clear(a.links.open)
+	clear(a.links.logins)
+	a.links.mu.Unlock()
+	a.mu.Lock()
+	for _, t := range a.tabs {
+		t.got.Clear()
+	}
+	a.mu.Unlock()
+	vault.Scrub()
+}
+
+// Active tells that the user is doing something here, so that the vault stays
+// open. When the computer has slept in between it is locked first.
+func (a *App) Active() {
+	a.lockIfIdle(wallClock())
+	a.touch()
+}
+
+func (a *App) touch() { a.active.Store(wallClock()) }
+
+// wallClock goes on while the computer sleeps, which the clock for durations
+// may not.
+func wallClock() int64 { return time.Now().Unix() }
+
+// lockWhenIdle locks the vault when nobody has used the program for a while.
+func (a *App) lockWhenIdle() {
+	t := time.NewTicker(idleCheck)
+	defer t.Stop()
+	for {
+		select {
+		case <-a.ctx.Done():
+			return
+		case <-t.C:
+			a.lockIfIdle(wallClock())
+		}
+	}
+}
+
+const idleCheck = 5 * time.Second
+
+func (a *App) lockIfIdle(now int64) {
+	idle := now - a.active.Load()
+	if idle >= 0 && idle < 60 {
+		return
+	}
+	// A clock that was set back must not keep the vault open.
+	minutes := a.settings().VaultLockMin
+	if minutes <= 0 || idle >= 0 && idle < int64(minutes)*60 {
+		return
+	}
+	if s := a.vault.Status(); s.Mode == vault.ModePassphrase && !s.Locked {
+		a.lockVault()
+		a.changed("vault", nil)
+	}
+	a.touch()
 }

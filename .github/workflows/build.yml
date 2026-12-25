@@ -23,6 +23,15 @@ jobs:
       - run: test -z "$(gofmt -l assets.go cmd internal)"
       - run: go vet -tags webkit2_41 ./...
       - run: go test -tags webkit2_41 ./...
+  # Locked memory and the credential store differ on Windows.
+  vault:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: go test -v ./internal/vault
+        env: { GP_KEYRING: 1 }
   program:
     needs: test
     strategy:
