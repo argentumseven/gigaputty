@@ -1,6 +1,8 @@
 package history
 
 import (
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -30,6 +32,10 @@ type Typed struct {
 	// Line is the whole line in the window, and After how many of the same follow.
 	Line  string `json:"line,omitempty"`
 	After int    `json:"after,omitempty"`
+	// Shell is set for a command of a shell, which keeps a history itself.
+	Shell bool `json:"shell,omitempty"`
+
+	at int // the line, counted from the first one of the session
 }
 
 // Line is one line of the output.
@@ -44,20 +50,40 @@ type Spot struct {
 	Enters    int // so often was Enter sent while this line was the last one, or 0 for the beginning of a command
 }
 
-type level struct{ mode, command string }
+type level struct{ Mode, Command string }
 
 // place is where one is on a device.
 type place struct {
-	path []level
-	last *Typed // the command before
-	mode string
+	Path []level
+	Last *Typed // the command before
+	Mode string
+}
+
+// state is what is known after a part of the output has been read.
+type state struct {
+	Real   map[string]bool // names that prompts have for sure
+	Typed  map[string]int  // what stood before typed text, and how often
+	Names  viewNames
+	Places map[string]*place
+	Sent   int    // lines that were sent and are not seen yet. Several can go out at once.
+	Open   *Typed // the last prompt, when no Enter was sent behind it
+	Begun  bool   // and something was typed there
 }
 
 // Window finds the commands in what a session has shown, the oldest first.
 // spots are where commands began, counted from the first line. now is the line
 // without an end.
 func Window(lines []Line, spots []Spot, now string, cols int) []Typed {
-	real, own := believe(lines, spots, now)
+	var s state
+	out := s.read(lines, spots, now, cols, 0, len(lines))
+	locate(out, lines, 0)
+	return out
+}
+
+// read finds the commands from one line up to another. The lines around them
+// only tell what belongs to these commands.
+func (s *state) read(lines []Line, spots []Spot, now string, cols, from, until int) []Typed {
+	real, own := s.believe(lines, spots, now)
 	enters := map[int]int{}
 	begins := map[int]int{}
 	for _, s := range spots {
@@ -86,7 +112,7 @@ func Window(lines []Line, spots []Spot, now string, cols int) []Typed {
 		if col, ok := begins[i]; ok || len(own) > 0 {
 			for _, pre := range own {
 				if n := len(pre); len(text) >= n && plain(text[:n]) == pre && (!ok || len([]rune(text[:n])) <= col) {
-					p := prompt{kind: shell, command: strings.TrimSpace(text[n:]), start: len([]rune(text[:n]))}
+					p := prompt{kind: shell, own: true, command: strings.TrimSpace(text[n:]), start: len([]rune(text[:n]))}
 					p.sign, p.dir = "", ""
 					if strings.HasSuffix(strings.TrimSpace(pre), "#") {
 						p.sign = "#"
@@ -97,63 +123,110 @@ func Window(lines []Line, spots []Spot, now string, cols int) []Typed {
 		}
 		return prompt{}, false
 	}
-	places := map[string]*place{}
-	names := views(lines, real)
+	if s.Places == nil {
+		s.Places = map[string]*place{}
+	}
+	s.Names = views(s.Names, lines, real)
 	var out []Typed
-	var spotsAt []int // the line of each entry
-	sent := 0         // lines that were sent and are not seen yet. Several can go out at once.
 	type found struct {
 		line int
 		prompt
 	}
-	var prompts []found
-	for i := range lines {
+	var prompts []found // and the other lines where Enter was sent, which have no kind
+	for i := from; i < len(lines); i++ {
 		if p, ok := at(i); ok {
 			prompts = append(prompts, found{i, p})
+			if i >= until {
+				break // the end of the last command that counts
+			}
+		} else if enters[i] > 0 {
+			prompts = append(prompts, found{line: i})
 		}
 	}
-	done := 0 // the lines before are read
-	for x, f := range prompts {
-		i, p := f.line, f.prompt
+	done := from // the lines before are read
+	upTo := func(i int) {
 		for ; done <= i; done++ {
 			if n := enters[done]; n > 0 {
-				if sent == 1 {
-					sent = 0 // that one was for something else, such as a password
+				if s.Sent == 1 {
+					s.Sent = 0 // that one was for something else, such as a password
 				}
-				sent += n
+				s.Sent += n
 			}
 		}
-		orig := p.host
-		if p.kind == vrp {
-			p.host, p.mode = names.split(p.host)
+	}
+	for x, f := range prompts {
+		i, p := f.line, f.prompt
+		if i >= until {
+			break
 		}
-		pl := places[p.host]
+		if p.kind == 0 {
+			// A console writes messages between a prompt and what is typed, and
+			// not the prompt again. So one goes on typing in an empty line.
+			col, begins := begins[i]
+			open := s.Open
+			s.Open = nil
+			rest := lines[i].Text
+			if open == nil || strings.TrimSpace(rest) == "" || begins && col > 0 || !begins && !s.Begun {
+				upTo(i)
+				continue
+			}
+			upTo(i - 1)
+			done, s.Sent = i+1, enters[i]-1
+			e := *open
+			e.Cut = e.Command != "" // a blank at the end of the first part is not known
+			e.Command, e.At, e.at = strings.TrimSpace(e.Command+rest), lines[i].At, i
+			if strings.HasSuffix(e.Command, "?") && !e.Shell || strings.HasSuffix(e.Command, "^C") {
+				continue
+			}
+			e.Refused = complaint(lines[i+1:])
+			out = append(out, e)
+			if pl := s.Places[e.Host]; pl != nil {
+				last := e
+				pl.Last = &last
+			}
+			continue
+		}
+		upTo(i)
+		if p.kind == vrp {
+			p.host, p.mode = s.Names.split(p.host)
+		}
+		pl := s.Places[p.host]
 		if pl == nil {
 			pl = &place{}
-			places[p.host] = pl
+			s.Places[p.host] = pl
 		}
 		before := ""
 		if i > 0 {
 			before = strings.TrimSpace(lines[i-1].Text)
 		}
-		e := Typed{Command: p.command, User: p.user, Host: p.host, Dir: p.dir, At: lines[i].At, Line: lines[i].Text}
+		e := Typed{Command: p.command, User: p.user, Host: p.host, Dir: p.dir, At: lines[i].At, Shell: !p.own && (p.kind == shell || p.kind == windows), at: i}
 		pl.enter(p, before, &e)
-		pl.last = nil
-		entered := sent > 0
-		sent = max(sent-1, 0)
+		pl.Last = nil
+		entered := s.Sent > 0
+		s.Sent = max(s.Sent-1, 0)
+		was := s.Open
+		s.Open = nil
+		if enters[i] == 0 && (!entered || p.command == "") {
+			c := e
+			c.Command = strings.TrimSpace(consoleMessage.ReplaceAllString(c.Command, ""))
+			_, s.Begun = begins[i]
+			if !s.Begun && (was == nil || was.Command == "" || !strings.HasPrefix(c.Command, was.Command)) {
+				c.Command = "" // nobody has typed this
+			}
+			s.Begun = s.Begun || c.Command != ""
+			s.Open = &c
+		}
 		if p.command == "" || p.kind != shell && p.kind != windows && strings.HasSuffix(p.command, "?") || strings.HasSuffix(p.command, "^C") {
 			continue
 		}
 		e.Cut = cols > 0 && len([]rune(lines[i].Text)) == cols || strings.HasPrefix(p.command, "$") && p.kind != shell && p.kind != windows
-		// What comes until the next prompt is the answer.
-		end, next := len(lines), prompt{}
-		if x+1 < len(prompts) {
-			end, next = prompts[x+1].line, prompts[x+1].prompt
-		} else if n, ok := read(now); ok && real[key(n)] {
-			next = n
+		if !entered {
+			continue // a word was completed and the line written again, or something wrote into it
 		}
-		if !entered && next.host == orig && strings.HasPrefix(next.command, p.command) {
-			continue // a word was completed, and the line written again
+		// What comes until the next prompt is the answer.
+		end := len(lines)
+		if n := slices.IndexFunc(prompts[x+1:], func(f found) bool { return f.kind != 0 }); n >= 0 {
+			end = prompts[x+1+n].line
 		}
 		j := i + 1
 		if p.kind == shell { // a command over several lines
@@ -161,26 +234,49 @@ func Window(lines []Line, spots []Spot, now string, cols int) []Typed {
 				e.Command += "\n" + lines[j].Text[2:]
 			}
 		}
-		var answer []string
-		for _, l := range lines[j:min(end, j+4)] {
-			answer = append(answer, l.Text)
-		}
-		e.Refused = capture.Complaint(strings.Join(answer, "\n"))
-		out, spotsAt = append(out, e), append(spotsAt, i)
+		e.Refused = complaint(lines[j:end])
+		out = append(out, e)
 		last := e
-		pl.last = &last
+		pl.Last = &last
 	}
-	// The window finds the line again by its text, counted from the end.
+	upTo(until - 1)
+	return out
+}
+
+// consoleMessage is what a system writes on its console at any time, also right
+// behind a prompt.
+var consoleMessage = regexp.MustCompile(`(?:[*.]?[A-Z][a-z]{2} +\d+ [\d :.]+(?: ?\w{2,5})?: )?%[\w-]+-\d-\w+:.*$|\[ *\d+\.\d{6}\] .*$`)
+
+// WithoutMessages takes out what a system has written on its console by itself,
+// and joins what is left. A line that such a message has cut in two is whole again.
+func WithoutMessages(text string) string {
+	var b strings.Builder
+	for l := range strings.Lines(text) {
+		b.WriteString(consoleMessage.ReplaceAllString(strings.TrimRight(l, "\r\n"), ""))
+	}
+	return b.String()
+}
+
+// complaint is what the device says in the first lines when it did not take a command.
+func complaint(answer []Line) string {
+	var s []string
+	for _, l := range answer[:min(len(answer), 4)] {
+		s = append(s, l.Text)
+	}
+	return capture.Complaint(strings.Join(s, "\n"))
+}
+
+// locate tells for every command how the window finds its line again: by its
+// text, counted from the end. base is the number of the first line.
+func locate(list []Typed, lines []Line, base int) {
 	seen := map[string]int{}
-	k := len(out) - 1
+	k := len(list) - 1
 	for i := len(lines) - 1; i >= 0 && k >= 0; i-- {
-		if i == spotsAt[k] {
-			out[k].After = seen[lines[i].Text]
-			k--
+		for ; k >= 0 && list[k].at == base+i; k-- {
+			list[k].Line, list[k].After = lines[i].Text, seen[lines[i].Text]
 		}
 		seen[lines[i].Text]++
 	}
-	return out
 }
 
 func key(p prompt) string {
@@ -195,12 +291,15 @@ func key(p prompt) string {
 
 // believe finds the prompts that are there for sure: something was typed right
 // behind them. own are those of a form that is not known.
-func believe(lines []Line, spots []Spot, now string) (real map[string]bool, own []string) {
-	real = map[string]bool{}
+func (s *state) believe(lines []Line, spots []Spot, now string) (real map[string]bool, own []string) {
+	real, count := maps.Clone(s.Real), maps.Clone(s.Typed)
+	if real == nil {
+		real, count = map[string]bool{}, map[string]int{}
+	}
+	defer func() { s.Real, s.Typed = real, count }()
 	if p, ok := read(now); ok {
 		real[key(p)] = true
 	}
-	count := map[string]int{}
 	for _, s := range spots {
 		if s.Enters > 0 || s.Line < 0 || s.Line >= len(lines) {
 			continue
@@ -240,12 +339,12 @@ func plain(s string) string {
 // command of this prompt was given.
 func (pl *place) enter(p prompt, before string, e *Typed) {
 	came := "" // the command that led here
-	if pl.last != nil && pl.last.Refused == "" && !pl.last.Cut {
-		came = pl.last.Command
+	if pl.Last != nil && pl.Last.Refused == "" && !pl.Last.Cut {
+		came = pl.Last.Command
 	}
 	word := strings.ToLower(first(came))
 	literal := func(path ...string) {
-		pl.path = nil
+		pl.Path = nil
 		for _, x := range path {
 			if x != "" {
 				e.Path = append(e.Path, x)
@@ -289,7 +388,7 @@ func (pl *place) enter(p prompt, before string, e *Typed) {
 		}
 	case fortios:
 		if p.mode == "" {
-			pl.path = nil
+			pl.Path = nil
 			if p.sign == "$" {
 				e.Level = "user"
 			}
@@ -297,38 +396,38 @@ func (pl *place) enter(p prompt, before string, e *Typed) {
 		}
 		e.Level = "config"
 		top := func(w string) bool {
-			return len(pl.path) > 0 && first(pl.path[len(pl.path)-1].command) == w
+			return len(pl.Path) > 0 && first(pl.Path[len(pl.Path)-1].Command) == w
 		}
 		switch {
-		case p.mode == pl.mode && word != "edit" && word != "config":
+		case p.mode == pl.Mode && word != "edit" && word != "config":
 		case word == "config":
-			pl.path = append(pl.path, level{p.mode, came})
+			pl.Path = append(pl.Path, level{p.mode, came})
 		case word == "edit":
 			if top("edit") {
-				pl.path = pl.path[:len(pl.path)-1]
+				pl.Path = pl.Path[:len(pl.Path)-1]
 			}
-			pl.path = append(pl.path, level{p.mode, came})
+			pl.Path = append(pl.Path, level{p.mode, came})
 		case word == "next" && top("edit"):
-			pl.path = pl.path[:len(pl.path)-1]
+			pl.Path = pl.Path[:len(pl.Path)-1]
 		case word == "end" || word == "abort":
-			for len(pl.path) > 0 {
+			for len(pl.Path) > 0 {
 				config := top("config")
-				if pl.path = pl.path[:len(pl.path)-1]; config {
+				if pl.Path = pl.Path[:len(pl.Path)-1]; config {
 					break
 				}
 			}
 		}
-		if len(pl.path) == 0 || pl.path[len(pl.path)-1].mode != p.mode {
-			pl.path = []level{{p.mode, ""}}
+		if len(pl.Path) == 0 || pl.Path[len(pl.Path)-1].Mode != p.mode {
+			pl.Path = []level{{p.mode, ""}}
 		}
 		pl.tell(e)
 	case cisco:
 		switch {
 		case p.mode == "":
-			pl.path = nil
+			pl.Path = nil
 			e.Level = map[string]string{">": "user", "#": "enable"}[p.sign]
 		case top(p.mode):
-			pl.path = nil
+			pl.Path = nil
 			e.Level = "config"
 		default:
 			e.Level = "config"
@@ -336,7 +435,7 @@ func (pl *place) enter(p prompt, before string, e *Typed) {
 			pl.tell(e)
 		}
 	}
-	pl.mode = p.mode
+	pl.Mode = p.mode
 }
 
 func top(mode string) bool {
@@ -348,32 +447,32 @@ func top(mode string) bool {
 // and config-router-af do.
 func (pl *place) step(mode, came, word string) {
 	leaves := word == "" || word == "exit" || word == "end" || word == "quit" || word == "root" || word == "do"
-	for i, l := range slices.Backward(pl.path) {
-		if l.mode == mode {
-			pl.path = pl.path[:i+1]
-			if !leaves && alike(word, strings.ToLower(first(l.command))) {
-				pl.path[i].command = came
+	for i, l := range slices.Backward(pl.Path) {
+		if l.Mode == mode {
+			pl.Path = pl.Path[:i+1]
+			if !leaves && alike(word, strings.ToLower(first(l.Command))) {
+				pl.Path[i].Command = came
 			}
 			return
 		}
 	}
-	for len(pl.path) > 0 && !strings.HasPrefix(mode, pl.path[len(pl.path)-1].mode+"-") {
-		pl.path = pl.path[:len(pl.path)-1]
+	for len(pl.Path) > 0 && !strings.HasPrefix(mode, pl.Path[len(pl.Path)-1].Mode+"-") {
+		pl.Path = pl.Path[:len(pl.Path)-1]
 	}
 	if leaves {
 		came = ""
 	}
-	pl.path = append(pl.path, level{mode, came})
+	pl.Path = append(pl.Path, level{mode, came})
 }
 
 func (pl *place) tell(e *Typed) {
 	e.Known = true
-	for _, l := range pl.path {
-		if l.command == "" {
+	for _, l := range pl.Path {
+		if l.Command == "" {
 			e.Known = false
-			e.Path = append(e.Path, "("+l.mode+")")
+			e.Path = append(e.Path, "("+l.Mode+")")
 		} else {
-			e.Path = append(e.Path, l.command)
+			e.Path = append(e.Path, l.Command)
 		}
 	}
 }
@@ -392,11 +491,10 @@ func first(s string) string {
 // with the same character that names may have in them.
 type viewNames []string
 
-func views(lines []Line, real map[string]bool) viewNames {
+func views(out viewNames, lines []Line, real map[string]bool) viewNames {
 	if !real["<"] {
-		return nil
+		return out
 	}
-	var out viewNames
 	add := func(s string) {
 		if !slices.Contains(out, s) {
 			out = append(out, s)

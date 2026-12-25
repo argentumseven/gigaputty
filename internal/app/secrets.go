@@ -72,7 +72,10 @@ func (a *App) keep(ctx context.Context, tab, key, value string) error {
 
 var errNotSaved = errors.New("not saved")
 
-func (a *App) openVault(ctx context.Context, tab string) error {
+func (a *App) openVault(ctx context.Context, tab string) error { return a.openVaultFor(ctx, tab, "") }
+
+// openVaultFor says what it is for, when that is not a password.
+func (a *App) openVaultFor(ctx context.Context, tab, why string) error {
 	a.vaultAsk.Lock()
 	defer a.vaultAsk.Unlock()
 	problem := ""
@@ -90,7 +93,7 @@ func (a *App) openVault(ctx context.Context, tab string) error {
 				vault.Protection
 				No bool `json:"no"` // do not save it
 			}
-			if err := a.ask(ctx, tab, "vault-new", map[string]any{"problem": problem}, &p); err != nil {
+			if err := a.ask(ctx, tab, "vault-new", map[string]any{"problem": problem, "why": why}, &p); err != nil {
 				return err
 			}
 			if p.No {
@@ -99,7 +102,7 @@ func (a *App) openVault(ctx context.Context, tab string) error {
 			err = a.vault.Protect("", p.Protection)
 		} else {
 			var pass string
-			if err := a.ask(ctx, tab, "vault", map[string]any{"problem": problem}, &pass); err != nil {
+			if err := a.ask(ctx, tab, "vault", map[string]any{"problem": problem, "why": why}, &pass); err != nil {
 				return err
 			}
 			err = a.vault.Unlock(pass)

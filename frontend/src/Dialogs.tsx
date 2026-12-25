@@ -16,7 +16,8 @@ import { Player } from './Player';
 import { SaveConfig } from './SaveConfig';
 import { Scripts } from './Scripts';
 import { CompareDialog } from './Compare';
-import { PasteDialog, SendDialog, ShareDialog } from './Send';
+import { PurgeDialog } from './History';
+import { PasteDialog, SendDialog, ShareDialog, WrongLine } from './Send';
 import { SessionDialog } from './SessionDialog';
 import { termOf } from './term';
 import { Btn, Field, Modal, Part, Scale, Seg, Select, Switch, Text } from './ui';
@@ -48,6 +49,7 @@ export function Dialogs() {
         </Modal>
       )}
       {q?.kind === 'unlock' && <UnlockPopup key={q.problem} problem={q.problem} />}
+      {q?.kind === 'purge' && <PurgeDialog tab={q.tab} />}
       {q?.kind === 'criticality' && <CriticalityDialog key={q.title} q={q} />}
       {q?.kind === 'send' && <SendDialog q={q} />}
       {q?.kind === 'share' && <ShareDialog ids={q.tabs} />}
@@ -165,7 +167,7 @@ function AskDialog({ a }: { a: Ask }) {
         </Modal>
       );
     case 'vault':
-      return <Unlock key={a.id} problem={q.problem} answer={answer} />;
+      return <Unlock key={a.id} problem={q.problem} why={q.why} answer={answer} />;
     case 'vault-new':
       return <NewVault key={a.id} a={a} answer={answer} />;
     case 'login':
@@ -233,6 +235,8 @@ function AskDialog({ a }: { a: Ask }) {
           {q.code && <Code>{q.code}</Code>}
         </Modal>
       );
+    case 'wrong-line':
+      return <WrongLine key={a.id} name={name} q={q} answer={answer} />;
     case 'receive':
       return <Modal title={`${name} sends files`} onClose={no} onSubmit={() => answer(text || q.dir)} foot={<><Btn onClick={no}>Refuse</Btn><Btn onClick={() => void attempt(api.PickDir('Save files in')).then((d) => d && setText(d))}>Choose folder</Btn><Btn pri type="submit">Receive</Btn></>}><Field label="Save in"><Text mono value={text || q.dir} onChange={setText} /></Field></Modal>;
     case 'send':

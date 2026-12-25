@@ -69,7 +69,8 @@ Settings, *Storage* lists all that is kept, with its size and how long it stays:
 | Known hosts, authorities, passwords, sessions | until you remove them; a password goes with its session |
 | Files of the web view, on Windows | its cache is limited, and it can be emptied |
 | Outputs kept to compare them | in memory only, the last 20, until the program ends |
-| Command history | not kept: it is read from the window or asked from the device, and gone when the pane closes |
+| Commands of devices | in memory until the session is closed; on disk, encrypted, only when you choose that, until you purge them |
+| Command history of a device | not kept: it is asked from the device, and gone when the pane closes |
 
 What a playbook or a plan returned is only kept in memory until the program ends,
 because it may have anything in it. Runs of a controller or a Terraform server
@@ -89,9 +90,35 @@ comes with its user, its level and its place in the configuration, such as
 goes to its output. Nothing is run from there: a command is only put at the
 prompt.
 
-*This window* reads what the session has shown and still has in memory. *On the
+*This session* has the commands that were typed since the session was opened. They
+are remembered for devices that keep no history or have it turned off, on SSH,
+telnet and serial lines alike. Linux and Windows have a longer list of their own,
+so for a shell only those are here whose output is still in the window. *On the
 device* types a command such as `show history` into the session when you press
 the button, never by itself. It opens no other connection.
+
+How long they are kept is chosen in the settings, for one session or for all:
+
+- **Until the session is closed.** This is the default. They are encrypted in
+  memory (XChaCha20-Poly1305) with a key of their own for each session, and never
+  on disk. A reconnect keeps them. Closing the session destroys them with the key.
+- **Between sessions.** They are also saved on disk, encrypted with ML-KEM-1024
+  and P-384 together, HKDF-SHA384 and AES-256-GCM (RFC 9180), so a quantum
+  computer does not open them either. The key is in the vault, so reading them
+  needs the vault. This is for saved sessions, and asks for a vault if there is
+  none.
+- **Not at all.** Nothing is remembered.
+
+*Purge* destroys the commands of a session at once, in memory and on disk, and
+the output in the window too if you want that. Scripts and other programs have no
+way to read them.
+
+What this cannot do: the output in the window has the commands in it as well, and
+that is not encrypted in memory. The key is in the memory of the same program.
+The system is asked to keep it out of the swap file, and on Linux out of crash
+dumps. A computer that hibernates writes all of its memory to disk, so encrypt that disk.
+A deleted file can leave traces on an SSD or in a backup, which nobody can read
+without the key.
 
 A history often has passwords and keys in it. The answer of the device appears
 only in the pane: not in the terminal, the log of the session, scripts, or any
@@ -100,6 +127,28 @@ was asked, and what you copy is in the clipboard.
 
 If an answer does not end, it is stopped, and what came is shown in the terminal
 so that you see what the device is doing. It still stays out of the log.
+
+## Consoles
+
+A serial line, or the port of a terminal server, loses characters when a text
+comes faster than the device takes it: letters go missing, or two lines become
+one. So a longer text goes to a console with care. A line is only sent off when
+all of it has come back as it was sent, and the next one when the device is ready
+for it. This works for commands, certificates and keys, and for macros and
+scripts as well as for pasting.
+
+- When a line does not come back whole, Enter is not sent, and you see what was
+  sent and what came. You can erase it and send it again, send it off as it is,
+  or stop.
+- At the end it says whether all lines came back, and which ones the device has
+  refused. A device that shows nothing of what it gets is sent the text slowly,
+  and then it says that nobody knows whether it arrived.
+- Keys do not get through meanwhile, because they would end up in the middle of a
+  line. `Ctrl+C` stops it.
+- When a command takes long, it waits up to 30 seconds for the next prompt.
+
+The settings and every session have a choice of their own: with care, with fixed
+pauses, or all at once. The window before a paste has it too.
 
 ## Certificates and smart cards
 
@@ -166,7 +215,8 @@ change that. If the rules cannot be read, everything in this list is off.
 | --- | --- |
 | `insecureProtocols` | telnet, rlogin, raw, FTP without TLS and SSH 1 |
 | `oldEncryption` | obsolete encryption in SSH and TLS, whatever a session says |
-| `savedPasswords` | saving passwords |
+| `savedPasswords` | saving passwords, and commands between sessions |
+| `commandHistory` | remembering the commands of a session |
 | `localShells` | shells on this computer |
 | `scripts` | all scripts |
 | `python` | scripts in Python |

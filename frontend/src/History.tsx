@@ -1,14 +1,15 @@
-// The commands of a session: what was typed in this window, and what the device
-// has kept. A history can have passwords in it. It is only in this pane, and
-// gone when the pane closes or another session is shown.
+// The commands of a session: what was typed since it was opened, what was saved of
+// earlier ones when the user wants that, and what the device has kept. A history
+// can have passwords in it. Here it is only in this pane, and gone when the pane
+// closes or another session is shown.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api, type DeviceHistory, type Typed, type HistoryPlan, type TabInfo } from './api';
+import { api, type DeviceHistory, type EarlierCommands, type HistoryPlan, type TabInfo, type Typed, type Visit } from './api';
 import { copy } from './bridge';
-import { allowed, clock, fits, groups, once, pieces, withWay, words, type Only } from './typed';
+import { allowed, clock, fits, groups, once, pieces, span, withWay, words, type Only } from './typed';
 import { openMenu } from './menu';
-import { focused, get, set, toast, useApp } from './state';
+import { attempt, focused, get, saveSettings, set, toast, useApp } from './state';
 import { termOf } from './term';
-import { Btn, Ic, IconBtn, Seg, Select, Text } from './ui';
+import { Btn, Ic, IconBtn, Modal, Seg, Select, Switch, Text } from './ui';
 
 export function HistoryPane() {
   const t = useApp(focused);
@@ -32,19 +33,51 @@ function hide() {
 
 const step = 300; // so many rows at once
 
+export type Keep = 'session' | 'saved' | 'off';
+export const keeps: [Keep, string][] = [['session', 'Until the session is closed'], ['saved', 'Between sessions, encrypted'], ['off', 'Not at all']];
+/** What can be chosen here: without a vault there is no place for the key. */
+export const useKeeps = () => {
+  const off = useApp((s) => s.cfg.policy.off) ?? [];
+  return { off: off.includes('commandHistory'), list: off.includes('savedPasswords') ? keeps.filter(([k]) => k !== 'saved') : keeps };
+};
+
+/** Destroys the commands of one session, and its output when that is wanted. */
+export function PurgeDialog({ tab }: { tab: string }) {
+  const t = useApp((s) => s.tabs[tab]);
+  const [output, setOutput] = useState(false);
+  const close = () => set({ popup: null });
+  if (!t) return null;
+  const go = async () => {
+    close();
+    if (!(await attempt(api.PurgeCommands(tab, output).then(() => true)))) return;
+    if (output) termOf(tab)?.term.clear();
+    toast(`The commands of ${t.session.name} are gone.`);
+  };
+  return (
+    <Modal title={`Purge the commands of ${t.session.name}?`} onClose={close} onSubmit={() => void go()} foot={<><Btn onClick={close}>Cancel</Btn><Btn pri type="submit" style={{ background: 'var(--prod)', color: '#fff' }}>Purge</Btn></>}>
+      <span>They are destroyed in memory, and on disk if some were saved. They cannot be brought back. What the device itself has kept stays there.</span>
+      <Switch on={output} onChange={setOutput}>Clear the output in this window too. The commands can be read there</Switch>
+    </Modal>
+  );
+}
+export const purgeAll = () => set({ popup: { kind: 'confirm', title: 'Purge the commands of every session?', text: 'They are destroyed in memory, and on disk if some were saved, with the key for them. They cannot be brought back. What the devices themselves have kept stays there.', ok: 'Purge all', danger: true, run: () => void attempt(api.PurgeAllCommands().then(() => true)).then((ok) => ok && toast('All commands are gone.')) } });
+
 function History({ t }: { t: TabInfo }) {
-  const [from, setFrom] = useState<'window' | 'device'>('window');
+  const [from, setFrom] = useState<'window' | 'earlier' | 'device'>('window');
   const [mine, setMine] = useState<Typed[]>([]);
   const [theirs, setTheirs] = useState<DeviceHistory | null>(null);
+  const [past, setPast] = useState<EarlierCommands | null>(null);
+  const [problem, setProblem] = useState('');
+  const locked = useApp((s) => s.cfg.vault.locked);
+  const { off } = useKeeps();
+  const shell = mine.length > 0 && mine.every((e) => e.shell);
   const [text, setText] = useState('');
   const [only, setOnly] = useState<Only>('all');
   const [at, setAt] = useState<Typed | null>(null);
   const [most, setMost] = useState(step);
   const field = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  const term = termOf(t.id);
 
-  // What was typed here is read from the output that is in memory anyway.
   useEffect(() => {
     if (from !== 'window') return;
     let gone = false;
@@ -57,7 +90,7 @@ function History({ t }: { t: TabInfo }) {
       const l = await api.Commands(t.id).catch(() => null);
       busy = false;
       if (gone) return;
-      if (l) setMine(l.toReversed());
+      if (l) (setMine((l.list ?? []).toReversed()), setProblem(l.unsaved ?? ''));
       if (again) (again = false, later());
     };
     const later = () => {
@@ -65,9 +98,20 @@ function History({ t }: { t: TabInfo }) {
       timer = window.setTimeout(() => void read(), 500);
     };
     void read();
-    const off = term?.term.onWriteParsed(later);
-    return () => (gone = true, window.clearTimeout(timer), off?.dispose());
+    const off = termOf(t.id)?.term.onWriteParsed(later); // it is not there yet when the session was opened just now
+    window.addEventListener('commands', read);
+    return () => (gone = true, window.clearTimeout(timer), window.removeEventListener('commands', read), off?.dispose());
+  }, [t.id, from, t.commands, t.state]);
+  const readPast = () => void api.EarlierCommands(t.id).then((x) => (setPast(x), setProblem('')), (e) => (setPast(null), setProblem(e.message)));
+  useEffect(() => {
+    if (from !== 'earlier') return setPast(null);
+    readPast();
+    window.addEventListener('commands', readPast);
+    return () => window.removeEventListener('commands', readPast);
   }, [t.id, from]);
+  // What came from the vault goes with it.
+  useEffect(() => void (locked && (setPast(null), setProblem('the password vault is locked'))), [locked]);
+  useEffect(() => void (t.commands !== 'saved' && setFrom((f) => (f === 'earlier' ? 'window' : f))), [t.commands]);
   useEffect(() => () => void termOf(t.id)?.showLine(null), []);
   useEffect(() => void field.current?.focus(), [from, theirs]);
   // The shortcut goes to the search when the pane is there already.
@@ -77,7 +121,8 @@ function History({ t }: { t: TabInfo }) {
     return () => window.removeEventListener('history', go);
   }, []);
 
-  const all = useMemo(() => (from === 'window' ? mine : once(theirs?.entries ?? [])), [from, mine, theirs]);
+  const visits = useMemo(() => new Map((past?.visits ?? []).flatMap((v) => (v.list ?? []).map((e): [Typed, Visit] => [e, v]))), [past]);
+  const all = useMemo(() => (from === 'window' ? mine : from === 'earlier' ? [...visits.keys()].reverse() : once(theirs?.entries ?? [])), [from, mine, visits, theirs]);
   const kinds = useMemo(() => (['config', 'root'] as const).filter((k) => all.some((e) => allowed(e, k)) && all.some((e) => !allowed(e, k))), [all]);
   const now: Only = kinds.includes(only as 'config') ? only : 'all';
   const w = useMemo(() => words(text), [text]);
@@ -86,12 +131,13 @@ function History({ t }: { t: TabInfo }) {
   useEffect(() => setMost(step), [from, text, now]);
 
   // The same command is another object after each reading.
+  const has = from === 'window' || (from === 'earlier' ? !!past : !!theirs);
   const id = (e: Typed | null) => e && JSON.stringify([e.line, e.after, e.at, e.when, e.command, e.path, e.user]);
   const pick = (e: Typed | null, show = true) => {
     setAt(e);
     if (show && from === 'window') {
-      const found = termOf(t.id)?.showLine(e ? { text: e.line ?? '', after: e.after ?? 0 } : null);
-      if (e && !found) toast('Its output is no longer in the window.');
+      const found = termOf(t.id)?.showLine(e?.line ? { text: e.line, after: e.after ?? 0 } : null);
+      if (e?.line && !found) toast('Its output is no longer in the window.');
     }
   };
   const put = (e: Typed) => {
@@ -110,7 +156,7 @@ function History({ t }: { t: TabInfo }) {
     ev.preventDefault();
     pick(e, false);
     openMenu(ev, 'Command', [
-      from === 'window' && { name: 'Show in the window', icon: 'search', run: () => pick(e) },
+      from === 'window' && !!e.line && { name: 'Show in the window', icon: 'search', run: () => pick(e) },
       { name: 'Put at the prompt', icon: 'note', off: e.cut, run: () => put(e) },
       { name: 'Copy', icon: 'copy', run: () => copy(e.command) },
       !!e.path?.length && e.known && { name: 'Copy with context', icon: 'copy', run: () => copy(withWay(e)) },
@@ -127,9 +173,9 @@ function History({ t }: { t: TabInfo }) {
       }}
     >
       <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 9, flex: 'none' }}>
-        <div className="full"><Seg label="Which commands" value={from} onChange={(v) => (setFrom(v), pick(null))} options={[['window', 'This window'], ['device', 'On the device']]} /></div>
+        <div className="full"><Seg label="Which commands" value={from} onChange={(v) => (setFrom(v), pick(null))} options={[['window', 'This session'], ...(t.commands === 'saved' ? [['earlier', 'Earlier'] as ['earlier', string]] : []), ['device', 'On the device']]} /></div>
         {from === 'device' && <Ask t={t} got={theirs} onGot={setTheirs} />}
-        {(from === 'window' || theirs) && (
+        {has && (
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <span className="f seek" style={{ flex: 1, minWidth: 0 }}>
               <Ic n="search" s={13} />
@@ -140,13 +186,22 @@ function History({ t }: { t: TabInfo }) {
           </div>
         )}
       </div>
-      {(from === 'window' || theirs) && <div className="g" style={{ padding: '0 13px 6px', display: 'flex', flex: 'none' }}><span style={{ flex: 1 }}>Newest first</span><span aria-live="polite">{list.length === all.length ? `${all.length}` : `${list.length} of ${all.length}`}</span></div>}
+      {has && <div className="g" style={{ padding: '0 8px 4px 13px', display: 'flex', alignItems: 'center', gap: 2, minHeight: 28, flex: 'none' }}>
+        <span style={{ flex: 1 }}>Newest first</span>
+        <span aria-live="polite" style={{ paddingRight: 6 }}>{list.length === all.length ? `${all.length}` : `${list.length} of ${all.length}`}</span>
+        {list.length > 0 && <IconBtn icon="copy" label="Copy this list" onClick={() => copy(list.toReversed().map((e) => e.command).join('\n') + '\n')} />}
+        {from !== 'device' && <IconBtn icon="trash" label="Purge the commands of this session" onClick={() => set({ popup: { kind: 'purge', tab: t.id } })} />}
+      </div>}
       <div ref={box} className="past" role="listbox" aria-label="Commands" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '0 8px 10px' }}>
-        {from === 'window' && !all.length && <p className="g" style={{ padding: '0 5px' }}>Commands appear here as you type them, with the user and the level of the configuration they were given at.</p>}
+        {from === 'window' && !all.length && <p className="g" style={{ padding: '0 5px' }}>{t.commands !== 'off' ? 'Commands appear here as you type them, with the user and the level of the configuration they were given at.' : `${off ? 'The administrator of this computer has turned off that commands are kept.' : 'The commands of this session are not kept.'} The device may have a list of its own.`}</p>}
+        {from === 'earlier' && past && !all.length && <p className="g" style={{ padding: '0 5px' }}>Nothing was saved of earlier sessions yet.</p>}
+        {from === 'earlier' && !past && problem && <div style={{ padding: '0 5px', display: 'flex', flexDirection: 'column', gap: 9, alignItems: 'flex-start' }}><span className="g">They cannot be read: {problem}.</span><Btn icon="lock" onClick={readPast}>Unlock and show them</Btn></div>}
+        {from === 'earlier' && !!past?.damaged && <p className="warn" style={{ padding: '0 5px' }}>{past.damaged === 1 ? 'One part' : `${past.damaged} parts`} of what was saved cannot be read. It was damaged, or sealed with a key that is gone.</p>}
         {all.length > 0 && !list.length && <p className="g" style={{ padding: '0 5px' }}>No command has all of these words.</p>}
         {theirs && from === 'device' && !all.length && <p className="g" style={{ padding: '0 5px' }}>The device has no commands in its list.</p>}
-        {groups(shown).map((g, i) => (
+        {groups(shown, from === 'earlier' ? (e) => visits.get(e) : undefined).map((g, i) => (
           <section key={i}>
+            {g.of && <h3 className="h">{span(g.of)}</h3>}
             {(g.who || g.way.length > 0) && (
               <header title={[g.who, ...g.way].join(' › ')}>
                 <span className="g">{mark(g.who, w)}</span>
@@ -167,6 +222,7 @@ function History({ t }: { t: TabInfo }) {
                       <Btn icon="note" disabled={e.cut} onClick={(ev) => (ev.stopPropagation(), put(e))}>Put at the prompt</Btn>
                       <Btn icon="copy" onClick={(ev) => (ev.stopPropagation(), copy(e.command))}>Copy</Btn>
                       {!!e.path?.length && e.known && <Btn onClick={(ev) => (ev.stopPropagation(), copy(withWay(e)))}>Copy with context</Btn>}
+                      {from === 'window' && !e.line && <span className="g">Its output is not in memory any more.</span>}
                     </div>
                   )}
                 </div>
@@ -176,6 +232,32 @@ function History({ t }: { t: TabInfo }) {
         ))}
         {list.length > most && <Btn onClick={() => setMost(most + step)} style={{ margin: '8px 5px' }}>Show {Math.min(step, list.length - most)} more</Btn>}
       </div>
+      {from !== 'device' && !off && <KeepBar t={t} shell={shell} problem={from === 'window' ? problem : ''} />}
+    </div>
+  );
+}
+
+/** How long they are kept, for this session. */
+function KeepBar({ t, shell, problem }: { t: TabInfo; shell: boolean; problem: string }) {
+  const { list } = useKeeps();
+  const saved = !!t.session.id;
+  const put = (commands: string) => {
+    if (!saved) return saveSettings({ terminal: { ...get().cfg.settings.terminal, commands } });
+    const s = get().cfg.sessions?.find((x) => x.id === t.session.id);
+    if (s) void attempt(api.SaveSession({ ...s, terminal: { ...s.terminal, commands } }, {}));
+  };
+  return (
+    <div className="foot">
+      {shell && t.commands !== 'off'
+        ? <span className="g">Only as long as its output is there. A shell has a longer list of its own, on the device.</span>
+        : <>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+            <span className="g" style={{ flex: 'none' }}>Keep them</span>
+            <Select label="Keep them" style={{ flex: 1, minWidth: 0 }} value={t.commands} options={saved ? list : list.filter(([k]) => k !== 'saved')} onChange={put} />
+          </div>
+          <span className="g">{t.commands === 'off' ? 'Nothing is remembered.' : t.commands === 'saved' ? 'Encrypted in memory and on disk, safe from quantum computers too. The key is in the vault.' : 'Encrypted in memory, never on disk. Only this pane can read them.'}{!saved && ' This goes for every session that has no choice of its own.'}</span>
+        </>}
+      {problem && t.commands === 'saved' && <div style={{ display: 'flex', gap: 9, alignItems: 'center' }}><span className="warn" style={{ flex: 1 }}>Not saved yet: {problem}.</span><Btn onClick={() => void attempt(api.SaveCommands(t.id).then(() => window.dispatchEvent(new Event('commands'))))}>Save them</Btn></div>}
     </div>
   );
 }
@@ -205,10 +287,11 @@ function Ask({ t, got, onGot }: { t: TabInfo; got: DeviceHistory | null; onGot: 
     if (h) onGot(h);
   };
   if (!plan) return null;
+  const refused = got && !got.entries?.length;
   const source = plan.sources?.find((x) => x.command === command);
   if (got) return (
     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-      <span className="g cut" style={{ flex: 1 }} title={command}>Asked at <span className="m">{got.prompt}</span></span>
+      <span className="g cut" style={{ flex: 1 }} title={command}>{refused ? 'It has none. What you have typed here is under This session.' : <>Asked at <span className="m">{got.prompt}</span></>}</span>
       <Btn onClick={() => (setError(''), onGot(null))}>Ask again</Btn>
     </div>
   );
@@ -216,7 +299,7 @@ function Ask({ t, got, onGot }: { t: TabInfo; got: DeviceHistory | null; onGot: 
     <form onSubmit={(e) => (e.preventDefault(), void ask())} style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
       {(plan.sources?.length ?? 0) > 1 && <div className="full"><Seg label="Which list" value={source?.command ?? ''} onChange={(v) => setCommand(v)} options={plan.sources!.map((x) => [x.command, x.name])} /></div>}
       <Text mono label="Command that shows the history" value={command} onChange={setCommand} placeholder="Command that shows the history" />
-      <span className="g">{source ? `${source.note}. ` : !plan.sources?.length ? 'No command is known for this system. ' : ''}The command is typed into this session for you. The answer appears only here, not in the terminal or the log, and is gone when you close this pane.</span>
+      <span className="g">{source ? `${source.note}. ` : !plan.sources?.length ? 'No command is known for this system. What you type here is remembered under This session. ' : ''}The command is typed into this session for you. The answer appears only here, not in the terminal or the log, and is gone when you close this pane.</span>
       {plan.why ? <span className="warn">{plan.why[0].toUpperCase() + plan.why.slice(1)}.</span> : plan.unsure ? <span className="warn">The last line is <span className="m">{plan.line || 'empty'}</span>. Ask only if that is the prompt.</span> : null}
       {error && <span className="warn" style={{ overflowWrap: 'anywhere' }}>{error[0].toUpperCase() + error.slice(1)}</span>}
       <div><Btn pri type="submit" disabled={busy || !!plan.why || !command.trim()}>{busy ? 'Asking…' : plan.unsure && !plan.why ? 'It is the prompt, ask' : 'Ask the device'}</Btn></div>

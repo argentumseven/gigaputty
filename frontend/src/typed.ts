@@ -1,5 +1,5 @@
 // Searching and grouping of commands. Nothing here is kept anywhere.
-import type { Typed } from './api';
+import type { Typed, Visit } from './api';
 
 export const words = (text: string) => text.toLowerCase().split(/\s+/).filter(Boolean);
 
@@ -22,16 +22,19 @@ export function levelWord(e: Typed): string {
   }
 }
 
-export interface Group { key: string; /** Who and at which level, and the way there. */ who: string; way: string[]; list: Typed[] }
+export interface Group { key: string; /** The earlier session it is from, at the first group of that. */ of?: Visit; /** Who and at which level, and the way there. */ who: string; way: string[]; list: Typed[] }
 /** Commands that follow each other at the same place, the latest first. */
-export function groups(list: Typed[]): Group[] {
+export function groups(list: Typed[], of?: (e: Typed) => Visit | undefined): Group[] {
+  let last: Visit | undefined;
   const out: Group[] = [];
   for (const e of list) {
     const who = [e.user && e.host ? `${e.user}@${e.host}` : e.user || e.host, levelWord(e)].filter(Boolean).join(', ');
     const way = [...(e.path ?? []), ...(e.dir ? [e.dir] : [])];
     const key = JSON.stringify([who, way]);
-    if (out.at(-1)?.key === key) out.at(-1)!.list.push(e);
-    else out.push({ key, who, way, list: [e] });
+    const v = of?.(e);
+    if (out.at(-1)?.key === key && v === last) out.at(-1)!.list.push(e);
+    else out.push({ key, who, way, list: [e], ...(v !== last && { of: v }) });
+    last = v;
   }
   return out;
 }
@@ -55,6 +58,16 @@ export function clock(at: number, now = Date.now()): string {
   const d = new Date(at);
   const t = `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
   return new Date(now).toDateString() === d.toDateString() ? t : `${two(d.getMonth() + 1)}-${two(d.getDate())} ${t}`;
+}
+
+/** When an earlier session was. */
+export function span(v: Visit): string {
+  const l = v.list ?? [];
+  const a = new Date(l[0]?.at ?? 0), b = new Date(l.at(-1)?.at ?? 0);
+  const time = (d: Date) => `${two(d.getHours())}:${two(d.getMinutes())}`;
+  const day = (d: Date) => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
+  const same = a.toDateString() === b.toDateString();
+  return `${day(a)}, ${time(a)}` + (same ? (time(a) === time(b) ? '' : ` to ${time(b)}`) : ` to ${day(b)}, ${time(b)}`);
 }
 
 /** Pieces of a text, with those that were searched for. */

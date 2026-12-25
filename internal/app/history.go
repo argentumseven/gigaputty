@@ -11,8 +11,8 @@ import (
 	"github.com/argentumseven/gigaputty/internal/history"
 )
 
-// A history can have passwords and keys in it. So it is only fetched when the
-// user asks for it, goes to the window and nowhere else, and is not kept here:
+// The history of a device can have passwords and keys in it. So it is only
+// fetched when the user asks for it, goes to the window and nowhere else, and is not kept here:
 // not in the log of the session, not in what scripts and rules see, not in a file.
 
 // veil says who sees what a device sends.
@@ -26,7 +26,7 @@ const (
 
 // mark remembers where in the output something was typed. The caller holds t.mu.
 func (t *Tab) mark(text string) {
-	if text = reports.ReplaceAllString(text, ""); text == "" || t.veil != seen || t.stream.FullScreen() {
+	if text = reports.ReplaceAllString(text, ""); text == "" || t.keeps() == keepOff || t.veil != seen || t.stream.FullScreen() {
 		return
 	}
 	pos := t.stream.Mark()
@@ -49,35 +49,6 @@ func (t *Tab) mark(text string) {
 	if len(t.spots) > 60000 { // more than there are lines
 		t.spots = append([]history.Spot(nil), t.spots[20000:]...)
 	}
-}
-
-// Commands finds the commands in what a session has shown and still has in
-// memory, the oldest first.
-func (a *App) Commands(tab string) ([]history.Typed, error) {
-	t, err := a.tab(tab)
-	if err != nil {
-		return nil, err
-	}
-	base, all := t.stream.All()
-	lines := make([]history.Line, len(all))
-	for i, l := range all {
-		lines[i] = history.Line(l)
-	}
-	t.mu.Lock()
-	cols := t.cols
-	keep := t.spots[:0]
-	for _, s := range t.spots {
-		if s.Line >= base {
-			keep = append(keep, s)
-		}
-	}
-	t.spots = keep
-	spots := make([]history.Spot, len(keep))
-	for i, s := range keep {
-		spots[i] = history.Spot{Line: s.Line - base, Col: s.Col, Enters: s.Enters}
-	}
-	t.mu.Unlock()
-	return history.Window(lines, spots, t.stream.Current(), cols), nil
 }
 
 // HistoryPlan is how a device can be asked for its history.

@@ -167,9 +167,10 @@ func TestShellHistory(t *testing.T) {
 	long := "echo " + strings.Repeat("abcdefghi ", 14) + "end"
 	for _, c := range []string{"cd /", long, "echo two"} {
 		a.Input(id, c+"\r")
-		w.wait(c, func() bool { l, _ := a.Commands(id); return len(l) > 0 && l[len(l)-1].Command == c })
+		w.wait(c, func() bool { l, _ := a.Commands(id); return len(l.List) > 0 && l.List[len(l.List)-1].Command == c })
 	}
-	l, err := a.Commands(id)
+	list, err := a.Commands(id)
+	l := list.List
 	if err != nil || len(l) != 3 || l[0].User != "ops" || l[2].Dir != "/" || time.Since(time.UnixMilli(l[2].At)) > time.Minute {
 		t.Fatalf("%+v %v", l, err)
 	}
@@ -188,7 +189,7 @@ func TestShellHistory(t *testing.T) {
 		t.Error("the window shows it")
 	}
 	nowhere(t, a, w, id, log, "Hunter4")
-	if l, _ := a.Commands(id); len(l) != 3 {
+	if l, _ := a.Commands(id); len(l.List) != 3 {
 		t.Errorf("the question is among the commands: %+v", l)
 	}
 	a.Input(id, "vi -u NONE\r")

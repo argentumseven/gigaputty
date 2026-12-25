@@ -251,6 +251,9 @@ var pager = regexp.MustCompile(`(?i)^\s*(?:` +
 	`|lines \d+-\d+(?:/\d+)?(?: \(?\d+%\)?)?(?: .{0,40})?` +
 	`)\s*$`)
 
+// Pages tells whether a line asks for the next page.
+func Pages(line string) bool { return pager.MatchString(line) }
+
 var (
 	pagerEnd = regexp.MustCompile(`^\s*(?:\(END\)|.*\(END\))\s*$`)
 	askAll   = regexp.MustCompile(`(?i)^\s*display all \d+ (?:items|possibilities)\?? ?\(y/n\)\s*$`)

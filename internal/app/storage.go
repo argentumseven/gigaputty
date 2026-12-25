@@ -70,6 +70,8 @@ func (a *App) Kept() ([]Kept, error) {
 	add("vault", filepath.Join(dir, "vault.json"), len(secrets), in("vault.json"))
 	tree, _ := a.store.Sessions()
 	add("sessions", filepath.Join(dir, "sessions.json"), len(tree.Sessions), in("sessions.json", "credentials.json"))
+	saved, _ := filepath.Glob(filepath.Join(a.memory.saved.Dir, "*.sealed"))
+	add("commands", a.memory.saved.Dir, len(saved), sizeOf(a.memory.saved.Dir))
 	add("recent", filepath.Join(dir, "state.json"), len(a.store.Recent()), in("state.json"))
 	add("other", dir, 0, in("settings.json", "buttons.json", "snippets.json", "triggers.json", "automation.json", "found.json", "logs.json", "configs.json", "highlight"))
 	if p := a.pythonDir(); isFile(venvPython(p)) {
@@ -104,6 +106,8 @@ func (a *App) ClearKept(id string) error {
 		return nil
 	case "recent":
 		return a.changed("recent", a.store.SetUIState("recent", nil))
+	case "commands":
+		return a.PurgeAllCommands()
 	case "window":
 		// The web view has its files open for as long as the program runs.
 		return os.WriteFile(filepath.Join(a.store.Dir, viewFolder+".clear"), nil, 0o600)
@@ -170,10 +174,10 @@ func (a *App) keepTidy() {
 
 // leftover is a file of ours that was being replaced when the program or the
 // computer stopped.
-var leftover = regexp.MustCompile(`^.+\.(json|ini|pem|known_hosts)\.\d+\.tmp$|^known_hosts\.\d+\.tmp$|^.+\.(json|ini|pem)\.lock$|^known_hosts\.lock$`)
+var leftover = regexp.MustCompile(`^.+\.(json|ini|pem|known_hosts|sealed)\.\d+\.tmp$|^known_hosts\.\d+\.tmp$|^.+\.(json|ini|pem|sealed)\.lock$|^known_hosts\.lock$`)
 
 func (a *App) tidy(now time.Time) {
-	for _, dir := range []string{a.store.Dir, a.hosts.Authorities, filepath.Join(a.store.Dir, "highlight"), filepath.Join(a.store.Dir, "highlight", "keywords")} {
+	for _, dir := range []string{a.store.Dir, a.hosts.Authorities, filepath.Join(a.store.Dir, "highlight"), filepath.Join(a.store.Dir, "highlight", "keywords"), a.memory.saved.Dir} {
 		files, _ := os.ReadDir(dir)
 		for _, f := range files {
 			if i, err := f.Info(); err == nil && i.Mode().IsRegular() && leftover.MatchString(f.Name()) && now.Sub(i.ModTime()) > 24*time.Hour {
@@ -181,6 +185,7 @@ func (a *App) tidy(now time.Time) {
 			}
 		}
 	}
+	a.tidyCommands(now)
 	list, _ := a.store.LogFiles()
 	var old, gone []string
 	days := a.settings().KeepLogDays

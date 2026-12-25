@@ -5,6 +5,7 @@ import { barOptions } from './Buttons';
 import { ColorPick } from './ColorPick';
 import { protocolPorts, protocolsFor } from './commands';
 import { FontPick } from './FontPick';
+import { keeps } from './History';
 import { proxyKinds } from './Import';
 import { attempt, get, openSession, set, toast, useApp } from './state';
 import { Btn, Field, Ic, IconBtn, Modal, Scale, Select, Switch, Text, type Icon } from './ui';
@@ -153,6 +154,8 @@ export function SessionDialog({ first }: { first: Session }) {
   }, [x.protocol]);
   const up = (p: Partial<Session>) => setX((o) => ({ ...o, ...p }));
   const ssh = (p: Partial<Session['ssh']>) => setX((o) => ({ ...o, ssh: { ...o.ssh, ...p } }));
+  const policyOff = cfg.policy.off ?? [];
+  const pauses = !!(x.terminal.lineDelayMs || x.terminal.charDelayMs || x.terminal.promptPattern);
   const term = (p: Partial<Session['terminal']>) => setX((o) => ({ ...o, terminal: { ...o.terminal, ...p } }));
   const serial = (p: Partial<Session['serial']>) => setX((o) => ({ ...o, serial: { ...o.serial, ...p } }));
   const secret = (p: Partial<Passwords>) => setSecrets((o) => ({ ...o, ...p }));
@@ -305,12 +308,15 @@ export function SessionDialog({ first }: { first: Session }) {
               <Field label="Show what is typed" style={{ flex: '1 1 150px' }}><Select label="Show what is typed" value={x.terminal.localEcho ?? ''} options={[['', 'When the server does not'], ['on', 'Always'], ['off', 'Never']]} onChange={(localEcho) => term({ localEcho })} /></Field>
               <Field label="LF also returns" style={{ flex: '1 1 130px' }}><Select label="LF also returns" value={x.terminal.implicitCr ?? ''} options={onOff} onChange={(implicitCr) => term({ implicitCr })} /></Field>
             </div>
-            <Head note="For devices that lose characters when a text comes too fast.">Pasting and macros</Head>
-            <div style={row}>
+            <Head note="Consoles lose characters when a text comes too fast.">Pasting and macros</Head>
+            <Field label="Texts of several lines" style={{ maxWidth: 360 }}><Select label="Texts of several lines" value={x.terminal.pace || (pauses ? 'fixed' : '')} options={[['', 'As in the settings'], ['echo', 'With care: each line is checked'], ['fixed', 'With pauses'], ['fast', 'All at once']]} onChange={(pace) => term(pace === 'fixed' ? { pace } : { pace, lineDelayMs: undefined, charDelayMs: undefined, promptPattern: '' })} /></Field>
+            {(x.terminal.pace || (pauses ? 'fixed' : '')) === 'fixed' && <div style={row}>
               <Field label="Pause after a line" style={{ flex: '1 1 130px' }}><Select label="Pause after a line" value={String(x.terminal.lineDelayMs ?? 0)} options={[0, 20, 50, 100, 250, 500, 1000].map((n) => [String(n), n ? `${n} ms` : 'None'])} onChange={(n) => term({ lineDelayMs: +n || undefined })} /></Field>
               <Field label="Pause after a character" style={{ flex: '1 1 130px' }}><Select label="Pause after a character" value={String(x.terminal.charDelayMs ?? 0)} options={[0, 1, 2, 5, 10, 25, 50].map((n) => [String(n), n ? `${n} ms` : 'None'])} onChange={(n) => term({ charDelayMs: +n || undefined })} /></Field>
               <Field label="Wait for this before the next line, a pattern" style={{ flex: '2 1 240px' }}><Text mono value={x.terminal.promptPattern ?? ''} placeholder="[>#] ?$" onChange={(promptPattern) => term({ promptPattern })} /></Field>
-            </div>
+            </div>}
+            <Head note="What you type into network devices. Linux and Windows keep their own.">Command history</Head>
+            {policyOff.includes('commandHistory') ? <span className="g">The administrator of this computer has turned this off.</span> : <Field label="Keep the commands" style={{ maxWidth: 360 }}><Select label="Keep the commands" value={x.terminal.commands ?? ''} options={[inherit, ...(policyOff.includes('savedPasswords') ? keeps.filter(([k]) => k !== 'saved') : keeps)]} onChange={(commands) => term({ commands })} /></Field>}
           </>}
 
           {now === 'look' && <>

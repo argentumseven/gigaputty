@@ -12,5 +12,23 @@ export function clean(text: string): Checked {
   return { text: plain.replace(/\r\n?/g, '\n').replace(odd, '').replace(hidden, ''), controls, hidden: plain.match(hidden)?.length ?? 0 };
 }
 
+const letters = /^[A-Za-z0-9+/]{77,}={0,2}$/;
+/** Lines of a certificate or key that are too long for many devices. */
+export const longLines = (text: string) => text.split('\n').filter((l) => letters.test(l)).length;
+/** The same certificate with lines of 64 characters, as RFC 7468 wants them. */
+export const breakUp = (text: string) => text.split('\n').map((l) => (letters.test(l) ? l.match(/.{1,64}/g)!.join('\n') : l)).join('\n');
+
+/** Where two texts are different: what is the same before and after, and the middle of each. */
+export function parting(a: string, b: string): [string, string, string, string] {
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  let k = 0;
+  while (k < a.length - i && k < b.length - i && a[a.length - 1 - k] === b[b.length - 1 - k]) k++;
+  return [a.slice(0, i), a.slice(i, a.length - k), b.slice(i, b.length - k), a.slice(a.length - k)];
+}
+
+/** How long something takes, for a person. */
+export const lasts = (s: number) => (s < 5 ? 'a few seconds' : s < 90 ? `about ${Math.ceil(s / 5) * 5} seconds` : `about ${Math.round(s / 60)} minutes`);
+
 /** A macro as a person reads it. */
 export const readable = (macro: string) => macro.replace(/\\r/g, '\n').replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\x03/g, '^C').replace(/\\x1a/gi, '^Z').replace(/\{\{sleep:(\d+)\}\}/g, (_, n) => `(waits ${n / 1000} s)`).replace(/\n$/, '');

@@ -182,7 +182,7 @@ export function Ribbon({ bar, unlocked, lines = 0, selected, onSelect, onChange 
   useEffect(() => void (unlocked && selected >= 0 && show(selected)), [unlocked, selected, list.length]);
   const empty = per ? pages * per - list.length : 0; // so that the last page is a whole one
   return (
-    <div ref={box} role="toolbar" aria-label={`${bar.name} buttons`} style={{ flex: 1, minWidth: 0, ...(lines && { height: lines * (high + gap) - gap, overflow: 'clip' }) }}>
+    <div ref={box} role="toolbar" aria-label={`${bar.name} buttons`} className="shelf" style={lines ? { height: lines * (high + gap) - gap, overflow: 'clip' } : undefined}>
       <div key={bar.id} className="ribbon" style={{ gridTemplateColumns: `repeat(${cols || 1},minmax(0,1fr))`, transform: page ? `translateY(${-page * lines * (high + gap)}px)` : undefined }}>
       {list.map((b, i) => {
         const c = b.action === 'command' ? commands.find((x) => x.id === b.value) : undefined;
@@ -283,7 +283,7 @@ export function Bar() {
     change(l, to);
   };
   return (
-    <section ref={root} className="tile" aria-label="Button bar" style={{ flex: 'none', padding: 9, gap: 9, ...(open && { boxShadow: 'var(--focus)' }) }}>
+    <section ref={root} className="tile barbox" aria-label="Button bar" style={{ flex: 'none', padding: 9, gap: 9, ...(open && { boxShadow: 'var(--focus)' }) }}>
       <div className="barline">
         <button type="button" className="f pick" aria-haspopup="menu" aria-label={`Button bar: ${bar.name}`} title={fixed ? `${bar.name} is set for ${t!.session.name}. Click to switch to another bar` : 'Switch to another bar'} onClick={(e) => barMenu(e.currentTarget)}>{fixed && <Ic n="pin" s={12} />}<span>{bar.name}</span><Ic n="chev" s={11} /></button>
         <Ribbon bar={bar} unlocked={open} lines={lines} selected={open ? at : -1} onSelect={setSel} onChange={change} />

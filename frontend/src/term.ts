@@ -400,11 +400,11 @@ export function needsLook(t: string, to: string[]): boolean {
   return c.text.includes('\n') && (guard !== 'production' || to.some((x) => s.tabs[x]?.session.production));
 }
 
-/** Pastes into several terminals, each in the way its program wants it. */
-export function pasteTo(tabs: string[], text: string) {
+/** Pastes into several terminals, each in the way its program wants it, and with care on a console unless pace says something else. */
+export function pasteTo(tabs: string[], text: string, pace = '') {
   const t = clean(text).text;
   if (t.includes('\n')) for (const id of tabs) all.get(id)?.mark();
-  for (const id of tabs) void api.Paste(id, t, all.get(id)?.term.modes.bracketedPasteMode ?? false).catch((e) => toast(e.message, true));
+  for (const id of tabs) void api.Paste(id, t, all.get(id)?.term.modes.bracketedPasteMode ?? false, pace).catch((e) => toast(e.message, true));
 }
 
 const quietFor = 10;

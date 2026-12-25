@@ -89,6 +89,14 @@ func openSerial(o *Options) (Conn, error) {
 		return nil, fmt.Errorf("unknown stop bits %q", s.StopBits)
 	}
 	p, err := serial.Open(s.Device, mode)
+	if e := (*serial.PortError)(nil); errors.As(err, &e) && e.Code() == serial.InvalidSerialPort {
+		// A virtual line, such as the console of a virtual machine, can be without
+		// the wires that say who is ready.
+		mode.InitialStatusBits = nil
+		if v, again := serial.Open(s.Device, mode); again == nil {
+			p, err = v, nil
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", s.Device, err)
 	}

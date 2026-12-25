@@ -2,6 +2,7 @@ package textstream
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,5 +85,59 @@ func TestWait(t *testing.T) {
 	}
 	if m, err := s.Wait(ctx, Pos{}, re("^l$")); err != nil || m.Text != "l" {
 		t.Error("wait from a dropped position failed")
+	}
+}
+
+func TestExact(t *testing.T) {
+	var s Stream
+	s.Write([]byte("sw# "))
+	p := s.Cursor()
+	s.Write([]byte(" description \r\nmessage\r\nuplink  \r\n 1"))
+	if got := s.Exact(p); got != " description \nmessage\nuplink  \n 1" {
+		t.Errorf("%q", got)
+	}
+	if got := s.Since(p); got != " description\nmessage\nuplink\n 1" {
+		t.Errorf("%q", got)
+	}
+	// Only a blank has come, and then a message.
+	var b Stream
+	b.Write([]byte("sw# "))
+	p = b.Cursor()
+	b.Write([]byte("  \r\nmessage\r\n"))
+	if got := b.Exact(p); got != "  \nmessage\n" {
+		t.Errorf("%q", got)
+	}
+	// More lines than are remembered.
+	var c Stream
+	p = c.Cursor()
+	c.Write([]byte(strings.Repeat("a \r\n", 100)))
+	if got := c.Exact(p); got != strings.Repeat("a\n", 36)+strings.Repeat("a \n", 64) {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestLinesAndDrop(t *testing.T) {
+	var s Stream
+	s.Write([]byte("one\r\ntwo\r\nthr"))
+	first, lines, oldest := s.Lines(1)
+	if first != 1 || len(lines) != 1 || lines[0].Text != "two" || lines[0].At == 0 || oldest != 0 {
+		t.Error(first, lines, oldest)
+	}
+	line, quiet, more := s.Next()
+	if line != "thr" || quiet > time.Second {
+		t.Errorf("%q %v", line, quiet)
+	}
+	s.Write([]byte("ee\b\b \b"))
+	select {
+	case <-more:
+	case <-time.After(time.Second):
+		t.Error("nobody said that there is more")
+	}
+	if c, m := s.Cursor(), s.Mark(); c.Line != 2 || c.Col != 3 || m.Col != 5 {
+		t.Error(c, m) // it goes back by two, and forward and back by one
+	}
+	s.Drop()
+	if first, lines, oldest := s.Lines(0); len(lines) != 0 || first != oldest || first < 2 || s.Current() != "" && strings.Contains(s.Current(), "one") {
+		t.Error(first, lines, oldest)
 	}
 }

@@ -15,6 +15,7 @@ const kinds: Record<string, { name: string; limit: string; ask?: string; page?: 
   authorities: { name: 'Trusted authorities', limit: 'Until you forget them', page: 'authorities' },
   vault: { name: 'Saved passwords', limit: 'Gone with their session', page: 'vault' },
   sessions: { name: 'Sessions and logins', limit: 'Until you delete them' },
+  commands: { name: 'Commands of devices', limit: 'Until you purge them', ask: 'Every command that is remembered is destroyed, also in the open sessions, with the key for the files.' },
   recent: { name: 'Recently opened, and the window', limit: 'The last 30 sessions, and 30 addresses that are not saved', ask: 'The list of what you connected to last is forgotten. Saved sessions stay.' },
   other: { name: 'Settings, buttons, rules', limit: 'Until you delete them' },
   python: { name: 'Libraries for Python', limit: 'Until you remove them', page: 'scripts' },
@@ -43,7 +44,7 @@ export function Storage({ show }: { show: (page: string) => void }) {
           { name: 'Entries', w: '58px', num: true, by: (x) => x.count, cell: (x) => (x.id === 'other' || x.id === 'window' ? '' : x.count.toLocaleString()) },
           { name: 'Size', w: '64px', num: true, by: (x) => x.size, cell: (x) => (x.size ? bytes(x.size) : '') },
           { name: 'How long it stays', w: 'minmax(0,1fr)', cell: (x) => <span className="g">{x.next ? 'Emptied at the next start' : x.id === 'logs' && days ? `${days} days` : kinds[x.id].limit}</span> },
-          { name: '', w: '76px', cell: (x) => <span className="acts">{kinds[x.id].ask ? <Btn label={`Empty ${kinds[x.id].name}`} disabled={x.next || !(x.count || x.size)} onClick={() => empty(x)}>Empty…</Btn> : kinds[x.id].page ? <Btn label={`Show ${kinds[x.id].name}`} onClick={() => open(kinds[x.id].page!)}>Show</Btn> : null}</span> },
+          { name: '', w: '76px', cell: (x) => <span className="acts">{kinds[x.id].ask ? <Btn label={`Empty ${kinds[x.id].name}`} disabled={x.next || (x.id !== 'commands' && !(x.count || x.size))} onClick={() => empty(x)}>Empty…</Btn> : kinds[x.id].page ? <Btn label={`Show ${kinds[x.id].name}`} onClick={() => open(kinds[x.id].page!)}>Show</Btn> : null}</span> },
         ]}
       />
       <span className="g">To remove every trace, close the program and delete this folder{list[0].path.startsWith(dir) ? '' : ' and the one of the logs'}. <button type="button" className="a" onClick={() => void copy([dir, ...(list[0].path.startsWith(dir) ? [] : [list[0].path])].join('\n')).then(() => toast('Copied'))}>Copy {list[0].path.startsWith(dir) ? 'its path' : 'both paths'}</button></span>

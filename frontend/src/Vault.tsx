@@ -64,18 +64,19 @@ export function NewVault({ a, answer }: { a: Ask; answer: (v: unknown) => void }
   const c = useProtection();
   const no = () => answer(null);
   return (
-    <Modal width={520} title="What protects saved passwords?" onClose={no} onSubmit={() => c.ok && answer(c.value)} foot={<><Btn onClick={() => answer({ no: true })}>Do not save the password</Btn><Btn pri type="submit" why={c.missing}>Create the vault</Btn></>}>
+    <Modal width={520} title={a.question.why ? 'What protects the vault?' : 'What protects saved passwords?'} onClose={no} onSubmit={() => c.ok && answer(c.value)} foot={<><Btn onClick={() => answer({ no: true })}>{a.question.why ? 'Not now' : 'Do not save the password'}</Btn><Btn pri type="submit" why={c.missing}>Create the vault</Btn></>}>
+      {a.question.why && <span>{a.question.why}</span>}
       {a.question.problem && <span className="bad">{a.question.problem}</span>}
       <Choice c={c} />
     </Modal>
   );
 }
 
-export function Unlock({ problem, answer }: { problem?: string; answer: (pass: string | null) => void }) {
+export function Unlock({ problem, why, answer }: { problem?: string; why?: string; answer: (pass: string | null) => void }) {
   const [text, setText] = useState('');
   return (
     <Modal title="Unlock the vault" onClose={() => answer(null)} onSubmit={() => text && answer(text)} foot={<><Btn onClick={() => answer(null)}>Leave it locked</Btn><Btn pri type="submit" disabled={!text}>Unlock</Btn></>}>
-      <span>Saved passwords are encrypted with your passphrase.</span>
+      <span>{why || 'Saved passwords are encrypted with your passphrase.'}</span>
       {problem && <span className="bad">{problem}</span>}
       <Field label="Passphrase"><Text auto type="password" value={text} onChange={setText} /></Field>
     </Modal>

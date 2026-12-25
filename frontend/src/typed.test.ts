@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
-import type { Typed } from './api';
-import { allowed, clock, fits, groups, once, pieces, withWay, words } from './typed';
+import type { Typed, Visit } from './api';
+import { allowed, clock, fits, groups, once, pieces, span, withWay, words } from './typed';
 
 const list: Typed[] = [
   { command: 'configure terminal', host: 'sw-01', level: 'enable' },
@@ -38,4 +38,16 @@ test('times', () => {
   const at = new Date(2026, 11, 25, 9, 5, 7).getTime();
   expect(clock(at, at + 1000)).toBe('09:05:07');
   expect(clock(at, at + 86400000)).toBe('12-25 09:05:07');
+});
+
+test('earlier sessions stay apart, and say when they were', () => {
+  const at = (h: number, m: number, day = 24) => new Date(2025, 11, day, h, m).getTime();
+  const a: Visit = { tab: '1', list: [{ command: 'conf t', host: 'sw-01', at: at(14, 2) }, { command: 'show clock', host: 'sw-01', at: at(14, 40) }] };
+  const b: Visit = { tab: '2', list: [{ command: 'show clock', host: 'sw-01', at: at(9, 5) }] };
+  const of = new Map([a, b].flatMap((v) => v.list!.map((e): [Typed, Visit] => [e, v])));
+  const g = groups([...of.keys()].reverse(), (e) => of.get(e));
+  expect(g.map((x) => [x.of?.tab, x.list.length])).toEqual([['2', 1], ['1', 2]]);
+  expect(span(a)).toBe('Wed, Dec 24, 2025, 14:02 to 14:40');
+  expect(span(b)).toBe('Wed, Dec 24, 2025, 09:05');
+  expect(span({ tab: '3', list: [{ command: 'a', at: at(23, 50) }, { command: 'b', at: at(0, 10, 25) }] })).toBe('Wed, Dec 24, 2025, 23:50 to Thu, Dec 25, 2025, 00:10');
 });

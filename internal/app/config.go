@@ -245,6 +245,9 @@ func (a *App) forget(ids []string) {
 				a.vault.Delete(key)
 			}
 		}
+		a.memory.mu.Lock()
+		a.memory.saved.Delete(id)
+		a.memory.mu.Unlock()
 	}
 }
 
@@ -421,6 +424,8 @@ func (a *App) SavedSecrets() ([]SavedSecret, error) {
 		x := SavedSecret{Key: key, Kind: "Something else", For: key}
 		if path, ok := strings.CutPrefix(key, "key:"); ok {
 			x.Kind, x.For = "Passphrase of a key", path
+		} else if key == commandKey {
+			x.Kind, x.For = "Key of saved commands", "Command history between sessions"
 		} else if i := strings.LastIndex(key, ":"); i > 0 {
 			x.Kind = or(kinds[key[i+1:]], x.Kind)
 			x.For = key[:i]
@@ -445,6 +450,14 @@ func (a *App) DeleteSecrets(keys []string) error {
 		if err := a.vault.Delete(k); err != nil {
 			return err
 		}
+		if k == commandKey { // nobody can read them any more
+			a.memory.mu.Lock()
+			err := a.dropSaved()
+			a.memory.mu.Unlock()
+			if err != nil {
+				return err
+			}
+		}
 	}
 	return a.changed("vault", nil)
 }
@@ -458,7 +471,12 @@ func (a *App) SuggestPassphrase() string { return vault.Suggest() }
 // VaultReset deletes all stored passwords.
 func (a *App) VaultReset() error {
 	a.lockVault()
-	return a.changed("vault", a.vault.Reset())
+	a.memory.mu.Lock()
+	defer a.memory.mu.Unlock()
+	if err := a.vault.Reset(); err != nil {
+		return a.changed("vault", err)
+	}
+	return a.changed("vault", a.dropSaved()) // without the key nobody can read them
 }
 
 // Keys and hosts.

@@ -18,6 +18,7 @@ export interface Button { id: string; label: string; tooltip?: string; color?: s
 export interface ButtonBar { id: string; name: string; group?: string; builtin?: boolean; buttons: Button[] | null; }
 export interface Change { address: string; action: string; state: string; id?: string; seconds?: number; attributes?: AutomationAttribute[]; problems?: Problem[]; }
 export interface CodePreview { code: string; until: number; name?: string; issuer?: string; }
+export interface Commands { list: Typed[] | null; unsaved?: string; }
 export interface ConfigPlan { commands: string; path: string; exists: string; last?: string; }
 export interface ConfigSaved { path: string; lines: number; text: string; before?: string; beforePath?: string; beforeAt?: string; ignore: string; }
 export interface Connection { id: string; kind: string; name: string; url?: string; username?: string; method?: string; org?: string; namespace?: string; regions?: string; profile?: string; dir?: string; inventory?: string; tool?: string; on?: string; refreshMin?: number; fills?: Fill[]; logins?: Login[]; }
@@ -27,6 +28,7 @@ export interface CredentialStore { name: string; works: boolean; problem?: strin
 export interface Detail { output: string; report?: Report; }
 export interface DeviceCommand { title: string; text: string; }
 export interface DeviceHistory { entries: Typed[] | null; prompt: string; }
+export interface EarlierCommands { visits: Visit[] | null; damaged?: number; }
 export interface Entry { name: string; dir?: boolean; link?: boolean; size: number; time: number; mode: string; }
 export interface Event { t: number; k: string; d: string; }
 export interface Explored { total: number; counts: number[] | null; samples: string[][] | null; attributes: Attribute[] | null; }
@@ -64,6 +66,7 @@ export interface Look { format: string; name: string; from?: string; colors: Rec
 export interface MacroPreview { error?: string; questions: Question[] | null; steps: Item[] | null; }
 export interface Options { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; minutes?: number; }
 export interface Output { name: string; value: string; secret?: boolean; hosts: Known[] | null; }
+export interface PaceInfo { pace: string; console: boolean; perSecond?: number; }
 export interface PaletteColor { name: string; label: string; dark: string; light: string; changed?: boolean; }
 export interface Passwords { login?: string; enable?: string; proxy?: string; code?: string; }
 export interface Past { id: string; kind?: string; state: string; text: string; by?: string; at?: string; seconds?: number; }
@@ -109,15 +112,16 @@ export interface State { version: string; dir: string; settings: Settings; folde
 export interface Status { mode: string; bound?: boolean; locked: boolean; weak?: boolean; items: number; error?: string; }
 export interface Step { name: string; play?: string; module?: string; state: string; seconds?: number; hidden?: boolean; message?: string; diff?: string; sent?: string[]; output?: string; errors?: string; code?: number; rest?: string; items?: Step[]; }
 export interface StoreCertificate { id: string; subject: string; issuer: string; until: number; expired?: boolean; keyType: string; publicKey: string; card?: boolean; x509?: boolean; }
-export interface TabInfo { id: string; session: Session; terminal: TerminalOptions; state: string; status?: string; hint?: boolean; error?: string; info: Info; detected?: string; bar?: string; logging?: string; since?: number; files: boolean; recording?: boolean; ended?: boolean; }
+export interface TabInfo { id: string; session: Session; terminal: TerminalOptions; state: string; status?: string; hint?: boolean; error?: string; info: Info; detected?: string; bar?: string; logging?: string; since?: number; files: boolean; recording?: boolean; ended?: boolean; commands: string; }
 export interface TelnetOptions { passive?: boolean; noTlsAuth?: boolean; breakIac?: boolean; }
 export interface Template { id: string; name: string; about?: string; playbook?: string; state?: string; text?: string; at?: string; url?: string; dryRun: boolean; limit: boolean; diff: boolean; always?: string; checks?: boolean; }
 export interface TemplateDetail { id: string; name: string; about?: string; playbook?: string; state?: string; text?: string; at?: string; url?: string; dryRun: boolean; limit: boolean; diff: boolean; always?: string; checks?: boolean;  questions: AutomationQuestion[] | null; hosts: Known[] | null; }
-export interface TerminalOptions { type?: string; encoding?: string; scrollback?: number; fontFamily?: string; fontSize?: number; lineHeight?: number; letterSpacing?: number; theme?: string; cursorStyle?: string; cursorBlink?: string; backspace?: string; enterSends?: string; localEcho?: string; implicitCr?: string; charDelayMs?: number; lineDelayMs?: number; promptPattern?: string; timestamps?: string; }
+export interface TerminalOptions { type?: string; encoding?: string; scrollback?: number; fontFamily?: string; fontSize?: number; lineHeight?: number; letterSpacing?: number; theme?: string; cursorStyle?: string; cursorBlink?: string; backspace?: string; enterSends?: string; localEcho?: string; implicitCr?: string; charDelayMs?: number; lineDelayMs?: number; pace?: string; promptPattern?: string; timestamps?: string; commands?: string; }
 export interface TextFile { name: string; text: string; }
 export interface Theme { name: string; colors: Record<string, string> | null; }
 export interface Trigger { id: string; name: string; pattern: string; matchCase?: boolean; action: string; value?: string; cooldownSec?: number; disabled?: boolean; }
-export interface Typed { command: string; user?: string; host?: string; level?: string; path?: string[]; known?: boolean; dir?: string; at?: number; when?: string; refused?: string; cut?: boolean; line?: string; after?: number; }
+export interface Typed { command: string; user?: string; host?: string; level?: string; path?: string[]; known?: boolean; dir?: string; at?: number; when?: string; refused?: string; cut?: boolean; line?: string; after?: number; shell?: boolean; }
+export interface Visit { tab: string; list: Typed[] | null; }
 export interface Workspace { id: string; name: string; state: string; text: string; at?: string; url?: string; }
 export interface X509Authority { id: string; subject: string; issuer: string; until: number; expired?: boolean; }
 
@@ -140,8 +144,9 @@ export const api = {
   ChmodRemote: (tab: string, p: string, octal: string) => call<void>('ChmodRemote', [tab, p, octal]),
   ClearActivity: () => call<void>('ClearActivity', []),
   ClearKept: (id: string) => call<void>('ClearKept', [id]),
+  ClearOutput: (tab: string) => call<void>('ClearOutput', [tab]),
   CloseTab: (tab: string) => call<void>('CloseTab', [tab]),
-  Commands: (tab: string) => call<Typed[]>('Commands', [tab]),
+  Commands: (tab: string) => call<Commands>('Commands', [tab]),
   ConvertKey: (src: string, dst: string, passphrase: string, comment: string) => call<GeneratedKey | null>('ConvertKey', [src, dst, passphrase, comment]),
   DeleteBar: (id: string) => call<void>('DeleteBar', [id]),
   DeleteConnection: (id: string) => call<void>('DeleteConnection', [id]),
@@ -162,6 +167,7 @@ export const api = {
   Download: (tab: string, paths: string[], dir: string, policy: string) => call<void>('Download', [tab, paths, dir, policy]),
   DuplicateRuleSet: (id: string, name: string) => call<string>('DuplicateRuleSet', [id, name]),
   DuplicateSession: (id: string) => call<Session>('DuplicateSession', [id]),
+  EarlierCommands: (tab: string) => call<EarlierCommands>('EarlierCommands', [tab]),
   EditSessions: (ids: string[], p: SessionPatch) => call<void>('EditSessions', [ids, p]),
   Explore: (id: string, fills: Fill[], fresh: boolean) => call<Explored>('Explore', [id, fills, fresh]),
   ExportRuleSet: (id: string, path: string, format: string) => call<void>('ExportRuleSet', [id, path, format]),
@@ -195,8 +201,9 @@ export const api = {
   NewPassword: () => call<string>('NewPassword', []),
   NewTab: (id: string, s: Session | null) => call<TabInfo>('NewTab', [id, s]),
   OpenText: (title: string) => call<TextFile>('OpenText', [title]),
+  PaceOf: (tab: string) => call<PaceInfo>('PaceOf', [tab]),
   PastRuns: (id: string, key: string) => call<Past[]>('PastRuns', [id, key]),
-  Paste: (tab: string, text: string, bracketed: boolean) => call<void>('Paste', [tab, text, bracketed]),
+  Paste: (tab: string, text: string, bracketed: boolean, pace: string) => call<void>('Paste', [tab, text, bracketed, pace]),
   PickDir: (title: string) => call<string>('PickDir', [title]),
   PickFiles: (title: string, multiple: boolean) => call<string[]>('PickFiles', [title, multiple]),
   PickSave: (title: string, name: string) => call<string>('PickSave', [title, name]),
@@ -206,6 +213,8 @@ export const api = {
   PlanLibraries: (folder: string) => call<LibraryPlan | null>('PlanLibraries', [folder]),
   PreviewMacro: (text: string, answers: Record<string, string>) => call<MacroPreview>('PreviewMacro', [text, answers]),
   PublicKey: (path: string) => call<string>('PublicKey', [path]),
+  PurgeAllCommands: () => call<void>('PurgeAllCommands', []),
+  PurgeCommands: (tab: string, output: boolean) => call<void>('PurgeCommands', [tab, output]),
   Python: () => call<PythonInfo>('Python', []),
   RatePassphrase: (pass: string) => call<Rating>('RatePassphrase', [pass]),
   ReadRecording: (path: string) => call<Recording | null>('ReadRecording', [path]),
@@ -228,6 +237,7 @@ export const api = {
   RunScript: (tab: string, path: string, args: string[]) => call<void>('RunScript', [tab, path, args]),
   RunTemplate: (id: string, name: string, launch: Launch) => call<string>('RunTemplate', [id, name, launch]),
   SaveBar: (b: ButtonBar) => call<ButtonBar>('SaveBar', [b]),
+  SaveCommands: (tab: string) => call<void>('SaveCommands', [tab]),
   SaveConfig: (tab: string, p: ConfigPlan) => call<ConfigSaved | null>('SaveConfig', [tab, p]),
   SaveConnection: (c: Connection, secret: string | null) => call<Connection>('SaveConnection', [c, secret]),
   SaveCredential: (c: Credential, password: string | null) => call<Credential>('SaveCredential', [c, password]),

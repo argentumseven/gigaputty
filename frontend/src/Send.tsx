@@ -1,9 +1,10 @@
 // What is shown before a text goes to a terminal.
-import { useMemo, useRef, useState } from 'react';
-import { clean, readable } from './clean';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { api, type PaceInfo } from './api';
+import { breakUp, clean, lasts, longLines, parting, readable } from './clean';
 import { get, saveSettings, set, targets, useApp, type Popup } from './state';
 import { pasteTo, termOf } from './term';
-import { Btn, Criticality, Led, Modal, Off, Production, Switch } from './ui';
+import { Btn, Criticality, Field, Led, Modal, Off, Production, Seg, Switch } from './ui';
 
 /** The sessions that get something. */
 function Targets({ ids }: { ids: string[] }) {
@@ -68,14 +69,23 @@ export function PasteDialog({ tab, text }: { tab: string; text: string }) {
   const [v, setV] = useState(first.text);
   const [enter, setEnter] = useState(first.text.endsWith('\n'));
   const numbers = useRef<HTMLDivElement>(null);
+  const [how, setHow] = useState<PaceInfo | null>(null);
+  const [pace, setPace] = useState('');
+  useEffect(() => {
+    // The slowest of them counts: a console, if there is one.
+    void Promise.all(to.map((x) => api.PaceOf(x))).then((l) => setHow(l.find((x) => x.console) ?? l[0] ?? null), () => {});
+  }, [to]);
   const lines = v.replace(/\n$/, '').split('\n');
   const all = enter ? (v.endsWith('\n') ? v : v + '\n') : v.replace(/\n+$/, '');
   const close = () => (set({ dialog: null }), termOf(tab)?.term.focus());
   const send = () => {
     close();
-    pasteTo(to, all);
+    pasteTo(to, all, pace);
   };
   const production = to.some((x) => tabs[x]?.session.production);
+  const now = pace || how?.pace;
+  const paced = !!how && (how.console || how.pace !== 'fast') && (lines.length > 1 || all.length > 64);
+  const long = longLines(v);
   const bracketed = to.every((x) => termOf(x)?.term.modes.bracketedPasteMode);
   return (
     <Modal
@@ -93,10 +103,39 @@ export function PasteDialog({ tab, text }: { tab: string; text: string }) {
         <textarea className="m" autoFocus aria-label="Text to paste" value={v} wrap="off" onScroll={(e) => numbers.current && (numbers.current.scrollTop = e.currentTarget.scrollTop)} onChange={(e) => setV(clean(e.target.value).text)} onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && (e.preventDefault(), send())} spellCheck={false} />
       </div>
       <span className="g">{bracketed ? 'The program that runs there gets it as one paste.' : 'Each line runs as if you typed it and pressed Enter.'}</span>
+      {long > 0 && <div style={{ display: 'flex', gap: 9, alignItems: 'center' }}><span className="warn" style={{ flex: 1 }}>{long === 1 ? 'One line of the certificate or key is' : `${long} lines of the certificate or key are`} longer than usual. Many devices cut long lines.</span><Btn onClick={() => setV(breakUp(v))}>Break it into lines of 64</Btn></div>}
+      {paced && <div className="box" style={{ gap: 7, padding: '10px 12px' }}>
+        <div style={{ display: 'flex', gap: 9, alignItems: 'center' }}>
+          <span style={{ flex: 1 }}>{how.console ? 'This goes to a console' : 'How fast'}</span>
+          <Seg label="How fast" value={now ?? ''} onChange={setPace} options={[['echo', 'With care'], ...(how.pace === 'fixed' ? [['fixed', 'With pauses'] as [string, string]] : []), ['fast', 'All at once']]} />
+        </div>
+        <span className={now === 'fast' && how.console ? 'warn' : 'g'}>{now === 'echo'
+          ? `A line is only sent off when all of it has come back as it was sent, and the next one when the device is ready.${how.perSecond ? ` It takes ${lasts((all.length / how.perSecond) * 1.4)}, because of the speed of the line.` : ''}`
+          : now === 'fixed' ? 'With the pauses that are set for this session. Nobody looks at what comes back.'
+          : how.console ? 'A console can lose characters this way: letters go missing, or two lines become one.' : 'Nobody looks at what comes back.'}</span>
+      </div>}
       <span style={{ display: 'flex', alignItems: 'center', gap: 9 }} className="g">
         Show this window
         <span className="seg" role="group" aria-label="Show this window">{guards.map(([k, n]) => <button type="button" key={k} className={guard === k ? 'y' : ''} aria-pressed={guard === k} onClick={() => saveSettings({ pasteGuard: k })} style={{ padding: '0 9px' }}>{n}</button>)}</span>
       </span>
+    </Modal>
+  );
+}
+
+export interface Wrong { line: number; lines: number; sent: string; came: string }
+/** A line that has not come back as it was sent. The device has not run it, because Enter was not sent. */
+export function WrongLine({ name, q, answer }: { name: string; q: Wrong; answer: (v: unknown) => void }) {
+  const silent = !q.came;
+  const [same, sent, came, end] = parting(q.sent, q.came);
+  return (
+    <Modal
+      width={660} title={silent ? `${name} does not answer` : `Line ${q.line} of ${q.lines} did not arrive whole`} onClose={() => answer('stop')} onSubmit={() => answer('again')}
+      foot={<><Btn onClick={() => answer('stop')}>Stop here</Btn><Btn onClick={() => answer('on')}>{silent ? 'Go on without checking' : 'Send it off as it is'}</Btn><Btn pri type="submit">Erase it, send it again</Btn></>}
+    >
+      <span>{silent ? `Nothing has come back of line ${q.line} of ${q.lines}. It has not been sent off, and neither has anything after it.` : 'It is still at the prompt. The device has not run it, because Enter was not sent.'}</span>
+      <Field label="Sent"><div className="m sentence">{silent ? q.sent : <>{same}{sent && <mark>{sent}</mark>}{end}</>}</div></Field>
+      {!silent && <Field label="Came back"><div className="m sentence">{same}<mark>{came || '\u00a0'}</mark>{end}</div></Field>}
+      <span className="g">Erasing presses Ctrl+U, which most devices know. The rest goes with fewer characters at a time.</span>
     </Modal>
   );
 }

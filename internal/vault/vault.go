@@ -666,6 +666,24 @@ func (v *Vault) Set(key, value string) error {
 	return err
 }
 
+// SetNew stores a secret unless there is one, and returns what is there then.
+func (v *Vault) SetNew(key, value string) (string, error) {
+	if v.forbidden != nil {
+		return "", v.forbidden
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	err := v.change(func(m map[string][]byte) (err error) {
+		if m[key] != nil {
+			value, err = openEntry(v.key.bytes(), key, m[key])
+			return err
+		}
+		m[key], err = sealEntry(v.key.bytes(), key, value)
+		return err
+	})
+	return value, err
+}
+
 func (v *Vault) change(fn func(m map[string][]byte) error) error {
 	// An old file is written anew first, which cannot be done inside of update.
 	if f, err := v.load(); err != nil {

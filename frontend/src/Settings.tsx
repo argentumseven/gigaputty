@@ -6,6 +6,7 @@ import { chord } from './chord';
 import { commands, keysOf } from './commands';
 import { FontPick, FontSample } from './FontPick';
 import { windowFonts } from './fonts';
+import { keeps, purgeAll } from './History';
 import { openMenu } from './menu';
 import { PatternEditor } from './regex/PatternEditor';
 import { charsets } from './SessionDialog';
@@ -31,6 +32,7 @@ export function SettingsDialog({ first }: { first: string }) {
   const [page, setPage] = useState(first);
   const v = cfg.settings;
   const t = v.terminal;
+  const policyOff = cfg.policy.off ?? [];
   const put = (p: Partial<Values>) => saveSettings(p);
   const term = (p: Partial<Values['terminal']>) => put({ terminal: { ...t, ...p } });
   const keepLogs = (n: number) => (n && (!v.keepLogDays || n < v.keepLogDays)
@@ -62,6 +64,14 @@ export function SettingsDialog({ first }: { first: string }) {
               <Field label="Character set" style={{ flex: '1 1 130px' }}><Select label="Character set" value={t.encoding ?? 'utf-8'} options={charsets} onChange={(encoding) => term({ encoding })} /></Field>
               <Field label="Backspace sends" style={{ flex: '1 1 130px' }}><Select label="Backspace sends" value={t.backspace ?? 'del'} options={[['del', 'Delete, 127'], ['bs', 'Ctrl+H, 8']]} onChange={(backspace) => term({ backspace })} /></Field>
             </Row>
+            <Head note={policyOff.includes('commandHistory') ? 'The administrator of this computer has turned this off.' : 'What you type into network devices, for those that have no history. Linux and Windows keep their own.'}>Commands of devices</Head>
+            {!policyOff.includes('commandHistory') && <>
+              <Row>
+                <Field label="Keep them" style={{ flex: '0 1 300px' }}><Select label="Keep them" value={t.commands || 'session'} options={policyOff.includes('savedPasswords') ? keeps.filter(([k]) => k !== 'saved') : keeps} onChange={(commands) => term({ commands })} /></Field>
+                <Btn style={{ alignSelf: 'flex-end' }} onClick={purgeAll}>Purge all…</Btn>
+              </Row>
+              <span className="g">{t.commands === 'off' ? 'Nothing is remembered. A session can have its own choice.' : t.commands === 'saved' ? 'They are encrypted in memory and on disk. The key for the files is in the vault, and the files are safe from quantum computers too. A session can have its own choice.' : 'They are encrypted in memory and never on disk. Only the pane of that session can read them. A session can have its own choice.'}</span>
+            </>}
             <Head>The window</Head>
             <Row>
               <Field label="Font of the window" style={{ flex: '0 1 300px' }}><Select label="Font of the window" value={look.font ?? ''} options={windowFonts.map(([id, name, css]) => [id, name, { look: { fontFamily: css } }])} onChange={(font) => set({ look: { ...look, font } })} /></Field>
@@ -76,6 +86,8 @@ export function SettingsDialog({ first }: { first: string }) {
             </Row>
             <span className="g">{v.rightClick === 'paste' ? 'Ctrl + right click shows the menu.' : 'Shift + right click pastes. The menu has a switch for this too.'}</span>
             <Field label="Look at a text before it is pasted" style={{ maxWidth: 360 }}><Select label="Look at a text before it is pasted" value={v.pasteGuard} options={[['multiline', 'When it has a line break, which runs it'], ['always', 'Always'], ['production', 'When it has a line break, only in production']]} onChange={(pasteGuard) => put({ pasteGuard })} /></Field>
+            <Field label="Texts of several lines" style={{ maxWidth: 360 }}><Select label="Texts of several lines" value={t.pace ?? ''} options={[['', 'With care on a console, else at once'], ['echo', 'Always with care'], ['fast', 'Always at once']]} onChange={(pace) => term({ pace })} /></Field>
+            <span className="g">With care, a line is only sent off when all of it has come back as it was sent. Serial lines, terminal servers and what says that it is a console count as one. A session can have its own way.</span>
             <Field label="Characters that end a word on double click" style={{ maxWidth: 360 }}><Text mono value={v.wordChars} onChange={(wordChars) => put({ wordChars })} /></Field>
             <Switch on={v.copyOnSelect} onChange={(copyOnSelect) => put({ copyOnSelect })}>Copy as soon as a text is selected</Switch>
           </>}

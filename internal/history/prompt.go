@@ -1,6 +1,6 @@
 // Package history finds the commands in what a session has shown, with the user
 // and the level of the configuration they were given at, and reads the lists of
-// commands that devices keep themselves. It keeps nothing.
+// commands that devices keep themselves. What it keeps is only in memory.
 package history
 
 import (
@@ -31,6 +31,7 @@ type prompt struct {
 	sign       string // the character at the end
 	start      int    // where the command begins, in characters
 	command    string
+	own        bool // of a form that is not known, but commands were typed behind it
 }
 
 var (

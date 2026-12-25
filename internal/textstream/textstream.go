@@ -44,6 +44,7 @@ type Stream struct {
 	partial []byte
 
 	lines   []string
+	blanks  [64]int // at the end of the last lines, which are kept without them
 	times   []int64 // when each of them was finished, in milliseconds
 	base    int     // index of lines[0]
 	cols    int     // width of the terminal, 0 when it is not known
@@ -196,6 +197,7 @@ func (s *Stream) char(r rune) {
 
 func (s *Stream) finish() string {
 	l := strings.TrimRight(string(s.line), " ")
+	s.blanks[(s.base+len(s.lines))%len(s.blanks)] = len(s.line) - len([]rune(l))
 	s.line, s.col = s.line[:0], 0
 	s.lines, s.times = append(s.lines, l), append(s.times, time.Now().UnixMilli())
 	if len(s.lines) > maxLines+1000 {
@@ -318,6 +320,14 @@ func (s *Stream) Mark() Pos {
 	return Pos{s.base + len(s.lines), len(s.line)}
 }
 
+// Cursor returns where the next character goes. That is before the end when a part
+// of the line was erased, because blanks stay there.
+func (s *Stream) Cursor() Pos {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return Pos{s.base + len(s.lines), min(s.col, len(s.line))}
+}
+
 func (s *Stream) from(p Pos) []string {
 	i := max(p.Line-s.base, 0)
 	if i > len(s.lines) {
@@ -338,21 +348,48 @@ func (s *Stream) Since(p Pos) string {
 	return strings.Join(s.from(p), "\n")
 }
 
+// Exact is like Since, with the blanks at the end of the last lines, which are
+// not kept otherwise.
+func (s *Stream) Exact(p Pos) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.from(p)
+	first := s.base + len(s.lines) - (len(out) - 1)
+	for i := max(len(out)-1-len(s.blanks), 0); i < len(out)-1; i++ {
+		n := s.blanks[(first+i)%len(s.blanks)]
+		if i == 0 && first == p.Line { // some of them may be before p
+			n = min(n, max(len([]rune(s.lines[first-s.base]))+n-p.Col, 0))
+		}
+		out[i] += strings.Repeat(" ", n)
+	}
+	return strings.Join(out, "\n")
+}
+
 // Line is a finished line and when it was finished.
 type Line struct {
 	Text string
 	At   int64 // milliseconds since 1970
 }
 
-// All returns every line that is still there, and where the first one is.
-func (s *Stream) All() (first int, lines []Line) {
+// Lines returns the finished lines from one on, as far as they are still there,
+// and where the first of them is. oldest is where the first one in memory is.
+func (s *Stream) Lines(from int) (first int, lines []Line, oldest int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	lines = make([]Line, len(s.lines))
-	for i, l := range s.lines {
-		lines[i] = Line{l, s.times[i]}
+	i := min(max(from-s.base, 0), len(s.lines))
+	lines = make([]Line, len(s.lines)-i)
+	for k := range lines {
+		lines[k] = Line{s.lines[i+k], s.times[i+k]}
 	}
-	return s.base, lines
+	return s.base + i, lines, s.base
+}
+
+// Drop forgets the finished lines. Places in the stream stay what they are.
+func (s *Stream) Drop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.base += len(s.lines)
+	s.lines, s.times = nil, nil
 }
 
 // Tail returns the last n lines including the current one.
@@ -395,6 +432,14 @@ func (s *Stream) wait() <-chan struct{} {
 		s.changed = make(chan struct{})
 	}
 	return s.changed
+}
+
+// Next returns the unfinished line, how long nothing has come, and what is closed
+// when something comes.
+func (s *Stream) Next() (line string, quiet time.Duration, more <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return string(s.line), time.Since(s.last), s.wait()
 }
 
 // Wait blocks until a line after p matches one of the patterns. Patterns see

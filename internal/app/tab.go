@@ -74,7 +74,12 @@ type Tab struct {
 	begun    string            // typed, but not sent off with Enter
 	begunAt  int               // the line where that was
 	onTyped  func()            // called when somebody types meanwhile
+	sending  func()            // stops a text that goes out line by line
+	told     time.Time         // when the user heard that keys do not get through
 	spots    []history.Spot    // where in the stream something was typed
+	kept     history.Keeper    // the commands
+	run      string            // what this tab is called among the saved commands
+	unsaved  string            // why they are not saved
 	sure     string            // a prompt of an unknown form that the user has confirmed
 	veil     veil              // who sees the output now
 	held     []byte            // what nobody has seen
@@ -110,12 +115,13 @@ type TabInfo struct {
 	Files     bool                  `json:"files"`               // has a file browser
 	Recording bool                  `json:"recording,omitempty"` // what is typed becomes a macro
 	Ended     bool                  `json:"ended,omitempty"`     // closed by its own program, as with exit
+	Commands  string                `json:"commands"`            // how long the commands of a device are kept
 }
 
 func (t *Tab) info() TabInfo {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	i := TabInfo{ID: t.ID, Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Hint: t.hint && t.state == "connecting", Error: t.err, Info: t.connInfo, Detected: t.detected, Bar: t.bar, Recording: t.recorder != nil, Ended: t.ended}
+	i := TabInfo{ID: t.ID, Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Hint: t.hint && t.state == "connecting", Error: t.err, Info: t.connInfo, Detected: t.detected, Bar: t.bar, Recording: t.recorder != nil, Ended: t.ended, Commands: t.keeps()}
 	if t.log != nil {
 		i.Logging = t.log.Path
 	}
@@ -159,7 +165,7 @@ func (a *App) NewTab(id string, s *model.Session) (TabInfo, error) {
 	if s == nil {
 		return TabInfo{}, errors.New("no session given")
 	}
-	t := &Tab{ID: store.NewID(), app: a, session: *s, state: "new", cols: 80, rows: 24}
+	t := &Tab{ID: store.NewID(), app: a, session: *s, run: store.NewID(), state: "new", cols: 80, rows: 24}
 	t.outCond = sync.NewCond(&t.outMu)
 	t.stream.OnLine = t.onLine
 	t.configure()
@@ -202,8 +208,9 @@ func mergeTerminal(s, d model.TerminalOptions) model.TerminalOptions {
 		FontFamily: or(s.FontFamily, d.FontFamily), FontSize: orN(s.FontSize, d.FontSize), LineHeight: orN(s.LineHeight, d.LineHeight), LetterSpacing: orN(s.LetterSpacing, d.LetterSpacing),
 		Theme: or(s.Theme, d.Theme), CursorStyle: or(s.CursorStyle, d.CursorStyle), CursorBlink: or(s.CursorBlink, d.CursorBlink),
 		Backspace: or(s.Backspace, d.Backspace), EnterSends: or(s.EnterSends, d.EnterSends), LocalEcho: or(s.LocalEcho, d.LocalEcho),
-		ImplicitCR: or(s.ImplicitCR, d.ImplicitCR), CharDelayMs: orN(s.CharDelayMs, d.CharDelayMs), LineDelayMs: orN(s.LineDelayMs, d.LineDelayMs),
+		ImplicitCR: or(s.ImplicitCR, d.ImplicitCR), CharDelayMs: orN(s.CharDelayMs, d.CharDelayMs), LineDelayMs: orN(s.LineDelayMs, d.LineDelayMs), Pace: or(s.Pace, d.Pace),
 		PromptPattern: or(s.PromptPattern, d.PromptPattern), Timestamps: or(s.Timestamps, d.Timestamps),
+		Commands: or(s.Commands, d.Commands),
 	}
 }
 
@@ -252,7 +259,28 @@ func (a *App) refresh() {
 				t.mu.Unlock()
 			}
 		}
+		t.mu.Lock()
+		before := t.keeps()
+		t.mu.Unlock()
 		t.configure()
+		t.mu.Lock()
+		now, open := t.keeps(), t.state == "open"
+		if now == keepOff {
+			t.purge()
+		}
+		t.mu.Unlock()
+		if now == keepSaved && before != keepSaved && open {
+			a.memory.mu.Lock()
+			a.memory.asked = false
+			a.memory.mu.Unlock()
+			go func() {
+				t.readyToSave(a.ctx)
+				t.mu.Lock()
+				t.take(false)
+				t.mu.Unlock()
+				t.save()
+			}()
+		}
 		t.emit()
 	}
 }
@@ -452,6 +480,7 @@ func (t *Tab) connect(tries int) {
 		t.app.start(ctx, t.ID, "login", "Sign-in steps", func(ctx context.Context, _ *job) error { return t.login(ctx, pos, steps) })
 	}
 	go t.keepAlive(ctx, conn)
+	go t.readyToSave(ctx)
 	if _, ok := conn.(*fileConn); !ok {
 		go t.detect(ctx)
 	}
@@ -466,6 +495,8 @@ func (t *Tab) connect(tries int) {
 	t.mu.Unlock()
 	cancel()
 	t.stream.Flush()
+	t.harvest(true)
+	t.save()
 	t.flush()
 	t.mu.Lock()
 	if t.gen != gen {
@@ -584,6 +615,7 @@ func (t *Tab) output(raw, text []byte) {
 	}
 	t.show(text)
 	t.stream.Write(text)
+	t.harvest(false)
 }
 
 // show queues text for the window.
@@ -716,6 +748,14 @@ func (t *Tab) close() {
 		conn.Close()
 	}
 	t.stopLog()
+	t.harvest(true)
+	t.save()
+	t.mu.Lock()
+	t.kept.Close()
+	t.spots, t.begun = nil, ""
+	t.stream.Drop()
+	t.mu.Unlock()
+	t.app.scrubSoon()
 }
 
 var errNotConnected = errors.New("not connected")
@@ -772,7 +812,13 @@ func (a *App) Input(tab, data string) error {
 		t.mu.Unlock()
 		return nil
 	}
+	if t.sending != nil {
+		data = t.meanwhile(data)
+	}
 	t.mu.Unlock()
+	if data == "" {
+		return nil
+	}
 	if typed != nil && reports.ReplaceAllString(data, "") != "" {
 		typed()
 	}
@@ -797,15 +843,20 @@ func (t *Tab) send(ctx context.Context, text string) error {
 	t.mu.Lock()
 	o := t.term
 	t.mu.Unlock()
-	pause := func(ms int) error {
-		select {
-		case <-time.After(time.Duration(ms) * time.Millisecond):
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	how := t.pace(text)
+	if p, _ := ctx.Value(pasting{}).(*pasting); p != nil && p.pace != "" {
+		how = p.pace
 	}
-	if o.CharDelayMs == 0 && o.LineDelayMs == 0 && o.PromptPattern == "" {
+	if how == paceEcho {
+		return t.careful(ctx, text)
+	}
+	// The computer takes a text for a serial line at once and sends it slowly, so
+	// a pause has to begin when that is through.
+	wire := t.wire()
+	pause := func(ms, sent int) error {
+		return wait(ctx, time.Duration(ms)*time.Millisecond+time.Duration(sent)*wire)
+	}
+	if how == paceFast {
 		// Large pastes go out in pieces so that they can be stopped.
 		for len(text) > 0 {
 			n := min(len(text), 4096)
@@ -833,7 +884,7 @@ func (t *Tab) send(ctx context.Context, text string) error {
 				if err := t.write(string(c)); err != nil {
 					return err
 				}
-				if err := pause(o.CharDelayMs); err != nil {
+				if err := pause(o.CharDelayMs, len(string(c))); err != nil {
 					return err
 				}
 			}
@@ -849,7 +900,11 @@ func (t *Tab) send(ctx context.Context, text string) error {
 			}
 		}
 		if o.LineDelayMs > 0 {
-			if err := pause(o.LineDelayMs); err != nil {
+			sent := len(l)
+			if o.CharDelayMs > 0 {
+				sent = 0
+			}
+			if err := pause(o.LineDelayMs, sent); err != nil {
 				return err
 			}
 		}
@@ -872,8 +927,8 @@ func plainText(s string) string {
 }
 
 // Paste sends text from the clipboard. bracketed is set when the application
-// asked for marked pastes.
-func (a *App) Paste(tab, text string, bracketed bool) error {
+// asked for marked pastes, and pace when this text is not sent as others are.
+func (a *App) Paste(tab, text string, bracketed bool, pace string) error {
 	t, err := a.tab(tab)
 	if err != nil {
 		return err
@@ -882,7 +937,9 @@ func (a *App) Paste(tab, text string, bracketed bool) error {
 	if bracketed {
 		text = "\x1b[200~" + text + "\x1b[201~"
 	}
-	t.app.start(t.app.ctx, t.ID, "paste", "Paste", func(ctx context.Context, _ *job) error { return t.send(ctx, text) })
+	t.app.start(t.app.ctx, t.ID, "paste", "Paste", func(ctx context.Context, j *job) error {
+		return t.send(context.WithValue(ctx, pasting{}, &pasting{j: j, pace: pace}), text)
+	})
 	return nil
 }
 

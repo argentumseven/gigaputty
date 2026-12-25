@@ -35,6 +35,7 @@ type window struct {
 	runs   map[string]Run // with all of their output
 	asked  []string
 	reply  map[string]any // kind -> answer
+	told   []string
 }
 
 func (w *window) Emit(event string, data any) {
@@ -59,6 +60,13 @@ func (w *window) Emit(event string, data any) {
 		r := data.(Run)
 		r.Add = w.runs[r.ID].Add + r.Add
 		w.runs[r.ID] = r
+	case "notice":
+		switch m := data.(type) {
+		case map[string]any:
+			w.told = append(w.told, m["text"].(string))
+		case map[string]string:
+			w.told = append(w.told, m["text"])
+		}
 	case "print":
 		w.prints = append(w.prints, data.(map[string]any)["text"].(string))
 	case "ask":

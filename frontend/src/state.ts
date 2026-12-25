@@ -35,6 +35,8 @@ export type Popup =
   | { kind: 'confirm'; title: string; text: string; /** Shown below in a box, one item in each line. */ code?: string; ok: string; danger?: boolean; run: () => void }
   | { kind: 'criticality'; title: string; ids: string[]; value: number; note?: string }
   | { kind: 'unlock'; problem?: string }
+  /** The commands of a tab. */
+  | { kind: 'purge'; tab: string }
   /** A text that goes to these tabs. */
   | { kind: 'send'; title: string; text: string; tabs: string[]; danger?: boolean; ok?: string; run: () => void }
   /** Which of these tabs get the same keys. */
@@ -361,6 +363,7 @@ async function reload<T>(what: string, load: () => Promise<T>, use: (v: T) => vo
   if (v !== undefined && n === asked[what]) use(v);
 }
 const refreshers: Record<string, () => void> = {
+  commands: () => window.dispatchEvent(new Event('commands')),
   automation: () => void reload('automation', api.Automation, (automation) => set({ automation })),
   rules: () => void reload('rules', api.RuleSets, (rules) => set((s) => ({ rules, rulesVersion: s.rulesVersion + 1 }))),
 };
@@ -388,7 +391,7 @@ export async function boot() {
     on('ask', (a) => set((s) => ({ asks: [...s.asks, a] })));
     on('answered', (id) => set((s) => ({ asks: s.asks.filter((a) => a.id !== id) })));
     on('changed', refresh);
-    on('notice', (n) => toast(n.text));
+    on('notice', (n) => toast((n.tab && n.tab !== focused(state)?.id && state.tabs[n.tab] ? `${state.tabs[n.tab].session.name}: ` : '') + n.text));
     on('run', (r) => set((s) => {
       const old = s.runs.find((x) => x.id === r.id);
       if (!old) return { runs: [r, ...s.runs].slice(0, 40) };

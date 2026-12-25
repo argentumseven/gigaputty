@@ -24,6 +24,7 @@ var Names = map[string]string{
 	"servers":           "Servers on this computer",
 	"automation":        "Automation",
 	"localAPI":          "The local interface for other programs",
+	"commandHistory":    "Remembering the commands of devices",
 }
 
 // Policy is what applies on this computer.

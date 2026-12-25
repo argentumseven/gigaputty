@@ -173,8 +173,10 @@ type TerminalOptions struct {
 	ImplicitCR    string  `json:"implicitCr,omitempty"`  // treat a bare LF as CR LF
 	CharDelayMs   int     `json:"charDelayMs,omitempty"`
 	LineDelayMs   int     `json:"lineDelayMs,omitempty"`
+	Pace          string  `json:"pace,omitempty"`          // how a longer text is sent: "" as it fits, echo, fixed, fast
 	PromptPattern string  `json:"promptPattern,omitempty"` // wait for this regex between pasted lines
 	Timestamps    string  `json:"timestamps,omitempty"`    // "", on, off
+	Commands      string  `json:"commands,omitempty"`      // how long the commands of a device are kept: "", session, saved, off
 }
 
 type HighlightOptions struct {

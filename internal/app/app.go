@@ -70,7 +70,8 @@ type App struct {
 	serverStart map[string]time.Time
 	serverLog   []serve.Event
 
-	links links
+	links  links
+	memory memory
 }
 
 // Options configure New.
@@ -97,6 +98,7 @@ func New(shell Shell, o Options) (*App, error) {
 		tabs:  map[string]*Tab{}, asks: map[string]chan json.RawMessage{}, jobs: map[string]*job{},
 		sftps: map[*transport.SSHClient]*sftp.Client{}, servers: map[string]*serve.Server{}, serverStart: map[string]time.Time{},
 	}
+	a.memory.saved.Dir = filepath.Join(o.Dir, "commands")
 	if home, err := os.UserHomeDir(); err == nil {
 		a.hosts.System = filepath.Join(home, ".ssh", "known_hosts")
 	}
@@ -112,6 +114,7 @@ func New(shell Shell, o Options) (*App, error) {
 	a.touch()
 	go a.lockWhenIdle()
 	go a.keepTidy()
+	go a.saveCommands()
 	return a, nil
 }
 
