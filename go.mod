@@ -4,7 +4,6 @@ go 1.27.5
 
 require (
 	github.com/Microsoft/go-winio v0.6.4
-	github.com/UserExistsError/conpty v0.1.4
 	github.com/cloudflare/circl v1.6.5
 	github.com/coder/websocket v1.8.17
 	github.com/creack/pty v1.1.24

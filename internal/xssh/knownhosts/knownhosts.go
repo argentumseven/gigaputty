@@ -107,7 +107,8 @@ func wildcardMatch(pat []byte, str []byte) bool {
 }
 
 func (p *hostPattern) match(a addr) bool {
-	return wildcardMatch([]byte(p.addr.host), []byte(a.host)) && p.addr.port == a.port
+	// GP: [host]:* stands for every port
+	return wildcardMatch([]byte(p.addr.host), []byte(a.host)) && (p.addr.port == a.port || p.addr.port == "*")
 }
 
 type keyDBLine struct {
@@ -384,7 +385,7 @@ func (db *hostKeyDB) checkAddr(a addr, remoteKey ssh.PublicKey) error {
 	keyErr := &KeyError{}
 
 	for _, l := range db.lines {
-		if !l.match(a) {
+		if l.cert || !l.match(a) { // GP: the key of an authority is not a host key
 			continue
 		}
 

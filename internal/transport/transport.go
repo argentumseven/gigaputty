@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/argentumseven/gigaputty/internal/model"
@@ -65,14 +66,29 @@ type Options struct {
 	Signers []ssh.Signer
 	// Prepare completes the options of a jump host.
 	Prepare func(ctx context.Context, o *Options) error
+	// Named is told the user name that was typed for a session.
+	Named func(s *model.Session, name string, save bool)
+	// Allowed keeps the obsolete algorithms that the user accepted for good.
+	Allowed func(s *model.Session, algorithms []string)
 }
 
+// forever is how long a connection is tried for that has no time limit.
+const forever = 365 * 24 * time.Hour
+
+// timeout is how long to wait for a server that does not answer.
 func (o *Options) timeout() time.Duration {
-	if o.Settings != nil && o.Settings.ConnectSec > 0 {
-		return time.Duration(o.Settings.ConnectSec) * time.Second
+	if o.Settings == nil || o.Settings.ConnectSec == 0 {
+		return model.ConnectSec * time.Second
 	}
-	return 20 * time.Second
+	if o.Settings.ConnectSec < 0 {
+		return forever
+	}
+	return time.Duration(o.Settings.ConnectSec) * time.Second
 }
+
+// handshakeTimeout is for a server that answered but does not go on. There is
+// always a limit, because such a connection never comes back to life.
+func (o *Options) handshakeTimeout() time.Duration { return min(o.timeout(), 2*time.Minute) }
 
 func (o *Options) termType() string {
 	if t := o.Session.Terminal.Type; t != "" {
@@ -102,12 +118,36 @@ type SecretQuestion struct {
 	Prompt  string `json:"prompt"`
 	Retry   bool   `json:"retry,omitempty"`
 	CanSave bool   `json:"canSave,omitempty"`
+	// Notes say why the keys of the session did not do.
+	Notes []string `json:"notes,omitempty"`
+}
+
+// LoginQuestion asks who signs in. A password can be typed along with it.
+type LoginQuestion struct {
+	Host     string `json:"host"`
+	Suggest  string `json:"suggest,omitempty"`
+	Password bool   `json:"password"`          // may be typed right away
+	CanSave  bool   `json:"canSave,omitempty"` // the name, in the session
+}
+
+// LoginAnswer is the answer to it. Without a password it is asked for when the
+// server wants one.
+type LoginAnswer struct {
+	Username     string `json:"username"`
+	Password     string `json:"password"`
+	SaveName     bool   `json:"saveName"`
+	SavePassword bool   `json:"savePassword"`
 }
 
 // ChallengePrompt is one keyboard-interactive question.
 type ChallengePrompt struct {
 	Text string `json:"text"`
 	Echo bool   `json:"echo"`
+	// Value is a one-time code that fits, and Until its end in Unix seconds.
+	Value string `json:"value,omitempty"`
+	Until int64  `json:"until,omitempty"`
+	// Stored means that an empty answer stands for the saved password.
+	Stored bool `json:"stored,omitempty"`
 }
 
 // ChallengeQuestion is a keyboard-interactive round.
@@ -115,6 +155,7 @@ type ChallengeQuestion struct {
 	Title       string            `json:"title"`
 	Instruction string            `json:"instruction,omitempty"`
 	Prompts     []ChallengePrompt `json:"prompts"`
+	Notes       []string          `json:"notes,omitempty"`
 }
 
 // WeakQuestion asks for permission to use obsolete cryptography.
@@ -122,6 +163,7 @@ type WeakQuestion struct {
 	Host    string   `json:"host"`
 	What    string   `json:"what"`
 	Offered []string `json:"offered"`
+	CanSave bool     `json:"canSave,omitempty"`
 }
 
 // Decision is the answer to a trust question.
@@ -139,6 +181,7 @@ var ErrCancelled = errors.New("cancelled")
 // Prompter asks the user questions while connecting.
 type Prompter interface {
 	HostKey(ctx context.Context, q HostKeyQuestion) (Decision, error)
+	Login(ctx context.Context, q LoginQuestion) (LoginAnswer, error)
 	Secret(ctx context.Context, q SecretQuestion) (value string, save bool, err error)
 	Challenge(ctx context.Context, q ChallengeQuestion) ([]string, error)
 	Weak(ctx context.Context, q WeakQuestion) (Decision, error)
@@ -158,11 +201,33 @@ func PasswordKey(s *model.Session) string {
 	if s.CredentialID != "" {
 		return "cred:" + s.CredentialID + ":password"
 	}
-	return "session:" + s.ID + ":password"
+	if s.ID == "" {
+		return owner(s) + s.Username + ":password"
+	}
+	return owner(s) + ":password"
 }
-func EnableKey(s *model.Session) string { return "session:" + s.ID + ":enable" }
-func ProxyKey(s *model.Session) string  { return "session:" + s.ID + ":proxy" }
-func PassphraseKey(path string) string  { return "key:" + path }
+func EnableKey(s *model.Session) string { return owner(s) + ":enable" }
+func ProxyKey(s *model.Session) string  { return owner(s) + ":proxy" }
+
+// keeps reports whether changes to a session can be saved.
+func keeps(s *model.Session) bool {
+	return s.ID != "" && s.Source == "" && !strings.HasPrefix(s.ID, "jump:")
+}
+
+// CodeKey is the secret for one-time codes.
+func CodeKey(s *model.Session) string {
+	return strings.TrimSuffix(PasswordKey(s), ":password") + ":totp"
+}
+func PassphraseKey(path string) string { return "key:" + path }
+
+// owner tells sessions apart. One that is not saved is known by its server, so
+// that a password never goes to another one.
+func owner(s *model.Session) string {
+	if s.ID != "" {
+		return "session:" + s.ID
+	}
+	return "server:" + s.Protocol + "://" + strings.ToLower(sessionAddr(s)) + "/"
+}
 
 // Open connects a session.
 func Open(ctx context.Context, o *Options) (Conn, error) {
@@ -208,9 +273,7 @@ func dialTCP(ctx context.Context, o *Options) (net.Conn, error) {
 		return nil, err
 	}
 	o.Prompter.Status("Connecting to " + addr)
-	cctx, cancel := context.WithTimeout(ctx, o.timeout())
-	defer cancel()
-	nc, err := d(cctx, addr)
+	nc, err := reach(ctx, o, d, addr)
 	if err != nil {
 		return nil, err
 	}
@@ -230,12 +293,16 @@ func (c *rawConn) Info() Info {
 }
 
 func openRlogin(ctx context.Context, o *Options) (Conn, error) {
+	// The name is the first thing that is sent.
+	if _, err := o.login(ctx, false); err != nil {
+		return nil, err
+	}
 	nc, err := dialTCP(ctx, o)
 	if err != nil {
 		return nil, err
 	}
 	user := o.Session.Username
-	nc.SetDeadline(time.Now().Add(o.timeout()))
+	nc.SetDeadline(time.Now().Add(o.handshakeTimeout()))
 	if _, err := nc.Write([]byte("\x00" + user + "\x00" + user + "\x00" + o.termType() + "/38400\x00")); err != nil {
 		nc.Close()
 		return nil, err

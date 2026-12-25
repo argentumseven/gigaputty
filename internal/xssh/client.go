@@ -154,6 +154,12 @@ func (c *connection) clientHandshake(dialAddress string, config *ClientConfig) e
 	}
 
 	c.sessionID = c.transport.getSessionID()
+	if config.User == "" && config.UserCallback != nil { // GP
+		if config.User, err = config.UserCallback(); err != nil {
+			return err
+		}
+		c.user = config.User
+	}
 	return c.clientAuthenticate(config)
 }
 
@@ -304,6 +310,10 @@ type ClientAuthCallback func(ctx *ClientAuthContext) (AuthMethod, error)
 // A ClientConfig structure is used to configure a Client. It must not be
 // modified after having been passed to an SSH function.
 type ClientConfig struct {
+	// GP: UserCallback provides the user name when User is empty. It is called
+	// once the host key is accepted.
+	UserCallback func() (string, error)
+
 	// Config contains configuration that is shared between clients and
 	// servers.
 	Config

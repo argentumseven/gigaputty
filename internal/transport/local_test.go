@@ -31,8 +31,8 @@ func TestLocalShell(t *testing.T) {
 	c := openShellForTest(t)
 	defer c.Close()
 	if runtime.GOOS == "windows" {
-		fmt.Fprint(c, "mode con\r")
-		if out := readUntil(t, c, "100"); !strings.Contains(out, "30") {
+		fmt.Fprint(c, "mode con & echo rea^dy\r")
+		if out := readUntil(t, c, "ready"); !strings.Contains(out, " 100") || !strings.Contains(out, " 30") {
 			t.Errorf("size: %q", out)
 		}
 	} else {
@@ -45,11 +45,13 @@ func TestLocalShell(t *testing.T) {
 		t.Error(err)
 	}
 	if runtime.GOOS == "windows" {
-		fmt.Fprint(c, "mode con\r")
+		fmt.Fprint(c, "mode con & echo aga^in\r")
 	} else {
-		fmt.Fprint(c, "stty size\r")
+		fmt.Fprint(c, "stty size; echo aga''in\r")
 	}
-	readUntil(t, c, "77")
+	if out := readUntil(t, c, "again"); !strings.Contains(out, "77") {
+		t.Errorf("size after a change: %q", out)
+	}
 }
 
 // ends reads until the connection says that it is over.

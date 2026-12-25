@@ -448,6 +448,8 @@ type AlgorithmNegotiationError struct {
 	RequestedAlgorithms []string
 	// SupportedAlgorithms lists the algorithms supported on our side.
 	SupportedAlgorithms []string
+	// Peer is everything that the other side offers. GP
+	Peer Algorithms
 }
 
 func (a *AlgorithmNegotiationError) Error() string {

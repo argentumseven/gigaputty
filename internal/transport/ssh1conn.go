@@ -16,6 +16,11 @@ type ssh1Conn struct {
 }
 
 func openSSH1(ctx context.Context, o *Options) (Conn, error) {
+	// SSH-1 has to be allowed for a session, and sends the name at once.
+	auth := &authenticator{o: o, ctx: ctx}
+	if _, err := auth.user(); err != nil {
+		return nil, err
+	}
 	nc, err := dialTCP(ctx, o)
 	if err != nil {
 		return nil, err
@@ -25,7 +30,6 @@ func openSSH1(ctx context.Context, o *Options) (Conn, error) {
 	timer := time.AfterFunc(o.timeout(), func() { nc.Close() })
 	defer timer.Stop()
 	addr := sessionAddr(o.Session)
-	auth := &authenticator{o: o, ctx: ctx}
 	var fp string
 	cfg := &ssh1.Config{
 		User: o.Session.Username,

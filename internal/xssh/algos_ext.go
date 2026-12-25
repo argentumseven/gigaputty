@@ -3,6 +3,7 @@ package ssh
 import (
 	"crypto/fips140"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -95,3 +96,27 @@ func init() {
 	defaultPubKeyAuthAlgos = append(defaultPubKeyAuthAlgos, KeyAlgoED448)
 	insecurePubKeyAuthAlgos = append(insecurePubKeyAuthAlgos, InsecureKeyAlgoDSA)
 }
+
+// withPeer adds the whole offer of the other side to a negotiation error.
+func withPeer(err error, m *kexInitMsg) {
+	e, ok := err.(*AlgorithmNegotiationError)
+	if !ok {
+		return
+	}
+	both := func(a, b []string) []string {
+		out := slices.Clone(a)
+		for _, x := range b {
+			if !slices.Contains(out, x) {
+				out = append(out, x)
+			}
+		}
+		return out
+	}
+	e.Peer = Algorithms{
+		KeyExchanges: slices.Clone(m.KexAlgos), HostKeys: slices.Clone(m.ServerHostKeyAlgos),
+		Ciphers: both(m.CiphersClientServer, m.CiphersServerClient), MACs: both(m.MACsClientServer, m.MACsServerClient),
+	}
+}
+
+// NeedsMAC reports whether a cipher does not protect the data by itself.
+func NeedsMAC(cipher string) bool { return !aeadCiphers[cipher] }

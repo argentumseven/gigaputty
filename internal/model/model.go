@@ -90,7 +90,11 @@ func CheckCriticality(n int) error {
 type SSHOptions struct {
 	Algorithms    string        `json:"algorithms,omitempty"` // "", modern, standard, legacy, custom
 	Custom        AlgorithmSet  `json:"custom"`
+	Allow         []string      `json:"allow,omitempty"` // obsolete algorithms accepted for this server
 	IdentityFiles []string      `json:"identityFiles,omitempty"`
+	Certificates  []string      `json:"certificates,omitempty"` // OpenSSH certificates for the keys
+	StoreKey      string        `json:"storeKey,omitempty"`     // SHA-256 of a certificate in the Windows store
+	SendCodes     bool          `json:"sendCodes,omitempty"`    // answer with one-time codes without asking
 	NoAgent       bool          `json:"noAgent,omitempty"`
 	NoPublicKey   bool          `json:"noPublicKey,omitempty"`
 	ForwardAgent  bool          `json:"forwardAgent,omitempty"`
@@ -267,7 +271,7 @@ type Settings struct {
 	Logging      LogOptions        `json:"logging"`
 	Algorithms   string            `json:"algorithms"`
 	KeepAlive    KeepAlive         `json:"keepAlive"`
-	ConnectSec   int               `json:"connectSec"`
+	ConnectSec   int               `json:"connectSec"` // below 0 = until the user stops it
 	CopyOnSelect bool              `json:"copyOnSelect"`
 	RightClick   string            `json:"rightClick"` // menu, paste
 	PasteGuard   string            `json:"pasteGuard"` // multiline, always, never
@@ -287,6 +291,9 @@ type KeySend struct {
 	Send  string `json:"send"`
 }
 
+// ConnectSec is how long a server that does not answer is tried for, in seconds.
+const ConnectSec = 60
+
 // DefaultSettings returns the settings of a fresh install.
 func DefaultSettings() Settings {
 	return Settings{
@@ -301,7 +308,7 @@ func DefaultSettings() Settings {
 		Logging:      LogOptions{Auto: "off", Path: "%N/%Y-%M-%D_%h%m%s.log", Format: "clean", Timestamps: "off", Overwrite: "off"},
 		Algorithms:   "standard",
 		KeepAlive:    KeepAlive{Seconds: 60},
-		ConnectSec:   20,
+		ConnectSec:   ConnectSec,
 		RightClick:   "menu",
 		PasteGuard:   "multiline",
 		BellStyle:    "visual",

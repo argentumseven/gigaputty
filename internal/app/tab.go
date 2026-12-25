@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +58,8 @@ type Tab struct {
 	lastSent time.Time
 	gen      int // connection attempts, so that old goroutines keep quiet
 	closed   bool
+	user     string // the name given while connecting, when the session has none
+	ended    bool   // the program or the server ended it in the usual way
 	port     *xfer.Port
 	recorder *recorder
 	got      sync.Map // user name and passwords from a vault server
@@ -85,12 +89,13 @@ type TabInfo struct {
 	Since     int64                 `json:"since,omitempty"`     // ms
 	Files     bool                  `json:"files"`               // has a file browser
 	Recording bool                  `json:"recording,omitempty"` // what is typed becomes a macro
+	Ended     bool                  `json:"ended,omitempty"`     // closed by its own program, as with exit
 }
 
 func (t *Tab) info() TabInfo {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	i := TabInfo{ID: t.ID, Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Error: t.err, Info: t.connInfo, Detected: t.detected, Recording: t.recorder != nil}
+	i := TabInfo{ID: t.ID, Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Error: t.err, Info: t.connInfo, Detected: t.detected, Recording: t.recorder != nil, Ended: t.ended}
 	if t.log != nil {
 		i.Logging = t.log.Path
 	}
@@ -249,6 +254,21 @@ func (t *Tab) options(ctx context.Context) *transport.Options {
 	t.mu.Unlock()
 	o := t.app.options(&s, &g, t.prompter(), &t.got)
 	o.Cols, o.Rows = cols, rows
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s.Username = or(s.Username, t.user)
+	named := o.Named
+	o.Named = func(x *model.Session, name string, save bool) {
+		if x == o.Session {
+			t.mu.Lock()
+			t.user = name
+			if t.session.ID == "" {
+				t.session.Username = name
+			}
+			t.mu.Unlock()
+		}
+		named(x, name, save)
+	}
 	return o
 }
 
@@ -269,7 +289,52 @@ func (a *App) options(s *model.Session, g *model.Settings, p *prompter, got *syn
 		Prepare: func(ctx context.Context, o *transport.Options) error {
 			return a.fetchLogin(ctx, o, got, o.Session == s)
 		},
+		Named: func(s *model.Session, name string, save bool) {
+			a.names.Store(strings.ToLower(s.Host), name)
+			a.names.Store("", name)
+			if save {
+				p.note(a.EditSessions([]string{s.ID}, SessionPatch{Username: &name}))
+			}
+		},
+		Allowed: func(s *model.Session, algorithms []string) {
+			err := a.store.EditSessions([]string{s.ID}, func(s *model.Session) {
+				for _, x := range algorithms {
+					if !slices.Contains(s.SSH.Allow, x) {
+						s.SSH.Allow = append(s.SSH.Allow, x)
+					}
+				}
+			})
+			a.changed("sessions", err)
+			a.refresh()
+			p.note(err)
+		},
 	}
+}
+
+// note reports that something was not kept.
+func (p *prompter) note(err error) {
+	if err != nil {
+		p.a.shell.Emit("notice", map[string]any{"tab": p.tab, "text": err.Error()})
+	}
+}
+
+// suggest names the account that was used for a server last, or failing that
+// for any server.
+func (a *App) suggest(host string) string {
+	host = strings.ToLower(host)
+	if v, ok := a.names.Load(host); ok {
+		return v.(string)
+	}
+	if tree, err := a.store.Sessions(); err == nil {
+		for _, s := range tree.Sessions {
+			if strings.ToLower(s.Host) == host && s.Username != "" {
+				return s.Username
+			}
+		}
+	}
+	v, _ := a.names.Load("")
+	name, _ := v.(string)
+	return name
 }
 
 // credential fills in the login that a session shares with others.
@@ -299,7 +364,7 @@ func (t *Tab) connect(tries int) {
 	ctx, cancel := context.WithCancel(t.app.ctx)
 	t.gen++
 	gen := t.gen
-	t.state, t.status, t.err, t.cancel = "connecting", "", "", cancel
+	t.state, t.status, t.err, t.ended, t.cancel = "connecting", "", "", false, cancel
 	t.mu.Unlock()
 	t.emit()
 
@@ -357,6 +422,7 @@ func (t *Tab) connect(tries int) {
 	}
 
 	err = t.read(ctx, conn)
+	stopped := ctx.Err() != nil
 	conn.Close()
 	cancel()
 	t.stream.Flush()
@@ -375,9 +441,12 @@ func (t *Tab) connect(tries int) {
 	}
 	lasted := time.Since(t.since)
 	clean := t.err == ""
-	if c, ok := conn.(*transport.SSHConn); ok && c.ExitStatus() < 0 {
+	if c, ok := conn.(transport.Exiter); ok && c.ExitStatus() < 0 {
 		clean = false // the server went away without ending the shell
 	}
+	// What ends right after its start has a message that must stay to be read.
+	_, quits := conn.(transport.Exiter)
+	t.ended = clean && quits && !t.closed && !stopped && lasted > 2*time.Second
 	again := t.session.AutoReconnect && !clean && !t.closed && t.app.ctx.Err() == nil
 	t.mu.Unlock()
 	t.emit()
@@ -948,6 +1017,13 @@ func (p *prompter) Secret(ctx context.Context, q transport.SecretQuestion) (stri
 func (p *prompter) Challenge(ctx context.Context, q transport.ChallengeQuestion) (answers []string, err error) {
 	err = p.a.ask(ctx, p.tab, "challenge", q, &answers)
 	return answers, err
+}
+
+func (p *prompter) Login(ctx context.Context, q transport.LoginQuestion) (x transport.LoginAnswer, err error) {
+	host, _, _ := net.SplitHostPort(q.Host)
+	q.Suggest = p.a.suggest(host)
+	err = p.a.ask(ctx, p.tab, "login", q, &x)
+	return x, err
 }
 
 func (p *prompter) Status(msg string) {

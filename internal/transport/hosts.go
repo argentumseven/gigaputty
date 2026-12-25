@@ -17,6 +17,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -39,6 +40,9 @@ type KnownHost struct {
 	Hosts   string `json:"hosts"`
 	KeyType string `json:"keyType"`
 	SHA256  string `json:"sha256"`
+	// Authority signs the keys of servers, so that they need no question.
+	Authority bool `json:"authority,omitempty"`
+	Revoked   bool `json:"revoked,omitempty"`
 }
 
 // Fingerprints of a key blob.
@@ -134,16 +138,26 @@ func (placeholderKey) Verify([]byte, *ssh.Signature) error { return errors.New("
 func (h *HostStore) append(addr string, key ssh.PublicKey) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.appendLine(knownhosts.Line([]string{addr}, key))
+}
+
+func (h *HostStore) appendLine(line string) error {
 	if err := os.MkdirAll(filepath.Dir(h.Path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(h.Path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(h.Path, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	_, err = fmt.Fprintln(f, knownhosts.Line([]string{addr}, key))
-	return err
+	// A file that was edited by hand may lack the last line break.
+	if st, err := f.Stat(); err == nil && st.Size() > 0 {
+		last := []byte{0}
+		if _, err := f.ReadAt(last, st.Size()-1); err == nil && last[0] != '\n' {
+			line = "\n" + line
+		}
+	}
+	_, err = fmt.Fprintln(f, line)
+	return errors.Join(err, f.Close())
 }
 
 // Add stores a line of a known_hosts file, unless it is there already. A key
@@ -216,11 +230,11 @@ func (h *HostStore) List() ([]KnownHost, error) {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(nil, 1<<20)
 	for n := 1; sc.Scan(); n++ {
-		_, hosts, key, _, _, err := ssh.ParseKnownHosts(sc.Bytes())
+		marker, hosts, key, _, _, err := ssh.ParseKnownHosts(sc.Bytes())
 		if err != nil {
 			continue
 		}
-		out = append(out, KnownHost{Line: n, Hosts: strings.Join(hosts, ","), KeyType: key.Type(), SHA256: fingerprintSHA256(key.Marshal())})
+		out = append(out, KnownHost{Line: n, Hosts: strings.Join(hosts, ","), KeyType: key.Type(), SHA256: fingerprintSHA256(key.Marshal()), Authority: marker == "cert-authority", Revoked: marker == "revoked"})
 	}
 	return out, sc.Err()
 }
@@ -235,6 +249,66 @@ func (h *HostStore) Remove(line int, sha256 string) error {
 		return errors.New("the entry has changed, reload the list")
 	}
 	return h.rewrite(func(n int, _ []string) bool { return n != line })
+}
+
+// Clear forgets all servers and returns how many entries there were. Revoked
+// keys stay, because forgetting them would make them acceptable again.
+func (h *HostStore) Clear(authorities bool) (int, error) {
+	list, err := h.List()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	drop := map[int]bool{}
+	for _, k := range list {
+		if !k.Revoked && (authorities || !k.Authority) {
+			drop[k.Line] = true
+			n++
+		}
+	}
+	return n, h.rewrite(func(line int, _ []string) bool { return !drop[line] })
+}
+
+var hostPatterns = regexp.MustCompile(`^!?[\w.:*?\[\]-]+(,!?[\w.:*?\[\]-]+)*$`)
+
+// AddAuthority trusts the servers that match the patterns as soon as their key
+// is signed by this one. Patterns are like *.example.com,10.0.*.
+func (h *HostStore) AddAuthority(patterns, key string) error {
+	patterns = strings.Join(strings.FieldsFunc(patterns, func(r rune) bool { return r == ',' || r == ' ' }), ",")
+	if !hostPatterns.MatchString(patterns) {
+		return errors.New("enter the servers this authority may vouch for, for example *.example.com")
+	}
+	pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(strings.TrimSpace(key)))
+	if err != nil {
+		return errors.New("this is not a public key. It starts with its type, for example ssh-ed25519")
+	}
+	if _, ok := pub.(*ssh.Certificate); ok {
+		return errors.New("this is a certificate, but the public key of the authority is needed")
+	}
+	// A plain name only stands for port 22.
+	for _, p := range strings.Split(patterns, ",") {
+		if !strings.Contains(p, "[") {
+			bare, no := strings.CutPrefix(p, "!")
+			if no {
+				patterns += ",![" + bare + "]:*"
+			} else {
+				patterns += ",[" + bare + "]:*"
+			}
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.appendLine("@cert-authority " + patterns + " " + strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))))
+}
+
+// hasAuthority reports whether any authority is trusted.
+func (h *HostStore) hasAuthority() bool {
+	for _, f := range h.files() {
+		if data, err := os.ReadFile(f); err == nil && bytes.Contains(data, []byte("@cert-authority")) {
+			return true
+		}
+	}
+	return false
 }
 
 func keyBits(key ssh.PublicKey) int {
@@ -259,6 +333,16 @@ func keyBits(key ssh.PublicKey) int {
 
 // check verifies key for addr, asking the user when it is not known.
 func (h *HostStore) check(ctx context.Context, o *Options, addr string, key ssh.PublicKey) error {
+	if cert, ok := key.(*ssh.Certificate); ok {
+		if _, _, revoked := h.lookup(addr, cert.SignatureKey); revoked {
+			return errors.New("the authority behind the server's host key is marked as revoked")
+		}
+		_, _, revoked := h.lookup(addr, cert.Key)
+		if trusted, _, _ := h.lookup(addr, key); trusted && !revoked {
+			return nil
+		}
+		key = cert.Key // without a trusted authority only the key itself counts
+	}
 	trusted, known, revoked := h.lookup(addr, key)
 	if revoked {
 		return errors.New("the server's host key is marked as revoked")
@@ -301,10 +385,14 @@ func (h *HostStore) check(ctx context.Context, o *Options, addr string, key ssh.
 // server with several keys presents the one that can be verified.
 func (h *HostStore) preferKnown(addr string, algos []string) []string {
 	_, known, _ := h.lookup(addr, nil)
-	if len(known) == 0 {
+	signed := h.hasAuthority()
+	if len(known) == 0 && !signed {
 		return algos
 	}
 	match := func(a string) bool {
+		if signed && strings.Contains(a, "-cert-") {
+			return true
+		}
 		return slices.ContainsFunc(known, func(k ssh.PublicKey) bool {
 			t := k.Type()
 			return a == t || t == ssh.KeyAlgoRSA && (a == ssh.KeyAlgoRSASHA256 || a == ssh.KeyAlgoRSASHA512)

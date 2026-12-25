@@ -33,6 +33,23 @@ type fakePrompter struct {
 	host     Decision
 	allow    Decision
 	secret   string
+
+	login      LoginAnswer
+	logins     []LoginQuestion
+	challenge  func(ChallengeQuestion) ([]string, error)
+	challenges []ChallengeQuestion
+	cancel     bool
+	status     []string
+}
+
+func (p *fakePrompter) Login(_ context.Context, q LoginQuestion) (LoginAnswer, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.logins = append(p.logins, q)
+	if p.cancel {
+		return LoginAnswer{}, ErrCancelled
+	}
+	return p.login, nil
 }
 
 func (p *fakePrompter) HostKey(_ context.Context, q HostKeyQuestion) (Decision, error) {
@@ -45,10 +62,19 @@ func (p *fakePrompter) Secret(_ context.Context, q SecretQuestion) (string, bool
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.secrets = append(p.secrets, q)
+	if p.cancel {
+		return "", false, ErrCancelled
+	}
 	return p.secret, false, nil
 }
-func (p *fakePrompter) Challenge(context.Context, ChallengeQuestion) ([]string, error) {
-	return nil, ErrCancelled
+func (p *fakePrompter) Challenge(_ context.Context, q ChallengeQuestion) ([]string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.challenges = append(p.challenges, q)
+	if p.challenge == nil {
+		return nil, ErrCancelled
+	}
+	return p.challenge(q)
 }
 func (p *fakePrompter) Weak(_ context.Context, q WeakQuestion) (Decision, error) {
 	p.mu.Lock()
@@ -56,7 +82,11 @@ func (p *fakePrompter) Weak(_ context.Context, q WeakQuestion) (Decision, error)
 	p.weak = append(p.weak, q)
 	return p.allow, nil
 }
-func (p *fakePrompter) Status(string) {}
+func (p *fakePrompter) Status(s string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.status = append(p.status, s)
+}
 
 type memSecrets struct {
 	mu sync.Mutex

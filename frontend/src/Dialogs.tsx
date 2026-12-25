@@ -81,6 +81,10 @@ function PasteDialog({ tab, text }: { tab: string; text: string }) {
   );
 }
 
+interface Challenge { text: string; echo: boolean; value?: string; until?: number; stored?: boolean }
+const plate = { fontSize: 12.5, background: 'var(--field)', padding: '10px 12px', borderRadius: 'min(var(--r),7px)', overflowWrap: 'anywhere' } as const;
+const Notes = ({ list }: { list?: string[] }) => <>{list?.map((n) => <span key={n} className="warn" style={{ overflowWrap: 'anywhere' }}>{n}</span>)}</>;
+
 function AskDialog({ a }: { a: Ask }) {
   const name = useApp((s) => s.tabs[a.tab]?.session.name ?? '');
   const answer = (v: unknown) => {
@@ -90,17 +94,21 @@ function AskDialog({ a }: { a: Ask }) {
   };
   const no = () => answer(null);
   const q = a.question;
-  const [text, setText] = useState('');
+  const [text, setText] = useState(a.kind === 'login' ? (q.suggest ?? '') : '');
+  const [pass, setPass] = useState('');
   const [save, setSave] = useState(false);
-  const [many, setMany] = useState<Record<string, string>>(() => (a.kind === 'macro' ? Object.fromEntries((q as Question[]).map((x) => [x.label, x.default || x.choices?.[0] || ''])) : {}));
+  const [keep, setKeep] = useState(false);
+  const [many, setMany] = useState<Record<string, string>>(() => (a.kind === 'macro' ? Object.fromEntries((q as Question[]).map((x) => [x.label, x.default || x.choices?.[0] || ''])) : a.kind === 'challenge' ? Object.fromEntries((q.prompts as Challenge[]).map((p, i) => [i, p.value ?? ''])) : {}));
   const [wrong, setWrong] = useState<Record<string, string>>({});
   switch (a.kind) {
     case 'hostkey':
       return (
         <Modal width={600} title={q.changed ? `The key of ${q.host} has changed` : `First connection to ${q.host}`} onClose={no}
-          foot={<><Btn onClick={no}>Do not connect</Btn><Btn onClick={() => answer('once')}>Just this once</Btn><Btn pri={!q.changed} style={q.changed ? { background: 'var(--prod)', color: '#fff' } : undefined} onClick={() => answer('always')}>{q.changed ? 'Trust the new key' : 'Trust and connect'}</Btn></>}>
+          foot={q.changed
+            ? <><Btn onClick={() => answer('always')}>Trust the new key</Btn><Btn onClick={() => answer('once')}>Just this once</Btn><Btn pri onClick={no}>Do not connect</Btn></>
+            : <><Btn onClick={no}>Do not connect</Btn><Btn onClick={() => answer('once')}>Just this once</Btn><Btn pri onClick={() => answer('always')}>Trust and connect</Btn></>}>
           <span>{q.changed ? 'Someone may be listening in, or the device was replaced or reinstalled. Only go on when you know why the key is new.' : 'Compare the fingerprint with the one of the device before you trust it.'}</span>
-          <div className="m" style={{ fontSize: 12.5, background: 'var(--field)', padding: '10px 12px', borderRadius: 'min(var(--r),7px)', overflowWrap: 'anywhere' }}>
+          <div className="m" style={plate}>
             {q.keyType} {q.bits ? `${q.bits} bits` : ''}<br />{q.sha256}<br /><span className="g">MD5 {q.md5}</span>
             {q.known?.map((k: string) => <div key={k} className="bad">Before: {k}</div>)}
           </div>
@@ -109,18 +117,33 @@ function AskDialog({ a }: { a: Ask }) {
       );
     case 'weak':
       return (
-        <Modal width={560} title={`${q.host} only offers weak encryption`} onClose={no} foot={<><Btn onClick={no}>Do not connect</Btn><Btn onClick={() => answer('once')}>Just this once</Btn><Btn pri onClick={() => answer('always')}>Allow for this session</Btn></>}>
-          <span>{q.what}</span>
-          <span className="m warn">{q.offered?.join(', ')}</span>
+        <Modal width={560} title={`${q.host} needs ${q.what === 'obsolete encryption' ? q.what : `an obsolete ${q.what}`}`} onClose={no}
+          foot={<>{q.canSave && <Btn onClick={() => answer('always')}>Always for this session</Btn>}<Btn onClick={() => answer('once')}>Just this once</Btn><Btn pri onClick={no}>Do not connect</Btn></>}>
+          <span>It offers nothing newer. Someone on the network between could read or change what is sent, passwords included. Nothing more than this is allowed:</span>
+          <div className="m warn" style={plate}>{q.offered?.map((x: string) => <div key={x}>{x}</div>)}</div>
         </Modal>
       );
     case 'vault':
       return <Unlock key={a.id} problem={q.problem} answer={answer} />;
     case 'vault-new':
       return <NewVault key={a.id} a={a} answer={answer} />;
+    case 'login':
+      return (
+        <Modal title={`Sign in to ${name && name !== q.host ? name : q.host}`} onClose={no} onSubmit={() => text.trim() && answer({ username: text, password: pass, saveName: keep, savePassword: save && !!pass })}
+          foot={<><Btn onClick={no}>Cancel</Btn><Btn pri type="submit" disabled={!text.trim()}>Sign in</Btn></>}>
+          {name && name !== q.host && <span className="g m">{q.host}</span>}
+          <Field label="User name"><Text mono auto value={text} onChange={setText} /></Field>
+          {q.password && <Field label="Password"><Text type="password" value={pass} placeholder="Leave empty to use a key" onChange={setPass} /></Field>}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
+            {q.canSave && <Switch on={keep} onChange={setKeep}>Save the user name in this session</Switch>}
+            {q.password && pass && <Switch on={save} onChange={setSave}>Keep the password in the vault</Switch>}
+          </div>
+        </Modal>
+      );
     case 'secret':
       return (
         <Modal title={q.title || name} onClose={no} onSubmit={() => answer({ value: text, save })} foot={<><Btn onClick={no}>Cancel</Btn><Btn pri type="submit">OK</Btn></>}>
+          <Notes list={q.notes} />
           {q.retry && <span className="bad">That was not accepted. Try again.</span>}
           <Field label={q.prompt}><Text auto type="password" value={text} onChange={setText} /></Field>
           {q.canSave && <Switch on={save} onChange={setSave}>Keep it in the vault</Switch>}
@@ -128,9 +151,15 @@ function AskDialog({ a }: { a: Ask }) {
       );
     case 'challenge':
       return (
-        <Modal title={q.title || name} onClose={no} onSubmit={() => answer(q.prompts.map((_: unknown, i: number) => many[i] ?? ''))} foot={<><Btn onClick={no}>Cancel</Btn><Btn pri type="submit">OK</Btn></>}>
+        <Modal title={q.title || name} onClose={no} onSubmit={() => answer((q.prompts as Challenge[]).map((_, i) => many[i] ?? ''))} foot={<><Btn onClick={no}>Cancel</Btn><Btn pri type="submit">OK</Btn></>}>
+          <Notes list={q.notes} />
           {q.instruction && <span style={{ whiteSpace: 'pre-wrap' }}>{q.instruction}</span>}
-          {q.prompts.map((p: { text: string; echo: boolean }, i: number) => <Field key={i} label={p.text}><Text auto={!i} type={p.echo ? 'text' : 'password'} value={many[i] ?? ''} onChange={(v) => setMany({ ...many, [i]: v })} /></Field>)}
+          {(q.prompts as Challenge[]).map((p, i) => (
+            <Field key={i} label={p.text}>
+              <Text auto={!i} mono={!!p.value} type={p.echo || p.value ? 'text' : 'password'} value={many[i] ?? ''} placeholder={p.stored ? 'The saved password' : undefined} onChange={(v) => setMany({ ...many, [i]: v })} />
+              {p.value && <span className="g">From the vault. A new one is taken when this one runs out.</span>}
+            </Field>
+          ))}
         </Modal>
       );
     case 'macro': {

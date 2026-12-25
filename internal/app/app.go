@@ -48,6 +48,7 @@ type App struct {
 	noUnlock atomic.Bool  // the user does not want to unlock it
 	active   atomic.Int64 // when the user last did something, in seconds
 	locks    atomic.Int64 // how often the vault was locked
+	names    sync.Map     // last user name by server, "" for any
 	rules    *keywords.Library
 	hosts    *transport.HostStore
 

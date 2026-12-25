@@ -122,3 +122,51 @@ func weakAlgorithms(a ssh.NegotiatedAlgorithms) (weak []string) {
 	add(w.MACs, a.Read.MAC, a.Write.MAC)
 	return weak
 }
+
+// lacking returns the least that has to be allowed for a server that offers
+// nothing we accept: the strongest algorithm of each kind that is needed.
+func lacking(offer ssh.Algorithms, set model.AlgorithmSet) (add model.AlgorithmSet) {
+	all := algorithmSet("legacy", model.AlgorithmSet{})
+	pick := func(offered, known, have []string) []string {
+		common := func(list []string) int {
+			return slices.IndexFunc(list, func(a string) bool { return slices.Contains(offered, a) })
+		}
+		if len(offered) == 0 || common(have) >= 0 {
+			return nil
+		}
+		if i := common(known); i >= 0 {
+			return known[i : i+1 : i+1]
+		}
+		return nil
+	}
+	add.KeyExchanges = pick(offer.KeyExchanges, all.KeyExchanges, set.KeyExchanges)
+	add.HostKeys = pick(offer.HostKeys, all.HostKeys, set.HostKeys)
+	add.Ciphers = pick(offer.Ciphers, all.Ciphers, set.Ciphers)
+	for _, c := range slices.Concat(set.Ciphers, add.Ciphers) {
+		if slices.Contains(offer.Ciphers, c) {
+			if ssh.NeedsMAC(c) {
+				add.MACs = pick(offer.MACs, all.MACs, set.MACs)
+			}
+			break
+		}
+	}
+	return add
+}
+
+// named sorts algorithms that the user accepted before into a set.
+func named(names []string, set model.AlgorithmSet) model.AlgorithmSet {
+	all := algorithmSet("legacy", model.AlgorithmSet{})
+	pick := func(known, have []string) (out []string) {
+		for _, a := range known {
+			if slices.Contains(names, a) && !slices.Contains(have, a) {
+				out = append(out, a)
+			}
+		}
+		return out
+	}
+	return model.AlgorithmSet{KeyExchanges: pick(all.KeyExchanges, set.KeyExchanges), Ciphers: pick(all.Ciphers, set.Ciphers), MACs: pick(all.MACs, set.MACs), HostKeys: pick(all.HostKeys, set.HostKeys)}
+}
+
+func join(a, b model.AlgorithmSet) model.AlgorithmSet {
+	return model.AlgorithmSet{KeyExchanges: slices.Concat(a.KeyExchanges, b.KeyExchanges), Ciphers: slices.Concat(a.Ciphers, b.Ciphers), MACs: slices.Concat(a.MACs, b.MACs), HostKeys: slices.Concat(a.HostKeys, b.HostKeys)}
+}

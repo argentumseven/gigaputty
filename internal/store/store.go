@@ -110,6 +110,9 @@ func (s *Store) Versions() map[string]int64 {
 func (s *Store) Settings() (model.Settings, error) {
 	v := model.DefaultSettings()
 	err := read(s, fileSettings, &v)
+	if v.ConnectSec == 20 || v.ConnectSec == 0 { // the first versions wrote this and offered no way to choose it
+		v.ConnectSec = model.ConnectSec
+	}
 	return v, err
 }
 

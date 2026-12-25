@@ -6,11 +6,13 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/argentumseven/gigaputty/internal/importer"
 	"github.com/argentumseven/gigaputty/internal/keywords"
 	"github.com/argentumseven/gigaputty/internal/macro"
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/otp"
 	"github.com/argentumseven/gigaputty/internal/rx"
 	"github.com/argentumseven/gigaputty/internal/store"
 	"github.com/argentumseven/gigaputty/internal/transport"
@@ -30,6 +32,7 @@ type Passwords struct {
 	Login  *string `json:"login,omitempty"`
 	Enable *string `json:"enable,omitempty"`
 	Proxy  *string `json:"proxy,omitempty"`
+	Code   *string `json:"code,omitempty"` // secret for one-time codes
 }
 
 func (a *App) setSecret(key string, v *string) error {
@@ -50,7 +53,12 @@ func (a *App) SaveSession(s model.Session, p Passwords) (model.Session, error) {
 	// The passwords come first. When they cannot be kept nothing is saved, and
 	// the user can try again.
 	s.ID = or(s.ID, store.NewID())
-	for key, v := range map[string]*string{transport.PasswordKey(&s): p.Login, transport.EnableKey(&s): p.Enable, transport.ProxyKey(&s): p.Proxy} {
+	if p.Code != nil && *p.Code != "" {
+		if _, err := otp.Parse(*p.Code); err != nil {
+			return s, err
+		}
+	}
+	for key, v := range map[string]*string{transport.PasswordKey(&s): p.Login, transport.EnableKey(&s): p.Enable, transport.ProxyKey(&s): p.Proxy, transport.CodeKey(&s): p.Code} {
 		if err := a.setSecret(key, v); err != nil {
 			return s, err
 		}
@@ -85,7 +93,31 @@ func checkSession(s *model.Session) error {
 
 // HasPassword reports which passwords of a session are stored.
 func (a *App) HasPassword(s model.Session) map[string]bool {
-	return map[string]bool{"login": a.vault.Has(transport.PasswordKey(&s)), "enable": a.vault.Has(transport.EnableKey(&s)), "proxy": a.vault.Has(transport.ProxyKey(&s))}
+	return map[string]bool{"login": a.vault.Has(transport.PasswordKey(&s)), "enable": a.vault.Has(transport.EnableKey(&s)), "proxy": a.vault.Has(transport.ProxyKey(&s)), "code": a.vault.Has(transport.CodeKey(&s))}
+}
+
+// CodePreview shows what a secret for one-time codes makes, to compare it with
+// another device.
+type CodePreview struct {
+	Code   string `json:"code"`
+	Until  int64  `json:"until"` // Unix seconds
+	Name   string `json:"name,omitempty"`
+	Issuer string `json:"issuer,omitempty"`
+}
+
+// TryCode reads a secret, or a whole otpauth:// address, before it is saved.
+func (a *App) TryCode(secret string) (CodePreview, error) {
+	k, err := otp.Parse(secret)
+	if err != nil {
+		return CodePreview{}, err
+	}
+	c := k.At(time.Now())
+	return CodePreview{Code: c.Text, Until: c.Until.Unix(), Name: k.User, Issuer: k.Issuer}, nil
+}
+
+// Certificates lists those of the Windows store that can sign in.
+func (a *App) Certificates() ([]transport.StoreCertificate, error) {
+	return transport.StoreCertificates()
 }
 
 // SessionPatch changes several sessions at once; nil fields stay.
@@ -147,7 +179,7 @@ func (a *App) DuplicateSession(id string) (model.Session, error) {
 	if err != nil {
 		return *s, err
 	}
-	for _, key := range []func(*model.Session) string{transport.PasswordKey, transport.EnableKey, transport.ProxyKey} {
+	for _, key := range []func(*model.Session) string{transport.PasswordKey, transport.EnableKey, transport.ProxyKey, transport.CodeKey} {
 		if v, ok := a.vault.Get(key(&old)); ok && key(&old) != key(&saved[0]) {
 			a.vault.Set(key(&saved[0]), v)
 		}
@@ -166,7 +198,7 @@ func (a *App) DeleteSessions(ids []string) error {
 
 func (a *App) forget(ids []string) {
 	for _, id := range ids {
-		for _, k := range []string{"password", "enable", "proxy"} {
+		for _, k := range []string{"password", "enable", "proxy", "totp"} {
 			if key := "session:" + id + ":" + k; a.vault.Has(key) {
 				a.vault.Delete(key)
 			}
@@ -310,6 +342,19 @@ func (a *App) KnownHosts() ([]transport.KnownHost, error) { return a.hosts.List(
 func (a *App) ForgetHost(line int, sha256 string) error {
 	return a.changed("hosts", a.hosts.Remove(line, sha256))
 }
+
+// ForgetHosts forgets every known server, and returns how many there were. The
+// authorities that vouch for servers stay unless they are included.
+func (a *App) ForgetHosts(authorities bool) (int, error) {
+	n, err := a.hosts.Clear(authorities)
+	return n, a.changed("hosts", err)
+}
+
+// AddAuthority trusts servers whose keys are signed by this one.
+func (a *App) AddAuthority(patterns, key string) error {
+	return a.changed("hosts", a.hosts.AddAuthority(patterns, key))
+}
+
 func (a *App) Algorithms() transport.AlgorithmCatalog       { return transport.Algorithms() }
 func (a *App) SerialPorts() ([]transport.SerialPort, error) { return transport.SerialPorts() }
 func (a *App) PublicKey(path string) (string, error)        { return transport.PublicKeyOf(path) }

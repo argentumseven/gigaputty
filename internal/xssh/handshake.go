@@ -683,6 +683,7 @@ func (t *handshakeTransport) enterKeyExchange(otherInitPacket []byte) error {
 
 	algs, err := findAgreedAlgorithms(isClient, clientInit, serverInit)
 	if err != nil {
+		withPeer(err, otherInit) // GP
 		return err
 	}
 

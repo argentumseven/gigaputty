@@ -7,9 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
-	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -18,11 +15,14 @@ import (
 
 	"github.com/argentumseven/gigaputty/internal/model"
 	ssh "github.com/argentumseven/gigaputty/internal/xssh"
-	"github.com/argentumseven/gigaputty/internal/xssh/agent"
 )
 
 // ErrSSH1Only means that the server needs protocol version 1 and the user agreed to use it.
 var errUseSSH1 = errors.New("server only supports SSH-1")
+
+// SmallGroups stands for Diffie-Hellman groups of less than 2048 bits, which
+// have no name of their own.
+const SmallGroups = "diffie-hellman groups below 2048 bits"
 
 // SSHClient is an authenticated SSH-2 connection.
 type SSHClient struct {
@@ -71,40 +71,55 @@ func dialSSH(ctx context.Context, o *Options, dial dialFunc) (*SSHClient, error)
 	if preset == "" && o.Settings != nil {
 		preset = o.Settings.Algorithms
 	}
+	set := algorithmSet(preset, s.SSH.Custom)
+	smallGroups := preset == "legacy"
+	strict := preset == "modern" || preset == "custom" // the choice is final, nobody is asked
+	if !strict {
+		set = join(set, named(s.SSH.Allow, set))
+		smallGroups = smallGroups || slices.Contains(s.SSH.Allow, SmallGroups)
+	}
 	auth := &authenticator{o: o, ctx: ctx}
 	defer auth.close()
-	for {
-		client, err := connectSSH(ctx, o, dial, addr, preset, auth)
+	for range 8 {
+		client, err := connectSSH(ctx, o, dial, addr, preset, set, smallGroups, auth)
 		if err == nil {
 			return client, nil
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, ErrCancelled) {
 			return nil, ErrCancelled
 		}
 		q := WeakQuestion{Host: addr}
 		var neg *ssh.AlgorithmNegotiationError
 		var ver *ssh.UnsupportedVersionError
+		allow := func() {}
 		switch {
-		case preset == "legacy" && !errors.As(err, &ver):
-			return nil, err
 		case errors.As(err, &ver):
-			q.What, q.Offered = "SSH protocol version 1", []string{ver.Version}
+			if strict {
+				return nil, Failure{addr + " only speaks SSH-1, and this session is set to use strong encryption only.", err}
+			}
+			q.What, q.Offered = "SSH protocol version 1", []string{printable(ver.Version, 80)}
 			if d, perr := o.Prompter.Weak(ctx, q); perr != nil || d == Reject {
 				return nil, err
 			}
 			return nil, errUseSSH1
 		case errors.As(err, &neg):
-			all := algorithmSet("legacy", model.AlgorithmSet{})
-			known := slices.Concat(all.KeyExchanges, all.Ciphers, all.MACs, all.HostKeys)
-			if !slices.ContainsFunc(neg.RequestedAlgorithms, func(a string) bool { return slices.Contains(known, a) }) {
+			// Only what this server needs is allowed, and the best of that.
+			more := lacking(neg.Peer, set)
+			if q.Offered = slices.Concat(more.KeyExchanges, more.Ciphers, more.MACs, more.HostKeys); len(q.Offered) == 0 {
 				return nil, err
 			}
-			q.What, q.Offered = neg.What, neg.RequestedAlgorithms
-		case strings.Contains(err.Error(), "gex p is out of range"):
-			q.What, q.Offered = "key exchange", []string{"Diffie-Hellman group smaller than 2048 bits"}
+			if strict {
+				return nil, Failure{fmt.Sprintf("%s only offers obsolete encryption (%s), and this session is set to use strong encryption only.", addr, strings.Join(q.Offered, ", ")), err}
+			}
+			q.What = "obsolete encryption"
+			allow = func() { set = join(set, more) }
+		case strings.Contains(errText(err), "gex p is out of range") && !smallGroups && !strict:
+			q.What, q.Offered = "key exchange", []string{SmallGroups}
+			allow = func() { smallGroups = true }
 		default:
 			return nil, err
 		}
+		q.CanSave = keeps(s) && o.Allowed != nil
 		d, perr := o.Prompter.Weak(ctx, q)
 		if perr != nil {
 			return nil, perr
@@ -112,29 +127,32 @@ func dialSSH(ctx context.Context, o *Options, dial dialFunc) (*SSHClient, error)
 		if d == Reject {
 			return nil, err
 		}
-		preset = "legacy"
+		if d == Always && q.CanSave {
+			o.Allowed(s, q.Offered)
+		}
+		allow()
 	}
+	return nil, errors.New("the server and this program cannot agree on encryption")
 }
 
-func connectSSH(ctx context.Context, o *Options, dial dialFunc, addr, preset string, auth *authenticator) (*SSHClient, error) {
-	o.Prompter.Status("Connecting to " + addr)
-	dctx, cancel := context.WithTimeout(ctx, o.timeout())
-	nc, err := dial(dctx, addr)
-	cancel()
+func connectSSH(ctx context.Context, o *Options, dial dialFunc, addr, preset string, set model.AlgorithmSet, smallGroups bool, auth *authenticator) (*SSHClient, error) {
+	raw, err := reach(ctx, o, dial, addr)
 	if err != nil {
 		return nil, err
 	}
+	nc := &greeting{Conn: raw}
 	stop := context.AfterFunc(ctx, func() { nc.Close() })
 	defer stop()
 
-	set := algorithmSet(preset, o.Session.SSH.Custom)
 	info := Info{Protocol: "ssh", Remote: addr, Encrypted: true}
 	if o.Session.SSH.Algorithms != "custom" {
 		set.HostKeys = o.Hosts.preferKnown(addr, set.HostKeys)
 	}
+	stage := beforeSignIn
 	cfg := &ssh.ClientConfig{
 		User:              o.Session.Username,
-		Auth:              auth.methods(),
+		UserCallback:      auth.user,
+		AuthCallback:      auth.next,
 		HostKeyAlgorithms: set.HostKeys,
 		ClientVersion:     "SSH-2.0-GigaPuTTY",
 		BannerCallback: func(msg string) error {
@@ -143,17 +161,16 @@ func connectSSH(ctx context.Context, o *Options, dial dialFunc, addr, preset str
 		},
 	}
 	cfg.KeyExchanges, cfg.Ciphers, cfg.MACs = set.KeyExchanges, set.Ciphers, set.MACs
-	if preset == "legacy" {
+	if smallGroups {
 		cfg.GexMinBits = ssh.GexLegacyMinBits
 	}
 	// Bound the handshake, but not the time the user needs to answer prompts.
 	var timedOut atomic.Bool
-	timer := time.AfterFunc(o.timeout(), func() { timedOut.Store(true); nc.Close() })
+	timer := time.AfterFunc(o.handshakeTimeout(), func() { timedOut.Store(true); nc.Close() })
 	defer timer.Stop()
-	first := true
 	cfg.HostKeyCallback = func(_ string, _ net.Addr, key ssh.PublicKey) error {
 		timer.Stop()
-		if !first { // rekey: x/crypto calls back again, the key was checked already
+		if stage == duringSignIn { // rekey: x/crypto calls back again, the key was checked already
 			if info.HostKeySHA256 != fingerprintSHA256(key.Marshal()) {
 				return errors.New("the server changed its host key while connected")
 			}
@@ -162,18 +179,22 @@ func connectSSH(ctx context.Context, o *Options, dial dialFunc, addr, preset str
 		if err := o.Hosts.check(ctx, o, addr, key); err != nil {
 			return err
 		}
-		first = false
+		stage = duringSignIn
 		info.HostKeySHA256 = fingerprintSHA256(key.Marshal())
-		o.Prompter.Status("Authenticating as " + o.Session.Username)
+		o.Prompter.Status("Signing in to " + addr)
 		return nil
 	}
+	auth.begin()
 	conn, chans, reqs, err := ssh.NewClientConn(nc, addr, cfg)
 	if err != nil {
 		nc.Close()
-		if timedOut.Load() {
-			return nil, fmt.Errorf("%s did not complete the SSH handshake in time", addr)
+		if auth.cancelled || errors.Is(err, ErrCancelled) {
+			return nil, ErrCancelled
 		}
-		return nil, err
+		if timedOut.Load() {
+			err = errSilent
+		}
+		return nil, explain(err, addr, stage, o.Session.Username, nc.line(), auth.allowed)
 	}
 	auth.succeeded()
 	client := &SSHClient{Client: ssh.NewClient(conn, chans, reqs)}
@@ -192,157 +213,6 @@ func connectSSH(ctx context.Context, o *Options, dial dialFunc, addr, preset str
 	}
 	client.info = info
 	return client, nil
-}
-
-var passwordPrompt = regexp.MustCompile(`(?i)pass(word|code|phrase)?\s*(for .*)?:?\s*$`)
-
-type authenticator struct {
-	o        *Options
-	ctx      context.Context
-	tries    int
-	password string
-	save     bool
-	typed    bool
-	closers  []io.Closer
-}
-
-func (a *authenticator) close() {
-	for _, c := range a.closers {
-		c.Close()
-	}
-}
-
-func (a *authenticator) methods() []ssh.AuthMethod {
-	a.tries = 0
-	s := a.o.Session
-	pw := []ssh.AuthMethod{
-		ssh.RetryableAuthMethod(ssh.KeyboardInteractive(a.challenge), 3),
-		ssh.RetryableAuthMethod(ssh.PasswordCallback(a.nextPassword), 3),
-	}
-	keys := ssh.PublicKeysCallback(a.signers)
-	if len(a.o.Signers) > 0 {
-		return append([]ssh.AuthMethod{keys}, pw...)
-	}
-	if s.SSH.NoPublicKey {
-		return pw
-	}
-	// Many network devices drop the connection after three failures, so do not
-	// waste them on agent keys when a password is stored.
-	if _, stored := a.o.Secrets.Get(PasswordKey(s)); stored && len(s.SSH.IdentityFiles) == 0 {
-		return append(pw, keys)
-	}
-	return append([]ssh.AuthMethod{keys}, pw...)
-}
-
-func (a *authenticator) signers() ([]ssh.Signer, error) {
-	out := slices.Clone(a.o.Signers)
-	s := a.o.Session
-	if s.SSH.NoPublicKey {
-		return out, nil
-	}
-	files := s.SSH.IdentityFiles
-	if len(files) == 0 {
-		if !s.SSH.NoAgent {
-			if conn, err := dialAgent(); err == nil {
-				a.closers = append(a.closers, conn)
-				if keys, err := agent.NewClient(conn).Signers(); err == nil {
-					out = append(out, keys...)
-				}
-			}
-		}
-		if home, err := os.UserHomeDir(); err == nil {
-			for _, n := range []string{"id_ed25519", "id_ecdsa", "id_rsa"} {
-				p := filepath.Join(home, ".ssh", n)
-				if _, err := os.Stat(p); err == nil {
-					files = append(files, p)
-				}
-			}
-		}
-	}
-	for _, f := range files {
-		signer, err := LoadIdentity(f, a.passphrase(f))
-		if err != nil {
-			a.o.Prompter.Status(fmt.Sprintf("Key %s: %v", f, err))
-			continue
-		}
-		out = append(out, signer)
-	}
-	return out, nil
-}
-
-func (a *authenticator) passphrase(file string) func(retry bool) (string, error) {
-	return func(retry bool) (string, error) {
-		key := PassphraseKey(file)
-		if !retry {
-			if v, ok := a.o.Secrets.Get(key); ok {
-				return v, nil
-			}
-		}
-		v, save, err := a.o.Prompter.Secret(a.ctx, SecretQuestion{
-			Title: "Unlock private key", Prompt: "Passphrase for " + file, Retry: retry, CanSave: true,
-		})
-		if err != nil {
-			return "", err
-		}
-		if save {
-			a.o.Secrets.Set(key, v)
-		} else {
-			a.o.Secrets.Remember(key, v)
-		}
-		return v, nil
-	}
-}
-
-func (a *authenticator) nextPassword() (string, error) {
-	a.tries++
-	if a.tries == 1 {
-		if v, ok := a.o.Secrets.Get(PasswordKey(a.o.Session)); ok {
-			a.password = v
-			return v, nil
-		}
-	}
-	s := a.o.Session
-	v, save, err := a.o.Prompter.Secret(a.ctx, SecretQuestion{
-		Title: "Sign in to " + s.Host, Prompt: "Password for " + s.Username, Retry: a.tries > 1, CanSave: true,
-	})
-	if err != nil {
-		return "", err
-	}
-	a.password, a.save, a.typed = v, save, true
-	return v, nil
-}
-
-func (a *authenticator) challenge(name, instruction string, questions []string, echos []bool) ([]string, error) {
-	if len(questions) == 0 {
-		return nil, nil
-	}
-	if len(questions) == 1 && !echos[0] && passwordPrompt.MatchString(strings.TrimSpace(questions[0])) {
-		v, err := a.nextPassword()
-		return []string{v}, err
-	}
-	q := ChallengeQuestion{Title: name, Instruction: instruction}
-	if q.Title == "" {
-		q.Title = "Sign in to " + a.o.Session.Host
-	}
-	for i, t := range questions {
-		q.Prompts = append(q.Prompts, ChallengePrompt{Text: t, Echo: echos[i]})
-	}
-	return a.o.Prompter.Challenge(a.ctx, q)
-}
-
-// succeeded keeps a typed password for reconnects, and stores it if asked to.
-func (a *authenticator) succeeded() {
-	if !a.typed {
-		return
-	}
-	key := PasswordKey(a.o.Session)
-	if a.save {
-		if err := a.o.Secrets.Set(key, a.password); err != nil {
-			a.o.Prompter.Status("Password not saved: " + err.Error())
-		}
-		return
-	}
-	a.o.Secrets.Remember(key, a.password)
 }
 
 // SSHConn is a shell on an SSH-2 connection.
