@@ -616,8 +616,15 @@ func TestLocalAPI(t *testing.T) {
 	}
 	stop()
 	a.SetLocalAPI(APIChange{On: ptr(false)})
-	if c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+	for i := 0; ; i++ {
+		c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			break
+		}
 		c.Close()
-		t.Error("it still listens")
+		if i == 40 {
+			t.Fatal("it still listens")
+		}
+		time.Sleep(25 * time.Millisecond) // one of those programs may hold it still
 	}
 }

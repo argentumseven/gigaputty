@@ -117,6 +117,10 @@ function AskDialog({ a }: { a: Ask }) {
             {q.keyType} {q.bits ? `${q.bits} bits` : ''}<br />{q.sha256}<br /><span className="g">MD5 {q.md5}</span>
             {q.known?.map((k: string) => <div key={k} className="bad">Before: {k}</div>)}
           </div>
+          {q.certificate && <div style={plate}>
+            It shows a certificate for <strong>{q.certificate.names?.join(', ') || q.certificate.subject}</strong>, signed by <strong>{q.certificate.issuer}</strong>, valid from {new Date(q.certificate.from * 1000).toLocaleDateString()} to {new Date(q.certificate.until * 1000).toLocaleDateString()}.
+            <div className="warn" style={{ paddingTop: 6 }}>{q.certificate.problem}</div>
+          </div>}
           {q.weak && <span className="warn">{q.weak}</span>}
         </Modal>
       );

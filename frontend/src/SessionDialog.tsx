@@ -89,7 +89,7 @@ function Certificates({ value, onChange }: { value: string; onChange: (id: strin
     <>
       <Field label="Certificate of the Windows store, also on a smart card"><Select value={value} options={[['', 'None'], ...(list ?? []).map((c): [string, string] => [c.id, `${c.subject}, ${c.keyType}${c.card ? ', smart card' : ''}, ${c.expired ? 'expired' : `until ${new Date(c.until * 1000).toLocaleDateString()}`}`])]} onChange={onChange} /></Field>
       {bad && <span className="warn">{bad}</span>}
-      {value && <span className="g">The private key stays in Windows. The server has to know its public key: <button type="button" style={{ textDecoration: 'underline' }} onClick={() => { const c = list?.find((x) => x.id === value); if (c) void navigator.clipboard.writeText(c.publicKey); }}>copy it</button>.</span>}
+      {value && <span className="g">The private key stays in Windows. The server has to trust the authority of the certificate, or to know its public key: <button type="button" style={{ textDecoration: 'underline' }} onClick={() => { const c = list?.find((x) => x.id === value); if (c) void navigator.clipboard.writeText(c.publicKey); }}>copy it</button>.</span>}
     </>
   );
 }
@@ -237,8 +237,9 @@ export function SessionDialog({ first }: { first: Session }) {
             {isSSH && <>
               <Head note="They are tried before the password.">Keys and certificates</Head>
               <Several label="Key files" list={x.ssh.identityFiles ?? []} onChange={(l) => ssh({ identityFiles: l.length ? l : undefined })} placeholder="The usual ones in ~/.ssh, or a path" more={(put) => void attempt(api.PickFiles('Key files', true)).then((p) => p && put(p))} />
-              <Several label="Certificates for them, made by ssh-keygen -s" list={x.ssh.certificates ?? []} onChange={(l) => ssh({ certificates: l.length ? l : undefined })} placeholder="A file that ends in -cert.pub beside the key is found by itself" more={(put) => void attempt(api.PickFiles('Certificates', true)).then((p) => p && put(p))} />
+              <Several label="Certificates for them, X.509 or made by ssh-keygen -s" list={x.ssh.certificates ?? []} onChange={(l) => ssh({ certificates: l.length ? l : undefined })} placeholder="A file that ends in -cert.pub beside the key is found by itself" more={(put) => void attempt(api.PickFiles('Certificates', true)).then((p) => p && put(p))} />
               <Certificates value={x.ssh.storeKey ?? ''} onChange={(storeKey) => ssh({ storeKey: storeKey || undefined })} />
+              {(x.ssh.storeKey || !!x.ssh.certificates?.length || !!x.ssh.x509) && <Field label="An X.509 certificate signs in" style={{ maxWidth: 420 }}><Select label="An X.509 certificate signs in" value={x.ssh.x509 ?? ''} options={[['', 'As a certificate, then as a plain key'], ['only', 'Only as a certificate'], ['never', 'Only as a plain key']]} onChange={(v) => ssh({ x509: v || undefined })} /></Field>}
               <div style={{ display: 'flex', gap: '10px 22px', flexWrap: 'wrap' }}>
                 <Switch on={!x.ssh.noAgent} onChange={(v) => ssh({ noAgent: !v })}>Use the key agent, also for security keys</Switch>
                 <Switch on={!x.ssh.noPublicKey} onChange={(v) => ssh({ noPublicKey: !v })}>Offer keys at all</Switch>

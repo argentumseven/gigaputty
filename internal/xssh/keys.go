@@ -94,6 +94,8 @@ func parsePubKey(in []byte, algo string) (pubKey PublicKey, rest []byte, err err
 		return parseDSA(in)
 	case KeyAlgoED448: // GP
 		return parseED448(in)
+	case X509AlgoECDSA256, X509AlgoECDSA384, X509AlgoECDSA521, X509AlgoRSA2048, InsecureX509AlgoRSA: // GP
+		return parseX509Key(in, algo)
 	case KeyAlgoMLDSA44, KeyAlgoMLDSA65, KeyAlgoMLDSA87:
 		return parseMLDSA(in, algo)
 	case KeyAlgoMLDSA44Ed25519:

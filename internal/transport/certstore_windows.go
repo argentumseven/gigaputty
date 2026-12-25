@@ -4,10 +4,8 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/rsa"
-	"crypto/sha256"
 	"crypto/x509"
 	"encoding/asn1"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -33,20 +31,20 @@ var (
 	freeObject      = ncrypt.NewProc("NCryptFreeObject")
 )
 
-// eachCertificate goes through the personal certificates of the user until fn
-// returns false.
-func eachCertificate(fn func(c *windows.CertContext, x *x509.Certificate) bool) error {
-	name, _ := windows.UTF16PtrFromString("MY")
-	store, err := windows.CertOpenStore(windows.CERT_STORE_PROV_SYSTEM, 0, 0,
+// eachCertificate goes through a store of the user, which includes what the
+// computer has, until fn returns false. MY holds the personal certificates.
+func eachCertificate(store string, fn func(c *windows.CertContext, x *x509.Certificate) bool) error {
+	name, _ := windows.UTF16PtrFromString(store)
+	h, err := windows.CertOpenStore(windows.CERT_STORE_PROV_SYSTEM, 0, 0,
 		windows.CERT_SYSTEM_STORE_CURRENT_USER|windows.CERT_STORE_READONLY_FLAG|windows.CERT_STORE_OPEN_EXISTING_FLAG, uintptr(unsafe.Pointer(name)))
 	if err != nil {
 		return err
 	}
-	defer windows.CertCloseStore(store, 0)
+	defer windows.CertCloseStore(h, 0)
 	var c *windows.CertContext
 	for {
 		// Each step frees the certificate before it.
-		if c, err = windows.CertEnumCertificatesInStore(store, c); err != nil || c == nil {
+		if c, err = windows.CertEnumCertificatesInStore(h, c); err != nil || c == nil {
 			return nil
 		}
 		x, err := x509.ParseCertificate(slices.Clone(unsafe.Slice(c.EncodedCert, c.Length)))
@@ -81,9 +79,23 @@ func keyProvider(c *windows.CertContext) (string, bool) {
 	return name, true
 }
 
-func certID(x *x509.Certificate) string {
-	sum := sha256.Sum256(x.Raw)
-	return hex.EncodeToString(sum[:])
+// systemTrust reads the stores instead of leaving the decision to Windows,
+// which would try to fetch missing certificates from the network.
+func systemTrust() (roots *x509.CertPool, intermediates []*x509.Certificate, distrusted map[string]bool, err error) {
+	roots, distrusted = x509.NewCertPool(), map[string]bool{}
+	for _, s := range []struct {
+		name string
+		use  func(*x509.Certificate)
+	}{
+		{"ROOT", roots.AddCert},
+		{"CA", func(c *x509.Certificate) { intermediates = append(intermediates, c) }},
+		{"Disallowed", func(c *x509.Certificate) { distrusted[certID(c)] = true }},
+	} {
+		if err := eachCertificate(s.name, func(_ *windows.CertContext, x *x509.Certificate) bool { s.use(x); return true }); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	return roots, intermediates, distrusted, nil
 }
 
 // StoreCertificates lists the certificates of the user that have a private key,
@@ -91,7 +103,7 @@ func certID(x *x509.Certificate) string {
 func StoreCertificates() ([]StoreCertificate, error) {
 	out := []StoreCertificate{}
 	now := time.Now()
-	err := eachCertificate(func(c *windows.CertContext, x *x509.Certificate) bool {
+	err := eachCertificate("MY", func(c *windows.CertContext, x *x509.Certificate) bool {
 		provider, ok := keyProvider(c)
 		if !ok {
 			return true
@@ -100,18 +112,12 @@ func StoreCertificates() ([]StoreCertificate, error) {
 		if err != nil {
 			return true
 		}
-		subject := x.Subject.CommonName
-		if subject == "" {
-			subject = x.Subject.String()
-		}
-		issuer := x.Issuer.CommonName
-		if issuer == "" {
-			issuer = x.Issuer.String()
-		}
+		subject, issuer := subjectOf(x), issuerOf(x)
 		out = append(out, StoreCertificate{
 			ID: certID(x), Subject: subject, Issuer: issuer, Until: x.NotAfter.Unix(), Expired: now.After(x.NotAfter) || now.Before(x.NotBefore),
 			KeyType: pub.Type(), PublicKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))) + " " + strings.ReplaceAll(subject, " ", "-"),
 			Card: strings.Contains(provider, "Smart Card"),
+			X509: (x.KeyUsage == 0 || x.KeyUsage&x509.KeyUsageDigitalSignature != 0) && len(ssh.X509Algorithms(x)) > 0,
 		})
 		return true
 	})
@@ -129,10 +135,11 @@ type storeKey struct {
 	pub  crypto.PublicKey
 }
 
-func storeSigner(id string) (ssh.Signer, io.Closer, error) {
+func storeSigner(id string) (ssh.Signer, *x509.Certificate, io.Closer, error) {
 	var k *storeKey
+	var cert *x509.Certificate
 	failed := errors.New("it is not in the certificate store any more. Is the smart card in the reader?")
-	err := eachCertificate(func(c *windows.CertContext, x *x509.Certificate) bool {
+	err := eachCertificate("MY", func(c *windows.CertContext, x *x509.Certificate) bool {
 		if certID(x) != id {
 			return true
 		}
@@ -151,21 +158,21 @@ func storeSigner(id string) (ssh.Signer, io.Closer, error) {
 			failed = fmt.Errorf("Windows does not give access to its key: %w", err)
 			return false
 		}
-		k = s
+		k, cert = s, x
 		return false
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if k == nil {
-		return nil, nil, failed
+		return nil, nil, nil, failed
 	}
 	s, err := ssh.NewSignerFromSigner(k)
 	if err != nil {
 		k.Close()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return s, k, nil
+	return s, cert, k, nil
 }
 
 func (k *storeKey) Public() crypto.PublicKey { return k.pub }

@@ -11,4 +11,5 @@ type StoreCertificate struct {
 	KeyType   string `json:"keyType"`
 	PublicKey string `json:"publicKey"` // authorized_keys line
 	Card      bool   `json:"card,omitempty"`
+	X509      bool   `json:"x509,omitempty"` // servers can be shown the certificate itself
 }

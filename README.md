@@ -48,6 +48,27 @@ Then everything stays in there.
 Passwords are only saved when you say so, in `vault.json`. It is encrypted with
 a passphrase, with a key in the credential store of the system, or with both.
 
+## Certificates and smart cards
+
+X.509 certificates work in both directions, as written in RFC 6187.
+
+**You to a server.** The session names a certificate: from the store of Windows,
+where those of smart cards and YubiKeys (PIV) are, or a PEM file next to a key
+file. The private key stays where it is. A session can insist on the certificate,
+or also offer the plain key.
+
+**A server to you.** Settings, *Certificates* has the authorities that you trust.
+A server passes without a question when the chain to such an authority, the
+names, the dates and the purpose are right. Everything is checked with files on
+this computer: authorities in PEM, DER or P7B, and revocation lists in a file or
+a folder that something else keeps up to date. A revoked certificate is refused.
+When the lists cannot be read, or one is required and none is current, no
+certificate is trusted.
+
+The algorithms are `x509v3-ecdsa-sha2-nistp256`, `-nistp384`, `-nistp521`,
+`x509v3-rsa2048-sha256`, and `x509v3-ssh-rsa` with old devices. There is no
+standard for Ed25519 certificates in SSH.
+
 ## Python scripts
 
 Scripts in JavaScript need nothing else. Scripts in Python use the Python of the

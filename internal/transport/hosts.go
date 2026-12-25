@@ -9,7 +9,6 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -21,7 +20,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/argentumseven/gigaputty/internal/model"
 	ssh "github.com/argentumseven/gigaputty/internal/xssh"
 	"github.com/argentumseven/gigaputty/internal/xssh/knownhosts"
 )
@@ -29,9 +30,10 @@ import (
 // HostStore remembers server identities in OpenSSH known_hosts format. The
 // user's own ~/.ssh/known_hosts is consulted but never written.
 type HostStore struct {
-	Path   string
-	System string
-	mu     sync.Mutex
+	Path        string
+	System      string
+	Authorities string // folder of the X.509 authorities that the user added
+	mu          sync.Mutex
 }
 
 // KnownHost is one stored entry.
@@ -266,7 +268,20 @@ func (h *HostStore) Clear(authorities bool) (int, error) {
 			n++
 		}
 	}
-	return n, h.rewrite(func(line int, _ []string) bool { return !drop[line] })
+	if err := h.rewrite(func(line int, _ []string) bool { return !drop[line] }); err != nil || !authorities {
+		return n, err
+	}
+	x509, err := h.ListX509()
+	if err != nil {
+		return n, err
+	}
+	for _, x := range x509 {
+		if err := h.RemoveX509(x.ID); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }
 
 var hostPatterns = regexp.MustCompile(`^!?[\w.:*?\[\]-]+(,!?[\w.:*?\[\]-]+)*$`)
@@ -331,8 +346,24 @@ func keyBits(key ssh.PublicKey) int {
 	return 0
 }
 
+var errKeyRevoked = errors.New("the server's host key is marked as revoked")
+
 // check verifies key for addr, asking the user when it is not known.
 func (h *HostStore) check(ctx context.Context, o *Options, addr string, key ssh.PublicKey) error {
+	var shown *ServerCertificate
+	if x, ok := key.(*ssh.X509Key); ok {
+		key = x.Key()
+		if _, _, revoked := h.lookup(addr, key); revoked {
+			return errKeyRevoked
+		}
+		var err error
+		if shown, err = h.checkX509(o.Settings, addr, x); err != nil {
+			return err
+		}
+		if shown == nil {
+			return nil
+		}
+	}
 	if cert, ok := key.(*ssh.Certificate); ok {
 		if _, _, revoked := h.lookup(addr, cert.SignatureKey); revoked {
 			return errors.New("the authority behind the server's host key is marked as revoked")
@@ -345,7 +376,7 @@ func (h *HostStore) check(ctx context.Context, o *Options, addr string, key ssh.
 	}
 	trusted, known, revoked := h.lookup(addr, key)
 	if revoked {
-		return errors.New("the server's host key is marked as revoked")
+		return errKeyRevoked
 	}
 	if trusted {
 		return nil
@@ -353,7 +384,7 @@ func (h *HostStore) check(ctx context.Context, o *Options, addr string, key ssh.
 	q := HostKeyQuestion{
 		Host: addr, KeyType: key.Type(), Bits: keyBits(key),
 		SHA256: fingerprintSHA256(key.Marshal()), MD5: fingerprintMD5(key.Marshal()),
-		Changed: len(known) > 0,
+		Changed: len(known) > 0, Certificate: shown,
 	}
 	for _, k := range known {
 		q.Known = append(q.Known, k.Type()+" "+fingerprintSHA256(k.Marshal()))
@@ -383,14 +414,14 @@ func (h *HostStore) check(ctx context.Context, o *Options, addr string, key ssh.
 
 // preferKnown moves the algorithms of already trusted keys to the front, so a
 // server with several keys presents the one that can be verified.
-func (h *HostStore) preferKnown(addr string, algos []string) []string {
+func (h *HostStore) preferKnown(settings *model.Settings, addr string, algos []string) []string {
 	_, known, _ := h.lookup(addr, nil)
-	signed := h.hasAuthority()
-	if len(known) == 0 && !signed {
+	signed, x509 := h.hasAuthority(), h.usesX509(settings)
+	if len(known) == 0 && !signed && !x509 {
 		return algos
 	}
 	match := func(a string) bool {
-		if signed && strings.Contains(a, "-cert-") {
+		if signed && strings.Contains(a, "-cert-") || x509 && ssh.IsX509(a) {
 			return true
 		}
 		return slices.ContainsFunc(known, func(k ssh.PublicKey) bool {
@@ -413,15 +444,21 @@ func (h *HostStore) checkCertificate(ctx context.Context, o *Options, cs tls.Con
 	if len(cs.PeerCertificates) == 0 {
 		return errors.New("no certificate")
 	}
-	opts := x509.VerifyOptions{DNSName: o.Session.Host, Intermediates: x509.NewCertPool()}
-	for _, c := range cs.PeerCertificates[1:] {
-		opts.Intermediates.AddCert(c)
+	t, err := h.trustFor(o.Settings, true)
+	if err != nil {
+		return err
 	}
-	leaf := cs.PeerCertificates[0]
-	if _, err := leaf.Verify(opts); err == nil {
+	var stapled [][]byte
+	if len(cs.OCSPResponse) > 0 {
+		stapled = append(stapled, cs.OCSPResponse)
+	}
+	var revoked errRevoked
+	if err = t.check(o.Session.Host, cs.PeerCertificates, stapled, time.Now()); err == nil {
 		return nil
+	} else if errors.As(err, &revoked) {
+		return Failure{revoked.text, err}
 	}
-	key, err := ssh.NewPublicKey(leaf.PublicKey)
+	key, err := ssh.NewPublicKey(cs.PeerCertificates[0].PublicKey)
 	if err != nil {
 		return err
 	}

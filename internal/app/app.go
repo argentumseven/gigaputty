@@ -90,7 +90,7 @@ func New(shell Shell, o Options) (*App, error) {
 	a := &App{
 		shell: shell, store: st, rules: rules,
 		vault: vault.Open(filepath.Join(o.Dir, "vault.json"), o.Keyring),
-		hosts: &transport.HostStore{Path: filepath.Join(o.Dir, "known_hosts")},
+		hosts: &transport.HostStore{Path: filepath.Join(o.Dir, "known_hosts"), Authorities: filepath.Join(o.Dir, "authorities")},
 		tabs:  map[string]*Tab{}, asks: map[string]chan json.RawMessage{}, jobs: map[string]*job{},
 		sftps: map[*transport.SSHClient]*sftp.Client{}, servers: map[string]*serve.Server{}, serverStart: map[string]time.Time{},
 	}

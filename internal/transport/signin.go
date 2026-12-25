@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -53,6 +54,7 @@ func asksPassword(text string) bool {
 type authenticator struct {
 	o       *Options
 	ctx     context.Context
+	strong  bool // no signatures with SHA-1
 	closers []io.Closer
 
 	// The password and where it came from.
@@ -128,7 +130,7 @@ func (a *authenticator) order() []method {
 	// Many network devices drop the connection after three failures, so do not
 	// waste them on agent keys when there is a password.
 	_, stored := a.o.Secrets.Get(PasswordKey(s))
-	if (stored || a.given) && len(s.SSH.IdentityFiles) == 0 && s.SSH.StoreKey == "" {
+	if (stored || a.given) && len(s.SSH.IdentityFiles) == 0 && len(s.SSH.Certificates) == 0 && s.SSH.StoreKey == "" {
 		return append(pw, keys...)
 	}
 	return append(keys, pw...)
@@ -170,19 +172,22 @@ func (a *authenticator) signers() ([]ssh.Signer, error) {
 			asked = true
 			if conn, err := dialAgent(); err == nil {
 				a.closers = append(a.closers, conn)
-				fromAgent, _ = agent.NewClient(conn).Signers()
+				list, _ := agent.NewClient(conn).Signers()
+				for _, x := range list {
+					fromAgent = append(fromAgent, a.sound(x))
+				}
 			}
 		}
 		return fromAgent
 	}
 	if s.SSH.StoreKey != "" {
-		signer, closer, err := storeSigner(s.SSH.StoreKey)
+		signer, cert, closer, err := storeSigner(s.SSH.StoreKey)
 		if err != nil {
 			a.note("The certificate of this session cannot be used: %v", err)
 			return out, nil
 		}
 		a.closers, a.offered = append(a.closers, closer), []string{"The certificate of this session"}
-		return append(out, signer), nil
+		return a.withX509([]ssh.Signer{a.sound(signer)}, "The certificate of this session", []*x509.Certificate{cert}), nil
 	}
 	files := s.SSH.IdentityFiles
 	if len(files) == 0 {
@@ -215,15 +220,32 @@ func (a *authenticator) signers() ([]ssh.Signer, error) {
 			a.note("Key %s: %v", f, err)
 			continue
 		}
-		out = append(out, signer)
+		if len(s.SSH.IdentityFiles) == 0 && slices.ContainsFunc(out, func(x ssh.Signer) bool { return same(x, signer) }) {
+			continue // the agent has offered it, and every key counts as an attempt
+		}
+		out = append(out, a.sound(signer))
 		if len(s.SSH.IdentityFiles) > 0 { // nobody chose the usual ones
 			a.offered = append(a.offered, "Key "+f)
 		}
 		if cert, err := readCertificate(expandHome(f) + "-cert.pub"); err == nil {
 			out = a.certify(out, f+"-cert.pub", cert)
 		}
+		if certs := readX509(f); certs != nil {
+			out = a.withX509(out, "The certificate in "+f, certs)
+		}
 	}
 	for _, f := range s.SSH.Certificates {
+		if certs := readX509(f); certs != nil {
+			if !s.SSH.NoAgent {
+				for _, x := range agentKeys() {
+					if slices.ContainsFunc(certs, func(c *x509.Certificate) bool { return holds(c, x) }) && !slices.ContainsFunc(out, func(y ssh.Signer) bool { return same(x, y) }) {
+						out = append(out, x)
+					}
+				}
+			}
+			out = a.withX509(out, "Certificate "+f, certs)
+			continue
+		}
 		cert, err := readCertificate(f)
 		if err != nil {
 			a.note("Certificate %s: %v", f, err)
@@ -257,6 +279,75 @@ func (a *authenticator) certify(list []ssh.Signer, file string, cert *ssh.Certif
 	}
 	a.note("Certificate %s: its private key is not among the keys of this session", file)
 	return list
+}
+
+// sound keeps a key from signing with SHA-1 when only strong algorithms are
+// allowed.
+func (a *authenticator) sound(s ssh.Signer) ssh.Signer {
+	if as, ok := s.(ssh.AlgorithmSigner); ok && a.strong && s.PublicKey().Type() == ssh.KeyAlgoRSA {
+		if m, err := ssh.NewSignerWithAlgorithms(as, []string{ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSASHA512}); err == nil {
+			return m
+		}
+	}
+	return s
+}
+
+// withX509 puts an X.509 certificate in front of its key, or in its place.
+// Further certificates are those of the authorities in between.
+func (a *authenticator) withX509(list []ssh.Signer, name string, certs []*x509.Certificate) []ssh.Signer {
+	if a.o.Session.SSH.X509 == "never" {
+		return list
+	}
+	at := -1
+	var leaf *x509.Certificate
+	for _, c := range certs {
+		pub, err := ssh.NewPublicKey(c.PublicKey)
+		if err != nil {
+			continue
+		}
+		if at = slices.IndexFunc(list, func(s ssh.Signer) bool { return string(s.PublicKey().Marshal()) == string(pub.Marshal()) }); at >= 0 {
+			leaf = c
+			break
+		}
+	}
+	if at < 0 {
+		a.note("%s: its private key is not among the keys of this session", name)
+		return list
+	}
+	now := time.Now()
+	switch {
+	case now.After(leaf.NotAfter):
+		a.note("%s: it expired on %s", name, day(leaf.NotAfter))
+		return list
+	case now.Before(leaf.NotBefore):
+		a.note("%s: it is not valid before %s", name, day(leaf.NotBefore))
+		return list
+	case leaf.KeyUsage != 0 && leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0:
+		a.note("%s: it is not made for signatures, so only its key is offered", name)
+		return list
+	}
+	chain := chainOf(leaf, slices.Concat(certs, a.o.Hosts.known()))
+	only := a.o.Session.SSH.X509 == "only"
+	var with []ssh.Signer
+	for _, algo := range ssh.X509Algorithms(leaf) {
+		if algo == ssh.InsecureX509AlgoRSA && a.strong {
+			continue
+		}
+		s, err := ssh.NewX509Signer(algo, chain, list[at], only)
+		if err != nil {
+			a.note("%s: %v", name, err)
+			return list
+		}
+		with = append(with, s)
+	}
+	if len(with) == 0 {
+		a.note("%s: SSH has no certificates for this kind of key, so only the key is offered", name)
+		return list
+	}
+	if only {
+		return slices.Replace(slices.Clone(list), at, at+1, with...)
+	}
+	return slices.Insert(slices.Clone(list), at, with...)
 }
 
 func (a *authenticator) passphrase(file string) func(retry bool) (string, error) {
@@ -421,6 +512,48 @@ func (a *authenticator) succeeded() {
 	a.o.Secrets.Remember(key, a.password)
 }
 
+func same(a, b ssh.Signer) bool {
+	return string(a.PublicKey().Marshal()) == string(b.PublicKey().Marshal())
+}
+
+func holds(c *x509.Certificate, s ssh.Signer) bool {
+	pub, err := ssh.NewPublicKey(c.PublicKey)
+	return err == nil && string(pub.Marshal()) == string(s.PublicKey().Marshal())
+}
+
+// readX509 returns the X.509 certificates in a file, which may hold a private
+// key as well. It returns nil when there are none.
+func readX509(path string) []*x509.Certificate {
+	data, err := readLimited(expandHome(path), maxCertificateFile)
+	if err != nil {
+		return nil
+	}
+	list, err := parseCertificates(data)
+	if err != nil {
+		return nil
+	}
+	return list
+}
+
+// chainOf puts the authorities that signed a certificate behind it, as far as
+// they are known. The last one signs itself, so everybody who trusts it has it
+// already.
+func chainOf(leaf *x509.Certificate, known []*x509.Certificate) []*x509.Certificate {
+	chain := []*x509.Certificate{leaf}
+	for len(chain) < 8 {
+		last := chain[len(chain)-1]
+		i := slices.IndexFunc(known, func(c *x509.Certificate) bool {
+			return string(c.RawSubject) == string(last.RawIssuer) && string(c.RawSubject) != string(c.RawIssuer) &&
+				!slices.ContainsFunc(chain, c.Equal) && last.CheckSignatureFrom(c) == nil
+		})
+		if i < 0 {
+			break
+		}
+		chain = append(chain, known[i])
+	}
+	return chain
+}
+
 func readPublic(path string) ssh.PublicKey {
 	data, err := os.ReadFile(expandHome(path))
 	if err != nil || len(data) > 64<<10 {
@@ -439,7 +572,12 @@ func readCertificate(path string) (*ssh.Certificate, error) {
 	}
 	cert, ok := readPublic(path).(*ssh.Certificate)
 	if !ok {
-		return nil, errors.New("this file holds no SSH certificate")
+		if data, err := readLimited(expandHome(path), maxCertificateFile); err == nil {
+			if _, err := parseCertificates(data); err != nil && !errors.Is(err, errNoCertificate) {
+				return nil, err
+			}
+		}
+		return nil, errors.New("this file holds neither an SSH nor an X.509 certificate")
 	}
 	return cert, nil
 }

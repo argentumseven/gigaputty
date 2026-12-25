@@ -81,7 +81,7 @@ func dialSSH(ctx context.Context, o *Options, dial dialFunc) (*SSHClient, error)
 		set = join(set, named(s.SSH.Allow, set))
 		smallGroups = smallGroups || slices.Contains(s.SSH.Allow, SmallGroups)
 	}
-	auth := &authenticator{o: o, ctx: ctx}
+	auth := &authenticator{o: o, ctx: ctx, strong: preset == "modern"}
 	defer auth.close()
 	for range 8 {
 		client, err := connectSSH(ctx, o, dial, addr, preset, set, smallGroups, auth)
@@ -149,7 +149,7 @@ func connectSSH(ctx context.Context, o *Options, dial dialFunc, addr, preset str
 
 	info := Info{Protocol: "ssh", Remote: addr, Encrypted: true}
 	if o.Session.SSH.Algorithms != "custom" {
-		set.HostKeys = o.Hosts.preferKnown(addr, set.HostKeys)
+		set.HostKeys = o.Hosts.preferKnown(o.Settings, addr, set.HostKeys)
 	}
 	stage := beforeSignIn
 	cfg := &ssh.ClientConfig{

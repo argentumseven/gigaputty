@@ -284,6 +284,12 @@ func pickSignatureAlgorithm(signer Signer, extensions map[string][]byte) (MultiA
 		// common algorithm cannot be found. We use the public key format if the
 		// MultiAlgorithmSigner supports it, otherwise we return an error.
 		if !slices.Contains(as.Algorithms(), underlyingAlgo(keyFormat)) {
+			// GP: a key that must not sign with SHA-1 offers what it has.
+			for _, algo := range algorithmsForKeyFormat(keyFormat) {
+				if slices.Contains(as.Algorithms(), underlyingAlgo(algo)) {
+					return algo, nil
+				}
+			}
 			return "", fmt.Errorf("ssh: no common public key signature algorithm, server only supports %q for key type %q, signer only supports %v",
 				underlyingAlgo(keyFormat), keyFormat, as.Algorithms())
 		}
@@ -347,6 +353,9 @@ func (cb publicKeyCallback) auth(session []byte, user string, c packetConn, rand
 	origSignersLen := len(signers)
 	for idx := 0; idx < len(signers); idx++ {
 		signer := signers[idx]
+		if x509Unwanted(signer, extensions) { // GP
+			continue
+		}
 		pub := signer.PublicKey()
 		as, algo, err := pickSignatureAlgorithm(signer, extensions)
 		if err != nil && errSigAlgo == nil {

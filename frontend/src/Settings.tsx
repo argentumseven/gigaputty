@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Logins, SSHKeys } from './Access';
-import { api, type KnownHost, type LogFile, type Logs, type Settings as Values, type Trigger } from './api';
+import { api, type KnownHost, type LogFile, type Logs, type RevocationList, type Settings as Values, type Trigger, type X509Authority } from './api';
 import { chord } from './chord';
 import { commands, keysOf } from './commands';
 import { FontPick, FontSample } from './FontPick';
@@ -12,10 +12,10 @@ import { attempt, saveSettings, set, toast, useApp } from './state';
 import { Btn, Field, Ic, Modal, Select, Switch, Text, type Icon } from './ui';
 import { Passwords } from './Vault';
 
-type Page = 'terminal' | 'mouse' | 'connections' | 'keys' | 'logging' | 'vault' | 'logins' | 'sshkeys' | 'hosts' | 'triggers' | 'snippets';
+type Page = 'terminal' | 'mouse' | 'connections' | 'keys' | 'logging' | 'vault' | 'logins' | 'sshkeys' | 'hosts' | 'authorities' | 'triggers' | 'snippets';
 const pages: ([Page, string, Icon] | null)[] = [
   ['terminal', 'Terminal', 'script'], ['mouse', 'Mouse and paste', 'copy'], ['connections', 'Connections', 'link'], ['keys', 'Shortcuts', 'edit'], ['logging', 'Logs', 'files'], null,
-  ['vault', 'Passwords', 'lock'], ['logins', 'Logins', 'unlock'], ['sshkeys', 'SSH keys', 'key'], ['hosts', 'Known hosts', 'server'], null,
+  ['vault', 'Passwords', 'lock'], ['logins', 'Logins', 'unlock'], ['sshkeys', 'SSH keys', 'key'], ['hosts', 'Known hosts', 'server'], ['authorities', 'Certificates', 'shield'], null,
   ['triggers', 'Triggers', 'bell'], ['snippets', 'Snippets', 'snippet'],
 ];
 const onOff: [string, string][] = [['on', 'On'], ['off', 'Off']];
@@ -103,6 +103,7 @@ export function SettingsDialog({ first }: { first: string }) {
           {page === 'snippets' && <Snippets />}
           {page === 'keys' && <Keys />}
           {page === 'hosts' && <Hosts />}
+          {page === 'authorities' && <Authorities v={v.authorities} put={(p) => put({ authorities: { ...v.authorities, ...p } })} />}
           {page === 'logins' && <Logins />}
           {page === 'sshkeys' && <SSHKeys />}
           {page === 'vault' && <Passwords minutes={v.vaultLockMin} setMinutes={(vaultLockMin) => put({ vaultLockMin })} />}
@@ -242,6 +243,65 @@ function Keys() {
         );
       })}
     </div>
+  );
+}
+
+const onDay = (t: number) => new Date(t * 1000).toLocaleDateString();
+
+function Authorities({ v, put }: { v: Values['authorities']; put: (p: Partial<Values['authorities']>) => void }) {
+  const [list, setList] = useState<X509Authority[] | null>(null);
+  const [lists, setLists] = useState<RevocationList[]>([]);
+  const [bad, setBad] = useState('');
+  const [path, setPath] = useState(v.lists ?? '');
+  const read = () => void attempt(api.X509Authorities()).then((l) => setList(l ?? []));
+  useEffect(read, []);
+  useEffect(() => {
+    let live = true;
+    setBad('');
+    if (!v.lists) return setLists([]);
+    api.RevocationLists(v.lists).then((l) => live && setLists(l ?? []), (e) => live && (setLists([]), setBad(e.message)));
+    return () => void (live = false);
+  }, [v.lists]);
+  const use = (lists: string) => (setPath(lists), put({ lists: lists.trim() || undefined }));
+  if (!list) return null;
+  return (
+    <>
+      <span className="g">A server with an X.509 certificate needs no question when an authority that you trust has signed it, and it is for the name or address you connect to. All of it is checked on this computer, nothing is fetched.</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><h2 className="h" style={{ flex: 1 }}>Authorities that you trust</h2><Btn icon="plus" onClick={() => void attempt(api.PickFiles('Certificates of authorities', false)).then(async (p) => {
+        if (!p?.[0]) return;
+        const n = await attempt(api.AddX509Authority(p[0]));
+        if (n !== undefined) (toast(n === 0 ? 'You trust it already' : n === 1 ? 'You trust this authority now' : `You trust ${n} more authorities now`), read());
+      })}>Add from a file…</Btn></div>
+      {list.length ? <div className="list" role="list" aria-label="Authorities">
+        {list.map((a) => (
+          <div key={a.id} role="listitem" title={`SHA-256 ${a.id}`}>
+            <span className="cut" style={{ flex: 1 }}>{a.subject}{a.issuer !== a.subject && <span className="g">, signed by {a.issuer}</span>}</span>
+            <span className={a.expired ? 'warn' : 'g'} style={{ whiteSpace: 'nowrap', fontSize: 12.5 }}>{a.expired ? 'expired' : 'until'} {onDay(a.until)}</span>
+            <Btn label={`Forget ${a.subject}`} onClick={() => set({ popup: { kind: 'confirm', title: `Stop trusting ${a.subject}?`, text: 'Servers that it vouches for show their key again at the next connection.', ok: 'Stop trusting it', danger: true, run: () => void attempt(api.ForgetX509Authority(a.id)).then(read) } })}>Forget</Btn>
+          </div>
+        ))}
+      </div> : <span className="g">None yet. PEM, DER and P7B files do.</span>}
+      <Switch on={!!v.system} onChange={(system) => put({ system: system || undefined })}>Also trust the authorities of this computer</Switch>
+      {v.system && <span className="g">These are the ones your organization installed, and the public ones that vouch for websites.</span>}
+      <Head note="The files your authority publishes. They are read again when they change.">Revoked certificates</Head>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+        <Field label="A revocation list, or a folder with .crl files" style={{ flex: 1 }}><input className="f m" value={path} placeholder="None" spellCheck={false} onChange={(e) => setPath(e.target.value)} onBlur={() => path !== (v.lists ?? '') && use(path)} onKeyDown={(e) => e.key === 'Enter' && use(path)} /></Field>
+        <Btn style={{ height: 31 }} onClick={() => void attempt(api.PickFiles('Revocation list', false)).then((p) => p?.[0] && use(p[0]))}>File…</Btn>
+        <Btn style={{ height: 31 }} onClick={() => void attempt(api.PickDir('Folder with revocation lists')).then((p) => p && use(p))}>Folder…</Btn>
+      </div>
+      {bad && <span className="bad">{bad}. Until this works, servers with certificates are refused.</span>}
+      {v.lists && !bad && !lists.length && <span className="warn">There is no revocation list in it.</span>}
+      {lists.length > 0 && <div className="list" role="list" aria-label="Revocation lists">
+        {lists.map((l) => (
+          <div key={l.file} role="listitem">
+            <span className="cut" title={l.file} style={{ flex: 1 }}>{l.issuer ?? l.file}{l.issuer && <span className="g">, {l.entries === 0 ? 'nothing revoked' : l.entries === 1 ? 'one certificate revoked' : `${l.entries.toLocaleString()} certificates revoked`}</span>}</span>
+            {l.problem && <span className={l.issuer ? 'warn' : 'bad'}>{l.issuer ? l.problem : `${l.problem}. Servers with certificates are refused.`}</span>}
+            {l.until && l.issuer && <span className={l.old ? 'warn' : 'g'} style={{ whiteSpace: 'nowrap', fontSize: 12.5 }}>{l.old ? 'the next one was due' : 'next one due'} {onDay(l.until)}</span>}
+          </div>
+        ))}
+      </div>}
+      <Switch on={!!v.needList} onChange={(needList) => put({ needList: needList || undefined })}>Trust a certificate only when a current list covers it and the authorities above it</Switch>
+    </>
   );
 }
 

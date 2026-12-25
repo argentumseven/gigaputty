@@ -112,6 +112,9 @@ type HostKeyQuestion struct {
 	Changed bool     `json:"changed"`
 	Known   []string `json:"known,omitempty"` // previously trusted fingerprints
 	Weak    string   `json:"weak,omitempty"`
+	// Certificate is the X.509 certificate of the server, when it does not
+	// prove enough.
+	Certificate *ServerCertificate `json:"certificate,omitempty"`
 }
 
 // SecretQuestion asks for a password or passphrase.

@@ -92,7 +92,8 @@ type SSHOptions struct {
 	Custom        AlgorithmSet  `json:"custom"`
 	Allow         []string      `json:"allow,omitempty"` // obsolete algorithms accepted for this server
 	IdentityFiles []string      `json:"identityFiles,omitempty"`
-	Certificates  []string      `json:"certificates,omitempty"` // OpenSSH certificates for the keys
+	Certificates  []string      `json:"certificates,omitempty"` // OpenSSH or X.509 certificates for the keys
+	X509          string        `json:"x509,omitempty"`         // "" = the X.509 certificate, then its key alone; only, never
 	StoreKey      string        `json:"storeKey,omitempty"`     // SHA-256 of a certificate in the Windows store
 	SendCodes     bool          `json:"sendCodes,omitempty"`    // answer with one-time codes without asking
 	NoAgent       bool          `json:"noAgent,omitempty"`
@@ -272,6 +273,7 @@ type Settings struct {
 	OverANSI     bool              `json:"overAnsi"` // highlight text the server already colored
 	Logging      LogOptions        `json:"logging"`
 	Algorithms   string            `json:"algorithms"`
+	Authorities  AuthorityOptions  `json:"authorities"`
 	KeepAlive    KeepAlive         `json:"keepAlive"`
 	ConnectSec   int               `json:"connectSec"` // below 0 = until the user stops it
 	CopyOnSelect bool              `json:"copyOnSelect"`
@@ -287,6 +289,13 @@ type Settings struct {
 	Keymap       map[string]string `json:"keymap,omitempty"` // command -> chord
 	WordChars    string            `json:"wordChars"`
 	VaultLockMin int               `json:"vaultLockMin"` // minutes without use, 0 = never
+}
+
+// AuthorityOptions says when an X.509 certificate proves who a server is.
+type AuthorityOptions struct {
+	System   bool   `json:"system,omitempty"`   // believe the authorities of this computer too
+	Lists    string `json:"lists,omitempty"`    // a revocation list, or a folder of them
+	NeedList bool   `json:"needList,omitempty"` // only certificates that a current list covers count
 }
 
 // ConnectSec is how long a server that does not answer is tried for, in seconds.

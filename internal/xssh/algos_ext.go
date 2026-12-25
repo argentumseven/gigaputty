@@ -89,9 +89,9 @@ func init() {
 		InsecureHMACSHA196ETM, InsecureHMACSHA196,
 		InsecureHMACMD5ETM, InsecureHMACMD5, InsecureHMACMD596ETM, InsecureHMACMD596,
 	}
-	supportedHostKeyAlgos = append(supportedHostKeyAlgos, KeyAlgoED448)
+	supportedHostKeyAlgos = append(supportedHostKeyAlgos, KeyAlgoED448, X509AlgoECDSA256, X509AlgoECDSA384, X509AlgoECDSA521, X509AlgoRSA2048)
 	defaultHostKeyAlgos = append(defaultHostKeyAlgos, KeyAlgoED448)
-	insecureHostKeyAlgos = append(insecureHostKeyAlgos, InsecureKeyAlgoDSA)
+	insecureHostKeyAlgos = append(insecureHostKeyAlgos, InsecureKeyAlgoDSA, InsecureX509AlgoRSA)
 	supportedPubKeyAuthAlgos = append(supportedPubKeyAuthAlgos, KeyAlgoED448)
 	defaultPubKeyAuthAlgos = append(defaultPubKeyAuthAlgos, KeyAlgoED448)
 	insecurePubKeyAuthAlgos = append(insecurePubKeyAuthAlgos, InsecureKeyAlgoDSA)

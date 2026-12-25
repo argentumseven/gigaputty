@@ -359,6 +359,7 @@ func keyFormatForAlgorithm(sigAlgo string) string {
 		return CertAlgoRSAv01
 	case KeyAlgoED25519,
 		KeyAlgoED448, InsecureKeyAlgoDSA, // GP
+		X509AlgoECDSA256, X509AlgoECDSA384, X509AlgoECDSA521, X509AlgoRSA2048, InsecureX509AlgoRSA, // GP
 		KeyAlgoSKED25519,
 		KeyAlgoSKECDSA256,
 		KeyAlgoECDSA256,

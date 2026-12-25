@@ -15,6 +15,7 @@ Added files (all end in `_ext.go` so upstream merges stay simple):
 | `ciphers_ext.go` | AES-192/256-CBC, 3DES-CTR, Blowfish, CAST-128, Twofish, DES |
 | `macs_ext.go`, `umac_ext.go` | MD5, RIPEMD-160, SHA-1 EtM and UMAC |
 | `keys_ext.go` | `ssh-dss` and `ssh-ed448` |
+| `x509_ext.go` | keys inside X.509 certificates (RFC 6187) |
 | `disconnect_ext.go` | why the other side ended the connection |
 
 Edits to upstream files are marked with a `GP:` comment.

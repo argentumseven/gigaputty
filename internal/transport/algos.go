@@ -52,7 +52,7 @@ func Algorithms() AlgorithmCatalog {
 func orderHostKeys(in []string) []string {
 	rank := func(n string) int {
 		switch {
-		case strings.Contains(n, "cert"):
+		case strings.Contains(n, "cert"), ssh.IsX509(n):
 			return 9
 		case n == ssh.KeyAlgoED25519:
 			return 0

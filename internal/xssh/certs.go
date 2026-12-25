@@ -549,6 +549,9 @@ func underlyingAlgo(algo string) string {
 	if a, ok := certKeyAlgoNames[algo]; ok {
 		return a
 	}
+	if a, ok := x509Algos[algo]; ok { // GP
+		return a
+	}
 	return algo
 }
 

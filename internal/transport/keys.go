@@ -35,6 +35,7 @@ func loadRaw(path string, passphrase func(retry bool) (string, error)) (any, err
 	if err != nil {
 		return nil, err
 	}
+	data = privatePEM(data)
 	parse := func(pass string) (any, error) {
 		if isPPK(data) {
 			return parsePPK(data, pass)
@@ -56,6 +57,20 @@ func loadRaw(path string, passphrase func(retry bool) (string, error)) (any, err
 		key, err = parse(pass)
 	}
 	return key, err
+}
+
+// privatePEM leaves out what can come before the key in a PEM file, such as its
+// certificate.
+func privatePEM(data []byte) []byte {
+	for rest := data; ; {
+		var b *pem.Block
+		if b, rest = pem.Decode(rest); b == nil {
+			return data
+		}
+		if strings.HasSuffix(b.Type, "PRIVATE KEY") {
+			return pem.EncodeToMemory(b)
+		}
+	}
 }
 
 func needsPassphrase(err error) bool {
@@ -141,7 +156,7 @@ func publicPart(path string, data []byte) ssh.PublicKey {
 		}
 		return nil
 	}
-	_, err := ssh.ParseRawPrivateKey(data)
+	_, err := ssh.ParseRawPrivateKey(privatePEM(data))
 	var pm *ssh.PassphraseMissingError
 	if errors.As(err, &pm) && pm.PublicKey != nil {
 		return pm.PublicKey

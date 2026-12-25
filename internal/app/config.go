@@ -441,6 +441,25 @@ func (a *App) AddAuthority(patterns, key string) error {
 	return a.changed("hosts", a.hosts.AddAuthority(patterns, key))
 }
 
+// X509Authorities may vouch for servers with X.509 certificates.
+func (a *App) X509Authorities() ([]transport.X509Authority, error) { return a.hosts.ListX509() }
+
+// AddX509Authority trusts the authorities in a file, and returns how many were
+// new.
+func (a *App) AddX509Authority(path string) (int, error) {
+	n, err := a.hosts.AddX509(path)
+	return n, a.changed("hosts", err)
+}
+
+func (a *App) ForgetX509Authority(id string) error {
+	return a.changed("hosts", a.hosts.RemoveX509(id))
+}
+
+// RevocationLists tells what a file or folder with such lists holds.
+func (a *App) RevocationLists(path string) ([]transport.RevocationList, error) {
+	return transport.RevocationLists(path)
+}
+
 func (a *App) Algorithms() transport.AlgorithmCatalog       { return transport.Algorithms() }
 func (a *App) SerialPorts() ([]transport.SerialPort, error) { return transport.SerialPorts() }
 func (a *App) PublicKey(path string) (string, error)        { return transport.PublicKeyOf(path) }
