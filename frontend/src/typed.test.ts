@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Typed } from './api';
-import { allowed, clock, fits, groups, once, pieces, withWay, words } from './history';
+import { allowed, clock, fits, groups, once, pieces, withWay, words } from './typed';
 
 const list: Typed[] = [
   { command: 'configure terminal', host: 'sw-01', level: 'enable' },

@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type DeviceHistory, type Typed, type HistoryPlan, type TabInfo } from './api';
 import { copy } from './bridge';
-import { allowed, clock, fits, groups, once, pieces, withWay, words, type Only } from './history';
+import { allowed, clock, fits, groups, once, pieces, withWay, words, type Only } from './typed';
 import { openMenu } from './menu';
 import { focused, get, set, toast, useApp } from './state';
 import { termOf } from './term';
