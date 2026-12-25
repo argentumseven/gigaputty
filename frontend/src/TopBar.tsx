@@ -18,6 +18,8 @@ function layout(w: Workspace, how: L.Arrangement | 'full') {
   setSpace((x) => ({ ...x, full: false, root, focus: x.focus && L.leafOf(root, x.focus) ? x.focus : L.leaves(root)[0].active }));
 }
 
+const takeFocus = (e: HTMLElement | null) => e?.focus();
+
 export function TopBar({ mode }: { mode: Mode }) {
   const s = useApp((x) => x);
   const [pop, setPop] = useState(false);
@@ -69,7 +71,7 @@ export function TopBar({ mode }: { mode: Mode }) {
     </header>
     {pop && (
       <div className="under" style={{ zIndex: 29 }} onPointerDown={(e) => e.target === e.currentTarget && setPop(false)} onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), setPop(false))}>
-        <div className="popover pop" role="group" aria-label="Window theme" style={{ right: 18, top: 62 }}>
+        <div ref={takeFocus} tabIndex={-1} className="popover pop" role="dialog" aria-label="Window theme" style={{ right: 18, top: 62 }}>
           <strong style={{ fontWeight: 600, fontSize: 16 }}>Window theme</strong>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 10 }}>
             {[...themes.map((t) => [t[0], t[1]]), ...s.look.custom.map((c) => [c.id, c.name])].map(([id, n]) => {

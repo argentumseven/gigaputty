@@ -6,6 +6,7 @@ import { Dialogs } from './Dialogs';
 import { FilesPane } from './Files';
 import { HighlightPane } from './Highlighting';
 import { windowFont } from './fonts';
+import { watchKeyboard } from './keyboard';
 import { MenuHost } from './menu';
 import { ServersPane } from './Servers';
 import { Sidebar } from './Sidebar';
@@ -19,6 +20,7 @@ import { Ic, IconBtn, Led } from './ui';
 
 export function App() {
   const s = useApp((x) => x);
+  useEffect(watchKeyboard, []);
   useEffect(() => {
     window.addEventListener('keydown', keys, true);
     const own = (e: MouseEvent) => !(e.target as HTMLElement).closest?.('input,textarea,[contenteditable]') && e.preventDefault();

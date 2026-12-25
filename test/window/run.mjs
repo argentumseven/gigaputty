@@ -13,7 +13,7 @@ const exe = path.resolve(process.argv[3]);
 const out = path.resolve(process.argv[4] ?? 'pictures');
 fs.mkdirSync(out, { recursive: true });
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gigaputty-'));
-const port = 9333;
+const port = 9333; // as in open.sh
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let bad = 0;
 const ok = (what, good, note = '') => {
@@ -92,7 +92,7 @@ const outside = (pid = p.pid) => powershell(`Get-NetTCPConnection -OwningProcess
     fs.rmSync(proof, { force: true });
     press(p.pid, `echo works>${proof}{ENTER}`);
     ok('shipped: it runs what is typed', await until(() => fs.existsSync(proof), 10000));
-    if (!i) screen('s2-shell');
+    screen(`s2-shell-${i + 1}`);
     press(p.pid, '%w');
     await sleep(700);
     if (shells().length) press(p.pid, '{ENTER}'); // asks before it closes a shell that runs
@@ -176,7 +176,12 @@ try {
   ok('Escape closes it', await until(async () => !(await page.getByRole('dialog').count()), 4000));
   press(p.pid, '%t');
   ok('Alt+T opens a shell', await until(async () => (await heads()) > before, 6000));
-  await sleep(1200);
+  await sleep(4000);
+  const has = () => page.evaluate(() => `${document.hasFocus()} ${document.activeElement?.tagName} ${document.activeElement?.className}`);
+  console.log('     the keys go to', await has());
+  press(p.pid, `echo works>${dir.replace(/[~]/g, '{~}')}\\keys.txt{ENTER}`);
+  ok('real keys reach the shell', await until(() => fs.existsSync(file('keys.txt')), 10000), `${await has()}\n${await page.locator('main .xterm-rows, main .xterm').last().innerText().catch(() => '')}`);
+  await shot('07-real-keys');
   press(p.pid, '%w');
   await confirm();
   ok('Alt+W closes it', await until(async () => (await heads()) === before, 6000));
