@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"slices"
 	"strings"
@@ -223,6 +224,7 @@ type SSHConn struct {
 	Client *SSHClient
 	ch     ssh.Channel
 	exit   atomic.Int32
+	over   chan struct{} // closed when the server has closed the channel
 	once   sync.Once
 	missed atomic.Int32
 }
@@ -256,12 +258,13 @@ func openShell(client *SSHClient, o *Options) (*SSHConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &SSHConn{Client: client, ch: ch}
+	c := &SSHConn{Client: client, ch: ch, over: make(chan struct{})}
 	c.exit.Store(-1)
 	go func() {
+		defer close(c.over)
 		for r := range reqs {
 			if r.Type == "exit-status" && len(r.Payload) >= 4 {
-				c.exit.Store(int32(binary.BigEndian.Uint32(r.Payload)))
+				c.exit.Store(int32(binary.BigEndian.Uint32(r.Payload) & math.MaxInt32))
 			}
 			if r.WantReply {
 				r.Reply(false, nil)
@@ -353,7 +356,19 @@ type mergedChannel struct {
 
 func (m mergedChannel) Read(b []byte) (int, error) { return m.r.Read(b) }
 
-func (c *SSHConn) Read(b []byte) (int, error)  { return c.ch.Read(b) }
+// Read waits a moment at the end of the output, because the exit code comes after
+// it. Without the code a shell that has ended looks like a lost connection.
+func (c *SSHConn) Read(b []byte) (int, error) {
+	n, err := c.ch.Read(b)
+	if err == io.EOF {
+		select {
+		case <-c.over:
+		case <-time.After(2 * time.Second):
+		}
+	}
+	return n, err
+}
+
 func (c *SSHConn) Write(b []byte) (int, error) { return c.ch.Write(b) }
 func (c *SSHConn) Info() Info                  { return c.Client.info }
 

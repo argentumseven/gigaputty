@@ -15,13 +15,13 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/argentumseven/gigaputty/internal/disk"
 	"github.com/argentumseven/gigaputty/internal/model"
 	ssh "github.com/argentumseven/gigaputty/internal/xssh"
 	"github.com/argentumseven/gigaputty/internal/xssh/knownhosts"
@@ -67,7 +67,7 @@ func (h *HostStore) files() (out []string) {
 		if f == "" {
 			continue
 		}
-		if _, err := os.Stat(f); err == nil {
+		if _, err := os.Stat(f); !os.IsNotExist(err) {
 			out = append(out, f)
 		}
 	}
@@ -75,8 +75,9 @@ func (h *HostStore) files() (out []string) {
 }
 
 // lookup returns the trusted keys for addr. It reads line by line so that one
-// malformed or unsupported line does not disable host key checking.
-func (h *HostStore) lookup(addr string, key ssh.PublicKey) (trusted bool, known []ssh.PublicKey, revoked bool) {
+// malformed or unsupported line does not disable host key checking. A file that
+// cannot be read is an error, because a changed key would look like a new one.
+func (h *HostStore) lookup(addr string, key ssh.PublicKey) (trusted bool, known []ssh.PublicKey, revoked bool, failed error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		host, port = addr, "22"
@@ -90,7 +91,7 @@ func (h *HostStore) lookup(addr string, key ssh.PublicKey) (trusted bool, known 
 	for _, f := range h.files() {
 		cb, err := h.callback(f)
 		if err != nil {
-			continue
+			return false, nil, false, fmt.Errorf("the known hosts cannot be read: %w", err)
 		}
 		err = cb(net.JoinHostPort(host, port), remote, probe)
 		var ke *knownhosts.KeyError
@@ -106,14 +107,14 @@ func (h *HostStore) lookup(addr string, key ssh.PublicKey) (trusted bool, known 
 			}
 		}
 	}
-	return trusted, known, revoked
+	return trusted, known, revoked, nil
 }
 
 func (h *HostStore) callback(file string) (ssh.HostKeyCallback, error) {
 	if cb, err := knownhosts.New(file); err == nil {
 		return cb, nil
 	}
-	data, err := os.ReadFile(file)
+	data, err := disk.Read(file)
 	if err != nil {
 		return nil, err
 	}
@@ -144,22 +145,13 @@ func (h *HostStore) append(addr string, key ssh.PublicKey) error {
 }
 
 func (h *HostStore) appendLine(line string) error {
-	if err := os.MkdirAll(filepath.Dir(h.Path), 0o700); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(h.Path, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return err
-	}
-	// A file that was edited by hand may lack the last line break.
-	if st, err := f.Stat(); err == nil && st.Size() > 0 {
-		last := []byte{0}
-		if _, err := f.ReadAt(last, st.Size()-1); err == nil && last[0] != '\n' {
-			line = "\n" + line
+	return disk.Update(h.Path, func(old []byte) ([]byte, error) {
+		// A file that was edited by hand may lack the last line break.
+		if len(old) > 0 && old[len(old)-1] != '\n' {
+			old = append(old, '\n')
 		}
-	}
-	_, err = fmt.Fprintln(f, line)
-	return errors.Join(err, f.Close())
+		return append(append(old, line...), '\n'), nil
+	})
 }
 
 // Add stores a line of a known_hosts file, unless it is there already. A key
@@ -174,7 +166,10 @@ func (h *HostStore) Add(line string) error {
 		if _, _, err := net.SplitHostPort(host); err != nil {
 			addr = net.JoinHostPort(strings.Trim(host, "[]"), "22")
 		}
-		trusted, known, revoked := h.lookup(addr, key)
+		trusted, known, revoked, err := h.lookup(addr, key)
+		if err != nil {
+			return err
+		}
 		if trusted {
 			continue
 		}
@@ -197,39 +192,32 @@ func (h *HostStore) forget(addr string) error {
 func (h *HostStore) rewrite(keep func(line int, hosts []string) bool) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	data, err := os.ReadFile(h.Path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
+	if _, err := os.Stat(h.Path); os.IsNotExist(err) {
+		return nil
+	}
+	return disk.Update(h.Path, func(old []byte) ([]byte, error) {
+		var out bytes.Buffer
+		for i, line := range strings.SplitAfter(string(old), "\n") {
+			if _, hosts, _, _, _, err := ssh.ParseKnownHosts([]byte(line)); err == nil && !keep(i+1, hosts) {
+				continue
+			}
+			out.WriteString(line)
 		}
-		return err
-	}
-	var out bytes.Buffer
-	for i, line := range strings.SplitAfter(string(data), "\n") {
-		if _, hosts, _, _, _, err := ssh.ParseKnownHosts([]byte(line)); err == nil && !keep(i+1, hosts) {
-			continue
-		}
-		out.WriteString(line)
-	}
-	tmp := h.Path + ".tmp"
-	if err := os.WriteFile(tmp, out.Bytes(), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, h.Path)
+		return out.Bytes(), nil
+	})
 }
 
 // List returns our own entries.
 func (h *HostStore) List() ([]KnownHost, error) {
-	f, err := os.Open(h.Path)
+	data, err := disk.Read(h.Path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return []KnownHost{}, nil
 		}
 		return nil, err
 	}
-	defer f.Close()
 	out := []KnownHost{}
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(nil, 1<<20)
 	for n := 1; sc.Scan(); n++ {
 		marker, hosts, key, _, _, err := ssh.ParseKnownHosts(sc.Bytes())
@@ -353,10 +341,13 @@ func (h *HostStore) check(ctx context.Context, o *Options, addr string, key ssh.
 	var shown *ServerCertificate
 	if x, ok := key.(*ssh.X509Key); ok {
 		key = x.Key()
-		if _, _, revoked := h.lookup(addr, key); revoked {
+		_, _, revoked, err := h.lookup(addr, key)
+		if err != nil {
+			return err
+		}
+		if revoked {
 			return errKeyRevoked
 		}
-		var err error
 		if shown, err = h.checkX509(o.Settings, addr, x); err != nil {
 			return err
 		}
@@ -365,16 +356,27 @@ func (h *HostStore) check(ctx context.Context, o *Options, addr string, key ssh.
 		}
 	}
 	if cert, ok := key.(*ssh.Certificate); ok {
-		if _, _, revoked := h.lookup(addr, cert.SignatureKey); revoked {
+		_, _, revoked, err := h.lookup(addr, cert.SignatureKey)
+		if err != nil {
+			return err
+		}
+		if revoked {
 			return errors.New("the authority behind the server's host key is marked as revoked")
 		}
-		_, _, revoked := h.lookup(addr, cert.Key)
-		if trusted, _, _ := h.lookup(addr, key); trusted && !revoked {
+		if _, _, revoked, err = h.lookup(addr, cert.Key); err != nil {
+			return err
+		}
+		if trusted, _, _, err := h.lookup(addr, key); err != nil {
+			return err
+		} else if trusted && !revoked {
 			return nil
 		}
 		key = cert.Key // without a trusted authority only the key itself counts
 	}
-	trusted, known, revoked := h.lookup(addr, key)
+	trusted, known, revoked, err := h.lookup(addr, key)
+	if err != nil {
+		return err
+	}
 	if revoked {
 		return errKeyRevoked
 	}
@@ -415,7 +417,7 @@ func (h *HostStore) check(ctx context.Context, o *Options, addr string, key ssh.
 // preferKnown moves the algorithms of already trusted keys to the front, so a
 // server with several keys presents the one that can be verified.
 func (h *HostStore) preferKnown(settings *model.Settings, addr string, algos []string) []string {
-	_, known, _ := h.lookup(addr, nil)
+	_, known, _, _ := h.lookup(addr, nil) // check tells what is wrong
 	signed, x509 := h.hasAuthority(), h.usesX509(settings)
 	if len(known) == 0 && !signed && !x509 {
 		return algos

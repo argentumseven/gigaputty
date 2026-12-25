@@ -29,6 +29,7 @@ type device struct {
 	mu   sync.Mutex
 	seen [][2]string
 	port int
+	end  func(net.Conn, ssh.Channel) // instead of an echo
 }
 
 func startDevice(t *testing.T, cfg ssh.ServerConfig, good string) *device {
@@ -77,6 +78,10 @@ func startDevice(t *testing.T, cfg ssh.ServerConfig, good string) *device {
 							q.Reply(true, nil)
 						}
 					}()
+					if d.end != nil {
+						go d.end(nc, c)
+						continue
+					}
 					go io.Copy(c, c)
 				}
 			}()
@@ -224,6 +229,52 @@ func TestReasons(t *testing.T) {
 		if _, err = Open(context.Background(), o); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v", text, err)
 		}
+	}
+}
+
+// The exit code comes after the end of the output, sometimes a good deal later.
+func TestExitStatus(t *testing.T) {
+	code := ssh.Marshal(struct{ N uint32 }{3})
+	for name, x := range map[string]struct {
+		end  func(net.Conn, ssh.Channel)
+		want int
+		most time.Duration
+	}{
+		"later": {func(_ net.Conn, c ssh.Channel) {
+			c.CloseWrite()
+			time.Sleep(300 * time.Millisecond)
+			c.SendRequest("exit-status", false, code)
+			c.Close()
+		}, 3, time.Second},
+		"before": {func(_ net.Conn, c ssh.Channel) {
+			c.SendRequest("exit-status", false, code)
+			c.CloseWrite()
+			c.Close()
+		}, 3, time.Second},
+		"never":  {func(_ net.Conn, c ssh.Channel) { c.CloseWrite(); c.Close() }, -1, time.Second},
+		"silent": {func(_ net.Conn, c ssh.Channel) { c.CloseWrite() }, -1, 4 * time.Second},
+		"lost":   {func(n net.Conn, _ ssh.Channel) { n.Close() }, -1, time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := startDevice(t, ssh.ServerConfig{}, "right")
+			d.end = func(n net.Conn, c ssh.Channel) {
+				time.Sleep(100 * time.Millisecond) // the shell is on its way
+				x.end(n, c)
+			}
+			o, p := quick(t, d, "admin")
+			p.secret = "right"
+			c, err := Open(context.Background(), o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			start := time.Now()
+			io.Copy(io.Discard, c)
+			if got := c.(Exiter).ExitStatus(); got != x.want || time.Since(start) > x.most {
+				t.Errorf("%d after %v", got, time.Since(start))
+			}
+		})
 	}
 }
 

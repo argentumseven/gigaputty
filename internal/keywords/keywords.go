@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/argentumseven/gigaputty/internal/disk"
 	"github.com/argentumseven/gigaputty/internal/rx"
 )
 
@@ -183,7 +184,7 @@ func (l *Library) Dir() string { return l.dir }
 
 func (l *Library) load() customization {
 	var c customization
-	if data, err := os.ReadFile(l.cfg); err == nil {
+	if data, err := disk.Read(l.cfg); err == nil {
 		json.Unmarshal(data, &c)
 	}
 	if c.Palette == nil {
@@ -211,18 +212,12 @@ func (l *Library) store(c customization) error {
 	if err != nil {
 		return err
 	}
-	return writeFile(l.cfg, data)
-}
-
-func writeFile(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return disk.Update(l.cfg, func(old []byte) ([]byte, error) {
+		if len(old) > 0 && !json.Valid(old) { // load took it for empty
+			return nil, fmt.Errorf("%s has a mistake in it, correct it or delete it first", l.cfg)
+		}
+		return data, nil
+	})
 }
 
 // get returns a set without overrides.
@@ -409,7 +404,7 @@ func (l *Library) SaveRule(set string, r Rule) (string, error) {
 		} else {
 			s.Rules[i] = r
 		}
-		return r.ID, writeFile(filepath.Join(l.dir, set+".ini"), Format(s))
+		return r.ID, disk.Write(filepath.Join(l.dir, set+".ini"), Format(s))
 	}
 	if i < 0 {
 		if k := has(c.Added[set], r.ID); k >= 0 {
@@ -446,7 +441,7 @@ func (l *Library) DeleteRule(set, rule string) error {
 	is := func(r Rule) bool { return r.ID == rule }
 	if !s.Builtin {
 		s.Rules = slices.DeleteFunc(s.Rules, is)
-		return writeFile(filepath.Join(l.dir, set+".ini"), Format(s))
+		return disk.Write(filepath.Join(l.dir, set+".ini"), Format(s))
 	}
 	c := l.load()
 	c.Added[set] = slices.DeleteFunc(c.Added[set], is)
@@ -527,7 +522,7 @@ func (l *Library) Save(s Set) (string, error) {
 	if !validID(s.ID) {
 		return "", fmt.Errorf("invalid set name %q", s.ID)
 	}
-	return s.ID, writeFile(filepath.Join(l.dir, s.ID+".ini"), Format(&s))
+	return s.ID, disk.Write(filepath.Join(l.dir, s.ID+".ini"), Format(&s))
 }
 
 func (l *Library) freeID(base string) string {

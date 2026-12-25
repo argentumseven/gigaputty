@@ -230,7 +230,6 @@ func TestSSHShell(t *testing.T) {
 		t.Errorf("expected a post-quantum, non-weak connection: %+v", info)
 	}
 	io.Copy(io.Discard, c)
-	time.Sleep(100 * time.Millisecond)
 	if st := c.(*SSHConn).ExitStatus(); st != 7 {
 		t.Errorf("exit status %d", st)
 	}

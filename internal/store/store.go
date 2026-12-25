@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/argentumseven/gigaputty/internal/disk"
 	"github.com/argentumseven/gigaputty/internal/model"
 )
 
@@ -67,7 +68,7 @@ func NewID() string {
 }
 
 func read[T any](s *Store, name string, v *T) error {
-	data, err := os.ReadFile(filepath.Join(s.Dir, name))
+	data, err := disk.Read(filepath.Join(s.Dir, name))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -81,7 +82,7 @@ func read[T any](s *Store, name string, v *T) error {
 }
 
 func update[T any](s *Store, name string, v *T, fn func() error) error {
-	return UpdateFile(filepath.Join(s.Dir, name), func(old []byte) ([]byte, error) {
+	return disk.Update(filepath.Join(s.Dir, name), func(old []byte) ([]byte, error) {
 		if old != nil {
 			// A damaged file is kept for inspection, never overwritten silently.
 			if err := json.Unmarshal(bytes.TrimPrefix(old, []byte("\xef\xbb\xbf")), v); err != nil {
