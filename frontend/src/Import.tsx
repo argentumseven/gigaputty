@@ -33,7 +33,7 @@ export const loginSteps = [
   { expect: String.raw`(?i)pass(word|code): *$`, send: String.raw`{{password}}\r`, timeoutSec: 30 },
 ];
 
-export const proxyKinds: [string, string][] = [['socks5', 'SOCKS 5'], ['socks4', 'SOCKS 4'], ['http', 'HTTP']];
+export const proxyKinds: [string, string][] = [['socks5', 'SOCKS 5'], ['socks4', 'SOCKS 4'], ['http', 'HTTP'], ['https', 'HTTPS']];
 const same = (a: Button[], b: Button[]) => a.length === b.length && a.every((x, i) => x.label === b[i].label && x.value === b[i].value);
 
 const box = { border: '1px solid var(--line)', borderRadius: 'min(var(--r),7px)', flex: 'none' } as const;
@@ -147,7 +147,7 @@ export function ImportDialog() {
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             <Field label="Kind" style={{ flex: '0 0 110px' }}><Select value={v.kind ?? 'socks5'} options={proxyKinds} onChange={(kind) => up({ kind })} /></Field>
             <Field label="Address" style={{ flex: '1 1 180px' }}><Text mono value={v.host ?? ''} onChange={(host) => up({ host: host.trim() })} /></Field>
-            <Field label="Port" style={{ flex: '0 0 80px' }}><Text mono value={v.port ? String(v.port) : ''} placeholder={v.kind === 'http' ? '8080' : '1080'} onChange={(t) => up({ port: +t.replace(/\D/g, '') || undefined })} /></Field>
+            <Field label="Port" style={{ flex: '0 0 80px' }}><Text mono value={v.port ? String(v.port) : ''} placeholder={{ http: '8080', https: '443' }[v.kind ?? ''] ?? '1080'} onChange={(t) => up({ port: +t.replace(/\D/g, '') || undefined })} /></Field>
             <Field label="User name, if any" style={{ flex: '1 1 130px' }}><Text mono value={v.username ?? ''} onChange={(username) => up({ username })} /></Field>
           </div>
         </section>;

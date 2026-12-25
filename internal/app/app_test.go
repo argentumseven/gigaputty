@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +18,7 @@ import (
 	"github.com/argentumseven/gigaputty/internal/importer"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/policy"
+	"github.com/argentumseven/gigaputty/internal/sshdtest"
 	"github.com/argentumseven/gigaputty/internal/transport"
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
@@ -187,23 +187,7 @@ func sshd(t *testing.T, options ...string) model.Session {
 			t.Fatal(err)
 		}
 	}
-	l, _ := net.Listen("tcp", "127.0.0.1:0")
-	port := l.Addr().(*net.TCPAddr).Port
-	l.Close()
-	conf := filepath.Join(dir, "conf")
-	os.WriteFile(conf, fmt.Appendf(nil, "HostKey %s\nAuthorizedKeysFile %s.pub\nStrictModes no\nUsePAM no\nPidFile none\nListenAddress 127.0.0.1\nSubsystem sftp internal-sftp\n%s\n", host, id, strings.Join(options, "\n")), 0o600)
-	cmd := exec.Command(bin, "-D", "-f", conf, "-p", fmt.Sprint(port))
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
-	for range 100 {
-		if c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
-			c.Close()
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	port := sshdtest.Start(t, bin, fmt.Sprintf("HostKey %s\nAuthorizedKeysFile %s.pub\nStrictModes no\nUsePAM no\nPidFile none\nListenAddress 127.0.0.1\nSubsystem sftp internal-sftp\n%s\n", host, id, strings.Join(options, "\n")))
 	user := os.Getenv("USER")
 	if user == "" {
 		user = "root"

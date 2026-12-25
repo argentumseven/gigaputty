@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"os/user"
@@ -20,6 +19,7 @@ import (
 	"github.com/argentumseven/gigaputty/internal/fido"
 	"github.com/argentumseven/gigaputty/internal/fido/softkey"
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/sshdtest"
 	"github.com/argentumseven/gigaputty/internal/transport"
 	ssh "github.com/argentumseven/gigaputty/internal/xssh"
 )
@@ -92,39 +92,8 @@ func sshd(t *testing.T, extra string) (port int, allowed string) {
 		t.Fatal(err)
 	}
 	allowed = filepath.Join(dir, "allowed")
-	conf := filepath.Join(dir, "conf")
-	os.WriteFile(conf, fmt.Appendf(nil, "HostKey %s\nAuthorizedKeysFile %s\nStrictModes no\nUsePAM no\nPidFile none\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nLogLevel VERBOSE\n%s\n", host, allowed, extra), 0o600)
-	if os.Geteuid() == 0 {
-		os.MkdirAll("/run/sshd", 0o755)
-	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port = l.Addr().(*net.TCPAddr).Port
-	l.Close()
-	var log strings.Builder
-	cmd := exec.Command(path, "-D", "-e", "-f", conf, "-o", "ListenAddress=127.0.0.1", "-p", fmt.Sprint(port))
-	cmd.Stderr = &log
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		cmd.Process.Kill()
-		cmd.Wait()
-		if t.Failed() {
-			t.Log(log.String())
-		}
-	})
-	for range 100 {
-		if c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
-			c.Close()
-			return port, allowed
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatal("the server does not start: ", log.String())
-	return
+	port = sshdtest.Start(t, path, fmt.Sprintf("HostKey %s\nAuthorizedKeysFile %s\nStrictModes no\nUsePAM no\nPidFile none\nListenAddress 127.0.0.1\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nLogLevel VERBOSE\n%s\n", host, allowed, extra))
+	return port, allowed
 }
 
 func me(t *testing.T) string {

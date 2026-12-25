@@ -1,7 +1,6 @@
 package transport
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -19,10 +18,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/sshdtest"
 )
 
 type fakePrompter struct {
@@ -147,27 +148,7 @@ func startSSHD(t *testing.T, extra string) (port int, identity string) {
 		t.Fatal(err)
 	}
 	conf := fmt.Sprintf("HostKey %s\nAuthorizedKeysFile %s.pub\nStrictModes no\nUsePAM no\nPidFile none\nListenAddress 127.0.0.1\nSubsystem sftp internal-sftp\n%s\n", host, identity, extra)
-	cfg := filepath.Join(dir, "conf")
-	os.WriteFile(cfg, []byte(conf), 0o600)
-	if os.Geteuid() == 0 {
-		os.MkdirAll("/run/sshd", 0o755)
-	}
-	port = freePort(t)
-	cmd := exec.Command(sshd, "-D", "-e", "-f", cfg, "-p", fmt.Sprint(port))
-	var log bytes.Buffer
-	cmd.Stderr = &log
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		cmd.Process.Kill()
-		cmd.Wait()
-		if t.Failed() {
-			t.Logf("sshd: %s", log.String())
-		}
-	})
-	waitPort(t, port)
-	return port, identity
+	return sshdtest.Start(t, sshd, conf), identity
 }
 
 func options(t *testing.T, s model.Session) (*Options, *fakePrompter) {
@@ -342,7 +323,7 @@ func TestJumpAndForwards(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, kind := range []string{"socks5", "socks4"} {
-		d := proxyDialer(model.ProxyOptions{Kind: kind, Host: "127.0.0.1", Port: dp}, "", directDial)
+		d := proxyDialer(model.ProxyOptions{Kind: kind, Host: "127.0.0.1", Port: dp}, "", directDial, nil)
 		for _, host := range []string{"127.0.0.1", "localhost"} {
 			if s := get(d(ctx, net.JoinHostPort(host, webPort))); !strings.HasSuffix(s, "hello") {
 				t.Errorf("%s via %s: %q", host, kind, s)
@@ -446,7 +427,7 @@ func TestHTTPProxy(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	po := model.ProxyOptions{Kind: "http", Host: host, Port: pn, Username: "u"}
-	c, err := proxyDialer(po, "secret", directDial)(ctx, target.Listener.Addr().String())
+	c, err := proxyDialer(po, "secret", directDial, nil)(ctx, target.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,8 +436,62 @@ func TestHTTPProxy(t *testing.T) {
 	if b, _ := io.ReadAll(c); !strings.HasSuffix(string(b), "hello") {
 		t.Errorf("got %q", b)
 	}
-	if _, err := proxyDialer(po, "wrong", directDial)(ctx, target.Listener.Addr().String()); err == nil {
+	if _, err := proxyDialer(po, "wrong", directDial, nil)(ctx, target.Listener.Addr().String()); err == nil {
 		t.Error("wrong proxy password accepted")
+	}
+}
+
+// The password of an HTTPS proxy is only sent once its certificate is trusted.
+func TestHTTPSProxy(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "hello") }))
+	defer target.Close()
+	var asked atomic.Int32
+	proxy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		if u, p, _ := parseProxyAuth(r); u != "u" || p != "secret" {
+			w.WriteHeader(407)
+			return
+		}
+		up, _ := net.Dial("tcp", r.Host)
+		c, _, _ := w.(http.Hijacker).Hijack()
+		fmt.Fprint(c, "HTTP/1.1 200 OK\r\n\r\n")
+		pipe(c, up)
+	}))
+	defer proxy.Close()
+	host, port, _ := net.SplitHostPort(proxy.Listener.Addr().String())
+	pn, _ := strconv.Atoi(port)
+	th, tp, _ := net.SplitHostPort(target.Listener.Addr().String())
+	tn, _ := strconv.Atoi(tp)
+	s := model.Session{ID: "p", Protocol: model.ProtoRaw, Host: th, Port: tn, Proxy: model.ProxyOptions{Kind: "https", Host: host, Port: pn, Username: "u"}}
+	o, p := options(t, s)
+	p.secret = "secret"
+	o.ClearPassword = func() error { return errors.New("passwords without encryption are turned off") }
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	p.host = Decision("")
+	if _, err := dialTCP(ctx, o); err == nil || asked.Load() != 0 {
+		t.Fatalf("%v, the proxy got %d requests before it was trusted", err, asked.Load())
+	}
+	p.host = Always
+	c, err := dialTCP(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	fmt.Fprint(c, "GET / HTTP/1.0\r\n\r\n")
+	if b, _ := io.ReadAll(c); !strings.HasSuffix(string(b), "hello") {
+		t.Errorf("got %q", b)
+	}
+	// Those without encryption get no password where that is turned off.
+	for _, kind := range []string{"http", "socks5"} {
+		o.Session.Proxy.Kind = kind
+		if _, err := dialTCP(ctx, o); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+			t.Errorf("%s: %v", kind, err)
+		}
+	}
+	o.Session.Proxy.Username = ""
+	if _, err := buildDialer(ctx, o); err != nil {
+		t.Errorf("without a password: %v", err)
 	}
 }
 

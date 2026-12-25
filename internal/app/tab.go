@@ -295,6 +295,7 @@ func (a *App) options(s *model.Session, g *model.Settings, p *prompter, got *syn
 	a.credential(s)
 	return &transport.Options{
 		Session: s, Settings: g, Cols: 80, Rows: 24, Prompter: p, Secrets: secrets{a.vault, a, p.tab, got}, Hosts: a.hosts, StrongOnly: a.allowed("oldEncryption") != nil,
+		ClearPassword: func() error { return a.allowed("insecureProtocols") },
 		Lookup: func(ref string) *model.Session {
 			hop, err := a.session(ref)
 			if err != nil {

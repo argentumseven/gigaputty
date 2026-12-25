@@ -36,8 +36,10 @@ func TestLocalShell(t *testing.T) {
 			t.Errorf("size: %q", out)
 		}
 	} else {
-		fmt.Fprint(c, "stty size; echo $TERM-ok\r")
-		if out := readUntil(t, c, "xterm-256color-ok"); !strings.Contains(out, "30 100") {
+		// The old shell of macOS writes back the size that it has just read when it
+		// is about to show its prompt, so the change has to come after that.
+		fmt.Fprint(c, "PS1='rea''dy '; stty size; echo $TERM-ok\r")
+		if out := readUntil(t, c, "xterm-256color-ok\r\nready "); !strings.Contains(out, "30 100") {
 			t.Errorf("size: %q", out)
 		}
 	}

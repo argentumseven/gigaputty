@@ -272,11 +272,12 @@ export function SessionDialog({ first }: { first: Session }) {
               <Field label="Kind" style={{ flex: '0 0 120px' }}><Select label="Kind of proxy" value={x.proxy.kind ?? ''} options={[['', 'None'], ...proxyKinds]} onChange={(kind) => up({ proxy: kind ? { ...x.proxy, kind } : {} })} /></Field>
               {x.proxy.kind && <>
                 <Field label="Address" style={{ flex: '1 1 160px' }}><Text mono value={x.proxy.host ?? ''} onChange={(host) => up({ proxy: { ...x.proxy, host: host.trim() } })} /></Field>
-                <Field label="Port" style={{ flex: '0 0 86px' }}><Text mono value={x.proxy.port ? String(x.proxy.port) : ''} placeholder={x.proxy.kind === 'http' ? '8080' : '1080'} onChange={(p) => up({ proxy: { ...x.proxy, port: +p.replace(/\D/g, '') || undefined } })} /></Field>
+                <Field label="Port" style={{ flex: '0 0 86px' }}><Text mono value={x.proxy.port ? String(x.proxy.port) : ''} placeholder={{ http: '8080', https: '443' }[x.proxy.kind] ?? '1080'} onChange={(p) => up({ proxy: { ...x.proxy, port: +p.replace(/\D/g, '') || undefined } })} /></Field>
                 <Field label="User" style={{ flex: '1 1 100px' }}><Text mono value={x.proxy.username ?? ''} onChange={(username) => up({ proxy: { ...x.proxy, username } })} /></Field>
                 {x.proxy.kind !== 'socks4' && x.proxy.username && <Field label="Password" style={{ flex: '1 1 100px' }}><Text type="password" value={secrets.proxy ?? ''} placeholder={has.proxy && secrets.proxy === undefined ? 'Saved' : ''} onChange={(proxy) => secret({ proxy })} /></Field>}
               </>}
             </div>
+            {x.proxy.username && ['http', 'socks5'].includes(x.proxy.kind ?? '') && <span className="warn">This kind of proxy gets its password without encryption. HTTPS encrypts it, if the proxy offers that.</span>}
             <Head note="Some firewalls and devices drop connections that are idle.">Keep the connection open</Head>
             <div style={row}>
               <Field label="When it is idle" style={{ flex: '1 1 180px' }}><Select label="When it is idle" value={x.keepAlive.seconds ? String(x.keepAlive.seconds) : ''} options={[inherit, ['30', 'Send something every 30 s'], ['60', 'Every minute'], ['300', 'Every 5 minutes'], ['-1', 'Do nothing']]} onChange={(n) => up({ keepAlive: { ...x.keepAlive, seconds: +n || undefined } })} /></Field>

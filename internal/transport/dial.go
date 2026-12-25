@@ -31,15 +31,21 @@ func buildDialer(ctx context.Context, o *Options) (dialFunc, error) {
 		via = o.resolveJump(strings.TrimSpace(j[0])) // the way to the first jump host is its own
 	}
 	if p := via.Proxy; p.Kind != "" {
+		if p.Username != "" && (p.Kind == "http" || p.Kind == "socks5") && o.ClearPassword != nil {
+			if err := o.ClearPassword(); err != nil {
+				return nil, Failure{fmt.Sprintf("The proxy %s would get the password without encryption: %s. Use a proxy of the kind HTTPS.", p.Host, strings.TrimSuffix(err.Error(), ".")), err}
+			}
+		}
+		secure := func(c net.Conn) (net.Conn, error) { return secureProxy(ctx, o, p, c) }
 		pw, known := o.Secrets.Get(ProxyKey(via))
 		if known || p.Username == "" || p.Kind == "socks4" {
-			d = proxyDialer(p, pw, d)
+			d = proxyDialer(p, pw, d, secure)
 		} else {
 			pw, save, err := o.Prompter.Secret(ctx, SecretQuestion{Title: "Sign in to the proxy " + p.Host, Prompt: "Password for " + p.Username, CanSave: true})
 			if err != nil {
 				return nil, err
 			}
-			through := proxyDialer(p, pw, d)
+			through := proxyDialer(p, pw, d, secure)
 			d = func(ctx context.Context, addr string) (net.Conn, error) {
 				c, err := through(ctx, addr)
 				if err == nil && save {
@@ -126,16 +132,36 @@ func (o *Options) resolveJump(ref string) *model.Session {
 	return s
 }
 
-func proxyDialer(p model.ProxyOptions, password string, base dialFunc) dialFunc {
+func proxyPort(p model.ProxyOptions) int {
+	switch {
+	case p.Port != 0:
+		return p.Port
+	case p.Kind == "http":
+		return 8080
+	case p.Kind == "https":
+		return 443
+	}
+	return 1080
+}
+
+// secureProxy encrypts the way to a proxy. Its certificate is checked like the
+// one of a server, and nothing obsolete is used.
+func secureProxy(ctx context.Context, o *Options, p model.ProxyOptions, c net.Conn) (net.Conn, error) {
+	to := *o
+	to.Session = &model.Session{Protocol: model.ProtoRaw, Host: p.Host, Port: proxyPort(p)}
+	to.Prepare, to.Signers = nil, nil
+	c.SetDeadline(time.Time{}) // somebody may have to look at the certificate
+	s, err := TLSClient(ctx, &to, c)
+	if err != nil {
+		return nil, err
+	}
+	s.SetDeadline(time.Now().Add(o.handshakeTimeout()))
+	return s, nil
+}
+
+func proxyDialer(p model.ProxyOptions, password string, base dialFunc, secure func(net.Conn) (net.Conn, error)) dialFunc {
 	return func(ctx context.Context, addr string) (net.Conn, error) {
-		port := p.Port
-		if port == 0 {
-			port = 1080
-			if p.Kind == "http" {
-				port = 8080
-			}
-		}
-		c, err := base(ctx, net.JoinHostPort(p.Host, strconv.Itoa(port)))
+		c, err := base(ctx, net.JoinHostPort(p.Host, strconv.Itoa(proxyPort(p))))
 		if err != nil {
 			return nil, fmt.Errorf("proxy: %w", err)
 		}
@@ -150,11 +176,18 @@ func proxyDialer(p model.ProxyOptions, password string, base dialFunc) dialFunc 
 			err = socks4Connect(c, addr, p.Username)
 		case "http":
 			out, err = httpConnect(c, addr, p.Username, password)
+		case "https":
+			if out, err = secure(c); err == nil {
+				out, err = httpConnect(out, addr, p.Username, password)
+			}
 		default:
 			err = fmt.Errorf("unknown proxy type %q", p.Kind)
 		}
 		if err != nil {
 			c.Close()
+			if errors.Is(err, ErrCanceled) {
+				return nil, err
+			}
 			return nil, fmt.Errorf("proxy: %w", err)
 		}
 		c.SetDeadline(time.Time{})

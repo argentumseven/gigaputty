@@ -72,6 +72,9 @@ type Options struct {
 	Allowed func(s *model.Session, algorithms []string)
 	// StrongOnly refuses obsolete encryption, whatever the session says.
 	StrongOnly bool
+	// ClearPassword is asked before a password goes over the network without
+	// encryption, which only some proxies need. It may be nil.
+	ClearPassword func() error
 }
 
 // forever is how long a connection is tried for that has no time limit.

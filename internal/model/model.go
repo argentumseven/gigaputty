@@ -150,7 +150,7 @@ type LocalOptions struct {
 }
 
 type ProxyOptions struct {
-	Kind     string `json:"kind,omitempty"` // "", socks5, socks4, http
+	Kind     string `json:"kind,omitempty"` // "", socks5, socks4, http, https (http inside of TLS)
 	Host     string `json:"host,omitempty"`
 	Port     int    `json:"port,omitempty"`
 	Username string `json:"username,omitempty"`
