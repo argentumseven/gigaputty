@@ -133,17 +133,10 @@ export function Ribbon({ bar, unlocked, lines = 0, selected, onSelect, onChange 
   const show = (i: number) => per && Math.floor(i / per) !== page && set((x) => ({ barPage: { ...x.barPage, [bar.id]: Math.floor(i / per) } }));
   useEffect(() => void (lines && s.barPages !== pages && set({ barPages: pages })), [pages, lines, s.barPages]);
   useEffect(() => void (unlocked && selected >= 0 && show(selected)), [unlocked, selected, list.length]);
-  // It moves to its place at once when something else than the page has changed.
-  const was = useRef('');
-  useLayoutEffect(() => {
-    if (!lines) return;
-    const same = was.current === `${bar.id} ${per}`;
-    was.current = `${bar.id} ${per}`;
-    box.current!.scrollTo({ top: page * lines * (high + gap), behavior: same && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant' });
-  }, [page, per, bar.id, lines]);
   const empty = per ? pages * per - list.length : 0; // so that the last page is a whole one
   return (
-    <div ref={box} role="toolbar" aria-label={`${bar.name} buttons`} className="ribbon" style={{ gridTemplateColumns: `repeat(${cols || 1},minmax(0,1fr))`, ...(lines && { height: lines * (high + gap) - gap, overflow: 'hidden' }) }}>
+    <div ref={box} role="toolbar" aria-label={`${bar.name} buttons`} style={{ flex: 1, minWidth: 0, ...(lines && { height: lines * (high + gap) - gap, overflow: 'clip' }) }}>
+      <div key={bar.id} className="ribbon" style={{ gridTemplateColumns: `repeat(${cols || 1},minmax(0,1fr))`, transform: page ? `translateY(${-page * lines * (high + gap)}px)` : undefined }}>
       {list.map((b, i) => {
         const c = b.action === 'command' ? commands.find((x) => x.id === b.value) : undefined;
         const on = !unlocked && !!c?.on?.(t, s);
@@ -163,7 +156,7 @@ export function Ribbon({ bar, unlocked, lines = 0, selected, onSelect, onChange 
               line, { name: 'Add a button here…', icon: 'plus', run: () => void saveAndOpen({ ...bar, buttons: [...list.slice(0, i + 1), freshButton(), ...list.slice(i + 1)] }, i + 1) },
             ]);
           }}
-          onFocus={() => show(i)} onClick={() => (unlocked ? onSelect(i) : void press(b))}
+          onFocus={() => drag === null && show(i)} onClick={() => (unlocked ? onSelect(i) : void press(b))}
           onDoubleClick={() => unlocked && set({ dialog: { kind: 'buttons', bar: bar.id, button: b.id } })}
           onDragStart={(e) => (e.dataTransfer.setData('text/plain', b.label), (e.dataTransfer.effectAllowed = 'move'), setDrag(i), onSelect(i))}
           onDragEnter={() => {
@@ -184,6 +177,7 @@ export function Ribbon({ bar, unlocked, lines = 0, selected, onSelect, onChange 
       })}
       {Array.from({ length: list.length ? empty : 0 }, (_, i) => <i key={i} aria-hidden="true" className={unlocked ? 'free' : ''} />)}
       {!list.length && <span className="g" style={{ lineHeight: '29px', gridColumn: '1/-1' }}>This bar is empty.</span>}
+      </div>
     </div>
   );
 }

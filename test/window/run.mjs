@@ -90,7 +90,7 @@ const outside = (pid = p.pid) => powershell(`Get-NetTCPConnection -OwningProcess
     ok(`shipped: Alt+T starts shell ${i + 1}`, await until(() => shells().length === 1, 15000), shells().join(', '));
     await sleep(3000);
     fs.rmSync(proof, { force: true });
-    press(p.pid, `echo works>${proof}{ENTER}`);
+    press(p.pid, `echo works > ${proof}{ENTER}`);
     ok('shipped: it runs what is typed', await until(() => fs.existsSync(proof), 10000));
     screen(`s2-shell-${i + 1}`);
     press(p.pid, '%w');
@@ -139,7 +139,7 @@ try {
   // Shells work, and closing them leaves the program running.
   await shell('Command Prompt');
   await sleep(1500);
-  await page.keyboard.type(`echo works> "${file('cmd.txt')}"\r`);
+  await page.keyboard.type(`echo works >  "${file('cmd.txt')}"\r`);
   ok('Command Prompt runs a command', await until(() => fs.existsSync(file('cmd.txt'))));
   await shot('03-cmd');
   await page.keyboard.press('Control+1');
@@ -183,7 +183,7 @@ try {
     window.seen = [];
     for (const n of ['keydown', 'keypress', 'input', 'blur', 'focus']) window.addEventListener(n, (e) => window.seen.push(`${n}:${e.key ?? e.data ?? ''}${e.defaultPrevented ? '!' : ''}`), true);
   });
-  press(p.pid, `echo works>${dir.replace(/[~]/g, '{~}')}\\keys.txt{ENTER}`);
+  press(p.pid, `echo works > ${dir.replace(/[~]/g, '{~}')}\\keys.txt{ENTER}`);
   const typed = await until(() => fs.existsSync(file('keys.txt')), 10000);
   ok('real keys reach the shell', typed, await has());
   if (!typed) {
