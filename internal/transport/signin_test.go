@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"bufio"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -213,7 +214,7 @@ func TestReasons(t *testing.T) {
 		go func() {
 			c, err := l.Accept()
 			if err == nil {
-				io.ReadFull(c, make([]byte, len("SSH-2.0-"))) // closing with something unread would drop the text
+				bufio.NewReader(c).ReadString('\n') // closing with something unread would drop the text
 				io.WriteString(c, text)
 				c.Close()
 			}
