@@ -31,7 +31,7 @@ func TestLooks(t *testing.T) {
 		name   string
 		colors map[string][]string
 	}{
-		write("old.json", `{"format":"gigaputty-theme","name":"old","colours":{"bg":["#000000","#ffffff"]}}`): {"old", map[string][]string{"bg": {"#000000", "#ffffff"}}},
+		write("old.json", `{"format":"gigaputty-theme","name":"old","colours":{"bg":["#000000","#ffffff"]}}`):                                                                      {"old", map[string][]string{"bg": {"#000000", "#ffffff"}}},
 		write("bad.json", `{"format":"gigaputty-theme","from":"x;y","shape":{"r":900},"colors":{"bg":["red;}","#000000"],"x y":["#000000"],"ink":["#ABC","#00000080"],"acc":[]}}`): {"bad", map[string][]string{"ink": {"#aabbcc", "#000000"}}},
 		write("scheme.json", `{"name":"Harbor","background":"#0C0C0C","brightPurple":"#B4009E","cursorColor":"#FFF","other":"#111111"}`):                                           {"Harbor", map[string][]string{"term": {"#0c0c0c"}, "a13": {"#b4009e"}, "cur": {"#ffffff"}}},
 		write("settings.json", "// my \"settings\"\n{ /* a */ \"schemes\": [ {\"name\": \"A // b\", \"red\": \"#c50f1f\", }, ], \"profiles\": {} }"):                               {"A // b", map[string][]string{"a1": {"#c50f1f"}}},
