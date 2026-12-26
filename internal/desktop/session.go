@@ -85,15 +85,15 @@ func (e *listEditor) draw(f *form, label, hint string, list *[]string, name func
 	}
 	enter := func() { add(strings.Split(e.text, ",")...); e.text = "" }
 	y := f.next(31)
-	w := f.w - 74
-	x := f.x + f.w - 66
+	w := f.w - 66
+	x := f.x + f.w - 58
 	if files != "" {
 		w -= 90
 		x -= 90
 	}
 	if len(more) > 0 {
-		w -= 158
-		x -= 158
+		w -= 166
+		x -= 166
 	}
 	b := f.bind(&e.text, false, opt{})
 	f.field(b.ed, f.x, y, w, 31, opt{mono: true, hint: hint, submit: enter})
@@ -207,9 +207,9 @@ func (u *UI) session(s model.Session) {
 			})
 		}})
 	}
-	d.foot = append(d.foot, btn{name: "Connect privately", tip: "Saves no password, log, commands or recent connection, and is not brought back", fn: once(true)})
+	d.foot = append(d.foot, btn{name: "Connect privately", needs: true, tip: "Saves no password, log, commands or recent connection, and is not brought back", fn: once(true)})
 	if s.ID == "" {
-		d.foot = append(d.foot, btn{name: "Connect without saving", fn: once(false)})
+		d.foot = append(d.foot, btn{name: "Connect without saving", needs: true, fn: once(false)})
 	}
 }
 

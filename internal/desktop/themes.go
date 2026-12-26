@@ -268,12 +268,9 @@ func (u *UI) themes() {
 		f.text1(f.x, y, 200, 31, f.fg, "Terminal colors")
 		mode := first(u.terminalMode, "follow")
 		opts := options("follow", "Follow", "dark", "Always dark", "light", "Always light")
-		f.segAt("term", f.x+f.w-f.segWidth(opts), y, 0, &mode, opts)
-		f.later(func() {
-			if mode != first(u.terminalMode, "follow") {
-				u.terminalMode = mode
-				u.saveLook()
-			}
+		f.switchAt("term", f.x+f.w-f.segWidth(opts), y, 0, mode, opts, func(v string) {
+			u.terminalMode = v
+			u.saveLook()
 		})
 		f.buttons(btn{name: "Change every color…", icon: "edit", fn: func() { u.closePopover(); u.colors() }}, btn{name: "Done", pri: true, right: true, fn: u.closePopover})
 	})

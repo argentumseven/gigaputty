@@ -529,6 +529,7 @@ type btn struct {
 	alarm           bool // filled with the color of production
 	off             bool
 	why             string // what is still missing
+	needs           bool   // in the footer of a dialog: only when nothing is missing
 	right           bool   // this one and those after it stand on the right
 	fn              func()
 }
@@ -784,6 +785,11 @@ func (f *form) segWidth(opts []option) int {
 }
 
 func (f *form) segAt(label string, x, y, w int, p *string, opts []option) int {
+	return f.switchAt(label, x, y, w, *p, opts, func(v string) { *p = v })
+}
+
+// switchAt calls fn when another choice is clicked, after the frame.
+func (f *form) switchAt(label string, x, y, w int, now string, opts []option, fn func(string)) int {
 	total, widths := 6, make([]int, len(opts))
 	for i, o := range opts {
 		widths[i] = f.textW(o.name) + 22
@@ -799,10 +805,14 @@ func (f *form) segAt(label string, x, y, w int, p *string, opts []option) int {
 	at := x + 3
 	for i, o := range opts {
 		fg := f.sub
-		if f.hit(f.id("s:"+label+o.value), at, y+3, widths[i], 25, "", func() { *p = o.value }) {
+		if f.hit(f.id("s:"+label+o.value), at, y+3, widths[i], 25, "", func() {
+			if o.value != now {
+				fn(o.value)
+			}
+		}) {
 			fg = f.fg
 		}
-		if *p == o.value {
+		if now == o.value {
 			f.gradient(at, y+3, widths[i], 25, min(f.radius, 7), f.primary)
 			fg = f.onAccent
 		}

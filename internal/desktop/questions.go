@@ -115,7 +115,7 @@ func (u *UI) ask(m map[string]any) {
 			if v.Retry {
 				f.fails(first(v.Wrong, "That was not accepted. Try again."))
 			}
-			f.text(first(v.Prompt, "Password"), &value, opt{secret: true})
+			f.text(firstIf(v.Prompt == d.title, "", first(v.Prompt, "Password")), &value, opt{secret: true})
 			if v.CanSave {
 				f.toggle("Keep it in the vault", &save)
 			}

@@ -66,6 +66,9 @@ func (c canvas) touch(id string, x, y, w, h int, tip string, t touch) bool {
 		*a = hit{}
 	}
 	a.frame = c.frame
+	if !c.gtx.Enabled() { // below a dialog nobody tells when the mouse leaves
+		a.hover, a.pressed = false, false
+	}
 	place := image.Rect(c.ox+x, c.oy+y, c.ox+x+w, c.oy+y+h)
 	run := func(fn func()) {
 		c.later(func() {
@@ -111,6 +114,7 @@ func (c canvas) touch(id string, x, y, w, h int, tip string, t touch) bool {
 					}
 					continue
 				}
+				a.hover = true
 				a.pressed = p.Buttons.Contain(pointer.ButtonPrimary) || p.Source == pointer.Touch
 				a.from, a.pid = at, p.PointerID
 			case pointer.Drag:

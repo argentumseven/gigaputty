@@ -284,6 +284,7 @@ func (c canvas) dropOn(d *carry, l *node, x, y, w, h int) {
 }
 
 func (c canvas) zone(x, y, w, h int, text string) {
+	c.UI.zoned = c.frame
 	a := c.accent
 	c.box(x, y, w, h, 9, ink{R: a.R, G: a.G, B: a.B, A: 46})
 	for _, r := range [][4]int{{x, y, w, 2}, {x, y + h - 2, w, 2}, {x, y, 2, h}, {x + w - 2, y, 2, h}} {
@@ -299,6 +300,9 @@ func (c canvas) carried() {
 	name := c.holds
 	if d := c.UI.carry; d != nil {
 		name = d.name
+	}
+	if c.zoned == c.frame {
+		return // the place says enough
 	}
 	if name == "" {
 		return

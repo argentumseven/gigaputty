@@ -189,13 +189,7 @@ func (f *form) pattern(e *patternEditor, label string, value *string, names bool
 	show := firstIf(e.text || err != nil, "text", "bubbles")
 	modes := options("bubbles", "Bubbles", "text", "Regex text")
 	segW := f.textW("Bubbles") + f.textW("Regex text") + 50
-	was := show
-	f.segAt("Show the pattern as", f.x+f.w-segW, y, 0, &show, modes)
-	f.later(func() {
-		if show != was {
-			e.text, e.path, e.sel = show == "text", nil, 0
-		}
-	})
+	f.switchAt("Show the pattern as", f.x+f.w-segW, y, 0, show, modes, func(v string) { e.text, e.path, e.sel = v == "text", nil, 0 })
 	f.small(f.x, y, 140, 31, f.sub, label)
 	if err == nil && !e.text && at >= 0 {
 		x := f.x + f.w - segW - 10
@@ -503,14 +497,10 @@ func (f *form) piece(e *patternEditor, list []rx.Piece, at, depth int, names boo
 			opts, title = options("one", "One character", "some", "Any length", "any", "May be empty", "n", "Exactly"), "How long"
 		}
 		y := f.named(title, 31)
-		now := rep
-		w := f.segAt(title, f.x, y, 0, &now, opts)
-		f.later(func() {
-			if now != rep {
-				n := map[string]rx.Repeat{"one": {Min: 1, Max: 1}, "opt": {Min: 0, Max: 1}, "some": {Min: 1, Max: -1}, "any": {Min: 0, Max: -1}, "n": {Min: 2, Max: 2}}[now]
-				n.Lazy = n.Max == -1 && r.Lazy
-				setInner(inner.WithRepeat(n))
-			}
+		w := f.switchAt(title, f.x, y, 0, rep, opts, func(v string) {
+			n := map[string]rx.Repeat{"one": {Min: 1, Max: 1}, "opt": {Min: 0, Max: 1}, "some": {Min: 1, Max: -1}, "any": {Min: 0, Max: -1}, "n": {Min: 2, Max: 2}}[v]
+			n.Lazy = n.Max == -1 && r.Lazy
+			setInner(inner.WithRepeat(n))
 		})
 		if rep == "n" {
 			v := strconv.Itoa(r.Min)

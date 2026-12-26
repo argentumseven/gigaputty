@@ -561,12 +561,9 @@ func (c canvas) barTools(bar *model.ButtonBar, w int) {
 		n := digits(c.barLines)
 		f.x, f.w = right, 96
 		f.k.begin()
-		f.segAt("lines", right, y-1, 96, &n, options("1", "1", "2", "2", "3", "3"))
-		c.later(func() {
-			if v := int(n[0] - '0'); v != c.barLines {
-				c.UI.barLines = v
-				c.saveLook()
-			}
+		f.switchAt("lines", right, y-1, 96, n, options("1", "1", "2", "2", "3", "3"), func(v string) {
+			c.UI.barLines = int(v[0] - '0')
+			c.saveLook()
 		})
 		c.text(right-44, y, 40, barHigh, c.sub, "Lines")
 		right -= 60

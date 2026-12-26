@@ -364,12 +364,7 @@ func (a *automationWindow) head(c canvas, w int, title, sub string, warn bool, l
 	}
 	if len(pages) > 0 {
 		page := first(a.page, "work")
-		at += f.segAt("page", at, y-1, 0, &page, pages) + 8
-		f.later(func() {
-			if page != a.page {
-				a.goTo(a.at, page)
-			}
-		})
+		at += f.switchAt("page", at, y-1, 0, page, pages, func(v string) { a.goTo(a.at, v) }) + 8
 	}
 	for _, b := range list {
 		bw := f.widthOf(b)

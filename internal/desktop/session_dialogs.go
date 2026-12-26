@@ -54,7 +54,7 @@ func (u *UI) details(t *tab) {
 		row("Name", t.title())
 		row("State", state)
 		if set := u.set1(i.Detected); set != nil {
-			row("Kind of device", set.Name)
+			row("Recognized as", set.Name)
 		}
 		row("Marked", firstIf(i.Session.Production, "Production", ""))
 		row("Privacy", firstIf(i.Private, "Private: nothing about it is kept", firstIf(i.Temporary, "Not saved", "")))

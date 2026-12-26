@@ -252,13 +252,7 @@ func (w *importWindow) preview(f *form) {
 		w.kind = kinds[0].value
 	}
 	y := f.next(31)
-	kind := w.kind
-	f.segAt("kind", f.x, y, 0, &kind, kinds)
-	f.later(func() {
-		if kind != w.kind {
-			w.kind, w.find = kind, ""
-		}
-	})
+	f.switchAt("kind", f.x, y, 0, w.kind, kinds, func(v string) { w.kind, w.find = v, "" })
 	if w.kind == "notes" {
 		f.table("notes", len(w.found.Warnings), table{height: min(420, max(172, 30+len(w.found.Warnings)*32)), fill: true, tip: func(i int) string { return w.found.Warnings[i] }},
 			col{name: "What could not be taken over as it was", w: 60, fr: 1, text: func(i int) string { return w.found.Warnings[i] }})

@@ -1124,8 +1124,7 @@ func (e *ruleEditor) form(f *form, u *UI, s *keywords.Set, now *keywords.Rule) {
 	f.head("Color", "")
 	what := firstIf(e.back, "b", "t")
 	y = f.next(31)
-	w := f.segAt("What to color", f.x, y, 0, &what, options("t", "Text", "b", "Background"))
-	f.later(func() { e.back = what == "b" })
+	w := f.switchAt("What to color", f.x, y, 0, what, options("t", "Text", "b", "Background"), func(v string) { e.back = v == "b" })
 	val := &r.Color
 	if e.back {
 		val = &r.Background

@@ -627,14 +627,7 @@ func (u *UI) pasteDialog(tabs []*tab, raw, retry string) {
 				y := f.next(31)
 				f.canvas.text(f.x, y, 200, 31, f.fg, firstIf(how.Console, "This goes to a console", "How fast"))
 				opts := options("strict", "Strict", "echo", "Best effort", "fixed", "Fixed delay", "fast", "All at once")
-				w := 6
-				for _, o := range opts {
-					w += f.textW(o.name) + 22
-				}
-				f.segAt("pace", f.x+f.w-w, y, 0, &now, opts)
-				if now != first(pace, how.Pace) {
-					pace = now
-				}
+				f.switchAt("pace", f.x+f.w-f.segWidth(opts), y, 0, now, opts, func(v string) { pace = v })
 				switch now {
 				case "strict":
 					f.note("Enter waits until a line came back whole. For lines that cannot be checked you are asked.")

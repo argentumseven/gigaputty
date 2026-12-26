@@ -70,6 +70,7 @@ type UI struct {
 	tipHold  image.Point // no tips until the mouse leaves this place
 	toasts   []note
 	carry    *carry
+	zoned    int // frame in which a place to drop something was shown
 
 	// panels
 	hideBar, hideSide           bool
@@ -605,6 +606,9 @@ func (u *UI) selectTab(t *tab) {
 	w.focus = t
 	w.root.of(t).active = t
 	t.unread, t.alert = false, false
+	if id := t.info.Session.ID; id != "" && len(u.tree.picked) < 2 {
+		u.tree.cursor, u.tree.picked = id, []string{id}
+	}
 	if u.top() == nil {
 		u.focusOn(t)
 	}

@@ -330,10 +330,8 @@ func (c canvas) historyPane() {
 		from = append(from, option{value: "earlier", name: "Earlier"})
 	}
 	from = append(from, option{value: "device", name: "On the device"})
-	was := h.from
-	f.segAt("from", f.x, f.next(31), f.w, &h.from, from)
-	if h.from != was {
-		h.at = ""
+	f.switchAt("from", f.x, f.next(31), f.w, h.from, from, func(v string) {
+		h.from, h.at = v, ""
 		h.unmark()
 		if h.from == "earlier" {
 			h.readEarlier(u)
@@ -341,7 +339,7 @@ func (c canvas) historyPane() {
 			h.earlier = nil
 		}
 		h.sort()
-	}
+	})
 	if h.from == "device" {
 		h.look(c)
 		h.question(f)

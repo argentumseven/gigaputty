@@ -28,8 +28,9 @@ type dialog struct {
 	// stay closes by itself, not after commit.
 	stay   bool
 	danger bool
-	foot   []btn // beside the usual buttons
-	left   []btn // at the left edge
+	foot   []btn                      // beside the usual buttons
+	left   []btn                      // at the left edge
+	says   func() (text, more string) // at the left of the buttons
 	no     string
 	safe   bool // not to accept is the better answer
 	cancel func()
@@ -352,7 +353,12 @@ func (c canvas) footerButtons(d *dialog) []btn {
 	if no != "" {
 		list = append(list, btn{name: no, fn: c.cancel, pri: d.safe})
 	}
-	list = append(list, d.foot...)
+	for _, b := range d.foot {
+		if b.needs && d.ready != nil {
+			b.why = d.ready()
+		}
+		list = append(list, b)
+	}
 	if d.accept != "" {
 		b := btn{name: d.accept, pri: !d.safe, fn: func() { c.submit(d) }}
 		if d.danger && !d.safe {
@@ -398,6 +404,15 @@ func (c canvas) footer1(d *dialog, x, y, w int) {
 		y += 37
 	}
 	list := c.footerButtons(d)
+	if d.says != nil {
+		text, more := d.says()
+		room := w - 20
+		for _, b := range list {
+			room -= max(f.widthOf(b), 66) + 8
+		}
+		c.hit(d.k.id+".says", x, y, room, 30, more, nil)
+		c.small(x, y, room, 30, c.sub, text)
+	}
 	at = x + w
 	for i := len(list) - 1; i >= 0; i-- {
 		bw := max(f.widthOf(list[i]), 66)

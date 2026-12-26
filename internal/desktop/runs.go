@@ -763,13 +763,7 @@ func (b *workbench) runView(c canvas, w *automationWindow, x *app.ConnectionView
 			total += f.textW(p.name) + 22
 		}
 		at -= total
-		v := view
-		f.segAt("view", at, y-1, 0, &v, pages)
-		f.later(func() {
-			if v != view {
-				b.view = v
-			}
-		})
+		f.switchAt("view", at, y-1, 0, view, pages, func(v string) { b.view = v })
 		at -= 7
 	}
 	if watching {

@@ -349,7 +349,7 @@ func (s *filesState) menu(x *fileSide) {
 	} else if len(list) > 1 {
 		title = plural(len(list), "entry", "entries")
 	}
-	items := []entry{heading(capital(title))}
+	items := []entry{heading(firstIf(title == "this computer", capital(title), title))}
 	ready := s.here.read && s.there.read
 	if s.mine(x) {
 		items = append(items, entry{name: "Upload", icon: "up", off: !ready || len(list) == 0, run: func() { s.copy(x) }})

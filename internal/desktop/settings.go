@@ -83,6 +83,13 @@ func (u *UI) settings(name string) {
 			d.pages = append(d.pages, &page{name: name, group: group, body: body})
 		}
 	}
+	d.says = func() (string, string) {
+		p, text := u.state.Policy, "GigaPuTTY "+u.state.Version+". Profile in "+u.state.Dir
+		if n := len(p.Off); n > 0 {
+			return text + ". Your administrator has turned off " + many(n, "feature", "features"), text + "\n" + p.Source + "\n" + strings.Join(p.Off, "\n")
+		}
+		return text, text
+	}
 	keys, hosts, auth := &keysPage{}, &hostsPage{}, &authorityPage{}
 	add("", "Terminal", u.pageTerminal, true)
 	add("", "Layout and tools", u.pageLayout, true)
