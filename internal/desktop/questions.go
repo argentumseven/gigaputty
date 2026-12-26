@@ -44,6 +44,13 @@ func (u *UI) ask(m map[string]any) {
 			}
 		}}
 	}
+	// whose names the session unless the title does. The question can be about
+	// a server on the way to it.
+	whose := func(f *form) {
+		if name != "" && !strings.Contains(d.title, name) {
+			f.plain("For " + name)
+		}
+	}
 	switch kind {
 	case "hostkey":
 		var v transport.HostKeyQuestion
@@ -61,9 +68,7 @@ func (u *UI) ask(m map[string]any) {
 			d.ok("Trust and connect", func() error { return reply(transport.Always) })
 		}
 		d.body = func(f *form) {
-			if name != "" && !strings.HasPrefix(v.Host, name) {
-				f.plain("For " + name)
-			}
+			whose(f)
 			f.plain(text)
 			f.box(func(f *form) {
 				f.gap = 5
@@ -109,6 +114,7 @@ func (u *UI) ask(m map[string]any) {
 		d.title = first(v.Title, name, "Sign in")
 		value, save := "", false
 		d.body = func(f *form) {
+			whose(f)
 			for _, n := range v.Notes {
 				f.warns(n)
 			}
@@ -152,6 +158,7 @@ func (u *UI) ask(m map[string]any) {
 			values[i] = p.Value
 		}
 		d.body = func(f *form) {
+			whose(f)
 			for _, n := range v.Notes {
 				f.warns(n)
 			}

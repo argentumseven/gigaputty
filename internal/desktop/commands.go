@@ -168,7 +168,7 @@ func init() {
 // otherWords are words that people look for, but that are not in the names.
 var otherWords = map[string]string{
 	"tunnels": "tunnel port forwarding forward socks proxy", "files": "sftp scp ftp upload download copy", "transfer": "xmodem ymodem zmodem tftp scp upload download", "servers": "tftp ftp syslog http server",
-	"broadcast": "send to all sessions multi exec cluster synchronize", "break": "rommon password recovery", "log": "capture record session log", "log-start": "capture record", "find": "search",
+	"open": "private quick connect address serial telnet", "broadcast": "send to all sessions multi exec cluster synchronize", "break": "rommon password recovery", "log": "capture record session log", "log-start": "capture record", "find": "search",
 	"config": "backup running-config save", "compare": "diff", "record": "macro", "buttons": "macro toolbar", "rules": "keyword regex colors syntax", "highlighting": "keyword regex colors syntax",
 	"appearance": "theme color palette skin", "mode": "dark light theme", "import": "putty openssh csv registry xml ini", "export": "csv backup", "exchange": "import export move", "clear": "cls clear screen scrollback",
 	"history": "commands typed", "quiet": "notify silence done alert", "play": "replay recording asciinema", "settings": "preferences options", "guide": "help manual documentation", "scripts": "python javascript", "automation": "ansible terraform netbox aws proxmox api",
@@ -177,7 +177,7 @@ var otherWords = map[string]string{
 
 // settingsWords are the pages of the settings, with what else they are found by.
 var settingsWords = map[string]string{
-	"Terminal": "font size cursor bell scrollback lines encoding charset backspace", "Layout and tools": "panes toolbar hide preset", "Mouse and paste": "right click copy select middle clipboard", "Connections": "timeout keepalive ciphers algorithms legacy protocol",
+	"Terminal": "font size cursor bell scrollback lines encoding charset backspace", "Layout and tools": "panes toolbar hide preset restore tabs start window font motion", "Mouse and paste": "right click copy select middle clipboard", "Connections": "timeout keepalive ciphers algorithms legacy protocol",
 	"Shortcuts": "keyboard keys hotkeys", "Logs": "logging folder timestamps", "Storage": "disk clean space retention", "Passwords": "vault credential passphrase keyring", "Logins": "credentials user accounts", "SSH keys": "private public key generate ed25519 rsa agent",
 	"Known hosts": "host keys fingerprints", "Certificates": "x.509 ca authority smart card piv cac", "Triggers": "automatic alert", "Snippets": "text templates",
 }

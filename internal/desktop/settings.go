@@ -145,6 +145,7 @@ func (u *UI) pageTerminal(f *form) {
 	}), flex(1, 120, func(f *form) {
 		f.choose("Lines kept", digits(lines), numbers(float64(lines), 2000, 10000, 20000, 50000, 200000), func(n string) { term(func(t *model.TerminalOptions) { t.Scrollback, _ = strconv.Atoi(n) }) })
 	}))
+	f.toggled("Highlight text that the server colored itself, too", v.OverANSI, func(on bool) { u.set(func(s *model.Settings) { s.OverANSI = on }) })
 	f.head("What the other side sees", "A session can have its own. Old devices sometimes need that.")
 	f.row(flex(1, 150, func(f *form) {
 		f.choose("Terminal type", first(t.Type, "xterm-256color"), plain("xterm-256color", "xterm", "vt220", "vt100", "linux", "ansi"), func(n string) { term(func(t *model.TerminalOptions) { t.Type = n }) })
@@ -172,12 +173,6 @@ func (u *UI) pageTerminal(f *form) {
 			f.note("They are encrypted in memory and never on disk. Only the pane of that session can read them. A session can have its own choice.")
 		}
 	}
-	f.head("The window", "")
-	f.row(fix(330, func(f *form) {
-		f.choose("Font of the window", u.fontName, windowFonts, func(n string) { u.fontName = n; u.applyLook(); u.saveLook() })
-	}))
-	f.toggled("Highlight text that the server colored itself, too", v.OverANSI, func(on bool) { u.set(func(s *model.Settings) { s.OverANSI = on }) })
-	f.toggled("Bring back tabs and workspaces at the next start. They connect only when you tell them to", v.RestoreTabs, func(on bool) { u.set(func(s *model.Settings) { s.RestoreTabs = on }) })
 }
 
 func (u *UI) keepCommands() []option {
@@ -266,6 +261,11 @@ func (u *UI) pageLayout(f *form) {
 	f.row(fix(330, func(f *form) {
 		f.choose("Lines of the button bar", digits(u.barLines), options("1", "One", "2", "Two", "3", "Three"), func(v string) { u.barLines, _ = strconv.Atoi(v); u.saveLook() })
 	}))
+	f.head("The window", "")
+	f.row(fix(330, func(f *form) {
+		f.choose("Font of the window", u.fontName, windowFonts, func(n string) { u.fontName = n; u.applyLook(); u.saveLook() })
+	}))
+	f.toggled("Bring back tabs and workspaces at the next start. They connect only when you tell them to", u.state.Settings.RestoreTabs, func(on bool) { u.set(func(s *model.Settings) { s.RestoreTabs = on }) })
 	f.toggled("Less movement: no blinking and no fading", u.reduceMotion, func(on bool) { u.reduceMotion = on; u.saveLook() })
 }
 

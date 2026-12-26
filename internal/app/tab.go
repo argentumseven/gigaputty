@@ -212,7 +212,7 @@ func (a *App) newTab(s model.Session, p *Passwords, private bool) (TabInfo, erro
 func (a *App) makeTab(s model.Session, p *Passwords, private, restored bool) (TabInfo, error) {
 	t := &Tab{ID: store.NewID(), app: a, session: s, temporary: p != nil, private: private, run: store.NewID(), state: "new", cols: 80, rows: 24}
 	if restored {
-		t.state, t.status = "closed", "Restored offline"
+		t.state, t.status = "closed", "From last time, not connected"
 	}
 	if p != nil {
 		for k, v := range passwordChanges(&s, *p) {

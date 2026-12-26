@@ -611,6 +611,10 @@ func (c canvas) treeRow(rows []treeRow, i, w int, hit, focused bool) int {
 	case len(tabs) > 0:
 		c.box(0, y, w, rowHigh, min(c.radius, 6), blend(c.panel, c.active, .4))
 	}
+	if at := c.front(); at != nil && slices.Contains(tabs, at) {
+		// This one gets what is typed.
+		c.box(0, y+5, 3, rowHigh-10, 1, c.accent)
+	}
 	if focused && s.cursor == r.key && (folds || len(s.picked) > 1) {
 		c.outline(0, y, w, rowHigh, min(c.radius, 6), blend(c.panel, c.active, firstFloat(picked, 1, .3)), c.accent)
 	}

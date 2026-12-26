@@ -15,7 +15,7 @@ func TestRestoredSessionsWaitForConnect(t *testing.T) {
 	}
 	for id, quick := range map[string]*model.Session{"": &s, saved[0].ID: nil} {
 		tab, err := a.RestoreTab(id, quick)
-		if err != nil || tab.State != "closed" || tab.Generation != 0 || tab.Status != "Restored offline" || tab.Session.Host != s.Host {
+		if err != nil || tab.State != "closed" || tab.Generation != 0 || tab.Status != "From last time, not connected" || tab.Session.Host != s.Host {
 			t.Fatalf("restored tab: %+v %v", tab, err)
 		}
 		a.CloseTab(tab.ID)

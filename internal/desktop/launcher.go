@@ -209,7 +209,7 @@ func (f *form) launch(l *launcher, where func() string) {
 	if len(rows) > 0 {
 		f.space(2)
 		if len(words) == 0 {
-			f.caption(firstIf(len(recent) > 0, "Recent", "Saved sessions"))
+			f.caption(firstIf(len(recent) == 0, "Saved sessions", firstIf(len(recent) >= len(rows), "Recent", "Recent and saved")))
 		}
 		f.gap = 0
 		f.space(firstInt(len(words) == 0, 5, 12))
