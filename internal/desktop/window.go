@@ -47,15 +47,14 @@ func (c canvas) progress(start time.Time, duration time.Duration) float64 {
 	return 1 - (1-t)*(1-t)*(1-t)
 }
 
-// Move the page highlight from its current position, including when a
-// second page is selected while the first transition is still in flight.
-func (c canvas) pageOffset(d *dialog) int {
+// slidePage moves the highlight of the page from where it is, also when a
+// second page is chosen while it is still on its way.
+func (c canvas) slidePage(d *dialog, target int) int {
 	win := &d.win
-	target := d.page * 32
 	t := c.progress(win.navStart, 125*time.Millisecond)
 	current := win.navFrom + int(math.Round(float64(win.navTarget-win.navFrom)*t))
 	if win.navTarget != target {
-		if c.reduceMotion || win.bounds.Empty() {
+		if c.reduceMotion || win.navTarget == 0 {
 			current = target
 		}
 		win.navFrom, win.navTarget, win.navStart = current, target, c.gtx.Now
@@ -122,14 +121,7 @@ func (c canvas) drag(w *dialogWindow, resize, expandable bool) {
 			return
 		}
 		e := ev.(pointer.Event)
-		dp := func(v float32) int {
-			scale := g.Metric.PxPerDp
-			if scale == 0 {
-				scale = 1
-			}
-			return int(math.Round(float64(v / scale)))
-		}
-		pos := image.Pt(dp(e.Position.X), dp(e.Position.Y))
+		pos := image.Pt(c.dp(e.Position.X), c.dp(e.Position.Y))
 		switch e.Kind {
 		case pointer.Press:
 			if w.moving || w.sizing || e.Source == pointer.Mouse && !e.Buttons.Contain(pointer.ButtonPrimary) {
@@ -181,8 +173,8 @@ func (c canvas) drag(w *dialogWindow, resize, expandable bool) {
 
 func (c canvas) windowFrame(d *dialog, width, height int) (x, y, w, h int) {
 	win := &d.win
-	editor := len(d.pages) > 0
-	expandable := editor || d.wide
+	editor := len(d.pages) > 0 || d.big
+	expandable := editor || d.width >= 640
 	top := c.top() == d
 	if top {
 		c.drag(win, false, expandable)
@@ -193,9 +185,6 @@ func (c canvas) windowFrame(d *dialog, width, height int) (x, y, w, h int) {
 	w, h = width, height
 	ww, wh := c.width(), c.height()
 	x, y = (ww-w)/2, (wh-h)/2
-	if d.quick || d.compact {
-		y = min(77, wh/10)
-	}
 	if win.placed {
 		x, y = win.bounds.Min.X, win.bounds.Min.Y
 	}
@@ -230,6 +219,9 @@ func (c canvas) windowFrame(d *dialog, width, height int) (x, y, w, h int) {
 		}
 	}
 	win.displayed = image.Rect(x, y, x+w, y+h)
+	for i := range 7 {
+		c.box(x-i*3, y+6-i, w+i*6, h+i*4, c.radius+i*3, ink{A: 16})
+	}
 	c.plate(x, y, w, h, c.side, false)
 	grab := pointer.CursorGrab
 	if win.moving {
@@ -237,15 +229,6 @@ func (c canvas) windowFrame(d *dialog, width, height int) (x, y, w, h int) {
 	}
 	if win.maximized {
 		grab = pointer.CursorDefault
-	}
-	if d.quick || d.compact {
-		if d.quick {
-			c.box(x+w/2-16, y+7, 32, 3, 2, c.border)
-			c.handle(&win.moving, image.Rect(x, y, x+w, y+17), grab)
-		} else {
-			c.handle(&win.moving, image.Rect(x, y, x+38, y+45), grab)
-		}
-		return
 	}
 	// Keep window controls outside the draggable area.
 	defer clip.UniformRRect(image.Rect(c.p(x), c.p(y), c.p(x+w), c.p(y+h)), c.p(c.radius)).Push(c.gtx.Ops).Pop()
@@ -257,11 +240,11 @@ func (c canvas) windowFrame(d *dialog, width, height int) (x, y, w, h int) {
 	c.box(x, y+43, w, 1, 0, c.edge)
 	edge := x + w - 41
 	if !d.busy {
-		c.tool(tag(d, "x"), edge, y+6, 31, "close", "Close · Esc", false, c.cancel)
+		c.tool(d.k.id+".x", edge, y+6, 31, "close", "Close  Esc", false, c.cancel)
 	}
 	if expandable {
 		edge -= 35
-		c.tool(tag(d, "zoom"), edge, y+6, 31, firstIf(win.maximized, "copy", "fill"), firstIf(win.maximized, "Restore", "Maximize"), false, func() { win.toggleMaximize(c.gtx.Now) })
+		c.tool(d.k.id+".zoom", edge, y+6, 31, firstIf(win.maximized, "copy", "fill"), firstIf(win.maximized, "Restore", "Maximize"), false, func() { win.toggleMaximize(c.gtx.Now) })
 		if !win.maximized {
 			for i := range 3 {
 				for j := range 3 - i {

@@ -6,9 +6,11 @@ package desktop
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
+	"image"
 	"io"
+	"maps"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -16,13 +18,13 @@ import (
 	"time"
 
 	"gioui.org/font"
+	"gioui.org/gesture"
 	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/transfer"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/widget"
 	"gioui.org/widget/material"
 
 	"github.com/argentumseven/gigaputty/internal/app"
@@ -43,67 +45,113 @@ type UI struct {
 	dim          uint8
 	fade         time.Time
 	palette
-	buttons                           map[string]*hit
-	custom                            []customTheme
-	terminalMode                      string
-	look, fontName                    string
-	uiFont                            font.Typeface
-	hideBar, barUnlocked              bool
-	preset                            string
-	hideAutomation, hideServers       bool
-	sideWidth                         int
-	empty                             tab
-	collapsed                         map[string]bool
-	placement                         int
-	frame                             int
-	next                              []func()
-	modal                             []*dialog
-	focus                             event.Tag
-	quick, filter                     widget.Editor
-	private, hideSide, home, quitting bool
-	proto, message, tip               string
-	expires, lastActive               time.Time
-	tabs                              map[string]*tab
-	spaces                            []*space
-	space                             int
-	sideList                          widget.List
-	recentList                        widget.List
-	cast                              map[string]int
-	clipRead                          func(string)
-	clipPending                       bool
-	clipWrite                         string
-	saveAt                            time.Time
-	saved                             string
-	jobs                              map[string]job
-	runs                              map[string]string
-	letters                           letters
-	sheets                            map[string]*sheet
-	patterns                          sync.Map // compiled patterns, shared by the sheets
+	look, fontName string
+	uiFont         font.Typeface
+	custom         []customTheme
+	terminalMode   string
+
+	// controls
+	buttons  map[string]*hit
+	sizes    map[sizeOf]image.Point
+	frame    int
+	next     []func()
+	modal    []*dialog
+	focus    event.Tag
+	pop      *popover
+	anchor   image.Rectangle // of what was clicked
+	mouse    image.Point
+	mods     key.Modifiers // of the last click
+	entered  int           // frame in which the mouse came over something
+	tipID    string
+	tipText  string
+	tipSince time.Time
+	tipSeen  int
+	tipPlace image.Rectangle
+	toasts   []note
+	carry    *carry
+
+	// panels
+	hideBar, hideSide           bool
+	barLines                    int
+	preset                      string
+	hideAutomation, hideServers bool
+	sideWidth, paneWidth        int
+	pane                        string
+	panes                       map[string]*paneState
+	collapsed                   map[string]bool
+	tree                        sideList
+	start                       *launcher
+	empty                       tab
+	stage                       image.Rectangle // where the tiles are
+
+	// the button bar
+	barUnlocked     bool
+	barPages        int
+	barPage         map[string]int
+	barDraft        *model.ButtonBar // changes that are not saved yet
+	barSave         time.Time
+	barAt, barShown int
+	barDrag         int
+	barWheel        gesture.Scroll
+	barWheelAt      time.Time
+	barWheelSum     int
+	grabFrom        image.Point
+	grabSize        int
+	grabShare       float64
+	lastKey         chord
+	lastKeyAt       time.Time
+	installed       []string // fonts of this computer
+	lastDir         string
+	rev             int             // counts changes of the configuration
+	before          *model.Settings // those that are saved
+	setAt           time.Time
+	deliveries      []*delivery
+	sent            *keep
+	been            *tab
+	rang            time.Time
+
+	quitting   bool
+	lastActive time.Time
+	tabs       map[string]*tab
+	spaces     []*space
+	space      int
+	kept       []sample
+	cast       map[string]int
+
+	clipRead    func(string)
+	clipPending bool
+	clipWrite   string
+	saveAt      time.Time
+	saved       string
+	jobs        map[string]job
+	past        []job // transfers that ended, the latest first
+	runs        map[string]string
+	letters     letters
+	sheets      map[string]*sheet
+	patterns    sync.Map // compiled patterns, shared by the sheets
 }
-type space struct {
-	previous string
-	name     string
-	tabs     []*tab
-	current  int
-	split    string
+
+// note is a message at the edge of the window.
+type note struct {
+	text string
+	bad  bool
+	till time.Time
 }
+
 type job struct {
-	ID, Tab, Name, State, Error string
-	Done, Size                  int64
+	ID, Tab, Kind, Name, File, State, Error string
+	Operation, Delivery                     string
+	Done, Size                              int64
+	Submitted                               int
 }
 
 func New(wake func()) *UI {
 	t := material.NewTheme()
 	t.Shaper = newShaper()
-	u := &UI{theme: t, wake: wake, done: make(chan struct{}), buttons: map[string]*hit{}, look: "faceplate", sideWidth: 214, collapsed: map[string]bool{}, proto: "ssh",
-		tabs: map[string]*tab{}, spaces: []*space{{name: "Workspace 1"}}, jobs: map[string]job{}, runs: map[string]string{}}
-	u.quick.SingleLine = true
-	u.quick.Submit = true
-	u.filter.SingleLine = true
-	u.filter.Submit = true
-	u.sideList.Axis = layout.Vertical
-	u.recentList.Axis = layout.Vertical
-	u.focus = &u.quick
+	u := &UI{theme: t, wake: wake, done: make(chan struct{}), buttons: map[string]*hit{}, look: "faceplate", sideWidth: 214, paneWidth: 300, barLines: 1, collapsed: map[string]bool{},
+		tabs: map[string]*tab{}, spaces: []*space{{name: "Workspace 1"}}, jobs: map[string]job{}, runs: map[string]string{}, panes: map[string]*paneState{}, sizes: map[sizeOf]image.Point{}, barPage: map[string]int{}, barDrag: -1}
+	u.start = newLauncher()
+	u.tree.k = newKeep()
 	return u
 }
 
@@ -119,7 +167,8 @@ func (u *UI) Attach(a *app.App) {
 				Layout                      string
 				HideAutomation, HideServers bool
 				Closed                      map[string]bool
-				SideWidth                   int
+				SideWidth, PaneWidth, Lines int
+				Pane                        string
 			}
 			Look struct {
 				Theme, Font, Term string
@@ -139,6 +188,11 @@ func (u *UI) Attach(a *app.App) {
 			if v.Panels.SideWidth >= 150 {
 				u.sideWidth = v.Panels.SideWidth
 			}
+			if v.Panels.PaneWidth >= 220 {
+				u.paneWidth = v.Panels.PaneWidth
+			}
+			u.barLines = min(3, max(1, v.Panels.Lines))
+			u.pane = v.Panels.Pane
 			u.look = first(v.Look.Theme, "faceplate")
 			u.reduceMotion = v.Look.ReduceMotion
 			u.fontName = v.Look.Font
@@ -157,8 +211,9 @@ func (u *UI) Attach(a *app.App) {
 		u.restore()
 	}
 	if len(u.state.Problems) > 0 {
-		u.info("Profile needs attention", strings.Join(u.state.Problems, "\n"))
+		u.info("Your profile needs attention", strings.Join(u.state.Problems, "\n"))
 	}
+	u.refocus()
 }
 
 func (u *UI) post(fn func()) {
@@ -190,6 +245,10 @@ func (u *UI) drain() {
 func (u *UI) Stop() {
 	close(u.done)
 	u.save()
+	u.saveSettings()
+	if d := u.barDraft; d != nil {
+		_, _ = u.a.SaveBar(*d)
+	}
 	for _, t := range u.tabs {
 		t.stop()
 	}
@@ -206,7 +265,8 @@ func (u *UI) AskQuit() {
 	if d := u.top(); d != nil && d.quit {
 		return
 	}
-	d := u.confirm("Close GigaPuTTY?", fmt.Sprintf("Close %d connected sessions and exit?", app.OpenCount(u.a)), "Close and exit", func() { u.quitting = true })
+	n := app.OpenCount(u.a)
+	d := u.confirm("Close GigaPuTTY?", plural(n, "One connection is still open and ends", "connections are still open and end")+" with it.", "Close and exit", func() { u.quitting = true })
 	d.quit = true
 }
 
@@ -231,16 +291,50 @@ func fetch[T any](u *UI, work func() (T, error), apply func(T)) {
 	}()
 }
 
-func (u *UI) toast(s string) { u.message = s; u.expires = time.Now().Add(6 * time.Second) }
+func (u *UI) toast(s string) { u.say(s, false) }
 func (u *UI) problem(err error) {
-	if err != nil {
-		u.info("GigaPuTTY", err.Error())
+	// Whoever says no to a question knows it.
+	if err != nil && err.Error() != "canceled" {
+		u.say(err.Error(), true)
 	}
+}
+
+var startsLower = regexp.MustCompile(`^(the|an?|this|that|these|no|only|port|choose|set|make|look|it|there|one|cannot|could|is|not|nothing|wrong|start|enter|unknown|open|the)\b`)
+
+// sentence starts a message with a capital. Names stay as they are.
+func sentence(s string) string {
+	if startsLower.MatchString(s) {
+		return strings.ToUpper(s[:1]) + s[1:]
+	}
+	return s
+}
+
+func (u *UI) say(s string, bad bool) {
+	s = sentence(strings.TrimSpace(s))
+	if s == "" {
+		return
+	}
+	u.toasts = slices.DeleteFunc(u.toasts, func(n note) bool { return n.text == s })
+	if len(u.toasts) > 3 {
+		u.toasts = u.toasts[1:]
+	}
+	life := 4 * time.Second
+	if bad {
+		life = 9 * time.Second
+	}
+	u.toasts = append(u.toasts, note{s, bad, time.Now().Add(life)})
+	u.wake()
 }
 
 func (u *UI) changed() {
 	wasLocked := u.state.Vault.Locked
+	now := u.state.Settings
 	u.state = u.a.State()
+	if u.before != nil {
+		// Changes that are about to be saved stay on screen.
+		u.state.Settings = now
+	}
+	u.rev++
 	if !wasLocked && u.state.Vault.Locked {
 		// Password entries, pending confirmations and broadcast selection
 		// belong to the unlocked session. Explicitly cancel outstanding asks.
@@ -296,7 +390,7 @@ func (u *UI) Emit(name string, data any) {
 				}
 			}
 			if before.State != "open" && info.State == "open" && model.FilesOnly(info.Session.Protocol) {
-				u.files(t, "")
+				u.filesPane(t).visit("")
 			}
 		case "closed":
 			u.remove(data.(string))
@@ -313,9 +407,16 @@ func (u *UI) Emit(name string, data any) {
 				u.toast(text)
 			}
 		case "notice":
-			var n struct{ Text string }
+			var n struct{ Tab, Text string }
 			decode(data, &n)
+			if t := u.tabs[n.Tab]; t != nil && t != u.current() {
+				n.Text = t.title() + ": " + n.Text
+			}
 			u.toast(n.Text)
+		case "purged":
+			if t := u.tabs[data.(string)]; t != nil {
+				t.wipe()
+			}
 		case "changed":
 			if data == "rules" {
 				// Encrypted imports and undo also change the custom theme list.
@@ -347,15 +448,30 @@ func (u *UI) Emit(name string, data any) {
 				}
 			}
 			u.jobs[j.ID] = j
-			if j.State == "failed" {
-				u.toast(j.Name + " · " + j.Error)
-			} else if j.State == "done" {
-				u.toast(j.Name + " complete")
+			u.recordJob(j)
+			if j.Kind == "transfer" && j.State != "running" {
+				u.past = append([]job{j}, u.past[:min(len(u.past), 49)]...)
+			}
+			shown := slices.ContainsFunc(u.deliveries, func(d *delivery) bool { return d.key != "" && d.key == j.Operation })
+			if j.State == "failed" && j.Kind != "config" && !shown { // its dialog or the list of results says so
+				u.say(j.Name+": "+j.Error, true)
+			} else if j.State == "done" && j.Kind == "transfer" {
+				u.toast(j.Name + ": done")
 			}
 		case "trigger":
-			var e struct{ Line, Text string }
+			var e struct{ Tab, Action, Line, Text string }
 			decode(data, &e)
-			u.toast(first(e.Text, e.Line))
+			t := u.tabs[e.Tab]
+			if t != nil && t != u.current() {
+				t.alert = true
+			}
+			if e.Action == "notify" || e.Action == "" {
+				name := ""
+				if t != nil {
+					name = t.title() + ": "
+				}
+				u.toast(name + first(e.Text, e.Line))
+			}
 		case "print", "run":
 			var r struct{ Script, ID, Text, Add, State string }
 			decode(data, &r)
@@ -389,48 +505,112 @@ func (u *UI) Output(id string, b []byte) {
 			if t != u.current() {
 				t.unread = true
 			}
+			t.heard()
 		}
 		u.a.Ack(id, len(b))
 	})
 }
 
+func (u *UI) ws() *space { return u.spaces[u.space] }
+
+// focused is the tab in front, which can be an empty tile.
+func (u *UI) front() *tab { return u.ws().focus }
+
+// current is the session in front.
 func (u *UI) current() *tab {
-	w := u.spaces[u.space]
-	if u.home || len(w.tabs) == 0 {
-		return nil
+	if t := u.ws().focus; t != nil && !t.blank {
+		return t
 	}
-	return w.tabs[w.current]
+	return nil
 }
 
-func (u *UI) selectTab(i int) {
-	w := u.spaces[u.space]
-	if i < 0 || i >= len(w.tabs) {
+func (u *UI) spaceOf(t *tab) int {
+	return slices.IndexFunc(u.spaces, func(w *space) bool { return w.root.of(t) != nil })
+}
+
+// selectTab shows a tab and gives it the keyboard.
+func (u *UI) selectTab(t *tab) {
+	i := u.spaceOf(t)
+	if i < 0 {
 		return
 	}
-	u.home = false
-	if len(u.cast) > 0 {
-		if _, ok := u.cast[w.tabs[i].info.ID]; !ok {
-			u.cast = nil
-			u.toast("Broadcast stopped")
+	if u.been != t {
+		// A bar that was set for a session is there whenever one goes to it.
+		// Another one that was looked at in between does not stay.
+		if !t.blank && u.fixedBar(t) != nil {
+			t.bar = ""
 		}
+		u.been = t
 	}
-	w.current = i
-	t := w.tabs[i]
-	t.unread = false
-	u.focus = t
+	u.space = i
+	w := u.spaces[i]
+	w.focus = t
+	w.root.of(t).active = t
+	t.unread, t.alert = false, false
+	if u.top() == nil {
+		u.focusOn(t)
+	}
 	u.scheduleSave()
 }
 
-func (u *UI) add(info app.TabInfo) {
-	if u.tabs[info.ID] != nil {
-		return
+func (u *UI) focusOn(t *tab) {
+	if t.blank {
+		u.focus = t.launch.field()
+	} else {
+		u.focus = t
 	}
-	w := u.spaces[u.space]
+	u.wake()
+}
+
+func (u *UI) blankTab() *tab { return &tab{ui: u, blank: true, launch: newLauncher()} }
+
+// split opens an empty tile, in which anything can be started.
+func (u *UI) split(side string) {
+	w := u.ws()
+	t := u.blankTab()
+	w.root = insert(w.root, t, w.root.of(w.focus), side)
+	w.full = w.full && side == sideCenter
+	w.focus = t
+	u.selectTab(t)
+}
+
+// put decides where a new tab goes: into an empty tile if there is one, else
+// beside the focused one.
+func (u *UI) put(w *space, t *tab, side string) {
+	if side == "" {
+		for _, spare := range append([]*tab{w.focus}, w.root.all()...) {
+			if spare == nil || !spare.blank {
+				continue
+			}
+			if l := w.root.of(spare); l != nil {
+				l.tabs[slices.Index(l.tabs, spare)] = t
+				l.active, w.focus = t, t
+				return
+			}
+		}
+		side = sideDown
+		if n := len(w.root.leaves()); n >= 4 {
+			side = sideCenter
+		} else if n%2 == 1 {
+			side = sideRight
+		}
+	}
+	w.root = insert(w.root, t, w.root.of(w.focus), side)
+	w.focus = t
+	w.full = w.full && side == sideCenter
+}
+
+func (u *UI) add(info app.TabInfo) *tab { return u.addAt(info, "") }
+func (u *UI) addAt(info app.TabInfo, side string) *tab {
+	if t := u.tabs[info.ID]; t != nil {
+		return t
+	}
 	t := &tab{ui: u, info: info}
 	t.reset(info)
 	u.tabs[info.ID] = t
-	w.tabs = append(w.tabs, t)
-	u.selectTab(len(w.tabs) - 1)
+	u.put(u.ws(), t, side)
+	u.selectTab(t)
+	return t
 }
 
 func (u *UI) remove(id string) {
@@ -441,17 +621,29 @@ func (u *UI) remove(id string) {
 	u.uncast(t)
 	t.stop()
 	delete(u.tabs, id)
-	for _, w := range u.spaces {
-		if i := slices.Index(w.tabs, t); i >= 0 {
-			w.tabs = slices.Delete(w.tabs, i, i+1)
-			if w.current > i || w.current >= len(w.tabs) {
-				w.current = max(0, w.current-1)
+	u.drop(t)
+}
+
+// drop takes a tab off its tile. The keyboard goes to its neighbor.
+func (u *UI) drop(t *tab) {
+	i := u.spaceOf(t)
+	if i < 0 {
+		return
+	}
+	w := u.spaces[i]
+	l := w.root.of(t)
+	w.root = without(w.root, t)
+	if w.focus == t {
+		w.focus = nil
+		if leaves := w.root.leaves(); len(leaves) > 0 {
+			next := leaves[0]
+			if slices.Contains(leaves, l) {
+				next = l
 			}
-			if len(w.tabs) < 2 {
-				w.split = ""
-			}
+			w.focus = next.active
 		}
 	}
+	w.full = w.full && len(w.root.leaves()) > 1
 	u.refocus()
 	u.scheduleSave()
 }
@@ -459,14 +651,16 @@ func (u *UI) remove(id string) {
 func (u *UI) refocus() {
 	if d := u.top(); d != nil {
 		u.focus = d.firstFocus()
-	} else if t := u.current(); t != nil {
-		u.focus = t
+	} else if t := u.front(); t != nil {
+		u.focusOn(t)
 	} else {
-		u.focus = &u.quick
+		u.focus = u.start.field()
 	}
+	u.wake()
 }
 
-func (u *UI) launch(s model.Session, private bool) {
+func (u *UI) launch(s model.Session, private bool) *tab { return u.launchAt(s, private, "") }
+func (u *UI) launchAt(s model.Session, private bool, side string) *tab {
 	var info app.TabInfo
 	var err error
 	if private {
@@ -478,18 +672,22 @@ func (u *UI) launch(s model.Session, private bool) {
 	}
 	if err != nil {
 		u.problem(err)
-		return
+		return nil
 	}
-	u.add(info)
+	return u.addAt(info, side)
 }
 
 func (u *UI) closeTab(t *tab) {
 	if t == nil {
 		return
 	}
+	if t.blank {
+		u.drop(t)
+		return
+	}
 	run := func() { u.a.CloseTab(t.info.ID) }
 	if t.info.State == "open" && (u.state.Settings.ConfirmClose || t.info.Session.Production) {
-		u.confirm("Disconnect and close?", t.title(), "Close session", run)
+		u.confirm("Close "+t.title()+"?", "The connection is still open.", "Close", run)
 	} else {
 		run()
 	}
@@ -497,17 +695,27 @@ func (u *UI) closeTab(t *tab) {
 
 func (u *UI) Layout(gtx layout.Context) {
 	u.frame++
-	u.tip = ""
 	u.drain()
 	u.clipboard(gtx)
-	u.shortcuts(gtx)
-	c := canvas{u, gtx}
-	background := c
+	c := canvas{UI: u, gtx: gtx}
+	c.seen = image.Rect(0, 0, c.width(), c.height())
+	under := c
+	if u.pop != nil {
+		under.gtx = gtx.Disabled()
+	}
+	if u.carry != nil && !slices.ContainsFunc(slices.Collect(maps.Values(u.buttons)), func(h *hit) bool { return h.drag && u.frame-h.frame < 3 }) {
+		u.carry = nil // what was dragged is gone
+	}
+	under.shortcuts()
+	background := under
 	if u.top() != nil {
 		background.gtx = gtx.Disabled()
 	}
 	background.draw()
-	c.overlays()
+	under.overlays()
+	c.messages()
+	c.popover()
+	c.tooltip()
 	if u.focus != nil {
 		gtx.Execute(key.FocusCmd{Tag: u.focus})
 		u.focus = nil
@@ -526,6 +734,17 @@ func (u *UI) Layout(gtx layout.Context) {
 			u.save()
 		} else {
 			gtx.Execute(op.InvalidateCmd{At: u.saveAt})
+		}
+	}
+	for at, fn := range map[*time.Time]func(){&u.setAt: u.saveSettings, &u.barSave: u.saveBar} {
+		if at.IsZero() {
+			continue
+		}
+		if time.Now().After(*at) {
+			*at = time.Time{}
+			fn()
+		} else {
+			gtx.Execute(op.InvalidateCmd{At: *at})
 		}
 	}
 	if u.frame%240 == 0 {
@@ -656,6 +875,7 @@ type savedSpace struct {
 	Name  string `json:"name"`
 	Root  *tree  `json:"root"`
 	Focus string `json:"focus"`
+	Full  bool   `json:"full,omitempty"`
 }
 type memory struct {
 	At     int                        `json:"at"`
@@ -670,6 +890,8 @@ func safeSession(s model.Session) *model.Session {
 	return &model.Session{Protocol: s.Protocol, Host: s.Host, Name: first(s.Host, s.Serial.Device), Port: s.Port, Serial: s.Serial, Username: s.Username, Production: s.Production, Criticality: s.Criticality}
 }
 
+const emptyTile = "empty:"
+
 func (u *UI) restore() {
 	raw, err := u.a.UIState("open")
 	if err != nil {
@@ -681,62 +903,182 @@ func (u *UI) restore() {
 		return
 	}
 	u.spaces = nil
-	seen := map[string]bool{}
-	for i, s := range m.Spaces {
-		w := &space{name: s.Name}
+	seen := map[string]*tab{}
+	open := func(id string) *tab {
+		if seen[id] != nil {
+			return nil
+		}
+		if strings.HasPrefix(id, emptyTile) {
+			seen[id] = u.blankTab()
+			return seen[id]
+		}
+		v, ok := m.Tabs[id]
+		if !ok {
+			return nil
+		}
+		var ref string
+		var quick *model.Session
+		if json.Unmarshal(v, &ref) != nil {
+			var x model.Session
+			if json.Unmarshal(v, &x) != nil {
+				return nil
+			}
+			if quick = safeSession(x); quick == nil {
+				return nil
+			}
+		}
+		info, err := u.a.RestoreTab(ref, quick)
+		if err != nil {
+			return nil
+		}
+		t := &tab{ui: u, info: info}
+		t.reset(info)
+		u.tabs[info.ID], seen[id] = t, t
+		return t
+	}
+	for _, s := range m.Spaces {
+		w := &space{name: first(s.Name, "Workspace"), full: s.Full}
+		var walk func(*tree, int) *node
+		walk = func(n *tree, depth int) *node {
+			if n == nil || depth > 12 {
+				return nil
+			}
+			if n.Kind != "split" {
+				var tabs []*tab
+				var active *tab
+				for _, id := range n.Tabs {
+					if t := open(id); t != nil {
+						tabs = append(tabs, t)
+						if id == n.Active {
+							active = t
+						}
+					}
+				}
+				if len(tabs) == 0 {
+					return nil
+				}
+				l := tile(tabs...)
+				if active != nil {
+					l.active = active
+				}
+				return l
+			}
+			x := &node{dir: firstIf(n.Dir == "col", "col", "row")}
+			total := 0.0
+			for i, k := range n.Children {
+				if v := walk(k, depth+1); v != nil {
+					size := .5
+					if i < len(n.Sizes) && n.Sizes[i] > .02 && n.Sizes[i] <= 1 {
+						size = n.Sizes[i]
+					}
+					total += size
+					x.kids, x.sizes = append(x.kids, v), append(x.sizes, size)
+				}
+			}
+			for i := range x.sizes {
+				x.sizes[i] /= total
+			}
+			return tidy(x)
+		}
+		w.root = walk(s.Root, 0)
+		if w.root != nil {
+			if w.focus = seen[s.Focus]; w.focus == nil || w.root.of(w.focus) == nil {
+				w.focus = w.root.leaves()[0].active
+			}
+			w.full = w.full && len(w.root.leaves()) > 1
+		}
 		u.spaces = append(u.spaces, w)
-		u.space = i
-		focus := -1
-		var walk func(*tree)
-		walk = func(n *tree) {
-			if n == nil {
-				return
-			}
-			if n.Kind == "split" {
-				w.split = n.Dir
-			}
-			for _, id := range n.Tabs {
-				if seen[id] {
-					continue
-				}
-				seen[id] = true
-				v, ok := m.Tabs[id]
-				if !ok {
-					continue
-				}
-				var ref string
-				var quick *model.Session
-				if json.Unmarshal(v, &ref) != nil {
-					var x model.Session
-					if json.Unmarshal(v, &x) != nil {
-						continue
-					}
-					quick = safeSession(x)
-					if quick == nil {
-						continue
-					}
-				}
-				if t, e := u.a.RestoreTab(ref, quick); e == nil {
-					u.add(t)
-					if id == s.Focus {
-						focus = len(w.tabs) - 1
-					}
-				}
-			}
-			for _, child := range n.Children {
-				walk(child)
-			}
-		}
-		walk(s.Root)
-		if focus >= 0 {
-			w.current = focus
-		}
 	}
 	u.space = min(max(m.At, 0), len(u.spaces)-1)
 	u.refocus()
 }
 
 func (u *UI) scheduleSave() { u.saveAt = time.Now().Add(400 * time.Millisecond) }
+
+func (u *UI) memory() []byte {
+	m := memory{At: u.space, Tabs: map[string]json.RawMessage{}}
+	n := 0
+	name := func(t *tab) string {
+		if t.blank {
+			n++
+			return emptyTile + digits(n)
+		}
+		x := t.info
+		if x.Private || x.Temporary || x.Deleted {
+			return ""
+		}
+		var what any = x.Session.ID
+		if x.Session.ID == "" {
+			safe := safeSession(x.Session)
+			if safe == nil {
+				return ""
+			}
+			what = safe
+		}
+		m.Tabs[x.ID], _ = json.Marshal(what)
+		return x.ID
+	}
+	for _, w := range u.spaces {
+		s := savedSpace{Name: w.name, Full: w.full}
+		var walk func(*node) *tree
+		walk = func(n *node) *tree {
+			if n == nil {
+				return nil
+			}
+			if n.dir == "" {
+				l := &tree{Kind: "leaf", ID: n.id}
+				for _, t := range n.tabs {
+					id := name(t)
+					if id == "" {
+						continue
+					}
+					l.Tabs = append(l.Tabs, id)
+					if t == n.active {
+						l.Active = id
+					}
+					if t == w.focus {
+						s.Focus = id
+					}
+				}
+				if len(l.Tabs) == 0 {
+					return nil
+				}
+				l.Active = first(l.Active, l.Tabs[0])
+				return l
+			}
+			x := &tree{Kind: "split", ID: n.id, Dir: n.dir}
+			total := 0.0
+			for i, k := range n.kids {
+				if v := walk(k); v != nil {
+					x.Children, x.Sizes = append(x.Children, v), append(x.Sizes, n.sizes[i])
+					total += n.sizes[i]
+				}
+			}
+			if len(x.Children) < 2 {
+				if len(x.Children) == 1 {
+					return x.Children[0]
+				}
+				return nil
+			}
+			for i := range x.Sizes {
+				x.Sizes[i] /= total
+			}
+			return x
+		}
+		s.Root = walk(w.root)
+		if s.Focus == "" && s.Root != nil {
+			l := s.Root
+			for l.Kind == "split" {
+				l = l.Children[0]
+			}
+			s.Focus = l.Active
+		}
+		m.Spaces = append(m.Spaces, s)
+	}
+	raw, _ := json.Marshal(m)
+	return raw
+}
+
 func (u *UI) save() {
 	u.saveAt = time.Time{}
 	if u.a == nil {
@@ -744,57 +1086,15 @@ func (u *UI) save() {
 	}
 	var raw []byte
 	if u.state.Settings.RestoreTabs {
-		m := memory{At: u.space, Tabs: map[string]json.RawMessage{}}
-		for _, w := range u.spaces {
-			s := savedSpace{Name: w.name}
-			var ids []string
-			for i, t := range w.tabs {
-				x := t.info
-				if x.Private || x.Temporary || x.Deleted {
-					continue
-				}
-				var what any = x.Session.ID
-				if x.Session.ID == "" {
-					safe := safeSession(x.Session)
-					if safe == nil {
-						continue
-					}
-					what = safe
-				}
-				m.Tabs[x.ID], _ = json.Marshal(what)
-				ids = append(ids, x.ID)
-				if i == w.current {
-					s.Focus = x.ID
-				}
-			}
-			if len(ids) > 0 {
-				s.Focus = first(s.Focus, ids[0])
-				if w.split != "" && len(ids) > 1 {
-					s.Root = &tree{Kind: "split", Dir: w.split}
-					for _, id := range ids {
-						s.Root.Children = append(s.Root.Children, &tree{Kind: "leaf", ID: id, Tabs: []string{id}, Active: id})
-						s.Root.Sizes = append(s.Root.Sizes, 1/float64(len(ids)))
-					}
-				} else {
-					s.Root = &tree{Kind: "leaf", ID: ids[0], Tabs: ids, Active: s.Focus}
-				}
-			}
-			m.Spaces = append(m.Spaces, s)
-		}
-		raw, _ = json.Marshal(m)
+		raw = u.memory()
 	}
 	if u.saved != string(raw) {
 		if err := u.a.SetUIState("open", raw); err != nil {
-			u.toast(err.Error())
+			u.problem(err)
 		} else {
 			u.saved = string(raw)
 		}
 	}
-}
-
-func (u *UI) toggleSide() {
-	u.hideSide = !u.hideSide
-	u.saveLook()
 }
 
 func (u *UI) saveLook() {
@@ -820,7 +1120,9 @@ func (u *UI) saveLook() {
 	}
 	p["side"] = !u.hideSide
 	p["bar"] = !u.hideBar
-	p["sideWidth"] = u.sideWidth
+	p["sideWidth"], p["paneWidth"] = u.sideWidth, u.paneWidth
+	p["lines"] = u.barLines
+	p["pane"] = u.pane
 	p["locked"] = true
 	p["layout"] = first(u.preset, "full")
 	p["hideAutomation"], p["hideServers"] = u.hideAutomation, u.hideServers

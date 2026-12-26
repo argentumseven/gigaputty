@@ -1,276 +1,556 @@
 package desktop
 
 import (
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 
-	"gioui.org/font"
+	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/transport"
 )
 
-func (u *UI) openFromLauncher(s model.Session) {
-	if d := u.top(); d != nil && d.quick {
-		placement := u.placement
-		u.finish(d)
-		switch placement {
-		case 1:
-			u.arrange("")
-		case 2:
-			u.arrange("row")
-		case 3:
-			u.arrange("col")
-		case 4:
-			u.addSpace()
-		}
-	}
-	u.launch(s, u.private)
+// launcher opens something: an address, a saved session, a serial port or a
+// shell. It stands in an empty tile and in the quick connect window.
+type launcher struct {
+	k              *keep
+	text, protocol string
+	typed          string
+	at             int
+	private        bool
+	port           string
+	baud           int
+	ports          []transport.SerialPort
+	known          bool // ports were looked for
+	trouble        string
+	asked          time.Time
 }
 
-func (c canvas) launcher() {
-	w, h := c.width(), c.height()
-	ww := min(596, w-42)
-	x, y := (w-ww)/2, max(3, (h-181)/2)
-	protocol := 128
-	if ww < 430 {
-		protocol = 74
+func newLauncher() *launcher {
+	l := &launcher{k: newKeep(), protocol: "ssh", at: -1, baud: 9600}
+	l.k.eds[&l.text] = &bound{ed: newEditor("", false)}
+	return l
+}
+
+func (l *launcher) field() event.Tag { return l.k.eds[&l.text].ed }
+
+// launcher fills an empty tile, or a workspace without any.
+func (c canvas) launcher(l *launcher, t *tab, side string) {
+	w := min(c.width()-36, 560)
+	if w < 90 {
+		return
 	}
-	c.outline(x, y, protocol, 33, c.radius, c.base, c.border)
-	c.text(x+11, y, protocol-28, 33, c.fg, strings.ToUpper(c.proto))
-	c.icon("chev", x+protocol-22, y+11, 11, c.sub)
-	c.hit("proto", x, y, protocol, 33, "Protocol", func() {
-		c.pick("Protocol", protocols, func(p string) {
-			switch p {
-			case "serial":
-				c.serial()
-			case "local":
-				c.shells()
-			default:
-				c.proto = p
-				c.wants(&c.quick)
-			}
-		})
+	where := func() string {
+		if t != nil {
+			c.selectTab(t)
+		}
+		return side
+	}
+	h := c.height()
+	tall := l.k.scroll("launch")
+	pad := 18
+	if len(tall.heights) > 0 && tall.heights[0]+20 < h {
+		pad = max(18, (h-tall.heights[0])*2/5)
+	}
+	x := (c.width() - w) / 2
+	l.k.begin()
+	c.list(tall, x-6, min(pad, h), w+12, h-min(pad, h), 1, func(c canvas, _ int) int {
+		c.reach = true
+		f := c.form(l.k, 6, 0, w)
+		f.launch(l, where)
+		return f.y + 12
 	})
-	hint := "user@host or host"
-	if port := model.DefaultPort(c.proto); port > 0 {
-		hint += ":" + digits(port)
-	} else {
-		hint += ":port"
+}
+
+// addressIn reads what was typed as an address.
+func (u *UI) addressIn(l *launcher) *model.Session {
+	text := strings.TrimSpace(l.text)
+	if text == "" || slices.ContainsFunc(strings.Fields(strings.ToLower(text)), levelWord.MatchString) {
+		return nil
 	}
-	c.input(&c.quick, x+protocol+7, y, ww-protocol-88, 33, hint, "", c.connect)
-	var launch func()
-	if strings.TrimSpace(c.quick.Text()) != "" {
-		launch = c.connect
+	s, err := address(l.protocol, text)
+	if err != nil {
+		return nil
 	}
-	c.button("launch", x+ww-74, y, 74, 33, "", "Connect", "Enter", true, launch)
-	c.hit("private", x, y+37, ww, 28, "Exclude from history, logs and restore", func() { c.private = !c.private })
-	col := c.border
-	dx := 0
-	if c.private {
-		col = c.primary.top
-		dx = 14
+	return &s
+}
+
+func (f *form) launch(l *launcher, where func() string) {
+	u := f.UI
+	open := func(s model.Session) {
+		side := where()
+		l.text = ""
+		u.launchAt(s, l.private, side)
 	}
-	c.box(x, y+42, 32, 18, 9, col)
-	c.dot(x+9+dx, y+51, 7, rgb(0xffffff))
-	c.text(x+42, y+38, ww-43, 25, c.fg, "Private session · skip history, logs and restore")
-	if len(c.state.Shells) > 0 {
-		c.small(x+2, y+77, ww-5, 23, c.sub, "On this computer")
-		pos := x
-		for i, s := range c.state.Shells {
-			sw := min(157, textWidth(s.Name)+43)
-			if pos+sw > x+ww-42 && i < len(c.state.Shells)-1 || pos+sw > x+ww {
-				c.button("shells", pos, y+105, 38, 29, "more", "", "Local shells", false, c.shells)
-				break
+	serial := l.protocol == "serial"
+	words := strings.Fields(strings.ToLower(l.text))
+	if l.typed != l.text {
+		l.typed, l.at = l.text, -1
+	}
+	// What can be opened: an address goes first when it looks like one, or when
+	// no session fits.
+	type hit struct {
+		s    model.Session
+		addr bool
+	}
+	var rows []hit
+	recent := u.recents()
+	if !serial {
+		if len(words) > 0 {
+			for i := range u.state.Sessions {
+				if fits(&u.state.Sessions[i], words) {
+					rows = append(rows, hit{s: u.state.Sessions[i]})
+				}
 			}
-			c.button("shell"+digits(i), pos, y+105, sw, 29, "script", s.Name, s.Command, false, func() { c.local(s) })
-			pos += sw + 7
+			for i := range recent {
+				if recent[i].ID == "" && fits(&recent[i], words) {
+					rows = append(rows, hit{s: recent[i]})
+				}
+			}
+		} else {
+			seen := map[string]bool{}
+			for _, s := range recent {
+				seen[s.ID] = true
+				rows = append(rows, hit{s: s})
+			}
+			for _, s := range u.state.Sessions {
+				if len(rows) >= 8 {
+					break
+				}
+				if !seen[s.ID] {
+					rows = append(rows, hit{s: s})
+				}
+			}
+		}
+		rows = rows[:min(8, len(rows))]
+		if a := u.addressIn(l); a != nil {
+			if len(rows) == 0 || looksLikeAddress(l.text) {
+				rows = append([]hit{{*a, true}}, rows...)
+			} else {
+				rows = append(rows, hit{*a, true})
+			}
 		}
 	}
-	if ww >= 270 {
-		c.button("session", x, y+152, 128, 29, "plus", "New session…", "", false, func() { c.session(model.Session{Protocol: c.proto}) })
-		c.button("homeimport", x+135, y+152, 148, 29, "folder", "Import sessions…", "", false, c.importDialog)
+	at := l.at
+	if len(words) > 0 {
+		at = max(0, at)
+	}
+	at = min(at, len(rows)-1)
+	present := slices.ContainsFunc(l.ports, func(p transport.SerialPort) bool { return p.Name == l.port })
+	run := func() {
+		switch {
+		case serial && present:
+			open(model.Session{Name: l.port, Protocol: "serial", Serial: model.SerialOptions{Device: l.port, Baud: l.baud}})
+		case !serial && at >= 0:
+			open(rows[at].s)
+		}
+	}
+
+	y := f.next(33)
+	const pw, bw = 138, 88
+	f.dropdown("protocol", f.x, y+1, pw, l.protocol, slices.DeleteFunc(u.protocolsFor(l.protocol), func(o option) bool { return o.value == "local" }), func(v string) {
+		l.protocol = v
+		u.focus = l.field()
+	})
+	mid := f.w - pw - bw - 16
+	if serial {
+		f.serialPorts(l)
+		opts := []option{{value: "", name: firstIf(len(l.ports) == 0, "No port found", "Choose port")}}
+		for _, p := range l.ports {
+			opts = append(opts, option{value: p.Name, name: strings.Join(slices.DeleteFunc([]string{p.Name, p.Product, p.SerialNumber}, func(s string) bool { return s == "" }), " · ")})
+		}
+		f.dropdown("port", f.x+pw+8, y+1, mid-104, l.port, opts, func(v string) { l.port = v })
+		f.dropdown("speed", f.x+pw+8+mid-96, y+1, 96, digits(l.baud), speeds(l.baud), func(v string) { l.baud, _ = strconv.Atoi(v) })
 	} else {
-		c.button("session", x, y+152, ww, 29, "plus", "New session…", "", false, func() { c.session(model.Session{Protocol: c.proto}) })
-	}
-}
-
-func (c canvas) quickDialog(d *dialog) {
-	if c.focus == d {
-		c.focus = &c.quick
-	}
-	w := min(660, c.width()-34)
-	x, y, w, _ := c.windowFrame(d, w, 269)
-	c.area(x, y, w, 217, func(c canvas) { c.launcher() })
-	c.box(x, y+217, w, 1, 0, c.border)
-	c.text(x+22, y+218, 50, 51, c.sub, "Opens")
-	c.outline(x+69, y+228, 459, 31, c.radius, c.base, c.border)
-	xx := x + 72
-	for i, s := range []string{"Where there is room", "As a tab", "To the right", "Below", "New workspace"} {
-		width := []int{137, 64, 89, 54, 108}[i]
-		fg := c.sub
-		if c.hit("placement"+digits(i), xx, y+231, width, 25, s, func() { c.placement = i }) {
-			fg = c.fg
-		}
-		if i == c.placement {
-			c.gradient(xx, y+231, width, 25, c.radius, c.primary)
-			fg = c.onAccent
-		}
-		c.text(xx+9, y+231, width-10, 25, fg, s)
-		xx += width
-	}
-	c.tool("quickclose", x+w-38, y+230, 26, "x", "Close · Esc", false, c.cancel)
-}
-
-func (c canvas) commandDialog(d *dialog) {
-	w := min(660, c.width()-34)
-	top := min(77, c.height()/10)
-	q := strings.TrimSpace(d.query.Text())
-	if q != d.previous {
-		d.previous = q
-		d.list.Position = layout.Position{}
-		d.cursor = 0
-	}
-	var fields []*field
-	for _, v := range d.fields {
-		if matches(v.label+" "+v.detail, q) {
-			fields = append(fields, v)
-		}
-	}
-	height := min(min(602, c.height()-top-32), max(92, 59+len(fields)*32))
-	x, y, w, height := c.windowFrame(d, w, height)
-	c.icon("search", x+14, y+15, 16, c.fg)
-	c.area(x+40, y+6, w-75, 35, func(c canvas) {
+		b := f.bind(&l.text, false, opt{})
 		for {
-			e, ok := d.query.Update(c.gtx)
+			e, ok := f.gtx.Event(key.Filter{Focus: b.ed, Name: key.NameUpArrow}, key.Filter{Focus: b.ed, Name: key.NameDownArrow})
 			if !ok {
 				break
 			}
-			if _, ok := e.(widget.SubmitEvent); ok {
-				c.later(func() {
-					if c.top() != d {
-						return
-					}
-					query := strings.TrimSpace(d.query.Text())
-					n := d.cursor
-					if query != q {
-						n = 0
-					}
-					for _, f := range d.fields {
-						if matches(f.label+" "+f.detail, query) {
-							if n == 0 {
-								f.click()
-								return
-							}
-							n--
-						}
-					}
-				})
+			if k, ok := e.(key.Event); ok && k.State == key.Press && len(rows) > 0 {
+				if k.Name == key.NameDownArrow {
+					at = (at + 1) % len(rows)
+				} else {
+					at = (max(at, 0) - 1 + len(rows)) % len(rows)
+				}
+				l.at = at
 			}
 		}
-		ed := material.Editor(c.theme, d.query, "Connect, run or find")
-		ed.Font = font.Font{Typeface: c.uiFont, Weight: font.Medium}
-		ed.TextSize = 15
-		ed.HintColor = c.sub
-		ed.Color = c.fg
-		ed.SelectionColor = c.active
-		middle(c.gtx, ed.Layout)
-	})
-	c.box(x, y+46, w, 1, 0, c.border)
-	if len(fields) == 0 {
-		c.text(x+22, y+51, w-40, 32, c.sub, "No matches")
+		hint := "host:port"
+		if p := model.DefaultPort(l.protocol); p > 0 {
+			hint = "user@host or host:" + digits(p)
+		}
+		f.field(b.ed, f.x+pw+8, y+1, mid, 31, opt{hint: hint, mono: true, submit: run})
+		f.sync(b, &l.text)
 	}
-	c.list(&d.list, x+6, y+53, w-12, height-59, len(fields), func(c canvas, i int) int {
-		f := fields[i]
-		id := tag(d, f)
-		if c.hit(id, 0, 0, w-12, 32, f.label, f.click) || d.cursor == i {
-			c.box(0, 0, w-12, 32, 6, c.active)
+	can := serial && present || !serial && at >= 0
+	f.press(btn{name: "Connect", pri: true, off: !can, fn: run}, f.x+f.w-bw, y+1, bw, 31)
+	switch {
+	case serial && l.trouble != "":
+		f.warns(l.trouble)
+	case serial && l.port != "" && l.known && !present:
+		f.warns(l.port + " is gone. Plug it in again, or choose another port.")
+	case serial && l.known && len(l.ports) == 0:
+		f.note("No serial port found. It appears here once the adapter is plugged in.")
+	}
+	if len(rows) > 0 {
+		f.space(2)
+		if len(words) == 0 {
+			f.caption(firstIf(len(recent) > 0, "Recent", "Saved sessions"))
 		}
-		c.icon("right", 9, 10, 13, c.sub)
-		group := "Sessions"
-		switch f.icon {
-		case "search", "copy", "paste", "trash", "commands", "broadcast", "history", "flash":
-			group = "Terminal"
-		case "settings", "shield", "lock", "palette", "tools", "server", "key", "globe", "file":
-			group = "Tools"
-		case "grid", "split", "list", "menu":
-			group = "Workspace"
+		f.gap = 0
+		f.space(firstInt(len(words) == 0, 5, 12))
+		for i, r := range rows {
+			y := f.next(30)
+			id := f.id("row")
+			if f.hit(id, f.x-6, y, f.w+12, 30, "", func() { open(r.s) }) && i != at {
+				f.canvas.box(f.x-6, y, f.w+12, 30, min(f.radius, 6), f.hover)
+			}
+			if i == at {
+				f.canvas.box(f.x-6, y, f.w+12, 30, min(f.radius, 6), f.active)
+			}
+			if r.addr {
+				f.icon("plus", f.x+2, y+9, 12, f.fg)
+				f.canvas.text(f.x+24, y, f.w-24, 30, f.fg, "Connect to "+strings.TrimSpace(l.text)+" with "+protocolName(r.s.Protocol))
+				continue
+			}
+			name, note := first(r.s.Name, r.s.Host), "not saved"
+			if r.s.ID == "" {
+				name = called(r.s)
+			} else {
+				note = strings.TrimSpace(r.s.Folder + "   " + summary(r.s))
+			}
+			f.led(f.x+8, y+15, u.openTab(r.s))
+			right := f.x + f.w
+			if r.s.Criticality > 0 {
+				right -= f.level(right, y, 30, r.s.Criticality) + 12
+			}
+			nw := min(f.textW(name)+3, (right-f.x-24)*2/3)
+			f.canvas.text(f.x+24, y, nw, 30, f.fg, name)
+			f.small(f.x+24+nw+12, y, right-f.x-36-nw, 30, f.sub, note)
 		}
-		c.text(32, 0, w-201, 32, c.fg, f.label)
-		left := 43 + textWidth(f.label)
-		c.text(left, 0, max(0, w-left-160), 32, c.sub, group)
-		lenDetail := min(148, textWidth(f.detail)+5)
-		c.small(w-26-lenDetail, 0, lenDetail, 32, c.sub, f.detail)
-		return 32
-	})
+		f.gap = 14
+	} else if !serial && len(words) > 0 {
+		f.note("No session fits, and this is no address.")
+	}
+	f.space(2)
+	f.toggle("Private session: no history, no logs, not restored", &l.private)
+	if len(u.state.Shells) > 0 {
+		f.space(4)
+		f.caption("On this computer")
+		var list []btn
+		for _, s := range u.state.Shells {
+			list = append(list, btn{name: s.Name, icon: "script", fn: func() {
+				side := where()
+				u.startShell(s.Name, side, l.private)
+			}})
+		}
+		f.buttons(list...)
+	}
+	list := []btn{{name: "New session…", icon: "plus", fn: func() { where(); u.command("new-session") }}}
+	if len(u.state.Sessions) == 0 {
+		list = append(list, btn{name: "Import sessions…", icon: "folder", fn: func() { u.command("import") }})
+	}
+	f.buttons(list...)
 }
 
-func (c canvas) actions(t *tab) {
-	w := c.width()
-	b := c.barFor(t)
-	if b == nil {
+func speeds(now int) []option {
+	list := numbers(float64(now), 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600)
+	for i := range list {
+		list[i].name = list[i].value
+	}
+	return list
+}
+
+// openTab is an open connection of a session, if there is one.
+func (u *UI) openTab(s model.Session) *tab {
+	for _, t := range u.tabs {
+		o := t.info.Session
+		if t.info.State == "open" && o.ID == s.ID && (s.ID != "" || addressOf(o) == addressOf(s)) {
+			return t
+		}
+	}
+	return nil
+}
+
+// serialPorts looks for ports while the choice is on screen. A port that is
+// gone is never replaced by another one that happens to be there.
+func (c canvas) serialPorts(l *launcher) {
+	next := l.asked.Add(2500 * time.Millisecond)
+	if c.gtx.Now.Before(next) {
+		c.wakeAt(next)
 		return
 	}
-	bw := min(140, w/4)
-	c.outline(9, 9, bw, 29, c.radius, c.base, c.border)
-	c.strong(19, 9, bw-33, 29, c.fg, b.Name)
-	c.icon("chev", bw-12, 18, 11, c.sub)
-	c.hit("bars", 9, 9, bw, 29, "Choose bar · Alt+B", func() { c.bars(t) })
-	left := bw + 19
-	count := max(1, (w-left-121+6)/131)
-	pages := max(1, (len(b.Buttons)+count-1)/count)
-	t.page = min(pages-1, max(0, t.page))
-	width := (w-left-121+6)/count - 6
-	start := t.page * count
-	for i, button := range b.Buttons[start:min(start+count, len(b.Buttons))] {
-		x := left + i*(width+6)
-		icon := ""
-		if button.Action == "command" {
-			icon = map[string]string{"open": "link", "connect": "again", "duplicate": "copy", "split-right": "right2", "split-below": "below2", "find": "search", "copy-all": "copy", "log": "note", "files": "files", "tunnels": "tunnel"}[button.Value]
-		}
-		if button.Action == "insert" {
-			icon = "edit"
-		}
-		hint := first(button.Tooltip, button.Value)
-		if button.Action == "insert" {
-			hint = "Insert without Enter · " + button.Value
-		}
-		c.button("macro"+b.ID+digits(start+i), x, 9, width, 29, icon, button.Label, hint, false, func() {
-			if c.barUnlocked {
-				c.editBar(t)
-				return
+	l.asked = c.gtx.Now
+	u := c.UI
+	go func() {
+		list, err := u.a.SerialPorts()
+		u.post(func() {
+			l.known, l.ports, l.trouble = true, list, ""
+			if err != nil {
+				l.trouble = sentence(err.Error())
 			}
-			if t == &c.empty && button.Action != "command" && button.Action != "session" {
-				c.toast("Connect first")
-				return
-			}
-			c.press(t, button)
-		})
-		if button.Color != "" {
-			col := hex(button.Color, c.accent)
-			if button.Color == "warn" {
-				col = c.warn
-			}
-			c.box(x+5, 15, 3, 17, 1, col)
-		}
-	}
-	for i, step := range []int{-1, 1} {
-		y := 9 + 15*i
-		on := t.page+step >= 0 && t.page+step < pages
-		over := c.hit("barpage"+digits(i), w-119, y, 26, 14, "Change page", func() {
-			if on {
-				t.page += step
+			if l.port == "" && len(list) == 1 {
+				l.port = list[0].Name
 			}
 		})
-		c.bevel(w-119, y, 26, 14, false, on && over)
-		col := c.fg
-		if !on {
-			col = c.border
+	}()
+	c.wakeAt(l.asked.Add(2500 * time.Millisecond))
+}
+
+func (u *UI) quickConnect() {
+	d := u.show("Quick connect")
+	d.width = 580
+	l := newLauncher()
+	d.k = l.k
+	d.k.auto = l.field()
+	place := "room"
+	where := func() string {
+		u.finish(d)
+		switch place {
+		case "space":
+			u.addSpace()
+		case "room":
+		default:
+			return place
 		}
-		c.icon(firstIf(i == 0, "chevu", "chev"), w-111, y+2, 10, col)
+		return ""
 	}
-	c.text(w-87, 9, 30, 29, c.sub, digits(t.page+1)+"/"+digits(pages))
-	c.tool("barlock", w-61, 10, 26, firstIf(c.barUnlocked, "unlock", "lock"), "Unlock to edit buttons", c.barUnlocked, func() { c.barUnlocked = !c.barUnlocked; c.saveLook() })
-	c.tool("hidebar", w-32, 10, 26, "bottom", "Hide button bar", false, c.toggleBar)
+	d.body = func(f *form) {
+		f.launch(l, where)
+		if u.ws().root != nil {
+			y := f.next(31)
+			f.canvas.text(f.x, y, 60, 31, f.sub, "Opens")
+			f.dropdown("opens", f.x+58, y, 210, place, options("room", "Where there is room", sideCenter, "As a tab", sideRight, "To the right", sideDown, "Below", "space", "In a new workspace"), func(v string) { place = v })
+		}
+	}
+	d.no = "Cancel"
+	u.focus = l.field()
+}
+
+// ---- the command palette
+
+type found struct {
+	icon, name, note, keys string
+	run                    func()
+	points                 int
+}
+
+// points rates how well a text fits a query: letters in order at least,
+// earlier and at the start of a word is better.
+func points(text, query string) int {
+	t := strings.ToLower(text)
+	total := 0
+	for _, w := range strings.Fields(strings.ToLower(query)) {
+		if i := strings.Index(t, w); i >= 0 {
+			total += 100 - min(i, 40)
+			if i == 0 || !isWord(t[i-1]) {
+				total += 50
+			}
+			continue
+		}
+		at := 0
+		for _, r := range w {
+			i := strings.IndexRune(t[at:], r)
+			if i < 0 {
+				return -1
+			}
+			at += i + len(string(r))
+		}
+		total += 5
+	}
+	return total
+}
+
+func isWord(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_' || b >= 0x80
+}
+
+func (u *UI) everything(scripts []found) []found {
+	var out []found
+	t := u.current()
+	for _, s := range u.state.Sessions {
+		out = append(out, found{icon: "folder", name: first(s.Name, s.Host), note: strings.TrimSpace(s.Folder + "  " + summary(s)), run: func() { u.launch(s, false) }})
+	}
+	for i := range commands {
+		if c := &commands[i]; c.id != "palette" && u.usable(c) {
+			out = append(out, found{icon: "chevr", name: c.name, note: c.group, keys: u.keysFor(c.id), run: func() { u.command(c.id) }})
+		}
+	}
+	if t != nil {
+		if bar := u.barFor(t); bar != nil {
+			for _, b := range bar.Buttons {
+				out = append(out, found{icon: firstIf(b.Action == "insert", "edit", "script"), name: b.Label, note: first(u.buttonTip(b), "Button"), keys: b.Hotkey, run: func() { u.press(b) }})
+			}
+		}
+		for _, s := range u.state.Snippets {
+			out = append(out, found{icon: "note", name: s.Name, note: "Snippet", run: func() { u.press(model.Button{Label: s.Name, Action: "send", Value: s.Body}) }})
+		}
+		out = append(out, scripts...)
+	}
+	for _, s := range u.state.Shells {
+		out = append(out, found{icon: "script", name: s.Name, note: "Local shell", run: func() { u.startShell(s.Name, "", false) }})
+	}
+	if t != nil {
+		for _, b := range u.state.Bars {
+			out = append(out, found{icon: "menu", name: "Show " + b.Name + " buttons", note: strings.TrimSuffix("Button bar · "+b.Group, " · "), run: func() {
+				t.bar = b.ID
+				if u.hideBar {
+					u.toggleBar()
+				}
+			}})
+		}
+	}
+	for i, w := range u.spaces {
+		out = append(out, found{icon: "split", name: w.name, note: "Workspace", run: func() { u.showSpace(i) }})
+	}
+	return out
+}
+
+func (u *UI) palette1() {
+	d := u.show("Command palette")
+	var query, last string
+	var cursor int
+	b := &bound{ed: newEditor("", false)}
+	d.k.eds[&query] = b
+	d.k.auto = b.ed
+	u.focus = b.ed
+	var scripts []found
+	if t := u.current(); t != nil && !u.isOff("scripts") {
+		go func() {
+			list, err := u.a.Scripts()
+			if err != nil {
+				return
+			}
+			u.post(func() {
+				for _, s := range list.Files {
+					scripts = append(scripts, found{icon: "script", name: s.Name, note: first(s.About, "Script, "+s.Language), run: func() {
+						u.task(func() error { return u.a.RunScriptAt(t.info.ID, t.info.Generation, s.Path, nil) })
+					}})
+				}
+				last = "\x00"
+			})
+		}()
+	}
+	var all, rows []found
+	look := func() {
+		all = u.everything(scripts)
+		rows = rows[:0]
+		q := strings.TrimSpace(query)
+		for _, r := range all {
+			r.points = max(points(r.name, q)*2, points(r.name+" "+r.note, q))
+			if r.points >= 0 {
+				rows = append(rows, r)
+			}
+		}
+		if q != "" {
+			slices.SortStableFunc(rows, func(a, b found) int { return b.points - a.points })
+		}
+		rows = rows[:min(60, len(rows))]
+		if a, err := address("ssh", q); err == nil && looksLikeAddress(q) {
+			rows = append([]found{{icon: "plus", name: "Connect to " + q, run: func() { u.launch(a, false) }}}, rows...)
+		}
+		cursor = 0
+		d.k.scroll("rows").top()
+	}
+	look()
+	run := func(i int) {
+		if i < 0 || i >= len(rows) {
+			return
+		}
+		fn := rows[i].run
+		u.finish(d)
+		u.later(fn)
+	}
+	d.paint = func(c canvas) {
+		if query != last {
+			last = query
+			look()
+		}
+		for {
+			e, ok := c.gtx.Event(key.Filter{Focus: b.ed, Name: key.NameUpArrow}, key.Filter{Focus: b.ed, Name: key.NameDownArrow}, key.Filter{Focus: b.ed, Name: key.NamePageDown}, key.Filter{Focus: b.ed, Name: key.NamePageUp})
+			if !ok {
+				break
+			}
+			if k, ok := e.(key.Event); ok && k.State == key.Press && len(rows) > 0 {
+				switch k.Name {
+				case key.NameDownArrow:
+					cursor = (cursor + 1) % len(rows)
+				case key.NameUpArrow:
+					cursor = (cursor - 1 + len(rows)) % len(rows)
+				case key.NamePageDown:
+					cursor = min(cursor+10, len(rows)-1)
+				case key.NamePageUp:
+					cursor = max(cursor-10, 0)
+				}
+				d.k.scroll("rows").scrollTo(cursor)
+			}
+		}
+		w := min(660, c.width()-32)
+		y := min(77, c.height()/10)
+		h := min(59+max(1, len(rows))*32, c.height()*7/10)
+		x := (c.width() - w) / 2
+		for i := range 10 {
+			c.box(x-i*2, y+8-i, w+i*4, h+i*3, c.radius+i*2, ink{A: 18})
+		}
+		c.outline(x-1, y-1, w+2, h+2, min(c.radius, 9)+1, c.panel, c.edgeLine())
+		c.icon("search", x+15, y+15, 16, c.sub)
+		c.area(x+42, y+1, w-56, 45, func(c canvas) {
+			for {
+				e, ok := b.ed.Update(c.gtx)
+				if !ok {
+					break
+				}
+				if _, ok := e.(widget.SubmitEvent); ok {
+					c.later(func() {
+						if query != last {
+							last = query
+							look()
+						}
+						run(cursor)
+					})
+				}
+			}
+			query = b.ed.Text()
+			ed := material.Editor(c.theme, b.ed, "Connect, run or find")
+			ed.TextSize, ed.Color, ed.HintColor, ed.SelectionColor = 16, c.fg, blend(c.panel, c.sub, .8), c.active
+			ed.Font.Typeface, ed.Font.Weight = c.uiFont, 500-400
+			layout.Center.Layout(c.gtx, func(g layout.Context) layout.Dimensions {
+				g.Constraints.Min.X = g.Constraints.Max.X
+				return ed.Layout(g)
+			})
+		})
+		c.box(x, y+46, w, 1, 0, c.border)
+		if len(rows) == 0 {
+			c.text(x+17, y+53, w-34, 32, c.sub, "Nothing found.")
+			return
+		}
+		c.list(d.k.scroll("rows"), x+6, y+53, w-12, h-59, len(rows), func(c canvas, i int) int {
+			r, w := rows[i], w-12
+			if c.hit("palette"+digits(i), 0, 0, w, 32, "", func() { run(i) }) && c.entered == c.frame {
+				cursor = i
+			}
+			if i == cursor {
+				c.box(0, 0, w, 32, min(c.radius, 6), c.active)
+			}
+			c.icon(r.icon, 10, 9, 13, c.sub)
+			right := w - 10
+			if r.keys != "" {
+				kw, _ := c.measure(r.keys, 12, false, 0)
+				c.small(right-kw, 0, kw+3, 32, c.sub, r.keys)
+				right -= kw + 14
+			}
+			nw := min(c.textW(r.name)+3, right-33)
+			c.text(33, 0, nw, 32, c.fg, r.name)
+			c.text(33+nw+10, 0, right-43-nw, 32, c.sub, r.note)
+			return 32
+		})
+	}
 }

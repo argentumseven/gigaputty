@@ -215,48 +215,6 @@ func (u *UI) applyLook() {
 	}
 }
 
-func (u *UI) appearance() {
-	d := u.menu("Theme")
-	for _, name := range []string{"faceplate", "graphite", "blueprint", "phosphor", "glass", "copper", "classic", "contrast"} {
-		d.item(firstIf(name == u.look, "ok", "palette"), strings.ToUpper(name[:1])+name[1:], "", func() { u.look = name; u.applyLook(); u.saveLook(); u.finish(d) })
-	}
-	for _, saved := range u.custom {
-		d.item(firstIf(saved.ID == u.look, "ok", "palette"), saved.Name, "Custom", func() { u.look = saved.ID; u.applyLook(); u.saveLook(); u.finish(d) })
-	}
-	d.item(firstIf(u.reduceMotion, "ok", ""), "Reduce motion", firstIf(u.reduceMotion, "On", "Off"), func() {
-		u.reduceMotion = !u.reduceMotion
-		u.saveLook()
-		u.finish(d)
-	})
-	d.item("script", "Terminal appearance", first(u.terminalMode, "follow"), func() {
-		u.pick("Terminal appearance", []string{"follow", "dark", "light"}, func(mode string) {
-			u.terminalMode = mode
-			for _, t := range u.tabs {
-				t.restyle()
-			}
-			u.saveLook()
-			u.finish(d)
-		})
-	})
-	d.item("edit", "Window font", string(u.uiFont), func() {
-		u.pick("Window font", []string{"Barlow", "Inter", "IBM Plex Sans", "Atkinson Hyperlegible", "System"}, func(s string) {
-			u.fontName = map[string]string{"Inter": "inter", "IBM Plex Sans": "plex", "Atkinson Hyperlegible": "atkinson", "System": "system"}[s]
-			u.applyLook()
-			u.saveLook()
-			u.finish(d)
-		})
-	})
-}
-
-func (u *UI) setLight(light bool) {
-	p := u.state.Settings
-	s := p
-	s.Appearance = firstIf(light, "light", "dark")
-	if p.Appearance != s.Appearance {
-		u.problem(u.a.ChangeSettings(p, s))
-	}
-}
-
 func (c canvas) gradient(x, y, w, h, r int, s surface) {
 	if w <= 0 || h <= 0 {
 		return

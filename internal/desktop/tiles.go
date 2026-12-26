@@ -2,255 +2,838 @@ package desktop
 
 import (
 	"image"
-	"math"
+	"slices"
 	"strings"
 
+	"gioui.org/f32"
+	"gioui.org/font"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 
 	"github.com/argentumseven/gigaputty/internal/model"
 )
 
-func (u *UI) arrange(dir string) {
-	w := u.spaces[u.space]
-	w.split = dir
-	u.home = false
-	if len(w.tabs) == 1 && dir != "" {
-		u.home = true
-		u.cast = nil
-	}
-	if dir == "" {
-		u.cast = nil
-	}
-	u.refocus()
-	u.scheduleSave()
+const headHigh = 32 // of a tile
+
+// carry is what the mouse drags: a tab, or sessions of the list.
+type carry struct {
+	tab  *tab
+	ids  []string
+	name string
+	// where it would go
+	to     *node
+	side   string
+	space  *space
+	folder *string
 }
 
-func (u *UI) split(dir string) { u.arrange(dir) }
-func (u *UI) fill() {
-	w := u.spaces[u.space]
-	if w.split != "" {
-		w.previous = w.split
-		u.arrange("")
-	} else if len(w.tabs) > 1 {
-		u.arrange(first(w.previous, "grid"))
+func (c canvas) tiles(x, y, w, h int) {
+	ws := c.ws()
+	if d := c.UI.carry; d != nil {
+		d.to, d.side, d.space = nil, "", nil
 	}
-}
-
-type box struct{ x, y, w, h int }
-
-func tileBox(w, h, index, count int, dir string) box {
-	if count <= 1 {
-		return box{0, 0, w, h}
-	}
-	const gap = 8
-	if dir == "left" || dir == "main" {
-		if dir == "main" {
-			b := tileBox(h, w, index, count, "left")
-			return box{b.y, b.x, b.h, b.w}
+	if ws.root == nil {
+		c.plate(x, y, w, h, c.side, false)
+		c.area(x, y, w, h, func(c canvas) { c.launcher(c.start, nil, "") })
+		if d := c.UI.carry; d != nil && c.mouse.In(image.Rect(x, y, x+w, y+h)) {
+			d.side = sideCenter
+			c.zone(x+8, y+8, w-16, h-16, firstIf(len(d.ids) > 1, "Open "+digits(len(d.ids))+" sessions here", "Open it here"))
 		}
-		if index == 0 {
-			return box{0, 0, (w - gap) / 2, h}
-		}
-		b := tileBox((w-gap+1)/2, h, index-1, count-1, "col")
-		b.x += (w + gap) / 2
-		return b
-	}
-	cols := int(math.Ceil(math.Sqrt(float64(count))))
-	if dir == "col" {
-		cols = 1
-	} else if dir == "row" {
-		cols = count
-	}
-	cols = min(cols, max(1, w/235))
-	rows := (count + cols - 1) / cols
-	row := index / cols
-	col := index % cols
-	columns := min(cols, count-row*cols)
-	x, y := col*(w+gap)/columns, row*(h+gap)/rows
-	return box{x, y, (col+1)*(w+gap)/columns - x - gap, (row+1)*(h+gap)/rows - y - gap}
-}
-
-func (c canvas) tiles(ws *space, x0, y0, w, h int) {
-	if len(ws.tabs) == 0 {
-		c.plate(x0, y0, w, h, c.side, false)
-		c.area(x0, y0, w, h, func(c canvas) { c.launcher() })
 		return
 	}
-	count := len(ws.tabs)
-	if ws.split == "" {
-		count = 1
-	} else if c.home {
-		count++
+	leaves := ws.root.leaves()
+	if ws.full && ws.focus != nil {
+		if len(leaves) > 1 {
+			c.plate(x, y, w, 36, c.bar, false)
+			c.area(x, y, w, 36, func(c canvas) { c.hidden(ws, leaves) })
+			y += 36 + gap
+			h -= 36 + gap
+		}
+		c.tile(ws, ws.root.of(ws.focus), x, y, w, h)
+		return
 	}
-	for j := range count {
-		i := j
-		if count == 1 {
-			i = ws.current
+	c.view(ws, ws.root, x, y, w, h)
+}
+
+func (c canvas) view(ws *space, n *node, x, y, w, h int) {
+	if n.dir == "" {
+		c.tile(ws, n, x, y, w, h)
+		return
+	}
+	row := n.dir == "row"
+	room := h
+	if row {
+		room = w
+	}
+	room -= gap * (len(n.kids) - 1)
+	at, used := 0, 0.0
+	for i, k := range n.kids {
+		from := int(used*float64(room) + .5)
+		used += n.sizes[i]
+		size := int(used*float64(room)+.5) - from
+		if i == len(n.kids)-1 {
+			size = room - from
 		}
-		r := tileBox(w, h, j, count, ws.split)
-		x, y, ww, hh := x0+r.x, y0+r.y, r.w, r.h
-		if ww < 32 || hh < 32 {
-			continue
+		if row {
+			c.view(ws, k, x+at, y, size, h)
+		} else {
+			c.view(ws, k, x, y+at, w, size)
 		}
-		var t *tab
-		if i < len(ws.tabs) {
-			t = ws.tabs[i]
-		}
-		focus := t == c.current()
-		style := c.head
-		fg := c.fg
-		if focus {
-			style = c.focused
-			fg = c.title
-		}
-		c.plate(x, y, ww, hh, c.side, focus)
-		c.area(x, y, ww, hh, func(c canvas) {
-			defer clip.UniformRRect(image.Rectangle{Max: c.gtx.Constraints.Max}, c.p(c.radius)).Push(c.gtx.Ops).Pop()
-			c.gradient(0, 0, ww, 32, 0, style)
-			key := "tile" + digits(i)
-			edge := ww - 6
-			edge -= 22
-			c.tool(key+"close", edge, 5, 22, "x", "Close · Alt+W", false, func() {
-				if t == nil {
-					c.arrange("")
-				} else {
-					c.closeTab(t)
-				}
-			})
-			if count > 1 || ws.previous != "" && len(ws.tabs) > 1 {
-				edge -= 23
-				c.tool(key+"fill", edge, 5, 22, "fill", "Fill workspace · Alt+Z", false, func() {
-					if t != nil {
-						c.selectTab(i)
-					}
-					c.fill()
-				})
+		at += size
+		if i < len(n.kids)-1 {
+			id := "split" + ws.name + k.leaves()[0].id + digits(i) + n.dir
+			box := image.Rect(x+at-1, y, x+at+gap+1, y+h)
+			cursor := pointer.CursorColResize
+			if !row {
+				box = image.Rect(x, y+at-1, x+w, y+at+gap+1)
+				cursor = pointer.CursorRowResize
 			}
-			edge -= 23
-			c.tool(key+"new", edge, 5, 22, "plus", "New tab · Alt+Q", false, c.quickConnect)
-			if t == nil {
-				c.led(16, 16, c.sub, false)
-				c.strong(29, 0, edge-32, 32, fg, "Empty tile")
-				c.area(0, 32, ww, hh-32, func(c canvas) { c.launcher() })
+			over := c.touch(id, box.Min.X, box.Min.Y, box.Dx(), box.Dy(), "", touch{
+				cursor: cursor,
+				drag: func() {
+					a := c.buttons[id]
+					if a == nil {
+						return
+					}
+					if c.grabFrom != a.from {
+						c.grabFrom, c.grabShare = a.from, n.sizes[i]
+					}
+					d := c.mouse.Y - a.from.Y
+					if row {
+						d = c.mouse.X - a.from.X
+					}
+					n.resize(i, c.grabShare+float64(d)/float64(max(1, room))-n.sizes[i])
+				},
+				drop: func(bool) { c.grabFrom = image.Point{}; c.scheduleSave() },
+				double: func() {
+					n.sizes = even(len(n.kids))
+					c.scheduleSave()
+				},
+			})
+			if a := c.buttons[id]; over || a != nil && a.drag {
+				if row {
+					c.box(x+at+gap/2-1, y+h/2-18, 3, 36, 1, c.accent)
+				} else {
+					c.box(x+w/2-18, y+at+gap/2-1, 36, 3, 1, c.accent)
+				}
+			}
+			at += gap
+		}
+	}
+}
+
+func (t *tab) label() string {
+	if t.blank {
+		return "Empty tile"
+	}
+	return t.title()
+}
+
+// led shows the state of a tab: open, on its way, failed or neither.
+func (c canvas) led(x, y int, t *tab) {
+	switch {
+	case t != nil && t.alert:
+		c.glow(x, y, c.warn)
+	case t == nil || t.blank:
+		c.ringDot(x, y)
+	case t.info.State == "open":
+		c.glow(x, y, c.up)
+	case t.info.State == "connecting":
+		c.glow(x, y, c.warn)
+	case t.info.Error != "":
+		c.glow(x, y, c.palette.bad)
+	default:
+		c.ringDot(x, y)
+	}
+}
+
+func (c canvas) glow(x, y int, col ink) {
+	for r := 8; r > 4; r-- {
+		c.dot(x, y, r, ink{R: col.R, G: col.G, B: col.B, A: 14})
+	}
+	c.dot(x, y, 4, col)
+}
+
+func (c canvas) ringDot(x, y int) {
+	m := c.p(1)
+	r := float32(c.p(7)) / 2
+	at := f32.Pt(float32(c.p(x)), float32(c.p(y)))
+	oval := clip.Ellipse{Min: image.Pt(int(at.X-r), int(at.Y-r)), Max: image.Pt(int(at.X+r), int(at.Y+r))}
+	c.stroke(oval.Path(c.gtx.Ops), float32(max(m, 1))*1.4, blend(c.panel, c.sub, .8))
+}
+
+// hidden lists the other tiles while one of them fills the workspace.
+func (c canvas) hidden(ws *space, leaves []*node) {
+	w := c.width()
+	all := "Show all " + digits(len(leaves)) + " tiles"
+	bw := c.textW(all) + 43
+	c.push("showall", btn{name: all, icon: "all", pri: true, tip: c.keysFor("fill")}, w-bw-5, 5, bw, 26, c.fill, false)
+	x := 5
+	for _, l := range leaves {
+		name := l.active.label()
+		if n := len(l.tabs) - 1; n > 0 {
+			name += " and " + digits(n) + " more"
+		}
+		tw := min(c.textW(name), 220)
+		if x+tw+38 > w-bw-10 {
+			break
+		}
+		on := l == ws.root.of(ws.focus)
+		over := c.hit("hidden"+l.id, x, 5, tw+38, 26, "", func() { c.selectTab(l.active) })
+		if on {
+			c.outline(x, 5, tw+38, 26, min(c.radius, 7), c.active, blend(c.active, c.fg, .12))
+		} else if over {
+			c.box(x, 5, tw+38, 26, min(c.radius, 7), c.hover)
+		}
+		c.led(x+14, 18, l.active)
+		c.text(x+26, 5, tw+6, 26, c.fg, name)
+		x += tw + 43
+	}
+}
+
+func (c canvas) tile(ws *space, l *node, x, y, w, h int) {
+	if w < 24 || h < headHigh {
+		return
+	}
+	t := l.active
+	on := slices.Contains(l.tabs, ws.focus)
+	c.plate(x, y, w, h, c.side, on)
+	place := image.Rect(x, y, x+w, y+h)
+	c.area(x, y, w, h, func(c canvas) {
+		defer clip.UniformRRect(image.Rectangle{Max: c.gtx.Constraints.Max}, c.p(c.radius)).Push(c.gtx.Ops).Pop()
+		c.tileHead(ws, l, on, w)
+		if t.blank {
+			c.area(0, headHigh, w, h-headHigh, func(c canvas) { c.launcher(t.launch, t, "") })
+			return
+		}
+		bg, _, _ := t.colors()
+		if model.FilesOnly(t.info.Session.Protocol) {
+			c.box(0, headHigh, w, h-headHigh, 0, c.panel)
+			if t.info.State == "open" {
+				c.area(0, headHigh, w, h-headHigh, func(c canvas) { c.filesOf(t) })
 				return
 			}
-			s := t.info.Session
-			if count == 1 && len(ws.tabs) > 1 {
-				edge -= 24
-				c.tool("alltabs", edge, 5, 22, "chev", "Switch tabs", false, c.tabMenu)
-				// Always reserve room for the active connection and its risk markers.
-				maxTabs := max(1, (edge-195)/128)
-				from := max(0, ws.current-maxTabs+1)
-				for k := from; k < min(len(ws.tabs), from+maxTabs); k++ {
-					v := ws.tabs[k]
-					left := (k - from) * 128
-					if v == t {
-						c.box(left, 0, 128, 32, 0, c.active)
-					}
-					c.led(left+14, 16, c.up, v.online())
-					width := 98
-					if v.info.Session.Production {
-						width -= 45
-						c.box(left+82, 6, 41, 20, 4, c.prod)
-						c.small(left+86, 6, 36, 20, rgb(0xffffff), "PROD")
-					}
-					c.strong(left+25, 0, width, 32, fg, v.title())
-					c.hit("tab"+v.info.ID, left, 0, 128, 32, summary(v.info.Session), func() {
-						if v == t {
-							c.terminalMenu(t)
-						} else {
-							c.selectTab(k)
-						}
-					})
-				}
-				x := 128*min(maxTabs, len(ws.tabs)) + 8
-				desc := t.description()
-				c.text(x, 0, edge-x-4, 32, fg, desc)
-				c.hit(key+"details", x, 0, edge-x, 32, desc, func() { c.command("details") })
-			} else {
-				col := c.up
-				if t.info.Error != "" {
-					col = c.bad
-				} else if t.unread {
-					col = c.warn
-				}
-				c.led(15, 16, col, t.info.State == "open" || t.info.Error != "")
-				start := 28
-				_, casting := c.cast[t.info.ID]
-				if s.Production || casting {
-					text := "PROD"
-					color := c.prod
-					if !s.Production {
-						text = "ALL"
-						color = c.castMarker
-					}
-					c.box(start, 6, 43, 20, 4, color)
-					c.small(start+5, 6, 39, 20, rgb(0xffffff), text)
-					start += 49
-				}
-				width := min(max(58, textWidth(t.title())+12), max(1, edge-start-20))
-				c.strong(start, 0, width, 32, fg, t.title())
-				desc := t.description()
-				c.text(start+width+3, 0, edge-start-width-6, 32, fg, desc)
-				c.hit(key+"title", 0, 0, edge, 32, desc, func() {
-					if focus {
-						c.terminalMenu(t)
-					} else {
-						c.selectTab(i)
-					}
-				})
+			if !t.started && t.info.State == "new" {
+				t.cols, t.rows = 80, 24
+				t.start()
 			}
-			bg, _, _ := t.colors()
-			c.box(0, 32, ww, hh-32, 0, bg)
-			c.area(9, 39, ww-16, hh-44, func(c canvas) { c.terminal(t, i) })
-			if t.info.State != "open" && t.info.State != "new" || model.FilesOnly(s.Protocol) {
-				c.disconnected(t, ww, hh)
-			}
-		})
+		} else {
+			c.box(0, headHigh, w, h-headHigh, 0, bg)
+			c.area(9, headHigh+7, w-13, h-headHigh-12, func(c canvas) { c.terminal(t) })
+			c.finder(t, w)
+		}
+		if t.info.State != "open" && t.info.State != "new" {
+			c.status(t, w, h)
+		}
+	})
+	if d := c.UI.carry; d != nil && c.mouse.In(place) && !(d.tab != nil && len(l.tabs) == 1 && t == d.tab) && (d.tab == nil || ws.root.of(d.tab) != nil) {
+		c.dropOn(d, l, x, y, w, h)
 	}
 }
 
-func (t *tab) description() string {
+// dropOn shows where something that is dragged would go.
+func (c canvas) dropOn(d *carry, l *node, x, y, w, h int) {
+	px, py := float64(c.mouse.X-x)/float64(w), float64(c.mouse.Y-y)/float64(h)
+	side := sideCenter
+	middle := px > .3 && px < .7 && py > .3 && py < .7
+	switch {
+	case d.tab == nil && l.active.blank, c.mouse.Y-y < headHigh+2, middle && d.tab == nil:
+	case middle && !slices.Contains(l.tabs, d.tab):
+		side = sideSwap
+	default:
+		best := px
+		side = sideLeft
+		for _, v := range []struct {
+			at   float64
+			side string
+		}{{1 - px, sideRight}, {py, sideUp}, {1 - py, sideDown}} {
+			if v.at < best {
+				best, side = v.at, v.side
+			}
+		}
+	}
+	d.to, d.side = l, side
+	text := map[string]string{sideLeft: "Put it on the left", sideRight: "Put it on the right", sideUp: "Put it above", sideDown: "Put it below", sideCenter: "Add it as a tab", sideSwap: "Swap the two tiles"}[side]
+	if d.tab == nil {
+		text = map[string]string{sideLeft: "Open it on the left", sideRight: "Open it on the right", sideUp: "Open it above", sideDown: "Open it below", sideCenter: "Open it as a tab"}[side]
+		if l.active.blank {
+			c.zone(x+8, y+8, w-16, h-16, "Open it here")
+			return
+		}
+	}
+	switch side {
+	case sideLeft:
+		c.zone(x+8, y+8, w/2-12, h-16, text)
+	case sideRight:
+		c.zone(x+w/2+4, y+8, w/2-12, h-16, text)
+	case sideUp:
+		c.zone(x+8, y+8, w-16, h/2-12, text)
+	case sideDown:
+		c.zone(x+8, y+h/2+4, w-16, h/2-12, text)
+	case sideCenter:
+		c.zone(x+8, y+4, w-16, 38, text)
+	default:
+		c.zone(x+8, y+8, w-16, h-16, text)
+	}
+}
+
+func (c canvas) zone(x, y, w, h int, text string) {
+	a := c.accent
+	c.box(x, y, w, h, 9, ink{R: a.R, G: a.G, B: a.B, A: 46})
+	for _, r := range [][4]int{{x, y, w, 2}, {x, y + h - 2, w, 2}, {x, y, 2, h}, {x + w - 2, y, 2, h}} {
+		c.box(r[0], r[1], r[2], r[3], 1, a)
+	}
+	tw := c.textW(text)
+	c.outline(x+(w-tw-24)/2, y+(h-28)/2, tw+24, 28, 7, c.panel, a)
+	c.strong(x+(w-tw)/2, y+(h-28)/2, tw+8, 28, c.fg, text)
+}
+
+// carried draws what is dragged beside the mouse.
+func (c canvas) carried() {
+	d := c.UI.carry
+	if d == nil {
+		return
+	}
+	w := min(c.textW(d.name), 200) + 24
+	x, y := c.mouse.X+12, c.mouse.Y+14
+	c.box(x, y+2, w, 28, 7, ink{A: 90})
+	c.outline(x, y, w, 28, 7, c.panel, c.accent)
+	c.text(x+12, y, w-16, 28, c.fg, d.name)
+	c.gtx.Execute(op.InvalidateCmd{})
+}
+
+// dragTab lets a tab be moved with the mouse.
+func (c canvas) dragTab(t *tab, more touch) touch {
+	u := c.UI
+	more.drag = func() {
+		if u.carry == nil {
+			u.carry = &carry{tab: t, name: t.label()}
+		}
+	}
+	more.drop = func(ok bool) {
+		d := u.carry
+		u.carry = nil
+		if !ok || d == nil || u.spaceOf(t) < 0 {
+			return
+		}
+		w := u.ws()
+		switch {
+		case d.space != nil:
+			u.sendTo(t, d.space)
+		case d.to != nil && w.root.of(t) != nil:
+			from := w.root.of(t)
+			if d.side == sideSwap {
+				swapTiles(from, d.to)
+			} else {
+				w.root = moveTab(w.root, t, d.to, d.side)
+			}
+			w.full = false
+			u.selectTab(t)
+		}
+	}
+	return more
+}
+
+// dropSessions opens what was dragged from the list, or moves it to a folder.
+func (u *UI) dropSessions(d *carry) {
+	var list []model.Session
+	for _, id := range d.ids {
+		if s := u.sessionByID(id); s != nil {
+			list = append(list, *s)
+		}
+	}
+	if d.side == "" || len(list) == 0 {
+		return
+	}
+	side := d.side
+	if d.to != nil {
+		u.selectTab(d.to.active)
+		if d.to.active.blank {
+			side = ""
+		}
+	} else {
+		side = ""
+	}
+	for i, s := range list {
+		if i > 0 && side != sideCenter {
+			side = ""
+		}
+		u.launchAt(s, false, side)
+	}
+}
+
+func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
+	t := l.active
+	face, fg := c.head, c.fg
+	if on {
+		face, fg = c.focused, c.title
+	}
+	c.gradient(0, 0, w, headHigh, 0, face)
+	id := "tile" + l.id
+	several := len(l.tabs) > 1
+	tiles := len(ws.root.leaves())
+	menu := func() { c.tileMenu(t) }
+	fill := func() {
+		if tiles > 1 {
+			c.selectTab(l.active)
+			c.fill()
+		}
+	}
+	c.touch(id+"head", 0, 0, w, headHigh, "", c.dragTab(t, touch{click: func() { c.selectTab(l.active) }, double: fill, menu: menu, plain: true, quiet: true}))
+
+	edge := w - 27
+	c.toolOn(id+"x", edge, 5, 22, "x", joined(firstIf(several, "Close this tab", firstIf(t.blank, "Close this tile", "Close "+t.label())), c.keysFor("close")), fg, func() { c.closeTab(l.active) })
+	if tiles > 1 || ws.full {
+		edge -= 25
+		c.toolOn(id+"fill", edge, 5, 22, firstIf(ws.full, "all", "fill"), joined(firstIf(ws.full, "Show all tiles", "Fill the workspace"), c.keysFor("fill")), fg, func() { c.selectTab(l.active); c.fill() })
+	}
+	if w > 330 {
+		edge -= 25
+		c.toolOn(id+"new", edge, 5, 22, "plus", "Open something here", fg, func() { c.selectTab(l.active); c.newMenu(true) })
+	}
+	edge -= 6
+	x := 12
+	if several {
+		x = c.tabStrip(l, on, fg, edge)
+	} else {
+		if col := t.info.Session.Color; col != "" && !t.blank {
+			c.box(0, 0, 4, headHigh, 0, c.markerInk(col))
+			x += 2
+		}
+		c.led(x+4, 16, t)
+		name := t.label()
+		tw, _ := c.measureFont(name, 13, "", 0)
+		tw = min(tw+3, max(70, (edge-x)*3/5))
+		c.strong(x+16, 0, tw, headHigh, fg, name)
+		x += 16 + tw + 8
+	}
+	if t.blank {
+		return
+	}
 	s := t.info.Session
-	desc := first(t.info.Endpoint, summary(s))
-	if s.Protocol == "local" {
-		desc = "local " + summary(s)
+	sub := blend(face.top, fg, .72)
+	// What stands at the right end goes first, the address gets the rest.
+	word := func(text, tip string, fg ink, medium bool, fn func()) {
+		tw, _ := c.measure(text, 12, false, 0)
+		if x+tw+6 > edge {
+			return
+		}
+		weight := font.Normal
+		if medium {
+			weight = font.Medium
+		}
+		if tip != "" || fn != nil {
+			if c.touch(id+text, x-3, 5, tw+8, 22, tip, touch{click: fn, plain: fn == nil}) && fn != nil {
+				c.box(x-3, 6, tw+8, 20, 4, ink{R: fg.R, G: fg.G, B: fg.B, A: 30})
+			}
+		}
+		c.label(x, 0, tw+5, headHigh, 12, fg, text, weight)
+		x += tw + 12
 	}
 	if t.info.Private {
-		desc = "Private   ·   " + desc
-	}
-	if t.info.Pending != nil {
-		desc = "Pending changes   ·   " + desc
+		word("Private", "Not in the recent connections, not restored, without logs, history or saved passwords", fg, true, nil)
 	}
 	if t.info.Logging != "" {
-		desc = "Logging   ·   " + desc
+		word("Logging", t.info.Logging, sub, false, nil)
 	}
 	if t.info.Recording {
-		desc = "Recording   ·   " + desc
+		word("Recording", "What you type becomes a button. Click to stop", blend(fg, c.palette.bad, .75), true, func() { c.record(t) })
 	}
-	return desc
+	if s.Production {
+		name := firstIf(w > 520, "PRODUCTION", "PROD")
+		tw, _ := c.measureFont(name, 11, "", 0)
+		if x+tw+16 < edge {
+			c.box(x, 7, tw+15, 18, 3, c.prod)
+			c.label(x+7, 7, tw+8, 18, 11, rgb(0xffffff), name, font.Bold)
+			x += tw + 23
+		}
+	}
+	if n := s.Criticality; n > 0 && w > 230 {
+		name := firstIf(w > 520, "CRITICALITY ", "CRIT ") + digits(n)
+		tw, _ := c.measureFont(name, 11, "", 0)
+		if x+tw+14 < edge {
+			var fn func()
+			if s.ID != "" {
+				fn = func() { c.askCriticality([]model.Session{s}, t.title()) }
+			}
+			over := c.touch(id+"crit", x, 7, tw+13, 18, levelTip(n), touch{click: fn, plain: fn == nil})
+			c.box(x, 7, tw+13, 18, 3, blend(face.top, c.levelInk(n), firstFloat(over && fn != nil, .4, .26)))
+			c.label(x+6, 7, tw+7, 18, 11, blend(fg, c.levelInk(n), .6), name, font.Medium)
+			x += tw + 21
+		}
+	}
+	if p := t.info.Pending; p != nil {
+		word("Reconnect to apply", "The settings were changed. The next connection goes to "+summary(*p)+". Click to look at them", blend(fg, c.warn, .8), true, func() { c.session(*p) })
+	}
+	if t.info.Deleted {
+		word("Removed", "The saved session was deleted", blend(fg, c.palette.bad, .75), true, nil)
+	}
+	if text, tip := t.security(); text != "" && w > 400 {
+		tw, _ := c.measure(text, 12, false, 0)
+		show := w > 520
+		width := 20 + firstInt(show, tw+4, 0)
+		if x+width+40 < edge {
+			at := edge - width
+			col := sub
+			if !t.info.Info.Encrypted || len(t.info.Info.Weak) > 0 {
+				col = blend(fg, c.warn, .8)
+			}
+			if c.hit(id+"secure", at-4, 5, width+6, 22, text+"\n"+tip+"\nClick to copy", func() { c.copy(tip) }) {
+				col = fg
+			}
+			c.icon(firstIf(t.info.Info.Encrypted, "lock", "unlock"), at, 10, 12, col)
+			if show {
+				c.small(at+18, 0, tw+4, headHigh, col, text)
+			}
+			edge = at - 10
+		}
+	}
+	if len(c.cast) > 0 && t.online() {
+		_, in := c.cast[t.info.ID]
+		name := firstIf(in, "Shares keys", "Left out")
+		tw, _ := c.measureFont(name, 12, "", 0)
+		if x+tw+30 < edge {
+			at := edge - tw - 18
+			c.hit(id+"cast", at, 6, tw+17, 20, "Keys typed into one of these tiles go to all of them", func() { c.share(t) })
+			if in {
+				c.box(at, 6, tw+17, 20, 4, c.castMarker)
+				c.label(at+8, 6, tw+8, 20, 12, rgb(0x14161a), name, font.Medium)
+			} else {
+				c.outline(at, 6, tw+17, 20, 4, face.top, sub)
+				c.label(at+8, 6, tw+8, 20, 12, sub, name, font.Medium)
+			}
+			edge = at - 8
+		}
+	}
+	address := t.address()
+	aw, _ := c.measure(address, 12, false, 0)
+	if room := edge - x; room > 60 {
+		aw = min(aw+3, room)
+		if c.hit(id+"address", x-3, 5, aw+6, 22, "Connection details", func() { c.details(t) }) {
+			c.box(x, 23, aw-2, 1, 0, sub)
+		}
+		c.small(x, 0, aw, headHigh, sub, address)
+	}
 }
 
-func (c canvas) disconnected(t *tab, w, h int) {
-	id := t.info.ID
-	label := "Connect"
-	fn := t.start
-	status := first(t.info.Error, t.info.Status, "Disconnected")
-	switch t.info.State {
-	case "connecting":
-		label = "Stop"
-		fn = func() { go c.a.Disconnect(id) }
-		status = first(t.info.Status, "Connecting…")
-	case "open":
-		label = "Files"
-		fn = func() { c.files(t, "") }
-		status = t.title()
+// address is what the connection goes to, with the peer when it is another one.
+func (t *tab) address() string {
+	s, i := t.info.Session, t.info.Info
+	proto := first(i.Protocol, s.Protocol)
+	if s.Protocol == "local" {
+		return "local shell"
 	}
-	bw := min(w-20, 530)
-	left := (w - bw) / 2
-	c.plate(left, h-70, bw, 58, c.side, false)
-	c.text(left+10, h-70, bw-145, 58, c.fg, status)
-	c.hit("status"+id, left, h-70, bw-140, 58, status, func() { c.info(t.title(), status) })
-	c.tool("config"+id, left+bw-138, h-57, 32, "gear", "Session settings", false, func() { c.session(t.info.Session) })
-	c.button("connect"+id, left+bw-103, h-57, 92, 32, "", strings.TrimSpace(label), "", true, fn)
+	to := first(t.info.Endpoint, summary(s))
+	if s.Username != "" && !strings.Contains(to, "@") {
+		to = s.Username + "@" + to
+	}
+	if i.Peer != "" && i.Peer != t.info.Endpoint {
+		to += " · " + i.Peer
+	}
+	return proto + " " + to
+}
+
+// security says how a connection is protected, in a word and in detail.
+func (t *tab) security() (word, more string) {
+	i := t.info.Info
+	if t.info.State != "open" || i.Protocol == "" {
+		return "", ""
+	}
+	switch {
+	case !i.Encrypted:
+		if i.Protocol == "local" || i.Protocol == "serial" {
+			return "", ""
+		}
+		word = "not encrypted"
+	case len(i.Weak) > 0:
+		word = i.CipherOut + ", weak"
+	case i.PostQuantum:
+		word = "post-quantum"
+	default:
+		word = i.CipherOut
+	}
+	var lines []string
+	add := func(name, v string) {
+		if v != "" {
+			lines = append(lines, name+v)
+		}
+	}
+	add("", i.ServerVersion)
+	add("Key exchange ", i.KeyExchange)
+	add("Host key ", strings.TrimSpace(i.HostKeyAlgo+" "+i.HostKeySHA256))
+	add("Cipher ", i.CipherOut)
+	add("MAC ", i.MACOut)
+	add("Weak: ", strings.Join(i.Weak, ", "))
+	return word, strings.Join(lines, "\n")
+}
+
+// tabStrip draws the tabs of a tile and returns where it ends.
+func (c canvas) tabStrip(l *node, on bool, fg ink, edge int) int {
+	n := len(l.tabs)
+	room := edge - 150
+	if edge < 420 {
+		room = edge - 10
+	}
+	width := min(170, max(58, room/n))
+	most := max(1, room/width)
+	at := slices.Index(l.tabs, l.active)
+	from := min(max(0, at-most+1), max(0, n-most))
+	x := 0
+	for i := from; i < min(n, from+most); i++ {
+		t := l.tabs[i]
+		w := width
+		id := "tab" + l.id + "-" + digits(i)
+		over := c.touch(id, x, 0, w-22, headHigh, t.tip(), c.dragTab(t, touch{click: func() { c.selectTab(t) }, menu: func() { c.tileMenu(t) }, middle: func() { c.closeTab(t) }}))
+		if t == l.active {
+			c.box(x, 0, w, headHigh, 0, ink{R: fg.R, G: fg.G, B: fg.B, A: 34})
+			c.box(x, headHigh-2, w, 2, 0, c.accent)
+		} else if over {
+			c.box(x, 0, w, headHigh, 0, ink{R: fg.R, G: fg.G, B: fg.B, A: 16})
+		}
+		if col := t.info.Session.Color; col != "" && !t.blank {
+			c.box(x, 0, 3, headHigh, 0, c.markerInk(col))
+		}
+		c.led(x+14, 16, t)
+		weight := font.Normal
+		if t == l.active {
+			weight = font.Medium
+		}
+		c.label(x+26, 0, w-46, headHigh, 13, fg, t.label(), weight)
+		c.toolOn(id+"x", x+w-21, 7, 18, "x", "Close "+t.label(), fg, func() { c.closeTab(t) })
+		c.box(x+w-1, 7, 1, headHigh-14, 0, ink{R: fg.R, G: fg.G, B: fg.B, A: 40})
+		x += w
+	}
+	if n > most {
+		c.toolOn("tabs"+l.id, x+3, 5, 22, "chev", "All tabs of this tile", fg, func() {
+			var items []entry
+			for _, t := range l.tabs {
+				items = append(items, entry{name: t.label(), kind: 't', on: t == l.active, run: func() { c.selectTab(t) }})
+			}
+			c.openMenu(items...)
+		})
+		x += 26
+	}
+	return x + 10
+}
+
+func (t *tab) tip() string {
+	if t.blank {
+		return ""
+	}
+	return t.title() + "\n" + t.address()
+}
+
+// toolOn is a small button on the head of a tile.
+func (c canvas) toolOn(id string, x, y, sz int, icon, tip string, fg ink, fn func()) {
+	if c.hit(id, x, y, sz, sz, tip, fn) {
+		c.box(x, y, sz, sz, min(c.radius, 5), ink{R: fg.R, G: fg.G, B: fg.B, A: 38})
+	}
+	n := sz * 6 / 11
+	c.icon(icon, x+(sz-n)/2, y+(sz-n)/2, n, blend(c.panel, fg, .85))
+}
+
+// tileMenu has everything that can be done with a tile.
+func (u *UI) tileMenu(t *tab) {
+	u.selectTab(t)
+	w := u.ws()
+	l := w.root.of(t)
+	others := len(w.root.all()) > 1
+	var items []entry
+	if !t.blank {
+		items = append(items, u.item(firstIf(t.connected(), "disconnect", "connect"), firstIf(t.info.State == "connecting", "Stop connecting", "")), u.item("connection"), u.item("duplicate"), u.item("session-settings"))
+		for _, id := range []string{"config", "log-start", "log-to", "log-stop", "tunnels", "transfer"} {
+			if u.usable(commandByID[id]) {
+				items = append(items, u.item(id))
+			}
+		}
+		items = append(items, ruleLine)
+	}
+	items = append(items, u.item("split-right"), u.item("split-below"), u.item("new-tab"), ruleLine)
+	if len(w.root.leaves()) > 1 {
+		items = append(items, u.item("fill", firstIf(w.full, "Show all tiles", "Fill the workspace")))
+	}
+	if len(l.tabs) > 1 {
+		items = append(items, entry{name: "Move into a tile of its own", icon: "split", run: func() {
+			w.full = false
+			w.root = moveTab(w.root, t, l, sideRight)
+			u.selectTab(t)
+		}})
+	}
+	for i, x := range u.spaces {
+		if x != w && i < 10 {
+			items = append(items, entry{name: "Move to " + x.name, icon: "right", run: func() { u.sendTo(t, x) }})
+		}
+	}
+	if others {
+		items = append(items, entry{name: "Move to a new workspace", icon: "plus", run: func() { u.sendTo(t, nil) }})
+	}
+	items = append(items, ruleLine, u.item("close", firstIf(t.blank, "Close this tile", "Close")))
+	if others {
+		items = append(items, u.item("close-others"))
+	}
+	u.openMenu(items...)
+}
+
+// status tells why a tile has no connection, and what can be done about it.
+func (c canvas) status(t *tab, w, h int) {
+	id := "status" + t.info.ID
+	busy := t.info.State == "connecting"
+	if t.info.Hint {
+		tw := min(w-40, c.textW(t.info.Status)+70)
+		x, y := (w-tw)/2, headHigh+(h-headHigh-128)/2
+		c.plate(x, y, tw, 128, c.side, false)
+		c.icon("key", w/2-12, y+18, 24, c.warn)
+		n := c.textW(t.info.Status)
+		c.strong(w/2-n/2, y+52, n+10, 22, c.fg, t.info.Status)
+		c.push(id+"stop", btn{name: "Stop"}, w/2-33, y+84, 66, 29, func() { go c.a.Disconnect(t.info.ID) }, false)
+		return
+	}
+	text := first(sentence(t.info.Error), t.info.Status, firstIf(busy, "Connecting…", firstIf(t.info.Ended, "The session has ended", "Not connected")))
+	bw := min(w-24, 460)
+	tw, th := c.measure(text, 13, false, bw-26)
+	bw = min(bw, max(tw+28, 262))
+	bh := th + 62
+	x, y := w-bw-12, h-bh-12
+	if bh > h-headHigh-16 {
+		y = headHigh + 8
+	}
+	c.plate(x, y, bw, bh, c.side, false)
+	fg := c.fg
+	if t.info.Error != "" {
+		fg = c.palette.bad
+	}
+	c.para(x+13, y+11, bw-26, 13, fg, text, false)
+	at := x + bw - 11
+	put := func(b btn) {
+		width := c.textW(b.name) + 24
+		if b.icon != "" {
+			width += 19
+		}
+		at -= width
+		c.push(id+b.name, b, at, y+bh-40, width, 29, b.fn, false)
+		at -= 7
+	}
+	if busy {
+		put(btn{name: "Stop", fn: func() { go c.a.Disconnect(t.info.ID) }})
+		return
+	}
+	put(btn{name: "Connect", icon: "again", pri: true, tip: "Enter connects again as well", fn: func() { c.selectTab(t); t.start() }})
+	put(btn{name: "Close", fn: func() { c.closeTab(t) }})
+	put(btn{name: "Settings", fn: func() { c.session(t.settings()) }})
+}
+
+// ---- find
+
+// find is the search in the output of a tab.
+type find struct {
+	text         string
+	regex, exact bool
+	last         string
+	n            int
+	at           int
+	bad          bool
+	k            *keep
+}
+
+func (t *tab) openFind() {
+	if t.find == nil {
+		t.find = &find{k: newKeep()}
+	}
+	if s := t.selection(); s != "" && !strings.Contains(s, "\n") && len(s) < 80 {
+		t.find.text = s
+	}
+	if b := t.find.k.eds[&t.find.text]; b != nil {
+		b.ed.SetCaret(0, 1<<30)
+		t.ui.focus = b.ed
+	}
+	t.ui.wake()
+}
+
+func (t *tab) closeFind() {
+	t.find = nil
+	t.selected = false
+	t.ui.focusOn(t)
+}
+
+func (c canvas) finder(t *tab, w int) {
+	s := t.find
+	if s == nil {
+		return
+	}
+	const h = 38
+	bw := min(w-16, 444)
+	x := w - bw - 14
+	if bw < 200 {
+		return
+	}
+	for i := range 4 {
+		c.box(x-i, headHigh+9-i, bw+2*i, h+3*i, c.radius+i, ink{A: 30})
+	}
+	c.outline(x-1, headHigh+7, bw+2, h+2, min(c.radius, 9)+1, c.panel, c.edgeLine())
+	c.reach = true
+	s.k.begin()
+	f := c.form(s.k, x, headHigh+8, bw)
+	id := s.k.id
+	at := x + bw - 30
+	tool := func(name, icon, tip string, fn func()) {
+		c.tool(id+name, at, headHigh+15, 24, icon, tip, false, fn)
+		at -= 26
+	}
+	tool("x", "x", "Close the search   Escape", t.closeFind)
+	tool("down", "down", "Later match   Shift+Enter", func() { t.step(1) })
+	tool("up", "up", "Earlier match   Enter", func() { t.step(-1) })
+	at += 26
+	state := ""
+	switch {
+	case s.bad:
+		state = "Not valid"
+	case s.text == "":
+	case s.n == 0:
+		state = "No match"
+	default:
+		state = digits(s.at+1) + " of " + digits(s.n)
+	}
+	at -= 76
+	if bw > 300 {
+		fg := c.sub
+		if s.bad {
+			fg = c.warn
+		}
+		tw, _ := c.measure(state, 12, false, 0)
+		c.small(at+(70-min(tw, 70))/2, headHigh+8, 74, h, fg, state)
+	} else {
+		at += 76
+	}
+	flag := func(name, tip string, on *bool) {
+		at -= 32
+		b := btn{name: name, tip: tip, pri: *on}
+		c.push(id+name, b, at, headHigh+14, 29, 26, func() { *on = !*on; s.last = "\x00" }, false)
+	}
+	flag(".*", "Regular expression", &s.regex)
+	flag("Aa", "Match upper and lower case", &s.exact)
+	b := f.bind(&s.text, false, opt{focus: true})
+	before := s.text
+	f.field(b.ed, x+7, headHigh+14, at-x-13, 26, opt{hint: "Find in the output", submit: func() { t.step(firstInt(c.mods == key.ModShift, 1, -1)) }})
+	f.sync(b, &s.text)
+	if c.gtx.Focused(b.ed) {
+		for {
+			e, ok := c.gtx.Event(key.Filter{Focus: b.ed, Name: key.NameEscape}, key.Filter{Focus: b.ed, Name: key.NameReturn, Required: key.ModShift})
+			if !ok {
+				break
+			}
+			if k, ok := e.(key.Event); ok && k.State == key.Press {
+				if k.Name == key.NameEscape {
+					c.later(t.closeFind)
+				} else {
+					c.later(func() { t.step(1) })
+				}
+			}
+		}
+	}
+	if s.text != before || s.last == "\x00" {
+		s.last = s.text
+		c.later(func() { t.lookUp() })
+	}
 }

@@ -1,10 +1,8 @@
 package desktop
 
 import (
-	"fmt"
 	"image"
 	"image/color"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -29,6 +27,21 @@ import (
 type tab struct {
 	ui                              *UI
 	info                            app.TabInfo
+	blank                           bool // an empty tile
+	launch                          *launcher
+	alert                           bool // something happened that is worth a look
+	quiet                           bool // tell when nothing comes any more
+	quietTimer                      *time.Timer
+	clicks                          int
+	auto                            int // lines to scroll while the mouse selects beyond the edge
+	autoAt                          time.Time
+	drag                            image.Point
+	marks                           []int // lines in which something was sent, counted from the first one ever
+	gone                            int   // lines that have left the memory
+	filled                          int
+	flash                           time.Time
+	find                            *find
+	hover                           bool
 	vt                              *cvt.Emulator
 	cols, rows                      int
 	started, unread, bracket, mouse bool
@@ -50,8 +63,6 @@ type tab struct {
 	raw                             strings.Builder
 	firstText                       time.Time
 	shown, cursorSet                bool
-	search                          string
-	match                           int
 }
 
 func (t *tab) title() string {
@@ -64,6 +75,9 @@ func (t *tab) online() bool {
 }
 
 func (t *tab) stop() {
+	if t.quietTimer != nil {
+		t.quietTimer.Stop()
+	}
 	if t.vt != nil {
 		t.vt.Close()
 	}
@@ -75,6 +89,7 @@ func (t *tab) reset(info app.TabInfo) {
 	t.restyle()
 	t.firstText, t.shown, t.cursorSet = time.Time{}, false, false
 	t.blinkStart = time.Time{}
+	t.marks, t.gone, t.filled = nil, 0, 0
 	v := cvt.NewEmulator(max(2, t.cols), max(2, t.rows))
 	t.vt = v
 	t.bracket, t.mouse, t.selected = false, false, false
@@ -91,11 +106,7 @@ func (t *tab) reset(info app.TabInfo) {
 	v.SetCallbacks(cvt.Callbacks{
 		EnableMode: func(m ansi.Mode) { mode(m, true) }, DisableMode: func(m ansi.Mode) { mode(m, false) },
 		CursorStyle: func(cvt.CursorStyle, bool) { t.cursorSet = true },
-		Bell: func() {
-			if t.ui.state.Settings.BellStyle != "none" {
-				t.ui.toast("Bell · " + t.title())
-			}
-		},
+		Bell:        t.bell,
 	})
 	if info.Generation < 1 {
 		go drainReplies(v, nil, nil)
@@ -154,6 +165,7 @@ func (t *tab) output(b []byte) {
 		b = []byte(strings.ReplaceAll(string(b), "\n", "\r\n"))
 	}
 	t.vt.Write(b)
+	t.count(b)
 	if t.firstText.IsZero() {
 		t.firstText = time.Now()
 	}
@@ -190,24 +202,6 @@ func (t *tab) selection() string {
 
 func (t *tab) all() string {
 	return t.vt.Text(image.Pt(0, -t.vt.ScrollbackLen()), image.Pt(t.cols-1, t.rows-1))
-}
-
-func (t *tab) find(s string) {
-	all := t.vt.Search(regexp.MustCompile("(?i)" + regexp.QuoteMeta(s)))
-	if len(all) == 0 {
-		t.ui.toast("No matches")
-		return
-	}
-	if t.search != s || t.match <= 0 || t.match >= len(all) {
-		t.match = len(all)
-	}
-	t.match--
-	t.search = s
-	m := all[t.match]
-	t.from, t.to = m.Start, m.End
-	t.selected = true
-	t.vt.SetScrollOffset(t.rows/2 - t.from.Y)
-	t.ui.toast(fmt.Sprintf("Match %d of %d", t.match+1, len(all)))
 }
 
 func (t *tab) cell(col, row int) *uv.Cell {
@@ -299,7 +293,7 @@ func (t *tab) keys(gtx layout.Context) {
 				u.pasteText(t, e.Text)
 				continue
 			}
-			for _, to := range u.targets(t, false) {
+			for _, to := range u.targets(t) {
 				to.typed()
 				to.vt.SendText(e.Text)
 			}
@@ -326,10 +320,15 @@ func (t *tab) keys(gtx layout.Context) {
 				u.cast = nil
 				continue
 			}
-			if e.Modifiers.Contain(key.ModCommand) {
+			if e.Modifiers.Contain(key.ModCommand) && key.ModCommand != key.ModCtrl {
 				continue
 			}
-			for _, to := range u.targets(t, false) {
+			if e.Name == key.NameEnter || e.Name == key.NameReturn {
+				for _, to := range u.targets(t) {
+					to.mark()
+				}
+			}
+			for _, to := range u.targets(t) {
 				to.special(e)
 			}
 		}
@@ -358,10 +357,13 @@ func allowHighlight(style uv.Style, overANSI bool) bool {
 	return overANSI || (style.Fg == nil && style.Bg == nil && style.Underline == 0 && style.Attrs&(uv.AttrReverse|uv.AttrBold) == 0)
 }
 
-func (t *tab) pointers(gtx layout.Context, index, cw, ch int) {
+func (t *tab) pointers(gtx layout.Context, cw, ch int) {
 	u := t.ui
+	at := func(e pointer.Event) image.Point {
+		return image.Pt(max(0, min(t.cols-1, int(e.Position.X)/cw)), max(0, min(t.rows-1, int(e.Position.Y)/ch)))
+	}
 	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: t, Kinds: pointer.Press | pointer.Release | pointer.Drag | pointer.Scroll | pointer.Cancel, ScrollY: pointer.ScrollRange{Min: -100000, Max: 100000}})
+		ev, ok := gtx.Event(pointer.Filter{Target: t, Kinds: pointer.Press | pointer.Release | pointer.Drag | pointer.Scroll | pointer.Cancel | pointer.Move | pointer.Leave, ScrollY: pointer.ScrollRange{Min: -100000, Max: 100000}})
 		if !ok {
 			break
 		}
@@ -369,16 +371,25 @@ func (t *tab) pointers(gtx layout.Context, index, cw, ch int) {
 			continue
 		}
 		e := ev.(pointer.Event)
-		p := image.Pt(max(0, min(t.cols-1, int(e.Position.X)/cw)), max(0, min(t.rows-1, int(e.Position.Y)/ch)))
+		p := at(e)
+		if e.Kind == pointer.Move || e.Kind == pointer.Leave {
+			// Links can be opened while Ctrl is held.
+			t.hover = e.Kind == pointer.Move && e.Modifiers.Contain(key.ModShortcut) && t.linkAt(image.Pt(p.X, p.Y-t.vt.ScrollOffset())) != ""
+			continue
+		}
 		u.activeNow()
 		if e.Kind == pointer.Press {
-			u.selectTab(index)
+			u.later(func() { u.selectTab(t) })
 			gtx.Execute(key.FocusCmd{Tag: t})
 		}
-		if t.mouse && t.online() && !e.Modifiers.Contain(key.ModShift) {
+		// Programs that use the mouse get it, unless Shift or Ctrl is held.
+		if t.mouse && t.online() && !e.Modifiers.Contain(key.ModShift) && !e.Modifiers.Contain(key.ModCtrl) && !t.selecting {
 			btn := cvt.MouseLeft
-			if e.Buttons.Contain(pointer.ButtonSecondary) {
+			switch {
+			case e.Buttons.Contain(pointer.ButtonSecondary):
 				btn = cvt.MouseRight
+			case e.Buttons.Contain(pointer.ButtonTertiary):
+				btn = cvt.MouseMiddle
 			}
 			switch e.Kind {
 			case pointer.Press:
@@ -399,54 +410,128 @@ func (t *tab) pointers(gtx layout.Context, index, cw, ch int) {
 		p.Y -= t.vt.ScrollOffset()
 		switch e.Kind {
 		case pointer.Scroll:
+			if e.Modifiers.Contain(key.ModCtrl) {
+				if e.Scroll.Y != 0 {
+					u.zoom(firstInt(e.Scroll.Y < 0, 1, -1))
+				}
+				continue
+			}
 			t.scroll += e.Scroll.Y / float32(ch)
 			n := int(t.scroll)
 			t.scroll -= float32(n)
 			t.vt.SetScrollOffset(t.vt.ScrollOffset() - n)
 		case pointer.Press:
 			if e.Buttons.Contain(pointer.ButtonSecondary) {
-				if u.state.Settings.RightClick == "paste" {
-					u.paste(t)
-				} else {
-					u.terminalMenu(t)
+				paste := u.state.Settings.RightClick == "paste"
+				switch {
+				case paste == e.Modifiers.Contain(key.ModCtrl):
+					u.later(func() { u.terminalMenu(t) })
+				case t.selected:
+					u.copy(t.selection())
+					t.selected = false
+				default:
+					u.later(func() { u.paste(t, false) })
 				}
 				continue
 			}
 			if e.Buttons.Contain(pointer.ButtonTertiary) {
-				if u.state.Settings.MiddleClick == "paste" {
-					u.paste(t)
+				if u.state.Settings.MiddleClick != "none" {
+					u.later(func() { u.paste(t, false) })
 				}
 				continue
 			}
-			t.from, t.to, t.selected, t.selecting = p, p, false, true
-			if p == t.lastPoint && time.Since(t.lastClick) < 400*time.Millisecond {
-				isWord := func(x int) bool {
-					v := t.cell(x, p.Y)
-					return v != nil && strings.TrimSpace(v.Content) != "" && !strings.ContainsAny(v.Content, u.state.Settings.WordChars)
+			if e.Modifiers.Contain(key.ModShortcut) {
+				if l := t.linkAt(p); l != "" {
+					u.OpenURL(l)
+					continue
 				}
-				for t.from.X > 0 && isWord(t.from.X-1) {
-					t.from.X--
-				}
-				for t.to.X < t.cols-1 && isWord(t.to.X+1) {
-					t.to.X++
-				}
-				t.selected = true
 			}
-			t.lastClick, t.lastPoint = time.Now(), p
+			if e.Modifiers.Contain(key.ModShift) && !t.mouse && (t.selected || t.lastPoint != (image.Point{})) {
+				t.to, t.selected, t.selecting, t.clicks = p, true, true, 1
+				continue
+			}
+			if p == t.lastPoint && time.Since(t.lastClick) < doubleClick {
+				t.clicks = t.clicks%3 + 1
+			} else {
+				t.clicks = 1
+			}
+			t.from, t.to, t.selected, t.selecting = p, p, t.clicks > 1, true
+			t.lastClick, t.lastPoint, t.drag = time.Now(), p, p
+			t.widen()
 		case pointer.Drag:
 			if t.selecting {
+				t.drag = p
+				t.auto = 0
+				if y := int(e.Position.Y); y < 0 {
+					t.auto = -1 - min(8, -y/ch)
+				} else if y > t.rows*ch {
+					t.auto = 1 + min(8, (y-t.rows*ch)/ch)
+				}
+				if t.clicks == 1 && p == t.from && !t.selected {
+					continue
+				}
 				t.to = p
 				t.selected = true
+				t.widen()
 			}
 		case pointer.Release:
 			if t.selecting && t.selected && u.state.Settings.CopyOnSelect {
 				u.copy(t.selection())
 			}
-			t.selecting = false
+			t.selecting, t.auto = false, 0
 		case pointer.Cancel:
-			t.selecting = false
+			t.selecting, t.auto = false, 0
 		}
 	}
+	// The view goes on while the mouse is held beyond the edge.
+	if t.selecting && t.auto != 0 {
+		if gtx.Now.Sub(t.autoAt) >= 45*time.Millisecond {
+			t.autoAt = gtx.Now
+			t.vt.SetScrollOffset(t.vt.ScrollOffset() - t.auto)
+			t.to = image.Pt(firstInt(t.auto < 0, 0, t.cols-1), firstInt(t.auto < 0, 0, t.rows-1)-t.vt.ScrollOffset())
+			t.selected = true
+			t.widen()
+		}
+		gtx.Execute(op.InvalidateCmd{At: t.autoAt.Add(45 * time.Millisecond)})
+	}
+}
+
+// widen extends a selection to whole words after a double click, and to whole
+// lines after a triple click.
+func (t *tab) widen() {
+	if t.clicks < 2 {
+		return
+	}
+	first := t.lastPoint
+	a, b := first, t.to
+	if b.Y < a.Y || b.Y == a.Y && b.X < a.X {
+		a, b = b, a
+	}
+	if t.clicks == 3 {
+		for t.continues(a.Y-1, t.cols) && a.Y > -t.vt.ScrollbackLen() {
+			a.Y--
+		}
+		for b.Y < t.rows-1 && t.continues(b.Y, t.cols) {
+			b.Y++
+		}
+		t.from, t.to = image.Pt(0, a.Y), image.Pt(t.cols-1, b.Y)
+		return
+	}
+	isWord := func(x, y int) bool {
+		v := t.cell(x, y)
+		return v != nil && (v.Width == 0 || strings.TrimSpace(v.Content) != "" && !strings.ContainsAny(v.Content, t.ui.state.Settings.WordChars))
+	}
+	if isWord(a.X, a.Y) {
+		for a.X > 0 && isWord(a.X-1, a.Y) {
+			a.X--
+		}
+	}
+	if isWord(b.X, b.Y) {
+		for b.X < t.cols-1 && isWord(b.X+1, b.Y) {
+			b.X++
+		}
+	}
+	t.from, t.to = a, b
 }
 
 var termColors = [2][16]uint32{
@@ -524,7 +609,7 @@ func (t *tab) grid(c canvas) grid {
 	return c.letters.grid(family, pixels, float32(max(t.info.Terminal.LineHeight, 1.1)), c.p(1))
 }
 
-func (c canvas) terminal(t *tab, index int) {
+func (c canvas) terminal(t *tab) {
 	g := c.gtx
 	size := t.grid(c)
 	cw, ch := size.w, size.h
@@ -533,9 +618,13 @@ func (c canvas) terminal(t *tab, index int) {
 	t.vt.SetCellSize(cw, ch)
 	event.Op(g.Ops, t)
 	key.InputHintOp{Tag: t, Hint: key.HintAny}.Add(g.Ops)
-	pointer.CursorText.Add(g.Ops)
+	if t.hover {
+		pointer.CursorPointer.Add(g.Ops)
+	} else {
+		pointer.CursorText.Add(g.Ops)
+	}
 	t.keys(g)
-	t.pointers(g, index, cw, ch)
+	t.pointers(g, cw, ch)
 	bg, fg, mode := t.colors()
 	palette := &c.ansi[mode]
 	cursor := c.own.color("cur", mode, c.accent)
@@ -624,6 +713,10 @@ func (c canvas) terminal(t *tab, index int) {
 		default:
 			fill(image.Rect(x, y, x+max(2, 2*thin), y+ch))
 		}
+	}
+	if left := t.flash.Add(140 * time.Millisecond); g.Now.Before(left) {
+		paint.Fill(g.Ops, ink{R: fg.R, G: fg.G, B: fg.B, A: 38})
+		g.Execute(op.InvalidateCmd{At: left})
 	}
 	if n := offset; n > 0 {
 		length := v.ScrollbackLen() + rows

@@ -1,0 +1,354 @@
+package desktop
+
+import (
+	"image"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"charm.land/cvt"
+
+	"github.com/argentumseven/gigaputty/internal/model"
+)
+
+// wipe clears the output and what is remembered of it.
+func (t *tab) wipe() {
+	if t.vt == nil {
+		return
+	}
+	t.vt.ClearScrollback()
+	t.vt.Write([]byte("\x1b[2J\x1b[3J\x1b[H"))
+	t.marks, t.gone, t.filled = nil, 0, 0
+	t.selected = false
+	t.painted = rowCache{}
+	t.restyle()
+	t.ui.wake()
+}
+
+func (t *tab) selectAll() {
+	t.from, t.to = image.Pt(0, -t.vt.ScrollbackLen()), image.Pt(t.cols-1, t.rows-1)
+	t.selected = true
+	t.ui.wake()
+}
+
+// count keeps track of the lines that have left the memory, so that a mark
+// stays at its line.
+func (t *tab) count(b []byte) {
+	most := max(0, t.info.Terminal.Scrollback)
+	n := t.vt.ScrollbackLen()
+	if n < most || n < t.filled {
+		t.filled = n
+		return
+	}
+	if t.vt.IsAltScreen() {
+		return
+	}
+	// The memory is full. What came in pushed as many lines out at the top,
+	// give or take those that only filled the screen.
+	lines := strings.Count(string(b), "\n")
+	if t.filled < n {
+		lines -= n - t.filled
+		t.filled = n
+	}
+	t.gone += max(0, lines)
+}
+
+// lineOf is the number of a row, counted from the first line ever.
+func (t *tab) lineOf(row int) int { return t.gone + t.vt.ScrollbackLen() + row }
+func (t *tab) rowOf(line int) int { return line - t.gone - t.vt.ScrollbackLen() }
+
+var pager = regexp.MustCompile(`(?i)--\s*more\s*--`)
+
+// mark remembers the line in which something was sent. A pager that goes on is
+// no new command.
+func (t *tab) mark() {
+	if t.vt == nil || t.vt.IsAltScreen() {
+		return
+	}
+	y := t.vt.CursorPosition().Y
+	if _, s := t.readRow(y, t.cols, nil); pager.MatchString(s) {
+		return
+	}
+	n := t.lineOf(y)
+	t.marks = append(slices.DeleteFunc(t.marks, func(m int) bool { return m >= n }), n)
+	if len(t.marks) > 40 {
+		t.marks = t.marks[1:]
+	}
+}
+
+func (t *tab) rowsText(from, to int) string {
+	if to <= from {
+		return ""
+	}
+	return strings.TrimRight(t.vt.Text(image.Pt(0, from), image.Pt(t.cols-1, to-1)), "\n") + "\n"
+}
+
+var promptPart = regexp.MustCompile(`^\S*?[#>$%]\s*(\S)`)
+
+// lastOutput is what came after the last line that was sent and had an answer,
+// without the line that is typed in now.
+func (t *tab) lastOutput() (title, text string, ok bool) {
+	if t.vt == nil || t.vt.IsAltScreen() {
+		return "", "", false
+	}
+	top := -t.vt.ScrollbackLen()
+	end := t.vt.CursorPosition().Y
+	for end > top && t.continues(end-1, t.cols) {
+		end--
+	}
+	for i := len(t.marks) - 1; i >= 0; i-- {
+		row := t.rowOf(t.marks[i])
+		if row < top || row >= end {
+			continue
+		}
+		start := row
+		for start > top && t.continues(start-1, t.cols) {
+			start--
+		}
+		from := row + 1
+		for from < end && t.continues(from-1, t.cols) {
+			from++
+		}
+		if text := t.rowsText(from, end); strings.TrimSpace(text) != "" {
+			title := promptPart.ReplaceAllString(strings.TrimSpace(t.rowsText(start, from)), "$1")
+			if r := []rune(title); len(r) > 60 {
+				title = string(r[:60])
+			}
+			return first(title, "the last output"), text, true
+		}
+		end = start
+	}
+	return "", "", false
+}
+
+// showLine goes to a line, counted from the end when there are several of the
+// same, and marks it.
+func (t *tab) showLine(text string, after int) bool {
+	if t.vt == nil || t.vt.IsAltScreen() || text == "" {
+		return false
+	}
+	top := -t.vt.ScrollbackLen()
+	for end := t.rows - 1; end >= top; end-- {
+		y := end
+		for y > top && t.continues(y-1, t.cols) {
+			y--
+		}
+		if strings.TrimRight(t.rowsText(y, end+1), " \n") == strings.TrimRight(text, " ") {
+			if after == 0 {
+				t.from, t.to, t.selected = image.Pt(0, y), image.Pt(t.cols-1, end), true
+				t.vt.SetScrollOffset(max(0, min(t.rows/3-y, -top)))
+				t.ui.wake()
+				return true
+			}
+			after--
+		}
+		end = y
+	}
+	return false
+}
+
+// ---- find
+
+// expression is what to look for.
+func (f *find) expression() (*regexp.Regexp, error) {
+	s := f.text
+	if !f.regex {
+		s = regexp.QuoteMeta(s)
+	}
+	if !f.exact {
+		s = "(?i)" + s
+	}
+	return regexp.Compile(s)
+}
+
+// lookUp starts a new search at the latest match.
+func (t *tab) lookUp() { t.search(0) }
+
+// step goes to the match after this one, or before it.
+func (t *tab) step(by int) { t.search(by) }
+
+func (t *tab) search(by int) {
+	f := t.find
+	if f == nil {
+		return
+	}
+	f.bad, f.n = false, 0
+	if f.text == "" {
+		t.selected = false
+		return
+	}
+	re, err := f.expression()
+	if err != nil {
+		f.bad = true
+		return
+	}
+	all := t.vt.Search(re)
+	all = slices.DeleteFunc(all, func(m cvt.Match) bool { return m.Start == m.End && re.MatchString("") })
+	if f.n = len(all); f.n == 0 {
+		t.selected = false
+		return
+	}
+	switch {
+	case by == 0:
+		f.at = len(all) - 1
+		// The one in view stays.
+		for i, m := range all {
+			if y := m.Start.Y + t.vt.ScrollOffset(); y >= 0 && y < t.rows {
+				f.at = i
+			}
+		}
+	default:
+		f.at = ((f.at+by)%len(all) + len(all)) % len(all)
+	}
+	f.at = min(f.at, len(all)-1)
+	m := all[f.at]
+	t.from, t.to, t.selected, t.clicks = m.Start, m.End, true, 1
+	if y := t.from.Y + t.vt.ScrollOffset(); y < 2 || y >= t.rows-1 {
+		t.vt.SetScrollOffset(max(0, t.rows/2-t.from.Y))
+	}
+	t.ui.wake()
+}
+
+// ---- links
+
+var links = regexp.MustCompile(`https?://[^\s"'<>` + "`" + `\\{}|^\x00-\x1f]+`)
+
+// linkAt is the address of a web page at a place, also over several rows.
+func (t *tab) linkAt(p image.Point) string {
+	if t.vt == nil || p.X < 0 {
+		return ""
+	}
+	start, end := p.Y, p.Y
+	top := -t.vt.ScrollbackLen()
+	for n := 0; start > top && n < 6 && t.continues(start-1, t.cols); n++ {
+		start--
+	}
+	for n := 0; end < t.rows-1 && n < 6 && t.continues(end, t.cols); n++ {
+		end++
+	}
+	var line strings.Builder
+	at := -1
+	for y := start; y <= end; y++ {
+		for x := range t.cols {
+			if y == p.Y && x == p.X {
+				at = line.Len()
+			}
+			if v := t.cell(x, y); v == nil || v.Content == "" && v.Width != 0 {
+				line.WriteByte(' ')
+			} else if v.Width != 0 {
+				line.WriteString(v.Content)
+			}
+		}
+	}
+	s := line.String()
+	for _, m := range links.FindAllStringIndex(s, -1) {
+		if at >= m[0] && at < m[1] {
+			link := strings.TrimRight(s[m[0]:m[1]], ".,;:!?")
+			if strings.HasSuffix(link, ")") && !strings.Contains(link, "(") {
+				link = strings.TrimSuffix(link, ")")
+			}
+			return link
+		}
+	}
+	return ""
+}
+
+// ---- bell and silence
+
+func (t *tab) bell() {
+	switch t.ui.state.Settings.BellStyle {
+	case "none":
+		return
+	case "sound":
+		// A program that rings all the time is heard once a moment.
+		if time.Since(t.ui.rang) > 400*time.Millisecond {
+			t.ui.rang = time.Now()
+			go func() {
+				if !beep() {
+					t.ui.post(func() { t.flash = time.Now() })
+				}
+			}()
+		}
+	default:
+		t.flash = time.Now()
+	}
+	if t != t.ui.current() {
+		t.alert = true
+	}
+	t.ui.wake()
+}
+
+const quietFor = 10 * time.Second
+
+// tellWhenQuiet tells once when nothing has come for a while, as after an
+// upgrade or a long copy.
+func (t *tab) tellWhenQuiet() {
+	t.quiet = !t.quiet
+	if t.quietTimer != nil {
+		t.quietTimer.Stop()
+	}
+	if t.quiet {
+		t.ui.toast("You are told when nothing has come for 10 seconds.")
+		t.heard()
+	}
+}
+
+func (t *tab) heard() {
+	if !t.quiet {
+		return
+	}
+	if t.quietTimer != nil {
+		t.quietTimer.Stop()
+	}
+	u := t.ui
+	t.quietTimer = time.AfterFunc(quietFor, func() {
+		u.post(func() {
+			if !t.quiet || u.spaceOf(t) < 0 {
+				return
+			}
+			t.quiet = false
+			t.alert = t != u.current()
+			u.toast(t.title() + " has been silent for 10 seconds.")
+		})
+	})
+}
+
+// ---- the menu of the right button
+
+func (u *UI) terminalMenu(t *tab) {
+	u.selectTab(t)
+	picked := strings.TrimSpace(t.selection())
+	pastes := u.state.Settings.RightClick == "paste"
+	items := []entry{u.item("copy"), u.item("paste"),
+		{name: "Look at the clipboard, then paste…", off: !t.online(), run: func() { u.paste(t, true) }},
+		u.item("select-all"), u.item("copy-all"), ruleLine,
+		u.item("keep", firstIf(picked != "", "Keep the selection to compare", "")), u.item("compare")}
+	quiet := u.item("quiet")
+	quiet.on, quiet.kind = t.quiet, 't'
+	items = append(items, quiet, ruleLine, u.item("find"))
+	if len(picked) < 80 && strings.ContainsAny(picked, ".:") && !strings.ContainsAny(picked, " \n") {
+		if s, err := address("ssh", picked); err == nil {
+			s.Username = first(s.Username, t.info.Session.Username)
+			items = append(items, entry{name: "Connect to " + picked, icon: "plus", run: func() { u.launch(s, false) }})
+		}
+	}
+	items = append(items, u.item("clear"), u.item("reset"), ruleLine, u.item("history"), u.item("config"))
+	if t.info.Logging != "" {
+		items = append(items, u.item("log-stop"))
+	} else {
+		items = append(items, u.item("log-start"), u.item("log-to"))
+	}
+	if u.usable(commandByID["tunnels"]) {
+		items = append(items, u.item("tunnels"))
+	}
+	items = append(items, u.item("transfer"), u.item("break"), u.item(firstIf(t.connected(), "disconnect", "connect")), u.item("session-settings"),
+		ruleLine, u.item("split-right"), u.item("split-below"), ruleLine,
+		entry{name: "Right click pastes at once", note: firstIf(pastes, "Ctrl for this menu", ""), kind: 't', on: pastes, run: func() {
+			u.set(func(s *model.Settings) { s.RightClick = firstIf(pastes, "menu", "paste") })
+			if !pastes {
+				u.toast("Right click pastes now. Hold Ctrl for the menu.")
+			}
+		}})
+	u.openMenuAt(image.Rectangle{Min: u.mouse, Max: u.mouse}, items...)
+}

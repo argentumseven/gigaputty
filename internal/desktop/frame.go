@@ -2,26 +2,24 @@ package desktop
 
 import (
 	"fmt"
+	"image"
 	"slices"
 	"strings"
 	"time"
 
+	"gioui.org/font"
+	"gioui.org/io/pointer"
 	"gioui.org/op"
 
 	"github.com/argentumseven/gigaputty/internal/model"
 )
 
+const gap = 8 // between the parts of the window
+
+// draw puts the parts of the window in their places.
 func (c canvas) draw() {
 	w, h := c.width(), c.height()
 	c.box(0, 0, w, h, 0, c.backdrop)
-	side := min(c.sideWidth, w/3)
-	if c.hideSide {
-		side = 16
-	}
-	left, right, top, bottom := side+16, w-56, 63, h-100
-	if c.hideBar {
-		bottom += 26
-	}
 	texture := blend(c.backdrop, c.fg, .08)
 	switch c.texture {
 	case "grid":
@@ -38,422 +36,525 @@ func (c canvas) draw() {
 	case "dots":
 		c.drawDots(blend(c.backdrop, c.fg, .09))
 	}
-	c.plate(8, 8, w-16, 47, c.bar, false)
-	c.area(8, 8, w-16, 47, func(c canvas) { c.topbar() })
-	c.plate(8, top, side, h-108, c.side, false)
-	if c.hideSide {
-		c.icon("right", 10, (h-12)/2, 12, c.sub)
-		c.hit("reveal", 8, top, side, h-108, "Show sessions", c.toggleSide)
-	} else {
-		c.area(8, top, side, h-108, func(c canvas) { c.sidebar() })
+	c.plate(gap, gap, w-2*gap, 47, c.bar, false)
+	c.area(gap, gap, w-2*gap, 47, func(c canvas) { c.topbar() })
+
+	const top, foot = 63, 29
+	bottom := h - gap - foot - gap
+	if n := c.resultsHeight(); n > 0 {
+		c.plate(gap, bottom-n, w-2*gap, n, c.bar, false)
+		c.area(gap, bottom-n, w-2*gap, n, func(c canvas) { c.results() })
+		bottom -= n + gap
 	}
-	c.plate(w-48, top, 40, h-108, c.side, false)
-	row := 0
-	for _, tool := range []struct{ icon, label, id string }{
-		{"eye", "Highlighting", "rules"}, {"history", "Command history", "history"}, {"files", "Files and transfers", "files"}, {"tunnel", "Tunnels", "tunnels"}, {"server", "File and syslog servers", "servers"}, {"script", "Scripts", "scripts"}, {"link", "Automation", "automation"}, {"edit", "Buttons and macros", "edit-bar"},
-	} {
-		if !c.showTool(tool.id) || (tool.id == "history" && c.preset == "admin") || (tool.id == "tunnels" && c.preset == "network") {
+	left, right := gap, w-gap
+	if c.hideSide {
+		c.reveal("reveal", left, top, 16, bottom-top, "Show the session list", c.toggleSide)
+		left += 16 + gap
+	} else {
+		side := min(c.sideWidth, max(150, w/2-120))
+		c.plate(left, top, side, bottom-top, c.side, false)
+		c.area(left, top, side, bottom-top, func(c canvas) { c.sidebar() })
+		left += side
+		c.grab("side", left, top, gap, bottom-top, "Drag to change the width, double click for the usual one", c.sideWidth, 1, 170, 520, func(n int) { c.sideWidth = n }, 214)
+		left += gap
+	}
+	// The tools at the right edge.
+	const rail = 40
+	c.plate(right-rail, top, rail, bottom-top, c.side, false)
+	c.rail(right-rail, top, bottom-top)
+	right -= rail + gap
+	if pane := c.paneFor(c.pane); pane != nil {
+		width := min(c.paneWidth, max(240, (right-left)/2))
+		c.plate(right-width, top, width, bottom-top, c.side, false)
+		c.area(right-width, top, width, bottom-top, pane)
+		right -= width
+		c.grab("pane", right-gap, top, gap, bottom-top, "Drag to change the width", c.paneWidth, -1, 240, 760, func(n int) { c.paneWidth = n }, 320)
+		right -= gap
+	}
+	if c.hideBar {
+		c.reveal("revealbar", left, bottom-21, right-left, 21, "", c.toggleBar)
+		bottom -= 21 + gap
+	} else if n := c.barHeight(right - left); n > 0 {
+		c.plate(left, bottom-n, right-left, n, c.side, c.barUnlocked)
+		c.area(left, bottom-n, right-left, n, func(c canvas) { c.ribbon() })
+		bottom -= n + gap
+	}
+	c.stage = image.Rect(left, top, right, bottom)
+	c.tiles(left, top, right-left, bottom-top)
+	c.plate(gap, h-gap-foot, w-2*gap, foot, c.bar, false)
+	c.area(gap, h-gap-foot, w-2*gap, foot, func(c canvas) { c.footer() })
+	c.carried()
+}
+
+// reveal is the edge of something that is hidden, to bring it back.
+func (c canvas) reveal(id string, x, y, w, h int, tip string, fn func()) {
+	over := c.hit(id, x, y, w, h, tip, fn)
+	c.plate(x, y, w, h, c.side, false)
+	fg := c.sub
+	if over {
+		c.box(x, y, w, h, c.radius, c.hover)
+		fg = c.fg
+	}
+	if w > h {
+		const name = "Show the button bar"
+		tw, _ := c.measure(name, 12, false, 0)
+		c.icon("chevu", x+(w-tw-18)/2, y+5, 11, fg)
+		c.small(x+(w-tw-18)/2+18, y, tw+4, h, fg, name)
+	} else {
+		c.icon("chevr", x+3, y+(h-11)/2, 11, fg)
+	}
+}
+
+// grab is the space between two parts, which changes their size.
+func (c canvas) grab(id string, x, y, w, h int, tip string, now, sign, least, most int, set func(int), usual int) {
+	id = "grab-" + id
+	a := c.buttons[id]
+	over := c.touch(id, x-1, y, w+2, h, tip, touch{
+		cursor: pointer.CursorColResize,
+		drag: func() {
+			if a := c.buttons[id]; a != nil {
+				if c.grabFrom != a.from {
+					c.grabFrom, c.grabSize = a.from, now
+				}
+				set(min(most, max(least, c.grabSize+sign*(c.mouse.X-a.from.X))))
+			}
+		},
+		drop:   func(bool) { c.grabFrom = image.Point{}; c.saveLook() },
+		double: func() { set(usual); c.saveLook() },
+	})
+	if over || a != nil && a.drag {
+		c.box(x+w/2-1, y+h/2-18, 3, 36, 1, c.accent)
+	}
+}
+
+func (c canvas) rail(x, y, h int) {
+	type tool struct{ id, icon, tip, pane string }
+	list := []tool{
+		{"highlighting", "eye", "Highlighting", "eye"}, {"history", "history", "Command history", "history"}, {"files", "files", "Files", "files"}, {"servers", "server", "Servers on this computer", "servers"},
+		{"scripts", "script", "Scripts", ""}, {"automation", "link", "Automation", ""}, {"buttons", "edit", "Buttons and macros", ""},
+	}
+	at := y + 6
+	for _, t := range list {
+		if !c.showTool(t.id) {
 			continue
 		}
-		y := top + 6 + 35*row
-		row++
-		c.tool("rail-"+tool.id, w-44, y, 31, tool.icon, tool.label, false, func() {
-			if tool.id == "edit-bar" && c.current() == nil {
-				c.editBar(&c.empty)
-				return
-			}
-			c.command(tool.id)
-		})
+		c.tool("rail-"+t.id, x+4, at, 32, t.icon, joined(t.tip, c.keysFor(t.id)), t.pane != "" && t.pane == c.pane, func() { c.command(t.id) })
+		at += 36
 	}
-	c.tool("settings", w-44, h-82, 31, "gear", "Settings · Ctrl+,", false, c.settings)
-	c.tiles(c.spaces[c.space], left, top, right-left, bottom-top)
-	c.plate(left, bottom+8, right-left, h-bottom-53, c.side, false)
-	if c.hideBar {
-		c.hit("revealbar", left, bottom+8, right-left, 21, "Show button bar", c.toggleBar)
-		c.small((left+right)/2-58, bottom+8, 150, 21, c.sub, "⌃  Show the button bar")
+	c.tool("rail-settings", x+4, y+h-38, 32, "gear", joined("Settings", c.keysFor("settings")), false, func() { c.command("settings") })
+}
+
+// joined puts a shortcut behind the text of a tip.
+func joined(tip, keys string) string {
+	if keys == "" {
+		return tip
+	}
+	return tip + "   " + keys
+}
+
+func (u *UI) toggleBar()  { u.hideBar = !u.hideBar; u.saveLook() }
+func (u *UI) toggleSide() { u.hideSide = !u.hideSide; u.saveLook() }
+
+// newMenu is what can be opened. In a tile it goes there, else where there is
+// room.
+func (u *UI) newMenu(inTile bool) {
+	side := ""
+	var items []entry
+	if inTile {
+		side = sideCenter
+		items = append(items, u.item("new-tab"), u.item("split-right"), u.item("split-below"))
 	} else {
-		t := c.current()
-		if t == nil {
-			t = &c.empty
+		items = append(items, u.item("open"), u.item("new-session"))
+	}
+	if len(u.state.Shells) > 0 {
+		items = append(items, ruleLine, heading("On this computer"))
+		for i, s := range u.state.Shells {
+			items = append(items, entry{name: s.Name, icon: "script", keys: firstIf(i == 0, u.keysFor("local-shell"), ""), run: func() { u.startShell(s.Name, side, false) }})
 		}
-		c.area(left, bottom+8, right-left, 47, func(c canvas) { c.actions(t) })
 	}
-	c.plate(8, h-37, w-16, 29, c.bar, false)
-	c.area(8, h-37, w-16, 29, func(c canvas) { c.footer() })
-	if c.message != "" && time.Now().Before(c.expires) {
-		width := min(max(190, textWidth(c.message)+42), right-left-20)
-		c.plate(right-width-12, bottom-59, width, 44, c.side, false)
-		c.dot(right-width+5, bottom-37, 4, c.accent)
-		c.text(right-width+18, bottom-59, width-41, 44, c.fg, c.message)
-		c.gtx.Execute(op.InvalidateCmd{At: c.expires})
-	}
-}
-
-func (u *UI) toggleBar() { u.hideBar = !u.hideBar; u.saveLook() }
-func (u *UI) newMenu() {
-	d := u.menu("New")
-	for _, cmd := range []string{"open", "new-session", "local-shell", "serial", "new-space", "import", "palette"} {
-		for _, a := range commands {
-			if cmd == a.id {
-				d.item(a.icon, a.name, a.chord, func() { u.finish(d); u.command(a.id) })
-				break
+	if recent := u.recents(); len(recent) > 0 {
+		items = append(items, ruleLine, heading("Recent"))
+		for _, s := range recent[:min(7, len(recent))] {
+			e := entry{name: first(s.Name, s.Host), icon: "server", run: func() { u.launchAt(s, false, side) }}
+			if s.ID != "" {
+				e.note = summary(s)
+			} else {
+				e.name = called(s)
 			}
+			items = append(items, e)
 		}
 	}
-	d.item("folder", "New folder", "", func() { u.finish(d); u.newFolder() })
-	d.item("settings", "Manage workspaces", "", func() { u.finish(d); u.workspaces() })
+	items = append(items, ruleLine)
+	if inTile {
+		items = append(items, u.item("duplicate"), u.item("new-session"))
+	} else {
+		items = append(items, u.item("new-space"), u.item("import"))
+	}
+	u.openMenu(items...)
 }
 
-func (u *UI) switchSpace(i int) {
-	u.space = i
-	u.home = false
-	u.cast = nil
-	u.refocus()
-	u.scheduleSave()
+var drawings = []struct{ how, icon, tip string }{
+	{"full", "layout-full", "One tile, the others wait behind it"}, {"cols", "layout-cols", "Columns"}, {"left", "layout-left", "One beside the others"}, {"main", "layout-main", "One over the others"}, {"grid", "layout-grid", "Grid"},
+}
+
+// arrange lays out the tiles of the workspace. Nothing disappears: what does
+// not fit into the picture gets a tile as well.
+func (u *UI) arrange(how string) {
+	w := u.ws()
+	if how == "full" {
+		u.fill()
+		return
+	}
+	w.root = arrange(w.root, how, w.focus, u.blankTab)
+	w.full = false
+	if w.focus == nil || w.root.of(w.focus) == nil {
+		w.focus = w.root.leaves()[0].active
+	}
+	u.selectTab(w.focus)
 }
 
 func (c canvas) topbar() {
 	w := c.width()
-	c.bevel(9, 8, 87, 31, true, c.hit("new", 9, 8, 87, 31, "New session or workspace", c.newMenu))
-	c.icon("plus", 21, 17, 13, c.onAccent)
-	c.text(40, 8, 31, 31, c.onAccent, "New")
-	c.icon("chev", 72, 18, 11, c.onAccent)
-	c.box(104, 12, 1, 22, 0, c.border)
+	c.push("new", btn{pri: true, tip: "Open a session, a shell or a workspace"}, 9, 8, 80, 31, func() { c.newMenu(false) }, false)
+	c.icon("plus", 20, 17, 13, c.onAccent)
+	c.strong(39, 8, 32, 31, c.onAccent, "New")
+	c.icon("chev", 70, 18, 10, c.onAccent)
+	c.box(98, 12, 1, 23, 0, c.border)
 	right := w - 9
-	light := c.state.Settings.Appearance == "light"
-	c.outline(right-144, 8, 144, 31, c.radius, c.base, c.border)
+
+	// Light and dark
+	const mode = 146
+	c.outline(right-mode, 8, mode, 31, min(c.radius, 9), c.base, c.border)
 	for i, name := range []string{"Light", "Dark"} {
-		x := right - 141 + i*70
-		active := (i == 0) == light
-		over := c.hit("mode"+name, x, 11, 67, 25, name, func() { c.setLight(i == 0) })
+		x := right - mode + 3 + i*70
+		on := (i == 0) == c.light()
 		fg := c.sub
-		if active {
-			c.gradient(x, 11, 67, 25, c.radius, c.primary)
-			fg = c.onAccent
-		} else if over {
-			c.box(x, 11, 67, 25, c.radius, c.hover)
+		if c.hit("mode"+name, x, 11, 70, 25, "", func() { c.setLight(i == 0) }) {
+			fg = c.fg
 		}
-		c.icon(firstIf(i == 0, "sun", "moon"), x+9, 16, 15, fg)
+		if on {
+			c.gradient(x, 11, 70, 25, min(c.radius, 7), c.primary)
+			fg = c.onAccent
+		}
+		c.icon(firstIf(i == 0, "sun", "moon"), x+11, 16, 15, fg)
 		c.text(x+31, 11, 37, 25, fg, name)
 	}
-	right -= 152
-	c.bevel(right-118, 8, 118, 31, false, c.hit("theme", right-118, 8, 118, 31, "Theme and window font", c.appearance))
-	for i, col := range []ink{c.base, c.accent, c.fg} {
-		c.dot(right-100+i*8, 23, 6, col)
+	right -= mode + 8
+	if w > 560 {
+		c.push("theme", btn{tip: "Window theme"}, right-104, 8, 104, 31, c.themes, false)
+		for i, col := range []ink{c.backdrop, c.accent, c.fg} {
+			c.dot(right-88+i*8, 23, 7, blend(c.border, c.fg, .2))
+			c.dot(right-88+i*8, 23, 6, col)
+		}
+		c.text(right-60, 8, 42, 31, c.fg, "Theme")
+		c.icon("chev", right-20, 18, 10, c.sub)
+		right -= 112
 	}
-	c.text(right-70, 8, 50, 31, c.fg, "Theme")
-	c.icon("chev", right-22, 18, 11, c.sub)
-	right -= 126
-	ws := c.spaces[c.space]
-	if w >= 645 {
-		c.outline(right-161, 8, 161, 31, c.radius, c.base, c.border)
-		for i, v := range []struct{ icon, tip, mode string }{{"full", "One tile", ""}, {"cols", "Columns", "row"}, {"left", "One beside the others", "left"}, {"main", "One above the others", "main"}, {"grid", "Grid", "grid"}} {
+	ws := c.ws()
+	if w > 760 {
+		now := ws.root.arrangement2(ws.full)
+		c.outline(right-161, 8, 161, 31, min(c.radius, 9), c.base, c.border)
+		for i, v := range drawings {
 			x := right - 158 + i*31
-			active := v.mode == ws.split && (len(ws.tabs) > 1 || c.home)
 			fg := c.sub
-			if c.hit("layout"+v.icon, x, 10, 31, 27, v.tip, func() { c.arrange(v.mode) }) {
-				c.box(x, 10, 31, 27, c.radius, c.hover)
+			if c.hit("layout"+v.how, x, 11, 31, 25, v.tip, func() { c.arrange(v.how) }) {
+				fg = c.fg
 			}
-			if active {
-				c.gradient(x, 10, 31, 27, c.radius, c.primary)
+			if v.how == now {
+				c.gradient(x, 11, 31, 25, min(c.radius, 7), c.primary)
 				fg = c.onAccent
 			}
-			c.icon("layout-"+v.icon, x+7, 17, 17, fg)
+			c.icon(v.icon, x+7, 15, 17, fg)
 		}
-		right -= 168
+		right -= 169
 	}
-	x := 113
-	maxlen := max(1, (right-x-30)/122)
-	from := max(0, c.space-maxlen+1)
-	for i := from; i < min(from+maxlen, len(c.spaces)); i++ {
-		s := c.spaces[i]
-		closeable := len(s.tabs) > 0 || len(c.spaces) > 1
-		width := min(max(78, textWidth(s.name)+26), right-x-34)
-		if closeable {
-			width = min(width+16, right-x-34)
-		}
-		if width < 40 {
-			break
-		}
-		end := width
-		if closeable {
-			end -= 21
-		}
-		over := c.hit("ws"+digits(i), x, 9, end, 30, s.name+" · Workspace options", func() {
-			if i == c.space {
-				c.workspaces()
-			} else {
-				c.switchSpace(i)
-			}
-		})
-		if i == c.space {
-			c.box(x, 9, width, 30, c.radius, c.active)
-		} else if over {
-			c.box(x, 9, width, 30, c.radius, c.hover)
-		}
-		c.strong(x+13, 9, end-13, 30, c.fg, s.name)
-		if closeable {
-			c.tool("closews"+digits(i), x+width-21, 15, 18, "x", "Close workspace", false, func() { c.closeWorkspace(s) })
-		}
-		x += width + 7
-	}
-	if len(c.spaces) > maxlen {
-		c.tool("ws-menu", x, 11, 26, "down", "Workspaces", false, c.workspaces)
-	} else {
-		c.tool("addspace", x, 11, 26, "plus", "New workspace · Ctrl+4", false, c.addSpace)
-	}
+	c.workspaces(107, right)
 }
 
-func (u *UI) closeWorkspace(w *space) {
-	closeAll := func() {
-		i := slices.Index(u.spaces, w)
-		if i < 0 {
-			return
+func (n *node) arrangement2(full bool) string {
+	switch {
+	case full:
+		return "full"
+	case n == nil:
+		return ""
+	}
+	return n.arrangement()
+}
+
+// workspaces lists them from x to right. When they do not fit, those around
+// the one on screen stay and a menu has all.
+func (c canvas) workspaces(x, right int) {
+	const plus = 32
+	widths := make([]int, len(c.spaces))
+	total := 0
+	for i, s := range c.spaces {
+		tw, _ := c.measureFont(s.name, 13, "", 0)
+		widths[i] = min(190, tw+30)
+		if s.root != nil || len(c.spaces) > 1 {
+			widths[i] += 18
 		}
-		for _, t := range w.tabs {
-			u.a.CloseTab(t.info.ID)
-		}
-		if len(u.spaces) > 1 {
-			u.spaces = slices.Delete(u.spaces, i, i+1)
-			if i < u.space {
-				u.space--
+		total += widths[i] + 4
+	}
+	from, to := 0, len(c.spaces)
+	room := right - x - plus
+	if total > room {
+		room -= 30
+		from, to = c.space, c.space+1
+		used := widths[c.space] + 4
+		for {
+			switch {
+			case to < len(widths) && used+widths[to]+4 <= room:
+				used += widths[to] + 4
+				to++
+				continue
+			case from > 0 && used+widths[from-1]+4 <= room:
+				from--
+				used += widths[from] + 4
+				continue
 			}
-			u.switchSpace(min(u.space, len(u.spaces)-1))
+			break
 		}
+		c.tool("spaces-all", right-plus-26, 11, 26, "chev", "All workspaces", false, func() {
+			var items []entry
+			for i, s := range c.spaces {
+				items = append(items, entry{name: s.name, kind: 't', on: i == c.space, keys: firstIf(i < 9, c.keysFor("space-"+digits(i+1)), ""), run: func() { c.showSpace(i) }})
+			}
+			c.openMenu(items...)
+		})
 	}
-	if len(w.tabs) > 0 {
-		u.confirm("Close "+w.name+"?", "All sessions in this workspace will disconnect.", "Close workspace", closeAll)
-	} else {
-		closeAll()
+	for i := from; i < to; i++ {
+		s, w := c.spaces[i], min(widths[i], max(40, right-x-plus))
+		on := i == c.space
+		closes := s.root != nil || len(c.spaces) > 1
+		id := "space" + digits(i)
+		var tip string
+		if i < 9 {
+			tip = c.keysFor("space-" + digits(i+1))
+		}
+		over := c.touch(id, x, 9, w-firstInt(closes, 22, 0), 30, tip, touch{click: func() { c.showSpace(i) }, double: func() { c.renameSpace(s) }, menu: func() { c.spaceMenu(s) }, middle: func() { c.closeSpace(s) }})
+		if d := c.UI.carry; d != nil && d.tab != nil && !on && c.mouse.In(image.Rect(c.ox+x, c.oy, c.ox+x+w, c.oy+47)) {
+			c.outline(x, 9, w, 30, min(c.radius, 7), c.active, c.accent)
+			d.space = s
+		} else if on {
+			c.outline(x, 9, w, 30, min(c.radius, 7), c.active, blend(c.active, c.fg, .12))
+		} else if over {
+			c.box(x, 9, w, 30, min(c.radius, 7), c.hover)
+		}
+		at := x + 14
+		if !on && slices.ContainsFunc(s.root.all(), func(t *tab) bool { return t.alert }) {
+			c.dot(at+2, 24, 4, c.warn)
+			at += 12
+		}
+		fg := c.sub
+		if on {
+			fg = c.fg
+		}
+		c.strong(at, 9, x+w-at-firstInt(closes, 24, 8), 30, fg, s.name)
+		if closes {
+			c.tool(id+"x", x+w-23, 15, 18, "x", "Close "+s.name, false, func() { c.closeSpace(s) })
+		}
+		x += w + 4
 	}
+	at := x + 2
+	if to-from < len(c.spaces) {
+		at = right - plus + 4
+	}
+	c.tool("space-add", at, 11, 26, "plus", joined("New workspace", c.keysFor("new-space")), false, func() { c.addSpace() })
 }
 
 func (c canvas) footer() {
 	w := c.width()
-	for _, v := range []struct {
-		x, width    int
-		icon, label string
-		active      bool
-		fn          func()
-	}{{8, 81, "folder", "Sessions", !c.hideSide, c.toggleSide}, {93, 76, "script", "Buttons", !c.hideBar, c.toggleBar}, {170, 99, "eye", "Highlighting", false, c.highlights}} {
-		fg := c.sub
-		if v.active {
+	x := 4
+	const h = 29
+	// piece draws something at x and goes on behind it.
+	piece := func(id, icon, name, tip string, fg ink, fn func()) {
+		tw, _ := c.measure(name, 12, false, 0)
+		pw := tw + 14
+		if icon != "" {
+			pw += 19
+		}
+		if x+pw > w {
+			return
+		}
+		if fn != nil && c.hit("foot-"+id, x, 3, pw, h-6, tip, fn) {
+			c.box(x, 3, pw, h-6, min(c.radius, 5), c.hover)
 			fg = c.fg
 		}
-		if c.hit("footer"+v.icon, v.x, 0, v.width, 29, v.label, v.fn) {
-			fg = c.accent
+		at := x + 7
+		if icon != "" {
+			c.icon(icon, at, 8, 13, fg)
+			at += 19
 		}
-		c.icon(v.icon, v.x, 8, 13, fg)
-		c.small(v.x+19, 0, v.width-16, 29, fg, v.label)
+		c.small(at, 0, tw+3, h, fg, name)
+		x += pw + 2
 	}
-	c.box(271, 7, 1, 15, 0, c.border)
-	n := 0
+	state := func(on bool) ink {
+		if on {
+			return c.fg
+		}
+		return c.sub
+	}
+	piece("side", "folder", "Sessions", joined(firstIf(c.hideSide, "Show", "Hide")+" the session list", c.keysFor("sidebar")), state(!c.hideSide), c.toggleSide)
+	piece("bar", "script", "Buttons", firstIf(c.hideBar, "Show", "Hide")+" the button bar", state(!c.hideBar), c.toggleBar)
+	piece("eye", "eye", "Highlighting", joined(firstIf(c.pane == "eye", "Hide", "Show")+" the highlighting pane", c.keysFor("highlighting")), state(c.pane == "eye"), func() { c.togglePane("eye") })
+	c.box(x+4, 7, 1, 15, 0, c.border)
+	x += 11
+	up, logs := 0, 0
 	for _, t := range c.tabs {
 		if t.info.State == "open" {
-			n++
+			up++
+		}
+		if t.info.Logging != "" {
+			logs++
 		}
 	}
-	x := 288
-	if n > 0 {
-		c.dot(x+4, 14, 4, c.up)
-		x += 14
+	if up > 0 {
+		c.dot(x+6, 14, 3, c.up)
+		x += 9
 	}
-	label := digits(n) + " connected"
-	running := 0
-	for _, j := range c.jobs {
-		if j.State == "running" {
-			running++
+	piece("up", "", digits(up)+" connected", "", c.sub, nil)
+	if n := len(c.cast); n > 0 {
+		name := fmt.Sprintf("Typing into %d sessions. Stop", n)
+		tw, _ := c.measureFont(name, 12, "", 0)
+		over := c.hit("foot-cast", x+4, 4, tw+22, h-8, "Escape stops it as well", func() { c.cast = nil })
+		c.box(x+4, 4, tw+22, h-8, 4, blend(c.castMarker, rgb(0xffffff), firstFloat(over, .12, 0)))
+		c.label(x+14, 0, tw+10, h, 12, rgb(0x14161a), name, font.Medium)
+		x += tw + 32
+	}
+	for _, t := range c.tabsInOrder() {
+		if t.info.Recording {
+			c.dot(x+7, 14, 3, c.palette.bad)
+			x += 9
+			piece("rec"+t.info.ID, "", "Recording "+t.title()+". Stop", "Makes a button of what you typed", c.fg, func() { c.record(t) })
 		}
 	}
-	if running > 0 {
-		label += "  ·  " + digits(running) + " jobs"
+	if logs > 0 {
+		piece("logs", "", "Logging "+digits(logs), "", c.sub, nil)
 	}
-	c.small(x, 0, 144, 29, c.sub, label)
-	c.hit("jobs", 280, 0, 135, 29, "Transfers and activity", c.activity)
-	if len(c.cast) > 0 {
-		c.button("stopcast", 422, 3, 230, 23, "", fmt.Sprintf("Typing into %d sessions. Stop", len(c.cast)), "Esc", true, func() { c.cast = nil })
-		return
+	for _, j := range c.running() {
+		name := j.Name
+		switch {
+		case j.Kind == "paste" && j.Size > 0:
+			to := ""
+			if t := c.tabs[j.Tab]; t != nil {
+				to = " into " + t.title()
+			}
+			name = fmt.Sprintf("Pasting%s, line %d of %d", to, min(j.Done+1, j.Size), j.Size)
+			if strings.HasPrefix(j.File, "waiting") {
+				name += ", " + j.File
+			}
+		case j.Size > 0:
+			name += fmt.Sprintf("  %d %%", j.Done*100/j.Size)
+		}
+		c.dot(x+7, 14, 3, c.warn)
+		x += 9
+		piece("job"+j.ID, "", name, j.File, c.sub, nil)
+		x -= 6
+		piece("stop"+j.ID, "", "Stop", "", c.fg, func() { c.a.StopJob(j.ID) })
 	}
-	if c.tip != "" {
-		c.small(430, 0, w-445, 29, c.accent, c.tip)
-		return
-	}
-	edge := w - 8
-	for _, v := range []struct {
-		name, id string
-		width    int
-	}{{"Alt+Z fill the workspace, or show all tiles", "fill", 218}, {"Alt+G type into all tiles", "broadcast", 136}, {"Alt+E find in the output", "find", 142}, {"Alt+X command palette", "palette", 142}, {"Alt+Q quick connect…", "open", 135}} {
-		if edge-v.width < 426 {
+	// Hints fill what is left, the most useful at the right edge.
+	edge := w - 6
+	for _, id := range []string{"palette", "open", "find", "broadcast", "fill"} {
+		cmd := commandByID[id]
+		keys := c.keysFor(id)
+		if keys == "" {
 			continue
 		}
-		edge -= v.width
-		c.small(edge, 0, v.width, 29, c.fg, v.name)
-		c.hit("hint"+v.id, edge, 0, v.width, 29, v.name, func() { c.command(v.id) })
+		name := strings.ToLower(strings.TrimSuffix(cmd.name, "…"))
+		if id == "fill" {
+			name = "fill the workspace"
+		}
+		kw, _ := c.measure(keys, 12, false, 0)
+		nw, _ := c.measure(name, 12, false, 0)
+		pw := kw + nw + 21
+		if edge-pw < x+24 {
+			break
+		}
+		edge -= pw
+		fg, sub := c.fg, c.sub
+		if !c.usable(cmd) {
+			fg, sub = blend(c.panel, fg, .5), blend(c.panel, sub, .6)
+		} else if c.hit("hint-"+id, edge, 3, pw, h-6, "", func() { c.command(id) }) {
+			c.box(edge, 3, pw, h-6, min(c.radius, 5), c.hover)
+			sub = c.fg
+		}
+		c.small(edge+7, 0, kw+2, h, fg, keys)
+		c.small(edge+13+kw, 0, nw+2, h, sub, name)
 	}
 }
 
-func (c canvas) sidebar() {
-	w, h := c.width(), c.height()
-	q := strings.TrimSpace(c.filter.Text())
-	var matchesList []model.Session
-	for _, s := range c.state.Sessions {
-		if matches(s.Name+" "+s.Host+" "+s.Username+" "+s.Folder+" "+strings.Join(s.Tags, " "), q) {
-			matchesList = append(matchesList, s)
-		}
-	}
-	c.input(&c.filter, 9, 9, w-83, 29, "Filter or address", "", func() {
-		if len(matchesList) > 0 {
-			c.launch(matchesList[0], c.private)
-			return
-		}
-		s, err := address("ssh", c.filter.Text())
-		if err != nil {
-			c.problem(err)
-			return
-		}
-		c.launch(s, c.private)
-		c.filter.SetText("")
-	})
-	c.button("sideadd", w-69, 9, 29, 29, "plus", "", "Add session or folder", false, c.newMenu)
-	c.tool("sidebar", w-36, 9, 29, "left", "Hide sessions · Alt+S", false, c.toggleSide)
-	y := 49
-	if len(c.state.Sessions) == 0 && len(c.state.Folders) == 0 && q == "" {
-		for i, line := range []string{"Saved sessions appear here.", "Type an address above and", "press Enter to connect right", "away."} {
-			c.text(14, 64+19*i, w-21, 19, c.sub, line)
-		}
-		c.button("import", 14, 158, min(148, w-25), 29, "folder", "Import sessions…", "Import", false, c.importDialog)
-		y = 194
-	}
-	type entry struct {
-		folder  string
-		session *model.Session
-		recent  bool
-	}
-	var list []entry
-	folders := slices.Clone(c.state.Folders)
-	for _, s := range matchesList {
-		if s.Folder != "" && !slices.Contains(folders, s.Folder) {
-			folders = append(folders, s.Folder)
-		}
-	}
-	slices.Sort(folders)
-	for _, f := range append([]string{""}, folders...) {
-		if f != "" && q == "" {
-			list = append(list, entry{folder: f})
-			if c.collapsed[f] {
-				continue
-			}
-		}
-		for i, s := range matchesList {
-			if s.Folder == f {
-				list = append(list, entry{session: &matchesList[i]})
+func (u *UI) tabsInOrder() []*tab {
+	var out []*tab
+	for _, w := range u.spaces {
+		for _, t := range w.root.all() {
+			if !t.blank {
+				out = append(out, t)
 			}
 		}
 	}
-	const recent = "Recent, not saved"
-	added := false
-	for _, t := range c.spaces[c.space].tabs {
-		x := t.info
-		if x.Session.ID != "" || x.Private || x.Temporary || x.Session.Protocol != "local" || !matches(x.Session.Name, q) {
-			continue
-		}
-		if !added {
-			list = append(list, entry{folder: recent, recent: true})
-			added = true
-		}
-		if !c.collapsed[recent] || q != "" {
-			list = append(list, entry{session: &x.Session, recent: true})
-		}
-	}
-	for _, r := range c.state.Recent {
-		if r.ID != "" || r.Session == nil || !matches(r.Session.Name+" "+r.Session.Host, q) {
-			continue
-		}
-		if !added {
-			list = append(list, entry{folder: recent, recent: true})
-			added = true
-		}
-		if !c.collapsed[recent] || q != "" {
-			list = append(list, entry{session: r.Session, recent: true})
-		}
-	}
-	c.list(&c.sideList, 6, y, w-12, h-y-42, len(list), func(c canvas, i int) int {
-		e := list[i]
-		key := "side" + digits(i)
-		if e.session == nil {
-			icon := "folder"
-			if e.recent {
-				icon = "clock"
-			}
-			c.icon(firstIf(c.collapsed[e.folder], "right", "chev"), 7, 9, 11, c.sub)
-			c.icon(icon, 26, 7, 14, c.sub)
-			c.text(48, 0, w-78, 28, c.sub, e.folder)
-			c.hit(key, 0, 0, w-40, 28, e.folder, func() { c.collapsed[e.folder] = !c.collapsed[e.folder]; c.saveLook() })
-			if !e.recent {
-				c.tool(key+"edit", w-40, 1, 26, "more", "Manage folder", false, func() { c.folder(e.folder) })
-			}
-			return 28
-		}
-		s := *e.session
-		var open *tab
-		for _, t := range c.spaces[c.space].tabs {
-			v := t.info.Session
-			if !t.info.Private && (s.ID != "" && s.ID == v.ID || s.ID == "" && v.ID == "" && s.Protocol == v.Protocol && s.Name == v.Name && summary(s) == summary(v)) {
-				open = t
-				break
-			}
-		}
-		if open != nil && open == c.current() {
-			c.box(0, 0, w-12, 27, 6, c.active)
-		}
-		if c.hit(key, 0, 0, w-39, 27, summary(s), func() {
-			if open != nil {
-				c.selectTab(slices.Index(c.spaces[c.space].tabs, open))
-			} else {
-				c.launch(s, c.private)
-			}
-		}) {
-			c.box(0, 0, w-12, 27, 6, c.hover)
-		}
-		offset := 10
-		if s.Folder != "" || e.recent {
-			offset = 28
-		}
-		col := c.sub
-		if open != nil && open.online() {
-			col = c.up
-		}
-		c.led(offset, 13, col, open != nil)
-		c.text(offset+12, 0, w-offset-47, 27, c.fg, s.Name)
-		if s.Production {
-			c.box(1, 3, 3, 21, 1, c.bad)
-		}
-		if !e.recent {
-			c.tool(key+"opts", w-39, 1, 25, "more", "Edit session", false, func() { c.sessionOptions(s) })
-		}
-		return 27
-	})
-	c.box(0, h-38, w, 1, 0, c.border)
-	vault := c.state.Vault
-	label := fmt.Sprintf("%d saved passwords", vault.Items)
-	if vault.Items == 0 {
-		label = "No saved passwords"
-	} else if vault.Locked {
-		label = "Unlock vault"
-	}
-	c.icon("lock", 13, h-25, 14, c.fg)
-	c.text(35, h-37, w-41, 37, c.fg, label)
-	c.hit("vault", 0, h-37, w, 37, "Password vault", c.vaultDialog)
+	return out
 }
 
-func (c canvas) led(x, y int, col ink, on bool) {
-	if on {
-		for r := 9; r > 4; r-- {
-			c.dot(x, y, r, ink{R: col.R, G: col.G, B: col.B, A: 13})
+// running are the jobs that go on, without those of a broadcast, which has its
+// own list.
+func (u *UI) running() []job {
+	var out []job
+	for _, j := range u.jobs {
+		if j.State == "running" && !slices.ContainsFunc(u.deliveries, func(d *delivery) bool { return d.key == j.Operation && d.key != "" }) {
+			out = append(out, j)
 		}
-		c.dot(x, y, 4, col)
-	} else {
-		c.dot(x, y, 4, col)
-		c.dot(x, y, 3, c.panel)
 	}
+	slices.SortFunc(out, func(a, b job) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+// messages lie over the lower corner of the terminals, never over buttons.
+func (c canvas) messages() {
+	now := c.gtx.Now
+	list := c.toasts[:0]
+	for _, n := range c.toasts {
+		if now.Before(n.till) {
+			list = append(list, n)
+			c.gtx.Execute(op.InvalidateCmd{At: n.till})
+		}
+	}
+	c.UI.toasts = list
+	right, y := c.stage.Max.X-12, c.stage.Max.Y-12
+	for i := len(list) - 1; i >= 0; i-- {
+		n := list[i]
+		width := min(460, max(200, right-c.stage.Min.X-24))
+		tw, th := c.measure(n.text, 13, false, width-46)
+		w, h := tw+48, max(th, 19)+20
+		x := right - w
+		y -= h
+		for i := range 6 {
+			c.box(x-i*2, y+5-i, w+i*4, h+i*3, c.radius+i*2, ink{A: 24})
+		}
+		over := c.hit("toast"+n.text, x, y, w, h, "", func() {
+			c.UI.toasts = slices.DeleteFunc(c.UI.toasts, func(o note) bool { return o == n })
+		})
+		bg := c.panel
+		if over {
+			bg = c.hover
+		}
+		c.outline(x-1, y-1, w+2, h+2, min(c.radius, 9)+1, bg, c.edgeLine())
+		col := c.accent
+		if n.bad {
+			col = c.palette.bad
+		}
+		c.dot(x+17, y+h/2, 4, col)
+		c.para(x+31, y+10, w-42, 13, c.fg, n.text, false)
+		y -= 8
+	}
+}
+
+func (u *UI) setLight(light bool) {
+	u.set(func(s *model.Settings) { s.Appearance = firstIf(light, "light", "dark") })
+}
+
+func since(ms int64) string {
+	if ms == 0 {
+		return ""
+	}
+	return when(time.UnixMilli(ms))
 }

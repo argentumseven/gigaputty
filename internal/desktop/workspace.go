@@ -1,19 +1,65 @@
 package desktop
 
 import (
+	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/model"
-	"github.com/argentumseven/gigaputty/internal/transport"
 )
 
-var protocols = []string{"ssh", "telnet", "telnets", "serial", "sftp", "ftp", "ftps", "raw", "rlogin", "ssh1", "local"}
+// protocols are those that can be chosen, with their names.
+var protocols = []struct{ id, name string }{
+	{"ssh", "SSH"}, {"telnet", "Telnet"}, {"telnets", "Telnet over TLS"}, {"serial", "Serial"}, {"local", "Local shell"},
+	{"sftp", "SFTP, files only"}, {"ftps", "FTP over TLS"}, {"ftp", "FTP"}, {"ssh1", "SSH-1"}, {"rlogin", "RLogin"}, {"raw", "Raw TCP"},
+}
+
+func protocolName(id string) string {
+	for _, p := range protocols {
+		if p.id == id {
+			return p.name
+		}
+	}
+	return id
+}
+
+// protocolsFor leaves out what the administrator has turned off, unless it is
+// chosen already.
+func (u *UI) protocolsFor(now string) []option {
+	var out []option
+	for _, p := range protocols {
+		off := p.id == "local" && u.isOff("localShells") || slices.Contains([]string{"telnet", "ftp", "ssh1", "rlogin", "raw"}, p.id) && u.isOff("insecureProtocols")
+		if p.id == now || !off {
+			out = append(out, option{value: p.id, name: p.name})
+		}
+	}
+	return out
+}
+
+func (u *UI) isOff(what string) bool { return slices.Contains(u.state.Policy.Off, what) }
+
+// showTool tells whether a tool is offered: the administrator can turn it off,
+// and a layout can leave it out.
+func (u *UI) showTool(id string) bool {
+	switch {
+	case u.isOff(id):
+		return false
+	case id == "automation":
+		return !u.hideAutomation
+	case id == "servers":
+		return !u.hideServers
+	case id == "history":
+		return u.preset != "admin"
+	}
+	return true
+}
 
 func address(proto, input string) (model.Session, error) {
 	s := model.Session{Protocol: proto}
@@ -34,7 +80,7 @@ func address(proto, input string) (model.Session, error) {
 		proto, input, _ = strings.Cut(input, "://")
 		s.Protocol = strings.ToLower(proto)
 	}
-	if !slices.Contains(protocols, s.Protocol) || s.Protocol == "local" || s.Protocol == "serial" {
+	if !known(s.Protocol) || s.Protocol == "local" || s.Protocol == "serial" {
 		return s, errors.New("Choose a network protocol, or open a local shell or serial console separately")
 	}
 	prefix, host, ok := strings.Cut(input, "@")
@@ -75,130 +121,373 @@ func address(proto, input string) (model.Session, error) {
 	return s, nil
 }
 
-func (u *UI) connect() {
-	s, err := address(u.proto, u.quick.Text())
-	if err != nil {
-		u.problem(err)
-		return
-	}
-	u.openFromLauncher(s)
-	u.quick.SetText("")
-}
-
-func (u *UI) quickConnect() {
-	u.cast = nil
-	if u.current() != nil {
-		d := u.show("Quick connect")
-		d.quick = true
-		u.focus = &u.quick
-		u.placement = 0
-	} else {
-		u.wants(&u.quick)
-	}
-}
-
-func (u *UI) local(s transport.LocalShell) {
-	u.openFromLauncher(model.Session{Name: s.Name, Protocol: "local", Local: model.LocalOptions{Command: s.Command, Args: s.Args}})
-}
-
-func (u *UI) defaultShell() {
-	if len(u.state.Shells) == 0 {
-		u.toast("Local shells unavailable")
-		return
-	}
-	u.local(u.state.Shells[0])
-}
-
-func (u *UI) shells() {
-	d := u.menu("Local shells")
-	for _, s := range u.state.Shells {
-		d.item("shell", s.Name, s.Command, func() { u.finish(d); u.local(s) })
-	}
-	d.item("add", "Custom command", "Choose a program, arguments and working directory", func() { u.finish(d); u.session(model.Session{Protocol: "local"}) })
+func known(proto string) bool {
+	return slices.ContainsFunc(protocols, func(p struct{ id, name string }) bool { return p.id == proto })
 }
 
 func (u *UI) sessionByID(id string) *model.Session {
 	for i := range u.state.Sessions {
-		if u.state.Sessions[i].ID == id {
+		if id != "" && u.state.Sessions[i].ID == id {
 			return &u.state.Sessions[i]
 		}
 	}
 	return nil
 }
 
+// summary says where a session goes.
 func summary(s model.Session) string {
 	switch s.Protocol {
 	case "serial":
-		return s.Serial.Device + "  ·  " + digits(s.Serial.Baud) + " baud"
+		return s.Serial.Device + ", " + digits(s.Serial.Baud) + " baud"
 	case "local":
 		return first(s.Local.Command, "Local shell")
 	}
-	target := s.Host
+	return target(s)
+}
+
+// target is the address of a session, with what differs from the usual.
+func target(s model.Session) string {
+	to := s.Host
 	if s.Username != "" {
-		target = s.Username + "@" + target
+		to = s.Username + "@" + to
 	}
 	if s.Port != 0 && s.Port != model.DefaultPort(s.Protocol) {
-		target += ":" + digits(s.Port)
+		to += ":" + digits(s.Port)
 	}
-	return strings.ToUpper(s.Protocol) + "  ·  " + target
+	return to
 }
 
-func firstIf(ok bool, a, b string) string {
-	if ok {
-		return a
+// called is the name of a connection that was opened by its address.
+func called(s model.Session) string {
+	if s.Name != "" && s.Name != s.Host {
+		return s.Name
 	}
-	return b
+	if s.Host != "" {
+		return target(s)
+	}
+	return first(s.Serial.Device, "Shell")
 }
 
-func (u *UI) tabMenu() {
-	d := u.menu("Open tabs")
-	for j, w := range u.spaces {
-		for i, t := range w.tabs {
-			d.item("sessions", t.title(), w.name+"   ·   "+t.info.State, func() { u.finish(d); u.space = j; u.cast = nil; u.selectTab(i) })
+// addressOf tells connections apart that are not saved.
+func addressOf(s model.Session) string {
+	switch s.Protocol {
+	case "serial":
+		return "serial " + s.Serial.Device
+	case "local":
+		return "local " + s.Name
+	}
+	port := s.Port
+	if port == 0 {
+		port = model.DefaultPort(s.Protocol)
+	}
+	return s.Protocol + " " + s.Username + "@" + strings.ToLower(s.Host) + " " + digits(port)
+}
+
+// recents are the latest connections. Those that are not saved have no ID.
+func (u *UI) recents() []model.Session {
+	var out []model.Session
+	for _, r := range u.state.Recent {
+		if r.Session != nil {
+			s := *r.Session
+			s.ID = ""
+			out = append(out, s)
+		} else if s := u.sessionByID(r.ID); s != nil {
+			out = append(out, *s)
+		}
+	}
+	return out
+}
+
+var levelWord = regexp.MustCompile(`^crit(?:icality)?(?::|>=|=)(\d+)$`)
+
+// fits tells whether a session matches the words of a filter. crit:7 finds
+// those with 7 and higher, crit:0 those without a level.
+func fits(s *model.Session, words []string) bool {
+	text := strings.ToLower(strings.Join(append([]string{s.Name, s.Host, s.Folder, s.Username, s.Serial.Device}, s.Tags...), " "))
+	for _, w := range words {
+		if m := levelWord.FindStringSubmatch(w); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			if n > 0 && s.Criticality < n || n == 0 && s.Criticality != 0 {
+				return false
+			}
+		} else if !strings.Contains(text, w) {
+			return false
+		}
+	}
+	return true
+}
+
+// looksLikeAddress tells an address from the name of a session.
+func looksLikeAddress(s string) bool {
+	return strings.ContainsAny(s, "@:.") && !slices.ContainsFunc(strings.Fields(strings.ToLower(s)), levelWord.MatchString)
+}
+
+// plainly is a command for a shell that makes the same connection.
+func plainly(s model.Session) string {
+	to := s.Host
+	if s.Username != "" {
+		to = s.Username + "@" + to
+	}
+	port := ""
+	if s.Port != 0 && s.Port != 22 {
+		port = "-p " + digits(s.Port) + " "
+	}
+	// Names from an import could hold anything.
+	if strings.HasPrefix(to, "-") || strings.IndexFunc(to, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_.@%+-", r))
+	}) >= 0 {
+		to = "-- '" + strings.ReplaceAll(to, "'", `'\''`) + "'"
+	}
+	return "ssh " + port + to
+}
+
+// startShell opens a shell of this computer, the first one without a name.
+func (u *UI) startShell(name, side string, private bool) {
+	for _, s := range u.state.Shells {
+		if name == "" || s.Name == name {
+			u.launchAt(model.Session{Name: s.Name, Protocol: "local", Local: model.LocalOptions{Command: s.Command, Args: s.Args}}, private, side)
+			return
+		}
+	}
+	u.say("Local shells are not available here.", true)
+}
+
+// ---- workspaces
+
+func (u *UI) freeName() string {
+	for n := 1; ; n++ {
+		name := "Workspace " + digits(n)
+		if !slices.ContainsFunc(u.spaces, func(w *space) bool { return w.name == name }) {
+			return name
 		}
 	}
 }
 
-func (u *UI) addSpace() {
-	u.spaces = append(u.spaces, &space{name: "Workspace " + digits(len(u.spaces)+1)})
-	u.space = len(u.spaces) - 1
-	u.quickConnect()
+func (u *UI) addSpace() *space {
+	w := &space{name: u.freeName()}
+	u.spaces = append(u.spaces, w)
+	u.showSpace(len(u.spaces) - 1)
+	return w
+}
+
+func (u *UI) showSpace(i int) {
+	if i < 0 || i >= len(u.spaces) {
+		return
+	}
+	u.space = i
+	if t := u.front(); t != nil {
+		t.unread, t.alert = false, false
+	}
+	u.refocus()
 	u.scheduleSave()
 }
 
-func (u *UI) workspaces() {
-	d := u.show("Workspaces")
-	for i, w := range u.spaces {
-		d.item("grid", w.name, fmt.Sprintf("%d tabs", len(w.tabs)), func() {
-			u.finish(d)
-			u.space = i
-			u.home = false
-			u.cast = nil
-			u.refocus()
-			u.scheduleSave()
-		})
+func (u *UI) stepSpace(by int) { u.showSpace((u.space + by + len(u.spaces)) % len(u.spaces)) }
+
+func names(list []string, most int) string {
+	if len(list) > most {
+		return strings.Join(list[:most], ", ") + " and " + digits(len(list)-most) + " more"
 	}
-	d.item("add", "New workspace", "Ctrl+4", func() { u.finish(d); u.addSpace() })
-	w := u.spaces[u.space]
-	d.item("edit", "Rename workspace", "", func() {
-		q := u.show("Rename workspace")
-		f := q.edit("Name", w.name, "")
-		q.ok("Save", func() error { w.name = first(f.value(), w.name); u.scheduleSave(); u.finish(d); return nil })
-	})
-	if len(u.spaces) > 1 {
-		d.item("close", "Close workspace", "", func() {
-			u.confirm("Close "+w.name+"?", "All sessions in this workspace will disconnect.", "Close workspace", func() {
-				u.finish(d)
-				for _, t := range w.tabs {
-					u.a.CloseTab(t.info.ID)
+	return strings.Join(list, ", ")
+}
+
+// closeSpace closes a workspace with everything in it. The last one is
+// replaced by an empty one.
+func (u *UI) closeSpace(w *space) {
+	run := func() {
+		i := slices.Index(u.spaces, w)
+		if i < 0 {
+			return
+		}
+		here := u.ws()
+		u.spaces = slices.Delete(u.spaces, i, i+1)
+		if len(u.spaces) == 0 {
+			u.spaces = []*space{{name: "Workspace 1"}}
+		}
+		if k := slices.Index(u.spaces, here); k >= 0 {
+			u.space = k
+		} else {
+			u.space = max(0, i-1)
+		}
+		for _, t := range w.root.all() {
+			if !t.blank {
+				u.remove(t.info.ID)
+				u.a.CloseTab(t.info.ID)
+			}
+		}
+		u.refocus()
+		u.scheduleSave()
+	}
+	var busy []string
+	for _, t := range w.root.all() {
+		if !t.blank && t.info.State == "open" {
+			busy = append(busy, t.title())
+		}
+	}
+	if len(busy) == 0 {
+		run()
+		return
+	}
+	u.confirmDanger("Close "+w.name+"?", firstIf(len(busy) == 1, "This connection is", "These "+digits(len(busy))+" connections are")+" still open and will be closed: "+names(busy, 6)+".", "Close all of it", run)
+}
+
+func (u *UI) renameSpace(w *space) {
+	u.askText("Rename the workspace", "Name", w.name, func(v string) { w.name = first(v, w.name); u.scheduleSave() })
+}
+
+func (u *UI) spaceMenu(w *space) {
+	i := slices.Index(u.spaces, w)
+	items := []entry{
+		{name: "Rename…", icon: "edit", run: func() { u.renameSpace(w) }},
+		{name: "New workspace", icon: "plus", keys: u.keysFor("new-space"), run: func() { u.addSpace() }},
+		ruleLine,
+		{name: "Close", icon: "x", keys: firstIf(i == u.space, u.keysFor("close-space"), ""), run: func() { u.closeSpace(w) }},
+	}
+	if slices.ContainsFunc(u.spaces, func(x *space) bool { return x != w && x.root == nil }) {
+		items = append(items, entry{name: "Close the empty ones", run: func() {
+			for _, x := range slices.Clone(u.spaces) {
+				if x != w && x.root == nil {
+					u.closeSpace(x)
 				}
-				u.spaces = slices.Delete(u.spaces, u.space, u.space+1)
-				u.space = 0
-				u.home = false
-				u.cast = nil
-				u.refocus()
-				u.scheduleSave()
-			})
-		})
+			}
+		}})
 	}
+	u.openMenu(items...)
+}
+
+// sendTo moves a tab to another workspace, or to a new one.
+func (u *UI) sendTo(t *tab, w *space) {
+	i := u.spaceOf(t)
+	if i < 0 || u.spaces[i] == w {
+		return
+	}
+	from := u.spaces[i]
+	l := from.root.of(t)
+	from.root = without(from.root, t)
+	from.full = from.full && len(from.root.leaves()) > 1
+	if from.focus == t {
+		from.focus = nil
+		if leaves := from.root.leaves(); len(leaves) > 0 {
+			from.focus = leaves[0].active
+			if slices.Contains(leaves, l) {
+				from.focus = l.active
+			}
+		}
+	}
+	if w == nil {
+		w = u.addSpace()
+	}
+	u.put(w, t, "")
+	u.refocus()
+	u.scheduleSave()
+}
+
+// closeOthers closes everything in the workspace but the tab in front.
+func (u *UI) closeOthers() {
+	w := u.ws()
+	var busy []string
+	var others []*tab
+	for _, t := range w.root.all() {
+		if t == w.focus {
+			continue
+		}
+		others = append(others, t)
+		if !t.blank && t.info.State == "open" {
+			busy = append(busy, t.title())
+		}
+	}
+	run := func() {
+		for _, t := range others {
+			u.shut(t)
+		}
+	}
+	if len(busy) == 0 {
+		run()
+		return
+	}
+	u.confirmDanger("Close all other tabs?", "Still connected: "+names(busy, 8)+".", "Close them", run)
+}
+
+// shut closes a tab without a question.
+func (u *UI) shut(t *tab) {
+	if t.blank {
+		u.drop(t)
+	} else {
+		u.a.CloseTab(t.info.ID)
+	}
+}
+
+// openAll opens several sessions. Many at once are worth a question.
+func (u *UI) openAll(list []model.Session, fresh bool) {
+	run := func() {
+		if fresh {
+			u.addSpace()
+		}
+		w := u.ws()
+		alone := withoutBlank(w.root) == nil
+		var tabs []*tab
+		for _, s := range list {
+			if t := u.launch(s, false); t != nil {
+				tabs = append(tabs, t)
+			}
+		}
+		// With nothing else there, they all get the same room.
+		if alone && len(tabs) > 2 && len(w.root.all()) == len(tabs) {
+			w.root, w.full = spread(tabs), false
+			u.selectTab(tabs[0])
+		}
+	}
+	if len(list) <= 6 {
+		run()
+		return
+	}
+	u.confirm("Open "+digits(len(list))+" sessions?", "Each of them connects at once.", "Open all "+digits(len(list)), run)
+}
+
+// set changes the settings. They are there at once and are saved a moment
+// later, so that a slider does not write a file for every step.
+func (u *UI) set(change func(s *model.Settings)) {
+	before := u.state.Settings
+	if u.before == nil {
+		u.before = &before
+	}
+	after := clone(before)
+	change(&after)
+	u.state.Settings = after
+	u.setAt = time.Now().Add(200 * time.Millisecond)
+	u.applyLook()
+	for _, t := range u.tabs {
+		t.restyle()
+	}
+	u.wake()
+}
+
+func (u *UI) saveSettings() {
+	if u.before == nil || u.a == nil {
+		return
+	}
+	before := *u.before
+	u.before = nil
+	if err := u.a.ChangeSettings(before, u.state.Settings); err != nil {
+		u.problem(err)
+		u.changed()
+	}
+}
+
+func clone[T any](v T) T {
+	var out T
+	b, _ := json.Marshal(v)
+	_ = json.Unmarshal(b, &out)
+	return out
+}
+
+// edit changes saved sessions.
+func (u *UI) edit(ids []string, p app.SessionPatch, done string) {
+	u.task(func() error {
+		err := u.a.EditSessions(ids, p)
+		if err == nil && done != "" {
+			u.post(func() { u.toast(done) })
+		}
+		return err
+	})
 }
