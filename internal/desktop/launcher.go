@@ -212,7 +212,7 @@ func (f *form) launch(l *launcher, where func() string) {
 			f.caption(firstIf(len(recent) == 0, "Saved sessions", firstIf(len(recent) >= len(rows), "Recent", "Recent and saved")))
 		}
 		f.gap = 0
-		f.space(firstInt(len(words) == 0, 5, 12))
+		f.space(firstInt(len(words) == 0, 8, 12))
 		for i, r := range rows {
 			y := f.next(30)
 			id := f.id("row")

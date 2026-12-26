@@ -94,6 +94,13 @@ func (c canvas) label(x, y, w, h, size int, fg ink, s string, weight font.Weight
 		return
 	}
 	c.shows(x, y, w, h, size, "", s)
+	if s == c.tipText && c.tipSeen == c.frame { // no need to say what can be read
+		if at := image.Rect(c.ox+x, c.oy+y, c.ox+x+w, c.oy+y+h); at.In(c.tipPlace) && at.In(c.seen) {
+			if need, _ := c.measure(s, size, false, 0); need+4 <= w {
+				c.tipText = ""
+			}
+		}
+	}
 	c.area(x, y, w, h, func(c canvas) {
 		a := material.Label(c.theme, unit.Sp(size), s)
 		a.Font.Typeface = c.uiFont

@@ -2,12 +2,17 @@ package desktop
 
 import (
 	"fmt"
+	"image"
+	"image/color"
 	"math"
 	"slices"
 	"strings"
 
 	"gioui.org/font"
 	"gioui.org/io/key"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 
 	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/model"
@@ -110,6 +115,30 @@ type colorPick struct {
 	now          hsv
 	text, before string
 	set          bool
+	shades, hues shading
+}
+
+// shading is a picture with a color for each place, kept until it changes.
+type shading struct {
+	image paint.ImageOp
+	of    string
+	size  image.Point
+}
+
+func (c canvas) shaded(s *shading, of string, x, y, w, h int, at func(u, v float64) color.RGBA) {
+	if size := image.Pt(c.p(w), c.p(h)); s.size != size || s.of != of {
+		m := image.NewRGBA(image.Rectangle{Max: size})
+		for j := range size.Y {
+			for i := range size.X {
+				m.SetRGBA(i, j, at((float64(i)+.5)/float64(size.X), (float64(j)+.5)/float64(size.Y)))
+			}
+		}
+		*s = shading{paint.NewImageOp(m), of, size}
+	}
+	defer op.Offset(image.Pt(c.p(x), c.p(y))).Push(c.gtx.Ops).Pop()
+	defer clip.UniformRRect(image.Rectangle{Max: s.size}, c.p(4)).Push(c.gtx.Ops).Pop()
+	s.image.Add(c.gtx.Ops)
+	paint.PaintOp{}.Add(c.gtx.Ops)
 }
 
 // color draws a field of shades, a slider for the hue, and the value to type.
@@ -137,19 +166,12 @@ func (f *form) color(p *colorPick, value string, change func(string)) {
 	const h = 132
 	y := f.next(h)
 	w := f.w
-	full := hsv{p.now.h, 1, 1}.ink()
 	// The shades: from white to the color, and darker towards the bottom.
-	const cols, rows = 32, 22
-	f.area1(f.x, y, w, h, func(c canvas) {
-		for i := range cols {
-			x0, x1 := w*i/cols, w*(i+1)/cols
-			for j := range rows {
-				y0, y1 := h*j/rows, h*(j+1)/rows
-				c.box(x0, y0, x1-x0, y1-y0, 0, hsv{p.now.h, (float64(i) + .5) / cols, 1 - (float64(j)+.5)/rows}.ink())
-			}
-		}
+	full := hsv{p.now.h, 1, 1}.ink()
+	f.shaded(&p.shades, digits(int(p.now.h*10)), f.x, y, w, h, func(u, v float64) color.RGBA {
+		to := func(b byte) byte { return byte(math.Round((255 - u*float64(255-b)) * (1 - v))) }
+		return color.RGBA{to(full.R), to(full.G), to(full.B), 255}
 	})
-	_ = full
 	id := f.id("shades")
 	pick := func() {
 		put(hsv{p.now.h, min(1, max(0, float64(f.UI.mouse.X-f.ox-f.x)/float64(w))), min(1, max(0, 1-float64(f.UI.mouse.Y-f.oy-y)/h))})
@@ -176,11 +198,9 @@ func (f *form) color(p *colorPick, value string, change func(string)) {
 	f.dot(kx, ky, 7, rgb(0xffffff))
 	f.dot(kx, ky, 5, p.now.ink())
 	y = f.next(18)
-	f.area1(f.x, y+3, w, 12, func(c canvas) {
-		for i := range 60 {
-			x0, x1 := w*i/60, w*(i+1)/60
-			c.box(x0, 0, x1-x0, 12, 0, hsv{float64(i) * 6, 1, 1}.ink())
-		}
+	f.shaded(&p.hues, "", f.x, y+3, w, 12, func(u, _ float64) color.RGBA {
+		c := hsv{u * 360, 1, 1}.ink()
+		return color.RGBA{c.R, c.G, c.B, 255}
 	})
 	hue := func() {
 		n := p.now

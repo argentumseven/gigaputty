@@ -59,7 +59,7 @@ func (p *person) sound() string {
 }
 
 // TestMonkey clicks and types at random. GP_MONKEY is the number of steps,
-// GP_SEED repeats a run.
+// GP_SEED repeats a run, GP_ONLY has the commands that it starts from.
 func TestMonkey(t *testing.T) {
 	steps, _ := strconv.Atoi(os.Getenv("GP_MONKEY"))
 	if steps == 0 {
@@ -82,6 +82,9 @@ func TestMonkey(t *testing.T) {
 	p.fill1()
 	var did []string
 	chapters := r.Perm(len(commands))
+	if only := os.Getenv("GP_ONLY"); only != "" {
+		chapters = slices.DeleteFunc(chapters, func(i int) bool { return !slices.Contains(strings.Split(only, ","), commands[i].id) })
+	}
 	defer func() {
 		if e := recover(); e != nil {
 			t.Fatalf("seed %d, step %d: %v\n%s\n%s", seed, len(did), e, strings.Join(did[max(0, len(did)-14):], "\n"), debug.Stack())

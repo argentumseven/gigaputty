@@ -482,7 +482,7 @@ func (e *themeEditor) write() {
 	})
 }
 
-func (u *UI) colors() {
+func (u *UI) colors() *themeEditor {
 	e := &themeEditor{u: u, page: "window", list: newKeep()}
 	e.load(u.look)
 	d := u.show("Themes and colors")
@@ -501,6 +501,7 @@ func (u *UI) colors() {
 	d.stay = true
 	d.ok("Save theme", e.save)
 	d.ready = func() string { return "" }
+	return e
 }
 
 func (e *themeEditor) draw(f *form) {

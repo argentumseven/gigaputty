@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"testing"
 	"unicode/utf16"
+
+	"github.com/argentumseven/gigaputty/internal/rx"
 )
 
 func newLib(t *testing.T) *Library {
@@ -32,6 +34,10 @@ func TestBuiltinSets(t *testing.T) {
 			}
 		}
 		for _, r := range s.Rules {
+			// The editor takes patterns apart and puts them together again.
+			if p, err := rx.Parse(r.Pattern); err != nil || p.String() != r.Pattern {
+				t.Errorf("%s/%s: %s became %s, %v", s.ID, r.ID, r.Pattern, p, err)
+			}
 			if r.Color == "" || !l.validColor(r.Color) {
 				t.Errorf("%s/%s: bad color %q", s.ID, r.ID, r.Color)
 			}

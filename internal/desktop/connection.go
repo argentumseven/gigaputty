@@ -509,7 +509,8 @@ func (e *linkEditor) folders(f *form, w *automationWindow, v *app.ConnectionView
 			c.text(at[1], 0, wd[1], 40, c.fg, sayFilter(v.Filter, i == 0))
 			s := count(i)
 			sw := c.textW(s)
-			c.text(at[2]+wd[2]-sw-6, 0, sw+2, 40, c.fg, s)
+			right, _ := c.measure("Sessions", 12, false, 0) // below the end of its heading
+			c.text(at[2]+right-sw, 0, sw+2, 40, c.fg, s)
 			look := "Recognized"
 			if v.RuleSet != "" {
 				look = v.RuleSet

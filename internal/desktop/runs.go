@@ -466,7 +466,11 @@ func (b *workbench) launchForm(f *form, w *automationWindow, x *app.ConnectionVi
 		}
 	}
 	n := firstIf(everywhere, "all hosts", many(len(l.on), "host", "hosts"))
-	b2 := btn{name: firstIf(dry, "Dry run on ", "Run on ") + n, pri: true, why: why, off: l.starting, fn: func() {
+	name := firstIf(dry, "Dry run", "Run")
+	if everywhere || len(l.on) > 0 {
+		name += " on " + n
+	}
+	b2 := btn{name: name, pri: true, why: why, off: l.starting, fn: func() {
 		if dry || len(production) == 0 && !everywhere {
 			start()
 			return
@@ -716,7 +720,11 @@ func (b *workbench) runView(c canvas, w *automationWindow, x *app.ConnectionView
 	report := func(whole bool) string { return b.asText(r, whole) }
 	if text != "" && !watching {
 		right(btn{name: "Save as…", fn: func() {
-			name := regexp.MustCompile(`[^\w.-]+`).ReplaceAllString(now.name, "-") + "-" + id + ".txt"
+			name := regexp.MustCompile(`[^\w.-]+`).ReplaceAllString(now.name, "-")
+			if past != nil && !past.At.IsZero() {
+				name += past.At.Local().Format("-2006-01-02-1504")
+			}
+			name += ".txt"
 			u.picker("Save the run", name, false, false, true, func(p []string) {
 				if len(p) == 0 {
 					return

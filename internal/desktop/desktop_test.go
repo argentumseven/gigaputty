@@ -459,3 +459,23 @@ func TestLlamaOffline(t *testing.T) {
 	v.vt.SendText("Hello\r")
 	expect("Generation:")
 }
+
+// A tooltip does not repeat what can be read below it.
+func TestTooltipsAddSomething(t *testing.T) {
+	p := sit(t)
+	for name, w := range map[string]int{"Activity": 200, "A name that is far too long for its place": 60} {
+		p.show("Tips").body = func(f *form) {
+			y := f.next(30)
+			f.hit("tip", f.x, y, w, 30, name, func() {})
+			f.canvas.text(f.x, y, w, 30, f.fg, name)
+		}
+		p.look()
+		at := p.find(name).at
+		p.point(pointer.Move, 0, at.Min.X+8, at.Min.Y+8, 0)
+		p.look()
+		if shown := p.tipText != ""; shown != (w == 60) {
+			t.Errorf("%q: tooltip %q", name, p.tipText)
+		}
+		p.key(key.NameEscape, 0)
+	}
+}
