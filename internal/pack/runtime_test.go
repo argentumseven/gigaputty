@@ -48,19 +48,19 @@ func TestArchivesRejectLinks(t *testing.T) {
 	}
 }
 
-// The copy of the README in a package has no links to pictures that are not there.
+// The copy of the README in a package has no links to files that are not there.
 func TestReadmeWithoutPictures(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, link := range regexp.MustCompile(`\]\((docs/images/[^)]+)\)`).FindAllStringSubmatch(string(b), -1) {
+	for _, link := range regexp.MustCompile(`\]\(((?:docs/images|download)/[^)]+)\)`).FindAllStringSubmatch(string(b), -1) {
 		if _, err := os.Stat(filepath.Join("..", "..", link[1])); err != nil {
 			t.Error(err)
 		}
 	}
 	got := string(offline(b))
-	if strings.Contains(got, "docs/images") || strings.Contains(got, "releases/") || strings.Contains(got, "web -->") {
+	if strings.Contains(got, "docs/images") || strings.Contains(got, "download/") || strings.Contains(got, "web -->") {
 		t.Error("the downloads or the pictures are still there")
 	}
 	if !strings.HasPrefix(got, "# GigaPuTTY\n") || !strings.Contains(got, "## Offline use") {

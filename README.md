@@ -11,17 +11,17 @@ developers, and not endorsed by them.
 
 ## Download
 
-| System | File |
-| --- | --- |
-| **Windows 10 and 11, 64-bit** | **[GigaPuTTY.exe](https://github.com/argentumseven/gigaputty/releases/download/v0.1.0/GigaPuTTY.exe)** or [as a zip](https://github.com/argentumseven/gigaputty/releases/download/v0.1.0/gigaputty-0.1.0-windows-amd64.zip) with licenses and this guide |
-| Windows on ARM | [zip](https://github.com/argentumseven/gigaputty/releases/download/v0.1.0/gigaputty-0.1.0-windows-arm64.zip) |
-| Linux x86-64 | [tar.gz](https://github.com/argentumseven/gigaputty/releases/download/v0.1.0/gigaputty-0.1.0-linux-amd64.tar.gz) |
+**[GigaPuTTY.exe](https://github.com/argentumseven/gigaputty/raw/main/download/GigaPuTTY.exe)** for Windows 10 and 11, 64-bit (43 MB)
 
 There is nothing to install. Put the program in a folder of its own and start it.
-It keeps its data in `gigaputty-data` next to it. Windows warns at the first
-start because the program is not signed: choose **More info**, then **Run
-anyway**. Checksums are on the [release page](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.0).
-More under [Install](#install).
+It keeps its data in `gigaputty-data` next to it.
+
+Windows warns at the first start because the program is not signed: choose
+**More info**, then **Run anyway**. To check the file first, compare it with its
+[checksum](download/GigaPuTTY.exe.sha256). The licenses of its parts are in
+[LICENSES.txt](download/LICENSES.txt).
+
+For Windows on ARM, Linux and macOS, [build it](#build) yourself.
 
 ## How it works
 
@@ -191,8 +191,9 @@ See the [verification notes](docs/verification.md) for tested behavior.
 
 ## Install
 
-Choose the archive for the operating system and CPU. Extract the entire
-folder before launching. Use a private folder where you can write files and
+On Windows the program is a single file. A package built for any system is an
+archive for that operating system and CPU: extract the entire folder before
+launching. Use a private folder where you can write files and
 run programs. Avoid shared drives, read-only media and protected application
 directories.
 
