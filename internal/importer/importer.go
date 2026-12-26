@@ -459,7 +459,7 @@ func protocol(p string) (string, bool) {
 		return model.ProtoRaw, true
 	case "serial":
 		return model.ProtoSerial, true
-	case "ftp", "ftps", "sftp":
+	case "ftp", "ftps", "sftp", "scp":
 		return strings.ToLower(strings.TrimSpace(p)), true
 	case "local", "local shell":
 		return model.ProtoLocal, true

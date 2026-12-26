@@ -132,7 +132,7 @@ func (f *form) launch(l *launcher, where func() string) {
 		}
 		rows = rows[:min(8, len(rows))]
 		if a := u.addressIn(l); a != nil {
-			if len(rows) == 0 || looksLikeAddress(l.text) {
+			if len(rows) == 0 || looksLikeAddress(l.text) || model.FilesOnly(l.protocol) {
 				rows = append([]hit{{*a, true}}, rows...)
 			} else {
 				rows = append(rows, hit{*a, true})

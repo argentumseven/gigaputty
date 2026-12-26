@@ -19,10 +19,10 @@ import (
 	"github.com/argentumseven/gigaputty/internal/transport"
 )
 
-// fileConn is a connection without a terminal: FTP, FTPS or SFTP alone.
+// fileConn is a connection without a terminal: FTP, FTPS, SFTP or SCP alone.
 type fileConn struct {
 	fs     remoteFS
-	client *transport.SSHClient // SFTP
+	client *transport.SSHClient // SFTP or SCP
 	info   transport.Info
 	alive  func() error
 	stop   func()
@@ -48,10 +48,22 @@ func (c *fileConn) NoOp() error {
 
 func openFiles(ctx context.Context, o *transport.Options) (transport.Conn, error) {
 	c := &fileConn{done: make(chan struct{})}
-	if o.Session.Protocol == model.ProtoSFTP {
+	if o.Session.Protocol == model.ProtoSFTP || o.Session.Protocol == model.ProtoSCP {
 		cl, err := transport.DialSSH(ctx, o)
 		if err != nil {
 			return nil, err
+		}
+		if o.Session.Protocol == model.ProtoSCP {
+			// SCP opens one exec channel per copy. No shell, PTY or SFTP
+			// subsystem is needed, even on a device with a single channel.
+			c.client, c.info = cl, cl.Info()
+			c.stop = func() { cl.Close() }
+			c.alive = func() error {
+				_, _, err := cl.SendRequest("keepalive@openssh.com", false, nil)
+				return err
+			}
+			go func() { cl.Wait(); c.Close() }()
+			return c, nil
 		}
 		f, err := openSFTP(cl)
 		if err != nil {

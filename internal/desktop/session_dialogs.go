@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -261,7 +262,9 @@ type wayOf struct{ id, name, about string }
 
 func (u *UI) waysOf(t *tab) (out []wayOf) {
 	limited := t.files != nil && errors.Is(t.files.there.trouble, app.ErrFileChannelLimit)
-	if t.info.Session.Protocol == model.ProtoSSH && !limited {
+	if t.info.Session.Protocol == model.ProtoSCP {
+		out = append(out, wayOf{"scp", "SCP", "Copy one file by its full path on the device."})
+	} else if t.info.Session.Protocol == model.ProtoSSH && !limited {
 		out = append(out, wayOf{"scp", "SCP", "Inside the SSH connection that is there. SCP has to be switched on at the device."})
 	}
 	if !u.isOff("insecureProtocols") {
@@ -277,15 +280,27 @@ func (u *UI) waysOf(t *tab) (out []wayOf) {
 }
 
 func (u *UI) transfer(t *tab) {
+	u.transferFile(t, "", "send", "", "")
+}
+
+func (u *UI) transferFile(t *tab, method, send, from, dir string) {
 	ways := u.waysOf(t)
+	if method != "" {
+		ways = slices.DeleteFunc(ways, func(w wayOf) bool { return w.id != method })
+	}
 	if len(ways) == 0 {
 		u.toast("There is no other way with this connection")
 		return
 	}
 	id, valid := t.info.ID, u.guard(t)
-	send, way := "send", ways[0].id
-	from, to, dir, host, remote, blocks := "", "", first(u.lastDir, app.Downloads()), t.info.Session.Host, "", "xmodem"
-	d := u.show("Transfer files over the terminal")
+	way := ways[0].id
+	dir = first(dir, first(u.lastDir, app.Downloads()))
+	to, host, remote, blocks := "", t.info.Session.Host, "", "xmodem"
+	title := "Transfer files over the terminal"
+	if method != "" {
+		title = ways[0].name + " · " + t.title()
+	}
+	d := u.show(title)
 	d.width = 600
 	through := func() bool { return strings.HasSuffix(way, "modem") }
 	d.body = func(f *form) {
@@ -298,12 +313,14 @@ func (u *UI) transfer(t *tab) {
 				about = w.about
 			}
 		}
-		f.pick("Way", &way, opts)
+		if method == "" {
+			f.pick("Way", &way, opts)
+		}
 		f.gap = 7
 		f.note(about)
 		f.gap = 14
 		if way == "tftp" {
-			f.text("Address of the TFTP server", &host, opt{mono: true, width: 300})
+			f.text("Address of the TFTP server", &host, opt{mono: true, width: 300, hint: "host or host:69"})
 		}
 		switch {
 		case send == "send":
@@ -358,9 +375,9 @@ func (u *UI) transfer(t *tab) {
 			case way == "scp":
 				return u.a.ScpDownload(id, name, to)
 			case way == "tftp" && send == "send":
-				return u.a.TFTPPut(host, from, name)
+				return u.a.TFTPPut(strings.TrimSpace(host), from, name)
 			case way == "tftp":
-				return u.a.TFTPGet(host, name, to)
+				return u.a.TFTPGet(strings.TrimSpace(host), name, to)
 			case send == "send":
 				return u.a.SendFiles(id, firstIf(way == "xmodem", blocks, way), []string{from})
 			case way == "xmodem":

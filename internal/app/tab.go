@@ -587,14 +587,14 @@ func (t *Tab) connect(tries, expected int) {
 	if !t.temporary && t.app.store.Touch(&made) == nil {
 		t.app.changed("recent", nil)
 	}
-	if logging {
+	if logging && !model.FilesOnly(made.Protocol) {
 		if _, err := t.startLog(LogStart{}); err != nil {
 			t.app.shell.Emit("notice", map[string]any{"tab": t.ID, "text": "Logging could not start: " + err.Error()})
 		}
 	}
 	t.emit()
 	pos := t.stream.Mark()
-	if len(steps) > 0 {
+	if len(steps) > 0 && !model.FilesOnly(made.Protocol) {
 		t.app.start(ctx, t.ID, "login", "Sign-in steps", func(ctx context.Context, _ *job) error { return t.login(ctx, pos, steps) })
 	}
 	go t.keepAlive(ctx, conn)
@@ -1296,7 +1296,7 @@ func (t *Tab) keepAlive(ctx context.Context, conn transport.Conn) {
 		if !due {
 			continue
 		}
-		if k.Send != "" {
+		if _, files := conn.(*fileConn); !files && k.Send != "" {
 			t.runMacro(ctx, k.Send, nil)
 		} else if n, ok := conn.(transport.NoOper); ok {
 			if n.NoOp() != nil {

@@ -45,7 +45,8 @@ type filesState struct {
 	gen         int
 	k           *keep
 	here, there fileSide
-	asked       bool // the server was asked for its files
+	protocol    string // selected transfer method, separate from the terminal protocol
+	asked       bool   // the server was asked for its files
 	policy      string
 	hidden      bool
 	ended       int
@@ -62,7 +63,18 @@ func (u *UI) filesPane(t *tab) *filesState {
 	if s.gen != t.info.Generation {
 		// Another connection has to be asked again.
 		s.gen, s.asked = t.info.Generation, false
-		s.there = fileSide{}
+		s.there = fileSide{seq: s.there.seq + 1}
+		s.protocol = ""
+	}
+	if s.protocol == "" {
+		switch proto := t.info.Session.Protocol; {
+		case model.FilesOnly(proto):
+			s.protocol = proto
+		case proto == model.ProtoSSH:
+			s.protocol = model.ProtoSFTP
+		default:
+			s.protocol = "zmodem"
+		}
 	}
 	return s
 }
@@ -79,13 +91,13 @@ func (s *filesState) mine(x *fileSide) bool { return x == &s.here }
 func (s *filesState) open(x *fileSide, dir string) {
 	x.seq++
 	x.busy = true
-	u, seq, mine, id := s.ui, x.seq, s.mine(x), s.t.info.ID
+	u, seq, mine, id, read := s.ui, x.seq, s.mine(x), s.t.info.ID, x.read
 	go func() {
 		var l app.Listing
 		var err error
 		if mine {
 			l, err = u.a.ListLocal(dir)
-			if err != nil && dir != "" && !x.read {
+			if err != nil && dir != "" && !read {
 				l, err = u.a.ListLocal("")
 			}
 		} else {
@@ -149,14 +161,25 @@ func (s *filesState) entry(x *fileSide, name string) *app.Entry {
 
 // copy starts to copy what is chosen on one side to the folder of the other.
 func (s *filesState) copy(from *fileSide) {
+	if s.t.info.State != "open" {
+		return
+	}
+	if s.mine(from) && s.single() {
+		s.transfer("send")
+		return
+	}
+	if !s.browsing() {
+		return
+	}
 	u, id, list := s.ui, s.t.info.ID, s.paths(from)
+	remote, local, policy := s.there.list.Path, s.here.list.Path, s.policy
 	if len(list) == 0 || !s.here.read || !s.there.read {
 		return
 	}
 	if s.mine(from) {
-		u.task(func() error { return u.a.Upload(id, list, s.there.list.Path, s.policy) })
+		u.task(func() error { return u.a.Upload(id, list, remote, policy) })
 	} else {
-		u.task(func() error { return u.a.Download(id, list, s.here.list.Path, s.policy) })
+		u.task(func() error { return u.a.Download(id, list, local, policy) })
 	}
 }
 
@@ -388,7 +411,7 @@ func (s *filesState) menu(x *fileSide) {
 		title = plural(len(list), "entry", "entries")
 	}
 	items := []entry{heading(firstIf(title == "this computer", capital(title), title))}
-	ready := s.here.read && s.there.read
+	ready := s.here.read && (s.there.read && s.browsing() || s.single() && len(list) == 1 && !e.Dir)
 	if s.mine(x) {
 		items = append(items, entry{name: "Upload", icon: "up", off: !ready || len(list) == 0, run: func() { s.copy(x) }})
 	} else {
@@ -409,20 +432,93 @@ func (s *filesState) menu(x *fileSide) {
 	u.openMenu(items...)
 }
 
-// alone opens a connection of its own for the files of a session, for devices
-// that take no second channel beside the terminal.
-func (s *filesState) alone() {
-	u, t := s.ui, s.t
-	x := t.info.Session
-	x.Protocol, x.Name = model.ProtoSFTP, t.title()+" files"
-	// The way there and the check of the host stay as they are. Nothing is run
-	// again, and no tunnel is opened twice.
+// Methods are explicit. Choosing a protocol never probes a device or sends
+// credentials. Only an SSH terminal can share its connection with SFTP/SCP.
+func (s *filesState) methods() []option {
+	opts := options("sftp", "SFTP", "scp", "SCP", "ftps", "FTP over TLS")
+	if !s.ui.isOff("insecureProtocols") {
+		opts = append(opts, option{value: "ftp", name: "FTP"})
+	}
+	for _, w := range s.ui.waysOf(s.t) {
+		if w.id != model.ProtoSCP {
+			opts = append(opts, option{value: w.id, name: w.name})
+		}
+	}
+	return opts
+}
+
+func (s *filesState) browsing() bool {
+	p := s.t.info.Session.Protocol
+	return s.protocol != model.ProtoSCP && (p == s.protocol || p == model.ProtoSSH && s.protocol == model.ProtoSFTP)
+}
+
+func (s *filesState) single() bool {
+	if s.t.info.State != "open" {
+		return false
+	}
+	return slices.ContainsFunc(s.ui.waysOf(s.t), func(w wayOf) bool { return w.id == s.protocol })
+}
+
+func (s *filesState) transfer(direction string) {
+	if !s.single() {
+		return
+	}
+	from := ""
+	if direction == "send" && len(s.here.picked) != 0 {
+		if len(s.here.picked) != 1 {
+			s.ui.say("Choose one file to send", true)
+			return
+		}
+		name := s.here.picked[0]
+		if e := s.entry(&s.here, name); e == nil || e.Dir {
+			s.ui.say("Choose a file to send", true)
+			return
+		}
+		from = s.join(&s.here, name)
+	}
+	s.ui.transferFile(s.t, s.protocol, direction, from, s.here.list.Path)
+}
+
+func (s *filesState) connectFiles(x model.Session) {
+	u, private := s.ui, s.t.info.Private
+	x.Name = s.t.title() + " · " + strings.ToUpper(x.Protocol)
+	// A terminal's commands and tunnels must not run a second time.
 	x.LoginSteps, x.SSH.Forwards, x.SSH.Env = nil, nil, nil
 	x.SSH.Command, x.SSH.ForwardX11, x.SSH.ForwardAgent = "", false, false
 	x.AutoReconnect, x.Logging.Auto = false, "off"
-	fetch(u, func() (app.TabInfo, error) { return u.a.ConnectOnce(x, app.Passwords{}, t.info.Private) }, func(i app.TabInfo) {
+	fetch(u, func() (app.TabInfo, error) { return u.a.ConnectOnce(x, app.Passwords{}, private) }, func(i app.TabInfo) {
 		u.add(i)
 	})
+}
+
+func (s *filesState) alone() {
+	old, proto := s.t.info.Session, s.protocol
+	if model.UsesSSH(old.Protocol) && model.UsesSSH(proto) {
+		old.Protocol = proto
+		s.connectFiles(old)
+		return
+	}
+	// Never carry SSH keys, credentials or a port to a different service.
+	x := model.Session{Host: old.Host, Username: old.Username, Protocol: proto, Port: model.DefaultPort(proto)}
+	d := s.ui.show("Connect over " + strings.ToUpper(proto))
+	d.body = func(f *form) {
+		f.text("Host", &x.Host, opt{focus: true})
+		f.port("Port", &x.Port, opt{})
+		f.text("Username", &x.Username)
+		if proto == model.ProtoFTP {
+			f.warns("FTP sends your password and files without encryption.")
+		}
+	}
+	d.ready = func() string {
+		if strings.TrimSpace(x.Host) == "" {
+			return "Enter a host"
+		}
+		if x.Port < 1 || x.Port > 65535 {
+			return "Enter a port from 1 to 65535"
+		}
+		return ""
+	}
+	d.ok("Connect", func() error { s.connectFiles(x); return nil })
 }
 
 func (c canvas) filesPane() {
@@ -444,20 +540,40 @@ func (c canvas) filesOf(t *tab) {
 		// A transfer that has ended changes one of the lists.
 		s.ended = u.ended
 		s.again(&s.here)
-		s.again(&s.there)
+		if s.browsing() {
+			s.again(&s.there)
+		}
 	}
 	w, h := c.width(), c.height()
+	const bar = 45
+	top := c.form(s.k, 11, 7, w-22)
+	c.text(11, 7, 64, 31, c.sub, "Protocol")
+	width := min(164, w-87)
+	separate := t.info.Session.Protocol == model.ProtoSSH && model.UsesSSH(s.protocol) && (s.single() || s.browsing())
+	if w < 425 && separate {
+		width = min(width, w-127)
+	}
+	top.dropdown("file-protocol", 75, 7, width, s.protocol, s.methods(), func(v string) { s.protocol = v })
+	if separate {
+		b := btn{name: "Separate connection", tip: "Open " + strings.ToUpper(s.protocol) + " in its own tab and keep the terminal open", off: t.info.State != "open", fn: s.alone}
+		if w < 425 {
+			b.name, b.icon = "", "link"
+		}
+		top.press(b, 85+width, 8, top.widthOf(b), 29)
+	}
+	c.box(0, bar-1, w, 1, 0, c.border)
 	bottom := h - s.foot
+	room := max(0, bottom-bar)
 	if wide := w >= 720; wide {
 		half := w / 2
-		c.area(0, 0, half, bottom, func(c canvas) { s.column(c, &s.here) })
-		c.box(half, 0, 1, bottom, 0, c.border)
-		c.area(half+1, 0, w-half-1, bottom, func(c canvas) { s.column(c, &s.there) })
+		c.area(0, bar, half, room, func(c canvas) { s.column(c, &s.here) })
+		c.box(half, bar, 1, room, 0, c.border)
+		c.area(half+1, bar, w-half-1, room, func(c canvas) { s.column(c, &s.there) })
 	} else {
-		half := bottom / 2
-		c.area(0, 0, w, half, func(c canvas) { s.column(c, &s.here) })
-		c.box(0, half, w, 1, 0, c.border)
-		c.area(0, half+1, w, bottom-half-1, func(c canvas) { s.column(c, &s.there) })
+		half := room / 2
+		c.area(0, bar, w, half, func(c canvas) { s.column(c, &s.here) })
+		c.box(0, bar+half, w, 1, 0, c.border)
+		c.area(0, bar+half+1, w, room-half-1, func(c canvas) { s.column(c, &s.there) })
 	}
 	c.box(0, bottom, w, 1, 0, c.border)
 	f := c.form(s.k, 11, bottom+10, w-22)
@@ -481,18 +597,24 @@ func (c canvas) filesOf(t *tab) {
 	}
 }
 
-// can tells whether the server can be asked for its files.
-func (s *filesState) can() bool {
-	return s.t.info.State == "open" && (model.FilesOnly(s.t.info.Session.Protocol) || s.t.info.Session.Protocol == model.ProtoSSH)
-}
-
 func (s *filesState) actions(f *form) {
+	if !s.browsing() {
+		if s.single() {
+			f.buttons(btn{name: "Upload…", icon: "up", pri: true, fn: func() { s.transfer("send") }},
+				btn{name: "Download…", icon: "down", pri: true, fn: func() { s.transfer("fetch") }})
+		} else if s.t.info.State == "open" {
+			f.button(btn{name: "Connect over " + strings.ToUpper(s.protocol), icon: "link", pri: true, fn: s.alone})
+		}
+		return
+	}
 	y := f.next(29)
 	x := f.x
 	why := func(from *fileSide) string {
 		switch {
+		case s.t.info.State != "open":
+			return "Not connected"
 		case !s.there.read:
-			return firstIf(s.can(), "Open the files of "+s.t.title()+" first", "There is no connection with files")
+			return "Open the files of " + s.t.title() + " first"
 		case len(from.picked) == 0:
 			return "Choose files on " + s.name(from) + " first"
 		}
@@ -501,7 +623,7 @@ func (s *filesState) actions(f *form) {
 	list := []btn{
 		{name: "Upload", icon: "up", pri: true, tip: "To " + s.t.title(), why: why(&s.here), fn: func() { s.copy(&s.here) }},
 		{name: "Download", icon: "down", pri: true, tip: "To this computer", why: why(&s.there), fn: func() { s.copy(&s.there) }},
-		{name: "Other ways…", tip: "SCP, TFTP, or through the terminal", fn: func() { s.ui.transfer(s.t) }},
+		{name: "Other ways…", tip: "Copy one file by name or over the terminal", off: len(s.ui.waysOf(s.t)) == 0, fn: func() { s.ui.transfer(s.t) }},
 	}
 	// The names make room when it is narrow, those of the two directions together.
 	for _, short := range [][]int{{2}, {0, 1}} {
@@ -529,7 +651,7 @@ func (s *filesState) column(c canvas, x *fileSide) {
 	f := c.form(s.k, 11, 9, w-22)
 	f.gap = 8
 	name := firstIf(s.mine(x), "This computer", t.title())
-	if !s.mine(x) && !x.read {
+	if !s.mine(x) && (!x.read || !s.browsing()) {
 		f.label(f.x, f.next(28), f.w, 28, 13, c.fg, name, font.Medium)
 		s.closed(f, x)
 		return
@@ -640,21 +762,36 @@ func (s *filesState) closed(f *form, x *fileSide) {
 	switch {
 	case t.info.State != "open":
 		f.note("Not connected.")
-	case !s.can():
-		f.note("This connection has no files of its own. Other ways… below can still copy some.")
+	case !s.browsing():
+		if !s.single() {
+			if s.protocol == model.ProtoSCP && errors.Is(x.trouble, app.ErrFileChannelLimit) {
+				f.note("This device needs a separate SSH connection for SCP. The terminal stays open.")
+			} else {
+				f.note("Open a separate file connection to this device in a new tab.")
+			}
+			return
+		}
+		switch s.protocol {
+		case model.ProtoSCP:
+			f.note("SCP copies one file at a time by path. Select a local file or choose Upload. To download, enter the full path on the device.")
+		case "tftp":
+			f.warns("TFTP copies one file by name without authentication or encryption.")
+		default:
+			f.note("Start the sender or receiver on the device, then choose Upload or Download.")
+		}
 	case x.busy:
 		f.note("Reading…")
 	case errors.Is(x.trouble, app.ErrFileChannelLimit):
 		f.warns("The device takes no second channel beside the terminal. Files can have a connection of their own, and this terminal stays as it is.")
 		f.buttons(own, btn{name: "Try again", fn: func() { s.visit("") }})
 	case errors.Is(x.trouble, app.ErrNoSFTP):
-		f.warns("The device has no SFTP, or it is switched off. SCP may work: see Other ways… below.")
+		f.warns("The device has no SFTP, or it is switched off. Select SCP above to copy by path.")
 		f.button(btn{name: "Try again", fn: func() { s.visit("") }})
 	case x.trouble != nil:
 		f.fails(sentence(x.trouble.Error()) + ".")
 		f.button(btn{name: "Try again", fn: func() { s.visit("") }})
 	default:
-		f.note("It was not asked for its files yet. Opening them starts SFTP inside the SSH connection that is there, without a second sign-in.")
+		f.note("Open SFTP over this SSH session, or select another protocol above. No request is sent until you choose an action.")
 		f.button(btn{name: "Open its files", pri: true, fn: func() { s.visit("") }})
 	}
 }

@@ -118,7 +118,7 @@ var color = regexp.MustCompile(`^#[0-9a-fA-F]{3,8}$`)
 
 func portableSession(s model.Session) (model.Session, bool) {
 	switch s.Protocol {
-	case "", model.ProtoSSH, model.ProtoSFTP, model.ProtoTelnet, model.ProtoTelnetS, model.ProtoRlogin, model.ProtoFTP, model.ProtoFTPS, model.ProtoRaw, model.ProtoSerial:
+	case "", model.ProtoSSH, model.ProtoSFTP, model.ProtoSCP, model.ProtoTelnet, model.ProtoTelnetS, model.ProtoRlogin, model.ProtoFTP, model.ProtoFTPS, model.ProtoRaw, model.ProtoSerial:
 	default:
 		return model.Session{}, false
 	}

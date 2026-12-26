@@ -18,7 +18,7 @@ import (
 // protocols are those that can be chosen, with their names.
 var protocols = []struct{ id, name string }{
 	{"ssh", "SSH"}, {"telnet", "Telnet"}, {"telnets", "Telnet over TLS"}, {"serial", "Serial"}, {"local", "Local shell"},
-	{"sftp", "SFTP, files only"}, {"ftps", "FTP over TLS"}, {"ftp", "FTP"}, {"ssh1", "SSH-1"}, {"rlogin", "RLogin"}, {"raw", "Raw TCP"},
+	{"sftp", "SFTP, files only"}, {"scp", "SCP, files only"}, {"ftps", "FTP over TLS"}, {"ftp", "FTP"}, {"ssh1", "SSH-1"}, {"rlogin", "RLogin"}, {"raw", "Raw TCP"},
 }
 
 func protocolName(id string) string {
@@ -51,6 +51,9 @@ func (u *UI) showTool(id string) bool {
 	switch {
 	case u.isOff(id):
 		return false
+	case id == "files":
+		t := u.current()
+		return t == nil || !model.FilesOnly(t.info.Session.Protocol)
 	case id == "automation":
 		return !u.hideAutomation
 	case id == "servers":

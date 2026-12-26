@@ -147,18 +147,27 @@ there, or to its middle to stack them as tabs. The layouts in the toolbar
 arrange all tiles at once. The palette also has the editor for themes and
 colors, the comparison of outputs and the replay of recorded sessions.
 
-## Files on an SSH device
+## Files on a device
 
-The **Files pane** (Ctrl+F1) asks the device for nothing until you choose
-**Open its files**. That uses the terminal's SSH connection. If a device
-refuses a second channel, choose **Open a connection for files**. This starts
-a temporary connection to the same host and port. You may need to sign in
-again. The original terminal stays open.
+Open **Files** (Ctrl+F1) and choose a **Protocol**. Selecting a method sends
+nothing to the device. The terminal stays open while you work.
 
-If the device declines the SFTP subsystem, a new login may not help. Try
-SCP under **Other ways** if the device supports it and accepts another channel,
-or use **Servers on this computer** to initiate the transfer from the device.
-TFTP is unencrypted and unauthenticated. Use it only on a trusted network.
+* **SFTP** browses folders over SSH. Choose **Open its files** to reuse the
+  terminal connection or **Separate connection** to sign in again.
+* **SCP** copies one file by path, such as `flash:image.bin`. Choose **Upload**
+  or **Download**. For a device that permits one SSH channel, use a separate
+  connection. **Quick connect** also accepts `scp://user@host:22` and opens
+  a files-only tab without requesting a shell or SFTP.
+* **FTP over TLS** and **FTP** open a separate tab with its own sign-in.
+  Use port 21 for explicit TLS or 990 for implicit TLS.
+* **TFTP** sends or receives a named file over UDP. Enter the server address
+  with an optional port. The default is 69. If the device initiates the copy,
+  start TFTP under **Servers on this computer** instead.
+* **XMODEM**, **YMODEM** and **ZMODEM** transfer through an open terminal,
+  including a serial console. Start the other end on the device first.
+
+Plain FTP exposes credentials and data. TFTP has no encryption or authentication.
+Use them only on a trusted network.
 
 ## Self-hosted AI controls
 

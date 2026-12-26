@@ -18,7 +18,9 @@ func (c canvas) paneFor(id string) func(canvas) {
 	case "servers":
 		return canvas.serversPane
 	case "files":
-		return canvas.filesPane
+		if c.showTool(id) { // A files-only tab already fills the tile.
+			return canvas.filesPane
+		}
 	}
 	return nil
 }

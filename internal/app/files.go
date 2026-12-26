@@ -79,7 +79,10 @@ func (a *App) remote(tab string) (remoteFS, error) {
 	t.mu.Lock()
 	conn := t.conn
 	t.mu.Unlock()
-	if f, ok := conn.(*fileConn); ok && f.fs != nil {
+	if f, ok := conn.(*fileConn); ok {
+		if f.fs == nil {
+			return nil, errors.New("SCP copies a file by name. Use SFTP to browse folders")
+		}
 		return f.fs, nil
 	}
 	c, err := a.ssh(tab)
@@ -671,6 +674,9 @@ func (a *App) Download(tab string, paths []string, dir, policy string) error {
 // ScpUpload and ScpDownload copy a single file with the older SCP protocol,
 // which network devices often support when they have no SFTP server.
 func (a *App) ScpUpload(tab, local, remote string) error {
+	if err := checkSCPPath(remote); err != nil {
+		return err
+	}
 	c, err := a.ssh(tab)
 	if err != nil {
 		return err
@@ -713,15 +719,30 @@ func (a *App) ScpUpload(tab, local, remote string) error {
 			})); err != nil {
 				return err
 			}
-			w.Write([]byte{0})
+			if _, err := w.Write([]byte{0}); err != nil {
+				return err
+			}
+			if err := ack(); err != nil {
+				return err
+			}
 			a.result(j, "Sent "+st.Name()+" as "+remote)
-			return ack()
+			return nil
 		})
 	})
 	return nil
 }
 
+func checkSCPPath(remote string) error {
+	if strings.TrimSpace(remote) == "" || strings.ContainsAny(remote, "\r\n\x00") || strings.HasPrefix(remote, "-") || strings.HasSuffix(remote, "/") {
+		return errors.New("enter a remote file path including its name")
+	}
+	return nil
+}
+
 func (a *App) ScpDownload(tab, remote, local string) error {
+	if err := checkSCPPath(remote); err != nil {
+		return err
+	}
 	c, err := a.ssh(tab)
 	if err != nil {
 		return err
@@ -763,6 +784,15 @@ func (a *App) ScpDownload(tab, remote, local string) error {
 				a.progress(j, path.Base(remote), min(done, size), size)
 				return n, err
 			}), size)
+			// The byte after the data is the sender's final status.
+			if err == nil {
+				var code byte
+				code, err = r.ReadByte()
+				if err == nil && code != 0 {
+					msg, _ := r.ReadString('\n')
+					err = errors.New(or(strings.TrimSpace(msg), "the device could not finish sending the file"))
+				}
+			}
 			if err := errors.Join(err, f.Close()); err != nil {
 				os.Remove(f.Name()) // ours, and incomplete
 				return err

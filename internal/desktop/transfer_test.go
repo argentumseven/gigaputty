@@ -15,6 +15,7 @@ import (
 	"github.com/pkg/sftp"
 
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/serve"
 	ssh "github.com/argentumseven/gigaputty/internal/xssh"
 )
 
@@ -143,7 +144,7 @@ func TestRestrictedFiles(t *testing.T) {
 	p.signIn(terminal)
 	p.wait("prompt", func() bool { return strings.Contains(terminal.all(), "lab-switch#") })
 	p.command("files")
-	p.expect("It was not asked for its files yet")
+	p.expect("Open SFTP over this SSH session")
 	if attempts.Load() != 1 {
 		t.Fatal("opening the files pane contacted the device")
 	}
@@ -271,8 +272,113 @@ func TestFilesAfterReconnect(t *testing.T) {
 	p.wait("the files", func() bool { return terminal.files.there.read })
 	terminal.info.Generation++
 	p.look()
-	p.expect("It was not asked for its files yet")
+	p.expect("Open SFTP over this SSH session")
 	if attempts.Load() != 2 || terminal.files.there.read || len(p.tabs) != 1 {
 		t.Fatal("a new connection was asked for files by itself")
+	}
+}
+
+func TestQuickConnectSCP(t *testing.T) {
+	session, attempts := simulatedSwitch(t, switchConfig{singleChannel: true, noSFTP: true})
+	p := sit(t)
+	p.quickConnect()
+	p.look()
+	p.click("SSH")
+	p.click("SCP, files only")
+	p.write("test@127.0.0.1:" + digits(session.Port))
+	p.look() // Adding the address row changes the height of Quick connect.
+	p.click("Connect")
+	p.wait("a file-only tab", func() bool { return p.current() != nil })
+	v := p.current()
+	p.signIn(v)
+	p.expect("SCP copies one file")
+	if v.info.Session.Protocol != model.ProtoSCP || v.files.asked || attempts.Load() != 0 {
+		t.Fatal("SCP requested a shell, listing or subsystem")
+	}
+	p.click("Download…")
+	p.expect("File on the device")
+	p.click("Cancel")
+	p.click("Upload…")
+	p.expect("Name on the device")
+}
+
+func TestFileProtocols(t *testing.T) {
+	session, attempts := simulatedSwitch(t, switchConfig{singleChannel: true})
+	p := sit(t)
+	v := p.launch(session, true)
+	p.signIn(v)
+	p.command("files")
+	p.expect("Open its files")
+	p.click("SFTP")
+	for _, name := range []string{"SFTP", "SCP", "FTP", "FTP over TLS", "TFTP", "XMODEM", "YMODEM", "ZMODEM"} {
+		if !p.sees(name) {
+			t.Errorf("missing %s in %s", name, p.all())
+		}
+	}
+	p.click("FTP over TLS")
+	p.click("Connect over FTPS")
+	p.expect("Username")
+	p.click("Cancel")
+	p.click("FTP over TLS")
+	p.click("SCP")
+	p.click("Download…")
+	p.expect("File on the device")
+	p.click("Cancel")
+	if attempts.Load() != 1 || v.files.asked {
+		t.Fatal("choosing methods probed the device")
+	}
+	p.click("SCP")
+	p.click("SFTP")
+	p.click("Open its files")
+	p.expect("no second channel")
+	p.click("SFTP")
+	p.click("SCP")
+	p.click("Connect over SCP")
+	p.wait("separate SCP", func() bool { return p.current() != v })
+	f := p.current()
+	p.signIn(f)
+	p.expect("SCP copies one file")
+	if f.info.Session.Protocol != model.ProtoSCP || !f.info.Private || !f.info.Temporary || f.files.asked || attempts.Load() != 2 || !v.online() {
+		t.Fatal("SCP did not preserve the restricted terminal")
+	}
+}
+
+func TestFilePaneTFTP(t *testing.T) {
+	session, attempts := simulatedSwitch(t, switchConfig{singleChannel: true})
+	p := sit(t)
+	v := p.launch(session, false)
+	p.signIn(v)
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, port := pc.LocalAddr().String(), pc.LocalAddr().(*net.UDPAddr).Port
+	pc.Close()
+	dir, here := t.TempDir(), t.TempDir()
+	if err := p.a.StartServer(serve.Options{Kind: serve.TFTP, Host: "127.0.0.1", Port: port, Dir: dir, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	defer p.a.StopServer(serve.TFTP)
+	src, dst := filepath.Join(here, "probe.bin"), filepath.Join(here, "copy.bin")
+	if err := os.WriteFile(src, []byte("round trip"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p.command("files")
+	p.expect("Open its files")
+	p.click("SFTP")
+	p.click("TFTP")
+	p.click("Upload…")
+	p.fill("Address of the TFTP server", addr)
+	p.fill("File on this computer", src)
+	p.click("Copy")
+	p.wait("TFTP upload", func() bool { return len(p.past) > 0 && p.past[0].State == "done" })
+	p.click("Download…")
+	p.fill("Address of the TFTP server", addr)
+	p.fill("File on the device", "probe.bin")
+	p.fill("Save as", dst)
+	p.click("Copy")
+	p.wait("TFTP download", func() bool { return len(p.past) > 1 && p.past[0].State == "done" })
+	if b, err := os.ReadFile(dst); err != nil || string(b) != "round trip" || attempts.Load() != 1 {
+		t.Fatalf("got %q %v, %d channel attempts", b, err, attempts.Load())
 	}
 }

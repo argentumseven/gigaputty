@@ -18,21 +18,27 @@ const (
 	ProtoRaw     = "raw"
 	ProtoSerial  = "serial"
 	ProtoLocal   = "local"
-	// File browsing without a terminal.
+	// File transfers without a terminal.
 	ProtoSFTP = "sftp"
+	ProtoSCP  = "scp"
 	ProtoFTP  = "ftp"
 	ProtoFTPS = "ftps" // explicit TLS, or implicit on port 990
 )
 
 // FilesOnly reports whether a protocol has no terminal.
 func FilesOnly(proto string) bool {
-	return proto == ProtoSFTP || proto == ProtoFTP || proto == ProtoFTPS
+	return proto == ProtoSCP || proto == ProtoSFTP || proto == ProtoFTP || proto == ProtoFTPS
+}
+
+// UsesSSH reports whether a session uses SSH-2 authentication.
+func UsesSSH(proto string) bool {
+	return proto == ProtoSSH || proto == ProtoSFTP || proto == ProtoSCP
 }
 
 // DefaultPort returns the usual port of a protocol, or 0.
 func DefaultPort(proto string) int {
 	switch proto {
-	case ProtoSSH, ProtoSSH1, ProtoSFTP:
+	case ProtoSSH, ProtoSSH1, ProtoSFTP, ProtoSCP:
 		return 22
 	case ProtoFTP, ProtoFTPS:
 		return 21

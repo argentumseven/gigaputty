@@ -598,7 +598,7 @@ func (e *linkEditor) fill(f *form, w *automationWindow, i int) {
 	f.small(f.x+bw+12, y, f.w-bw-12, 29, f.sub, say)
 	f.gap = 12
 	ssm := v.Protocol == "ssm"
-	protocols := options("", "SSH", "telnet", "Telnet", "telnets", "Telnet over TLS", "sftp", "SFTP, files only")
+	protocols := options("", "SSH", "telnet", "Telnet", "telnets", "Telnet over TLS", "sftp", "SFTP, files only", "scp", "SCP, files only")
 	if x.Kind == model.ConnAWS {
 		protocols = append(protocols, option{value: "ssm", name: "Session Manager"})
 	}

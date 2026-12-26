@@ -358,7 +358,7 @@ func parseAddress(text string) (*model.Session, error) {
 		return nil, errors.New("do not put a password in an address")
 	}
 	switch u.Scheme {
-	case model.ProtoSSH, model.ProtoTelnet, model.ProtoTelnetS, model.ProtoRaw, model.ProtoRlogin, model.ProtoSFTP:
+	case model.ProtoSSH, model.ProtoTelnet, model.ProtoTelnetS, model.ProtoRaw, model.ProtoRlogin, model.ProtoSFTP, model.ProtoSCP:
 	default:
 		return nil, errors.New("the protocol " + u.Scheme + " is not possible here")
 	}

@@ -213,3 +213,39 @@ func TestModeText(t *testing.T) {
 		}
 	}
 }
+
+func TestSCPOnly(t *testing.T) {
+	a, w := open(t)
+	s := sshd(t, "MaxSessions 1")
+	s.Protocol = model.ProtoSCP
+	id := connect(t, a, w, s)
+	if _, err := a.ListRemote(id, ""); err == nil || !strings.Contains(err.Error(), "SCP") {
+		t.Fatalf("SCP silently tried SFTP: %v", err)
+	}
+	dir := t.TempDir()
+	src, remote, dst := filepath.Join(dir, "original"), filepath.Join(dir, "remote file"), filepath.Join(dir, "received")
+	data := []byte("first\nfile\x00")
+	if err := os.WriteFile(src, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ScpUpload(id, src, remote); err != nil {
+		t.Fatal(err)
+	}
+	if j := w.finished("SCP upload"); j.State != "done" {
+		t.Fatal(j.Error)
+	}
+	if err := a.ScpDownload(id, remote, dst); err != nil {
+		t.Fatal(err)
+	}
+	if j := w.finished("SCP download"); j.State != "done" {
+		t.Fatal(j.Error)
+	}
+	if b, err := os.ReadFile(dst); err != nil || !bytes.Equal(b, data) {
+		t.Fatalf("copy: %q, %v", b, err)
+	}
+	for _, name := range []string{"", "-r", "dir/", "foo\nbar"} {
+		if a.ScpUpload(id, src, name) == nil || a.ScpDownload(id, name, dst) == nil {
+			t.Fatalf("accepted %q", name)
+		}
+	}
+}

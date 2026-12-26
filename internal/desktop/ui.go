@@ -491,7 +491,7 @@ func (u *UI) Emit(name string, data any) {
 					u.a.CloseTab(info.ID)
 				}
 			}
-			if before.State != "open" && info.State == "open" && model.FilesOnly(info.Session.Protocol) {
+			if before.State != "open" && info.State == "open" && model.FilesOnly(info.Session.Protocol) && info.Session.Protocol != model.ProtoSCP {
 				u.filesPane(t).visit("")
 			}
 		case "closed":

@@ -45,7 +45,7 @@ func waitFor(t testing.TB, u *UI, ready func() bool) {
 }
 
 func TestQuickAddress(t *testing.T) {
-	for text, port := range map[string]int{"ops@host": 22, "telnet://r:222": 222, "ops@[::1]:24": 24, "2001:db8::1": 22, "sftp://example.test": 22} {
+	for text, port := range map[string]int{"ops@host": 22, "telnet://r:222": 222, "ops@[::1]:24": 24, "2001:db8::1": 22, "sftp://example.test": 22, "scp://user@example.test": 22, "scp://host:2200": 2200} {
 		s, err := address("ssh", text)
 		if err != nil || s.Port != port || s.Host == "" {
 			t.Errorf("%q port=%d err=%v", text, s.Port, err)

@@ -134,7 +134,7 @@ func init() {
 		command{id: "sidebar", name: "Show or hide the session list", keys: "Alt+S", run: func(u *UI, _ *tab) { u.toggleSide() }},
 		command{id: "bar", name: "Show or hide the button bar", run: func(u *UI, _ *tab) { u.toggleBar() }},
 		command{id: "highlighting", name: "Highlighting pane", icon: "eye", keys: "Ctrl+F2", on: showing("eye"), run: toggle("eye")},
-		command{id: "files", name: "Files pane", icon: "files", keys: "Ctrl+F1", on: showing("files"), run: toggle("files")},
+		command{id: "files", name: "Files pane", icon: "files", keys: "Ctrl+F1", on: showing("files"), when: tool("files"), run: toggle("files")},
 		command{id: "tunnels", name: "Reach something behind this host…", icon: "tunnel", when: func(u *UI, t *tab) bool { return online(u, t) && t.info.Session.Protocol == "ssh" }, run: func(u *UI, t *tab) { u.tunnels(t) }},
 		command{id: "servers", name: "Servers on this computer", icon: "server", on: showing("servers"), when: tool("servers"), run: toggle("servers")},
 		command{id: "scripts", name: "Scripts…", icon: "script", when: tool("scripts"), run: func(u *UI, _ *tab) { u.scripts("") }},
@@ -170,7 +170,7 @@ func init() {
 
 // otherWords are words that people look for, but that are not in the names.
 var otherWords = map[string]string{
-	"tunnels": "tunnel port forwarding forward socks proxy", "files": "sftp scp ftp upload download copy", "transfer": "xmodem ymodem zmodem tftp scp upload download", "servers": "tftp ftp syslog http server",
+	"tunnels": "tunnel port forwarding forward socks proxy", "files": "sftp scp ftp ftps tftp upload download copy", "transfer": "xmodem ymodem zmodem tftp scp upload download", "servers": "tftp ftp syslog http server",
 	"open": "private quick connect address serial telnet console com port ssh rlogin", "broadcast": "send to all sessions multi exec cluster synchronize broadcast several multiple devices chat group", "break": "rommon password recovery ctrl+break", "log": "capture record session log", "log-start": "capture record", "find": "search grep",
 	"config": "backup running-config save", "compare": "diff", "record": "macro", "buttons": "macro toolbar", "rules": "keyword regex colors syntax", "highlighting": "keyword regex colors syntax",
 	"appearance": "theme color palette skin", "mode": "dark light theme", "import": "putty openssh csv registry xml ini", "export": "csv backup", "exchange": "import export move", "clear": "cls clear screen scrollback",

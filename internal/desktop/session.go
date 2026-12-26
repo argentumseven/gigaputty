@@ -226,7 +226,7 @@ func (e *sessionEditor) isNet() bool {
 	return e.x.Protocol != model.ProtoSerial && e.x.Protocol != model.ProtoLocal
 }
 func (e *sessionEditor) isSSH() bool {
-	return e.x.Protocol == model.ProtoSSH || e.x.Protocol == model.ProtoSFTP
+	return model.UsesSSH(e.x.Protocol)
 }
 func (e *sessionEditor) files() bool { return model.FilesOnly(e.x.Protocol) }
 

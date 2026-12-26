@@ -900,7 +900,7 @@ func (u *UI) sessionMenu(list []model.Session) {
 	items = append(items, ruleLine)
 	if one && s.Host != "" {
 		items = append(items, entry{name: "Copy the address", run: func() { u.copy(s.Host) }})
-		if s.Protocol == "ssh" || s.Protocol == "sftp" {
+		if model.UsesSSH(s.Protocol) {
 			items = append(items, entry{name: "Copy as an SSH command", run: func() { u.copy(plainly(s)) }})
 		}
 	}
@@ -973,7 +973,7 @@ func (u *UI) looseMenu(l *loose) {
 	items = append(items, ruleLine, entry{name: "Save as a session…", icon: "plus", run: func() { u.session(s) }})
 	if s.Host != "" {
 		items = append(items, entry{name: "Copy the address", run: func() { u.copy(s.Host) }})
-		if s.Protocol == "ssh" || s.Protocol == "sftp" {
+		if model.UsesSSH(s.Protocol) {
 			items = append(items, entry{name: "Copy as an SSH command", run: func() { u.copy(plainly(s)) }})
 		}
 	}
