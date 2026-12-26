@@ -1,5 +1,5 @@
 // Package serve runs small file servers for devices that can only fetch or
-// push files: TFTP, FTP, SCP/SFTP and HTTP. It also receives syslog messages.
+// push files: TFTP, FTP, SCP/SFTP, HTTP and HTTPS. It also receives syslog messages.
 //
 // Every server is confined to one folder. Files are never replaced unless
 // Overwrite is set.
@@ -30,12 +30,16 @@ const (
 	FTP    = "ftp"
 	SCP    = "scp" // SSH with SCP and SFTP, no shell
 	HTTP   = "http"
+	HTTPS  = "https"
 	Syslog = "syslog"
 )
 
+// Encrypted reports whether the server always encrypts transfers.
+func Encrypted(kind string) bool { return kind == SCP || kind == HTTPS }
+
 // DefaultPort returns the standard port of a server.
 func DefaultPort(kind string) int {
-	return map[string]int{TFTP: 69, FTP: 21, SCP: 22, HTTP: 80, Syslog: 514}[kind]
+	return map[string]int{TFTP: 69, FTP: 21, SCP: 22, HTTP: 80, HTTPS: 443, Syslog: 514}[kind]
 }
 
 // Options configure a server.
@@ -44,11 +48,14 @@ type Options struct {
 	Dir       string `json:"dir"`
 	Host      string `json:"host,omitempty"` // address to listen on, "" = all
 	Port      int    `json:"port,omitempty"`
-	User      string `json:"user,omitempty"` // FTP, SCP, HTTP; FTP and HTTP allow anyone when empty
+	User      string `json:"user,omitempty"` // optional for FTP, HTTP and HTTPS
 	Password  string `json:"password,omitempty"`
 	Write     bool   `json:"write,omitempty"`     // accept files
 	Overwrite bool   `json:"overwrite,omitempty"` // replace existing files
 	Minutes   int    `json:"minutes,omitempty"`   // stop by itself, 0 = never
+	// HTTPS uses a temporary certificate when both paths are empty.
+	CertFile string `json:"certFile,omitempty"`
+	KeyFile  string `json:"keyFile,omitempty"`
 	// KeyDir holds the host key of the SCP server.
 	KeyDir string `json:"-"`
 }
@@ -78,7 +85,9 @@ func (e Event) Severity() string {
 // Server is a running server.
 type Server struct {
 	Options
-	Listening string // address and port in use
+	Listening   string // address and port in use
+	Fingerprint string // SHA-256 of the HTTPS leaf certificate
+	Certificate string // public certificate in PEM format
 
 	root  *os.Root
 	log   func(Event)
@@ -93,6 +102,9 @@ type Server struct {
 func Start(o Options, log func(Event)) (*Server, error) {
 	if o.Port == 0 {
 		o.Port = DefaultPort(o.Kind)
+	}
+	if o.Kind == HTTPS && o.User == "" && o.Password != "" {
+		return nil, errors.New("set a user name to require a password")
 	}
 	if o.Kind == SCP && (o.User == "" || o.Password == "") {
 		return nil, errors.New("the SCP server needs a user name and a password")
@@ -122,7 +134,7 @@ func Start(o Options, log func(Event)) (*Server, error) {
 		err = s.ftp(addr)
 	case SCP:
 		err = s.scp(addr)
-	case HTTP:
+	case HTTP, HTTPS:
 		err = s.http(addr)
 	case Syslog:
 		err = s.syslog(addr)

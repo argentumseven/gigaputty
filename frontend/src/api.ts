@@ -65,7 +65,7 @@ export interface Logs { files: LogFile[] | null; activity: number; folder: strin
 export interface Look { format: string; name: string; from?: string; colors: Record<string, string[]> | null; colours?: Record<string, string[]>; shape?: Record<string, number>; backdrop?: string; glow?: boolean; rules?: Record<string, string[]>; }
 export interface MacroPreview { error?: string; questions: Question[] | null; steps: Item[] | null; }
 export interface MacroTarget { tab: string; generation: number; operation: string; }
-export interface Options { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; minutes?: number; }
+export interface Options { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; minutes?: number; certFile?: string; keyFile?: string; }
 export interface Output { name: string; value: string; secret?: boolean; hosts: Known[] | null; }
 export interface PaceInfo { pace: string; console: boolean; perSecond?: number; }
 export interface PaletteColor { name: string; label: string; dark: string; light: string; changed?: boolean; }
@@ -102,7 +102,7 @@ export interface ScriptList { dir: string; files: ScriptFile[] | null; }
 export interface SerialOptions { device?: string; baud?: number; dataBits?: number; parity?: string; stopBits?: string; flow?: string; noDtr?: boolean; noRts?: boolean; }
 export interface SerialPort { serialNumber?: string; name: string; product?: string; usb?: string; }
 export interface ServeEvent { time: number; kind: string; peer: string; action: string; name?: string; size?: number; level?: number; error?: string; }
-export interface ServerStatus { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; minutes?: number;  listening: string; ends?: number; }
+export interface ServerStatus { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; minutes?: number; certFile?: string; keyFile?: string;  listening: string; fingerprint?: string; certificate?: string; ends?: number; }
 export interface ServerView { running: ServerStatus[] | null; log: ServeEvent[] | null; addresses: Address[] | null; dir: string; }
 export interface Session { id: string; name: string; folder?: string; protocol: string; host?: string; port?: number; username?: string; credentialId?: string; tags?: string[]; notes?: string; color?: string; production?: boolean; criticality?: number; ssh: SSHOptions; telnet: TelnetOptions; serial: SerialOptions; local: LocalOptions; proxy: ProxyOptions; terminal: TerminalOptions; highlight: HighlightOptions; logging: LogOptions; loginSteps?: LoginStep[]; keepAlive: KeepAlive; autoReconnect?: boolean; buttonBar?: string; triggers?: string[]; source?: string; }
 export interface SessionPatch { folder?: string; username?: string; credentialId?: string; production?: boolean; color?: string; criticality?: number; buttonBar?: string; algorithms?: string; highlight?: HighlightOptions; autoLog?: string; }

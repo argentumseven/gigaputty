@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -24,9 +25,20 @@ func (c *counter) Write(b []byte) (int, error) {
 }
 
 func (s *Server) http(addr string) error {
+	var cfg *tls.Config
+	var err error
+	if s.Kind == HTTPS {
+		cfg, err = s.httpsConfig()
+		if err != nil {
+			return err
+		}
+	}
 	l, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
+	}
+	if cfg != nil {
+		l = tls.NewListener(l, cfg)
 	}
 	s.Listening = l.Addr().String()
 	files := http.FileServerFS(s.root.FS())

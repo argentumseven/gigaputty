@@ -169,6 +169,20 @@ nothing to the device. The terminal stays open while you work.
 Plain FTP exposes credentials and data. TFTP has no encryption or authentication.
 Use them only on a trusted network.
 
+## HTTPS file server
+
+In **Servers on this computer**, choose **HTTPS** and select a folder and
+listening address. The suggested port is 8443. Downloads use GET. Enable
+**Accept files from devices** to allow PUT. Set a username and password to
+require sign-in. With a blank username anyone who can reach the server can
+access the shared files.
+
+A temporary certificate and key are generated locally at each start. Use
+**Save certificate** to export the public certificate and compare its SHA-256
+fingerprint on the client. For a persistent identity, choose **Use my own
+certificate** and supply a PEM certificate chain and matching unencrypted
+PEM key outside the shared folder. Use an address covered by the certificate.
+
 ## Self-hosted AI controls
 
 Open a local shell or SSH to a host you manage. Press **Alt+X** and search for
@@ -499,7 +513,7 @@ change that. If the rules cannot be read, everything in this list is off.
 | `scripts` | all scripts |
 | `python` | scripts in Python |
 | `libraries` | adding libraries for Python |
-| `servers` | TFTP, FTP, SCP, HTTP and syslog servers on this computer |
+| `servers` | TFTP, FTP, SCP/SFTP, HTTP, HTTPS and syslog servers on this computer |
 | `automation` | connections to other tools |
 | `localAPI` | the interface for other programs on this computer |
 

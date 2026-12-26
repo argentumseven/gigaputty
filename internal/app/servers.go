@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -25,8 +26,10 @@ const maxServerLog = 1000
 // ServerStatus is a file server running on this computer.
 type ServerStatus struct {
 	serve.Options
-	Listening string `json:"listening"`
-	Ends      int64  `json:"ends,omitempty"` // ms, when it stops by itself
+	Listening   string `json:"listening"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Certificate string `json:"certificate,omitempty"`
+	Ends        int64  `json:"ends,omitempty"` // ms, when it stops by itself
 }
 
 // ServerView is the content of the servers panel.
@@ -42,9 +45,9 @@ func (a *App) Servers() ServerView {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	v := ServerView{Running: []ServerStatus{}, Log: append([]serve.Event{}, a.serverLog[max(0, len(a.serverLog)-maxServerLog):]...), Addresses: append([]serve.Address{}, serve.Addresses()...), Dir: filepath.Join(a.store.Dir, "shared")}
-	for _, k := range []string{serve.TFTP, serve.FTP, serve.SCP, serve.HTTP, serve.Syslog} {
+	for _, k := range []string{serve.TFTP, serve.FTP, serve.SCP, serve.HTTP, serve.HTTPS, serve.Syslog} {
 		if s := a.servers[k]; s != nil {
-			st := ServerStatus{Options: s.Options, Listening: s.Listening}
+			st := ServerStatus{Options: s.Options, Listening: s.Listening, Fingerprint: s.Fingerprint, Certificate: s.Certificate}
 			if s.Minutes > 0 {
 				st.Ends = a.serverStart[k].Add(time.Duration(s.Minutes) * time.Minute).UnixMilli()
 			}
@@ -60,7 +63,7 @@ func (a *App) StartServer(o serve.Options) error {
 	if err := a.allowed("servers"); err != nil {
 		return err
 	}
-	if o.Kind != serve.SCP {
+	if !serve.Encrypted(o.Kind) {
 		if err := a.allowed("insecureProtocols"); err != nil {
 			return err
 		}
@@ -174,7 +177,10 @@ func deviceCommands(o serve.Options, set, name, host, file string) []DeviceComma
 		port = ":" + strconv.Itoa(o.Port)
 	}
 	auth := ""
-	if o.User != "" && o.Kind != serve.TFTP {
+	if o.Kind == serve.HTTPS && o.User != "" {
+		// A command may be saved in terminal history. Prompt for the password.
+		auth = url.User(o.User).String() + "@"
+	} else if o.User != "" && o.Kind != serve.TFTP {
 		auth = o.User + ":" + o.Password + "@"
 	}
 	url := func(f string) string { return o.Kind + "://" + auth + host + port + "/" + f }

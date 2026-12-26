@@ -249,3 +249,25 @@ func TestSCPOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPSLifecycle(t *testing.T) {
+	a, _ := open(t)
+	a.admin.Off = []string{"insecureProtocols"}
+	o := serve.Options{Kind: serve.HTTPS, Host: "127.0.0.1", Dir: t.TempDir(), Port: freePort(t), User: "files", Password: "test-password"}
+	if err := a.StartServer(o); err != nil {
+		t.Fatal(err)
+	}
+	v := a.Servers()
+	if len(v.Running) != 1 || v.Running[0].Kind != serve.HTTPS || len(v.Running[0].Fingerprint) != 64 || v.Running[0].Certificate == "" {
+		t.Fatal("missing HTTPS status")
+	}
+	commands, err := a.DeviceCommands(serve.HTTPS, "", "", "image.bin")
+	if err != nil || len(commands) != 1 || !strings.Contains(commands[0].Text, "https://files@127.0.0.1:"+itoa(o.Port)+"/image.bin") || strings.Contains(commands[0].Text, o.Password) {
+		t.Fatal("wrong HTTPS command", err)
+	}
+	a.StopServer(serve.HTTPS)
+	o.Kind = serve.HTTP
+	if a.StartServer(o) == nil {
+		t.Fatal("policy allowed plain HTTP")
+	}
+}

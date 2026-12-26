@@ -25,22 +25,24 @@ var serverKinds = []struct {
 	{serve.TFTP, "TFTP", "For most switches and routers. Not encrypted.", 69},
 	{serve.FTP, "FTP", "Faster for large images. Not encrypted.", 21},
 	{serve.SCP, "SCP and SFTP", "Encrypted. No shell, only files.", 22},
+	{serve.HTTPS, "HTTPS", "Encrypted file downloads and uploads over TLS.", 8443},
 	{serve.HTTP, "HTTP", "For curl, browsers and newer systems. Not encrypted.", 8080},
 	{serve.Syslog, "Syslog", "Shows logs that devices send. Not encrypted.", 514},
 }
 
 type serversPane struct {
-	k       *keep
-	view    app.ServerView
-	form    *serve.Options
-	failed  string
-	host    string // the address devices should use
-	file    string // for the commands
-	lines   map[string][]app.DeviceCommand
-	shown   string // what lines were made for
-	read    bool
-	reading bool
-	again   bool
+	k          *keep
+	view       app.ServerView
+	form       *serve.Options
+	failed     string
+	host       string // the address devices should use
+	file       string // for the commands
+	lines      map[string][]app.DeviceCommand
+	shown      string // what lines were made for
+	read       bool
+	reading    bool
+	again      bool
+	customCert bool
 }
 
 // serversChanged reads the state of the servers again, when somebody looks at it.
@@ -80,7 +82,7 @@ func (s *serversPane) running(kind string) *app.ServerStatus {
 // of them: the one that the session is connected from, else the usual way out.
 func (s *serversPane) begin(u *UI, t *tab, kind string, port int) {
 	s.failed = ""
-	o := &serve.Options{Kind: kind, Dir: s.view.Dir, Port: port, Minutes: 60}
+	o := &serve.Options{Kind: kind, Dir: s.view.Dir, Host: "127.0.0.1", Port: port, Minutes: 60}
 	if len(s.view.Addresses) > 0 {
 		o.Host = s.view.Addresses[0].IP
 	}
@@ -92,11 +94,18 @@ func (s *serversPane) begin(u *UI, t *tab, kind string, port int) {
 	if kind == serve.SCP || kind == serve.FTP {
 		o.User, o.Password = "files", u.a.NewPassword()
 	}
-	s.form = o
+	s.form, s.customCert = o, false
 }
 
 func (s *serversPane) start(u *UI) {
 	o := *s.form
+	if !s.customCert {
+		o.CertFile, o.KeyFile = "", ""
+	}
+	if o.Kind == serve.HTTPS && s.customCert && (o.CertFile == "" || o.KeyFile == "") {
+		s.failed = "Choose a certificate and private key."
+		return
+	}
 	s.failed = ""
 	if err := s.k.problem(); err != nil {
 		s.failed = err.Error() + "."
@@ -150,7 +159,7 @@ func (c canvas) serversPane() {
 	c.scrolled(s.k, "servers", 0, paneTop, c.width(), c.height()-paneTop, 13, func(f *form) {
 		f.gap = 10
 		for _, v := range serverKinds {
-			if v.kind != serve.SCP && u.isOff("insecureProtocols") {
+			if !serve.Encrypted(v.kind) && u.isOff("insecureProtocols") {
 				continue
 			}
 			f.box(func(f *form) {
@@ -209,16 +218,27 @@ func (s *serversPane) options(f *form, kind string) {
 	for _, a := range s.view.Addresses {
 		hosts = append(hosts, option{value: a.IP, name: a.IP + firstIf(a.Name != "", ", "+a.Name, "")})
 	}
-	hosts = append(hosts, option{value: "", name: "All addresses of this computer"})
+	hosts = append(hosts, option{value: "127.0.0.1", name: "127.0.0.1, this computer only"}, option{value: "", name: "All addresses of this computer"})
 	f.pick("Listen on, the address that devices use", &o.Host, hosts)
 	f.row(fix(74, func(f *form) { f.port("Port", &o.Port, start) }), flex(1, 120, func(f *form) {
 		f.pickInt("Stop after", &o.Minutes, options("15", "15 minutes", "60", "1 hour", "480", "8 hours", "0", "Never"))
 	}))
-	if kind == serve.FTP || kind == serve.SCP || kind == serve.HTTP {
+	if kind == serve.HTTPS {
+		f.toggled("Use my own certificate", s.customCert, func(on bool) { s.customCert = on; s.failed = "" })
+		if s.customCert {
+			f.path("Certificate chain (PEM)", &o.CertFile, "Choose a certificate", pathFile)
+			f.path("Private key (PEM)", &o.KeyFile, "Choose a private key outside the shared folder", pathFile)
+		} else {
+			f.note("A temporary certificate is generated at each start. Save it after starting to trust it on the device.")
+		}
+	}
+	if kind == serve.FTP || kind == serve.SCP || kind == serve.HTTP || kind == serve.HTTPS {
 		f.row(flex(1, 120, func(f *form) {
 			f.text(firstIf(kind == serve.SCP, "User", "User, empty for anyone"), &o.User, start)
-		}), flex(1, 120, func(f *form) { f.text("Password", &o.Password, start) }))
-		if kind != serve.SCP && o.User != "" {
+		}), flex(1, 120, func(f *form) {
+			f.text("Password", &o.Password, opt{mono: true, secret: kind == serve.HTTPS, submit: start.submit})
+		}))
+		if !serve.Encrypted(kind) && o.User != "" {
 			f.warns("Files and password can be read on their way. Do not use a password that you need elsewhere. SCP and SFTP are encrypted.")
 		}
 	}
@@ -247,9 +267,23 @@ func (s *serversPane) details(f *form, u *UI, t *tab, r *app.ServerStatus) {
 	if r.Dir != "" && r.Kind != serve.Syslog {
 		f.codeIn(f.sub, filepath.Clean(r.Dir))
 	}
+	if r.Kind == serve.HTTPS {
+		f.note("Certificate fingerprint (SHA-256)")
+		f.code(r.Fingerprint)
+		f.buttons(btn{name: "Save certificate…", fn: func() {
+			u.picker("Save the public certificate", "gigaputty.crt", false, false, true, func(paths []string) {
+				if len(paths) > 0 {
+					u.task(func() error { return u.a.SaveText(paths[0], r.Certificate) })
+				}
+			})
+		}}, btn{name: "Copy fingerprint", fn: func() { u.copy(r.Fingerprint) }})
+	}
 	if r.User != "" {
 		y := f.next(25)
-		text := "User " + r.User + ", password " + r.Password
+		text := "User " + r.User
+		if r.Kind != serve.HTTPS {
+			text += ", password " + r.Password
+		}
 		f.small(f.x, y, f.w-33, 25, f.sub, text)
 		f.tool(f.id("secret"), f.x+f.w-27, y-1, 27, "copy", "Copy the password", false, func() { u.copy(r.Password) })
 	}
