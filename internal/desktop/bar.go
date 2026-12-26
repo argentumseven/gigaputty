@@ -301,10 +301,13 @@ func (c canvas) ribbon() {
 	fixed := c.fixedBar(t)
 
 	// The bar, and what is at the right end
-	pick := min(146, max(92, w-149-2*96)) // leaves room for buttons in a narrow window
+	pick := min(146, max(118, w-149-2*96)) // leaves room for buttons in a narrow window
 	pinned := fixed != nil && fixed.ID == bar.ID
 	edge := c.border
 	tip := "Switch to another bar"
+	if c.textW(bar.Name) > pick-34 {
+		tip = bar.Name + "\n" + tip
+	}
 	if pinned {
 		tip = bar.Name + " is set for " + t.title() + ". Click to switch to another bar"
 	}
@@ -323,10 +326,13 @@ func (c canvas) ribbon() {
 	c.tool("bar-hide", right, 10, 26, "bottom", "Hide the button bar", false, c.toggleBar)
 	right -= 28
 	c.tool("bar-lock", right, 10, 26, firstIf(open, "unlock", "lock"), firstIf(open, "Lock the bar", "Unlock to move, add or edit buttons"), open, func() { c.UI.barUnlocked = !open })
+	// Without room for the pages the wheel still turns them.
 	const pager = 58
-	right -= pager + 4
-
 	left := 9 + pick + 9
+	turns := right-pager-4-left-6 >= 90
+	if turns {
+		right -= pager + 4
+	}
 	room := right - left - 6
 	cols := max(1, (room+barGap)/(barSlot+barGap))
 	per := cols * c.barLines
@@ -338,7 +344,7 @@ func (c canvas) ribbon() {
 		c.barPage[bar.ID] = page
 	}
 	c.UI.barShown = c.barAt
-	if pages > 1 {
+	if pages > 1 && turns {
 		up, down := func() { c.stepPage(-1, false) }, func() { c.stepPage(1, false) }
 		if page == 0 {
 			up = nil

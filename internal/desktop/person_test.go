@@ -17,11 +17,6 @@ import (
 	"github.com/argentumseven/gigaputty/internal/app"
 )
 
-type word struct {
-	at image.Rectangle
-	s  string
-}
-
 // person uses the window as people do: looks for a text, clicks on it, types.
 type person struct {
 	*UI
@@ -52,7 +47,7 @@ func at(t testing.TB, u *UI) *person {
 	p := &person{UI: u, t: t, size: image.Pt(1360, 860), scale: 1}
 	u.reduceMotion = true
 	u.applyLook()
-	u.reader = func(at image.Rectangle, s string) { p.words = append(p.words, word{at, s}) }
+	u.reader = func(w word) { p.words = append(p.words, w) }
 	p.look()
 	return p
 }

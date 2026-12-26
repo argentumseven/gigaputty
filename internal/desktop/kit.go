@@ -96,7 +96,7 @@ func (c canvas) para(x, y, w, size int, fg ink, s string, mono bool) int {
 		return 0
 	}
 	_, h := c.measure(s, size, mono, w)
-	c.shows(x, y, w, h, s)
+	c.shows(x, y, w, h, 0, "", s)
 	c.area(x, y, w, h+3, func(c canvas) {
 		face := font.Typeface("")
 		if mono {
@@ -113,7 +113,7 @@ func (c canvas) textFont(x, y, w, h, size int, fg ink, s string, face font.Typef
 	if s == "" || w <= 0 {
 		return
 	}
-	c.shows(x, y, w, h, s)
+	c.shows(x, y, w, h, size, face, s)
 	c.area(x, y, w, h, func(c canvas) {
 		l := c.labelOf(s, size, fg, face, false)
 		l.MaxLines = 1
@@ -488,7 +488,7 @@ func (c canvas) field(e *widget.Editor, x, y, w, h int, o opt) {
 		off = 32
 	}
 	if c.reader != nil && e.Mask == 0 {
-		c.shows(x+off, y+1, w-off-6, h-2, first(e.Text(), o.hint))
+		c.shows(x+off, y+1, w-off-6, h-2, 0, "", first(e.Text(), o.hint))
 	}
 	c.area(x+off, y+1, w-off-6, h-2, func(c canvas) {
 		for {
@@ -634,7 +634,7 @@ func (c canvas) push(id string, b btn, x, y, w, h int, fn func(), dim bool) {
 		c.icon(b.icon, at, y+(h-14)/2, 14, fg)
 	}
 	if b.name != "" {
-		c.shows(left, y, x+w-left-3, h, b.name)
+		c.shows(left, y, x+w-left-3, h, 13, "", b.name)
 		c.area(left, y, x+w-left-3, h, func(c canvas) {
 			l := c.labelOf(b.name, 13, fg, "", false)
 			l.MaxLines = 1
@@ -995,6 +995,22 @@ func (f *form) table(label string, n int, t table, cols ...col) {
 		widths[i] = v.w
 		if fr > 0 {
 			widths[i] += int(float32(max(0, f.w-2-least)) * v.fr / fr)
+		}
+	}
+	// Texts give way when there is too little room, so that nothing is lost
+	// at the right.
+	const short = 48
+	give := 0
+	for _, v := range cols {
+		if v.text != nil && !v.num {
+			give += max(0, v.w-short)
+		}
+	}
+	if over := least - (f.w - 2); over > 0 && give > 0 {
+		for i, v := range cols {
+			if v.text != nil && !v.num {
+				widths[i] -= min(over, give) * max(0, v.w-short) / give
+			}
 		}
 	}
 	r := min(f.radius, 7)

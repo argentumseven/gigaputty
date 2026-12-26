@@ -481,17 +481,22 @@ func (s *filesState) actions(f *form) {
 		}
 		return ""
 	}
-	for _, b := range []btn{
+	list := []btn{
 		{name: "Upload", icon: "up", pri: true, tip: "To " + s.t.title(), why: why(&s.here), fn: func() { s.copy(&s.here) }},
 		{name: "Download", icon: "down", pri: true, tip: "To this computer", why: why(&s.there), fn: func() { s.copy(&s.there) }},
-	} {
+		{name: "Other ways…", tip: "SCP, TFTP, or through the terminal", fn: func() { s.ui.transfer(s.t) }},
+	}
+	// The names make room when it is narrow, from the last to the first.
+	for i := 2; i >= 0 && f.widthOf(list[0])+f.widthOf(list[1])+f.widthOf(list[2])+24+100 > f.w; i-- {
+		list[i].name, list[i].icon, list[i].tip = "", first(list[i].icon, "more"), list[i].name+"\n"+list[i].tip
+	}
+	for _, b := range list[:2] {
 		w := f.widthOf(b)
 		f.press(b, x, y, w, 29)
 		x += w + 8
 	}
-	other := btn{name: "Other ways…", tip: "SCP, TFTP, or through the terminal", fn: func() { s.ui.transfer(s.t) }}
-	ow := f.widthOf(other)
-	f.press(other, f.x+f.w-ow, y, ow, 29)
+	ow := f.widthOf(list[2])
+	f.press(list[2], f.x+f.w-ow, y, ow, 29)
 	f.dropdown("policy", x, y-1, min(190, f.x+f.w-ow-8-x), s.policy, options("rename", "Keep both", "overwrite", "Replace files", "skip", "Skip files"), func(v string) { s.policy = v })
 }
 
@@ -508,7 +513,7 @@ func (s *filesState) column(c canvas, x *fileSide) {
 		return
 	}
 	y := f.next(29)
-	nw := min(f.textW(name)+4, f.w*35/100)
+	nw := min(f.textW(name)+4, f.w*2/5)
 	f.label(f.x, y, nw, 29, 13, c.fg, name, font.Medium)
 	at := f.x + nw + 6
 	f.press(btn{icon: "chevu", tip: "The folder above", off: x.list.Parent == x.list.Path || !x.read, fn: func() { s.open(x, x.list.Parent) }}, at, y, 29, 29)

@@ -28,6 +28,13 @@ func hex(s string, fallback ink) ink {
 	return fallback
 }
 
+// word is a text on the window, for tests.
+type word struct {
+	at         image.Rectangle
+	s          string
+	room, need int // in width, need is 0 when it has several lines
+}
+
 type canvas struct {
 	*UI
 	gtx    layout.Context
@@ -67,12 +74,18 @@ func (c canvas) outline(x, y, w, h, r int, bg, edge ink) {
 
 func (c canvas) dot(x, y, r int, col ink) { c.box(x-r, y-r, r*2, r*2, r, col) }
 
-// shows tells a test which text is where, as far as it can be seen.
-func (c canvas) shows(x, y, w, h int, s string) {
-	if c.reader != nil {
-		if at := image.Rect(c.ox+x, c.oy+y, c.ox+x+w, c.oy+y+h).Intersect(c.seen); !at.Empty() {
-			c.reader(at, s)
-		}
+// shows tells a test which text is where, as far as it can be seen, and
+// whether it fits.
+func (c canvas) shows(x, y, w, h, size int, face font.Typeface, s string) {
+	if c.reader == nil {
+		return
+	}
+	need := 0
+	if size > 0 {
+		need, _ = c.measureFont(s, size, face, 0)
+	}
+	if at := image.Rect(c.ox+x, c.oy+y, c.ox+x+w, c.oy+y+h).Intersect(c.seen); !at.Empty() {
+		c.reader(word{at: at, s: s, room: w, need: need})
 	}
 }
 
@@ -80,7 +93,7 @@ func (c canvas) label(x, y, w, h, size int, fg ink, s string, weight font.Weight
 	if s == "" || w < 1 {
 		return
 	}
-	c.shows(x, y, w, h, s)
+	c.shows(x, y, w, h, size, "", s)
 	c.area(x, y, w, h, func(c canvas) {
 		a := material.Label(c.theme, unit.Sp(size), s)
 		a.Font.Typeface = c.uiFont

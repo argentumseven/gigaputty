@@ -431,7 +431,7 @@ var keptKinds = map[string]keptKind{
 	"vault":       {name: "Saved passwords", limit: "Gone with their session", page: "Passwords"},
 	"sessions":    {name: "Sessions and logins", limit: "Until you delete them"},
 	"commands":    {name: "Commands of devices", limit: "Until you purge them", ask: "Every command that is remembered is destroyed, also in the open sessions, with the key for the files."},
-	"recent":      {name: "Recently opened, and the window", limit: "The last 30 sessions, and 30 addresses that are not saved", ask: "The list of what you connected to last is forgotten. Saved sessions stay."},
+	"recent":      {name: "Recently opened, and the window", limit: "The last 30 of each kind", ask: "The list of what you connected to last is forgotten. Saved sessions stay."},
 	"other":       {name: "Settings, buttons, rules", limit: "Until you delete them"},
 	"python":      {name: "Libraries for Python", limit: "Until you remove them", page: "scripts"},
 	"scripts":     {name: "Your scripts", limit: "Yours"},

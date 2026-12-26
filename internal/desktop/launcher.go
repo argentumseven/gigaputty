@@ -238,9 +238,14 @@ func (f *form) launch(l *launcher, where func() string) {
 			if r.s.Criticality > 0 {
 				right -= f.level(right, y, 30, r.s.Criticality) + 12
 			}
-			nw := min(f.textW(name)+3, (right-f.x-24)*2/3)
+			room := right - f.x - 24
+			nw := min(f.textW(name)+3, room*2/3)
+			if rest := room - 12 - nw; rest >= 70 || rest >= f.textW(note) {
+				f.small(f.x+36+nw, y, rest, 30, f.sub, note)
+			} else {
+				nw = room // the place says little when it is cut
+			}
 			f.canvas.text(f.x+24, y, nw, 30, f.fg, name)
-			f.small(f.x+24+nw+12, y, right-f.x-36-nw, 30, f.sub, note)
 		}
 		f.gap = 14
 	} else if !serial && len(words) > 0 {

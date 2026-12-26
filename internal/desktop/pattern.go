@@ -193,6 +193,11 @@ func (f *form) pattern(e *patternEditor, label string, value *string, names bool
 	f.small(f.x, y, 140, 31, f.sub, label)
 	if err == nil && !e.text && at >= 0 {
 		x := f.x + f.w - segW - 10
+		if f.w < segW+250 {
+			f.gap = 7
+			x, y = f.x+f.w, f.next(31)
+			f.gap = 14
+		}
 		for _, b := range []btn{{name: "Remove", fn: func() { put(replace(at), at-1) }}, {name: "→", tip: "Move it right", off: at == len(list)-1, fn: func() { move(at, at+1) }}, {name: "←", tip: "Move it left", off: at == 0, fn: func() { move(at, at-1) }}} {
 			w := f.widthOf(b)
 			x -= w

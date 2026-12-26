@@ -470,9 +470,13 @@ func (e *sessionEditor) crypto(f *form) {
 		all  []transport.AlgorithmInfo
 		list *[]string
 	}{{"Key exchange", e.catalog.KeyExchanges, &s.Custom.KeyExchanges}, {"Ciphers", e.catalog.Ciphers, &s.Custom.Ciphers}, {"Integrity", e.catalog.MACs, &s.Custom.MACs}, {"Host keys", e.catalog.HostKeys, &s.Custom.HostKeys}}
-	for i := 0; i < len(kinds); i += 2 {
+	beside := 2
+	if f.w < 620 {
+		beside, half = 1, f.w
+	}
+	for i := 0; i < len(kinds); i += beside {
 		var cells []cell
-		for _, k := range kinds[i : i+2] {
+		for _, k := range kinds[i : i+beside] {
 			cells = append(cells, fix(half, func(f *form) {
 				use := *k.list
 				if !own || len(use) == 0 {
@@ -537,17 +541,16 @@ func (f *form) algorithms(name string, all []transport.AlgorithmInfo, use []stri
 			fn = func() { change(slices.Delete(slices.Clone(use), at, at+1)) }
 		}
 		tip := firstIf(info[n].Weak, "Obsolete, for old devices only", firstIf(info[n].PQ, "Also safe against quantum computers", ""))
+		note := firstIf(info[n].Weak, "weak", firstIf(info[n].PQ, "quantum-safe", ""))
+		nw, _ := c.measure(note, 12, false, 0)
+		if tw, _ := c.measure(n, 12, true, 0); tw > f.w-77-nw {
+			tip = strings.TrimSpace(n + "\n" + tip)
+		}
 		if c.touch(id+n, 0, 0, f.w-34, 28, tip, touch{click: fn}) && fn != nil {
 			c.box(4, 0, f.w-10, 28, 5, blend(c.base, c.fg, .06))
 		}
 		c.check("", 11, 6, at >= 0, nil)
-		note, col := "", c.sub
-		if info[n].Weak {
-			note, col = "weak", c.warn
-		} else if info[n].PQ {
-			note, col = "quantum-safe", c.up
-		}
-		nw, _ := c.measure(note, 12, false, 0)
+		col := firstInk(info[n].Weak, c.warn, c.up)
 		fg := c.fg
 		if at < 0 {
 			fg = c.sub

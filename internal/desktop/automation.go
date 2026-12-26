@@ -288,7 +288,7 @@ func (w *automationWindow) nav(c canvas, width, h int) {
 		c.box(10, y, width-24, 1, 0, c.border)
 		y += 10
 		n := len(u.auto.Requests)
-		item("requests", "Web requests", firstIf(n > 0, capital(many(n, "request", "requests"))+", also for buttons", "Any HTTP API behind a button"), "", "link")
+		item("requests", "Web requests", firstIf(n > 0, capital(many(n, "request", "requests"))+", also for buttons", "Any HTTP API as a button"), "", "link")
 		api := u.auto.API
 		text, state := "Local API, off", ""
 		if api.On {
@@ -298,7 +298,7 @@ func (w *automationWindow) nav(c canvas, width, h int) {
 			}
 		}
 		item("api", "This app", text, state, "script")
-		item("log", "Activity log", "What was done, and how it went", "", "clock")
+		item("log", "Activity log", "What was done, and when", "", "clock")
 		return y + 4
 	})
 	if refresh {

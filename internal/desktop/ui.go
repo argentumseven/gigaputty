@@ -73,7 +73,7 @@ type UI struct {
 	zoned    int // frame in which a place to drop something was shown
 
 	// panels
-	hideBar, hideSide           bool
+	hideBar, hideSide, squeezed bool
 	barLines                    int
 	preset                      string
 	hint                        string // what a security key waits for
@@ -126,7 +126,7 @@ type UI struct {
 	clipRead    func(string)
 	clipPending bool
 	clipWrite   string
-	reader      func(at image.Rectangle, s string) // for tests
+	reader      func(word) // for tests
 	saveAt      time.Time
 	saved       string
 	jobs        map[string]job

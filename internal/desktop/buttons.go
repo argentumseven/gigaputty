@@ -334,7 +334,7 @@ func (e *buttonEditor) form(f *form, b *model.Button) {
 			cur = tokens[e.m.sel]
 		}
 		y := f.next(29)
-		f.small(f.x, y, f.w-200, 29, f.sub, "Text to send. Click a bubble to change it.")
+		f.small(f.x, y, f.w-200, 29, f.sub, "Text to send"+firstIf(f.w > 420, ". Click a bubble to change it.", ""))
 		x := f.x + f.w
 		help := btn{name: "Help", icon: "help", pri: e.help, fn: func() { e.help = !e.help }}
 		w := f.widthOf(help)

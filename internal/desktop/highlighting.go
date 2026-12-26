@@ -374,6 +374,7 @@ func (c canvas) painted(id string, x, y, w, h, size int, bg, fg ink, mode int, l
 
 type ruleEditor struct {
 	k, side       *keep
+	narrow        bool
 	id, topic     string
 	rule          string
 	step          int
@@ -549,10 +550,14 @@ func (e *ruleEditor) draw(c canvas, d *dialog) {
 	gap := c.between
 	top := gap + headBar + gap
 	bottom := h - gap
-	nav := min(226, w/5)
-	c.plate(gap, top, nav, bottom-top, c.side, false)
-	c.area(gap, top, nav, bottom-top, func(c canvas) { e.sets(c, s) })
+	nav := min(226, max(w/5, 172))
 	left, right := gap+nav+gap, w-gap
+	if e.narrow = w < 900; e.narrow { // the sets are in a menu then
+		left = gap
+	} else {
+		c.plate(gap, top, nav, bottom-top, c.side, false)
+		c.area(gap, top, nav, bottom-top, func(c canvas) { e.sets(c, s) })
+	}
 	collection := isCollection(s)
 	if e.colors || !collection {
 		side := min(440, max(300, w*31/100))
@@ -574,18 +579,8 @@ func (e *ruleEditor) sets(c canvas, now *keywords.Set) {
 	u := c.UI
 	f := c.form(e.k, 8, 9, c.width()-16)
 	half := (f.w - 6) / 2
-	f.press(btn{name: "Load .ini…", fn: func() { u.loadSets(func(ids []string) { e.go1(u, ids[0], "") }) }}, f.x, f.y, half, 29)
-	f.press(btn{name: "New", icon: "plus", fn: func() {
-		u.openMenu(entry{name: "Rule set…", run: func() {
-			u.askText("New rule set", "Name", "", func(name string) {
-				e.create(u, keywords.Set{Name: name, Rules: []keywords.Rule{{ID: "first", Name: "First rule", Pattern: "text", Color: "info", Level: 1}}}, "first")
-			})
-		}}, entry{name: "Collection of sets…", note: "several files, one slider", run: func() {
-			u.askText("New collection", "Name", "", func(name string) {
-				e.create(u, keywords.Set{Name: name, Include: []keywords.Include{{ID: now.ID}}, Rules: []keywords.Rule{}}, "")
-			})
-		}}, entry{name: "Copy of " + now.Name + "…", off: isCollection(now), run: func() { e.copySet(u, now) }})
-	}}, f.x+half+6, f.y, half, 29)
+	f.press(btn{name: "Load .ini…", fn: func() { e.load(u) }}, f.x, f.y, half, 29)
+	f.press(btn{name: "New", icon: "plus", fn: func() { u.openMenu(e.making(u, now)...) }}, f.x+half+6, f.y, half, 29)
 	groups := setGroups(u.rules.Sets)
 	c.list(e.k.scroll("sets"), 0, 46, c.width(), c.height()-50, len(groups), func(c canvas, i int) int {
 		c.reach = true
@@ -593,7 +588,7 @@ func (e *ruleEditor) sets(c canvas, now *keywords.Set) {
 		c.small(17, 4, c.width()-24, 22, c.sub, g.name)
 		y := 28
 		for _, s := range g.sets {
-			if c.hit("rs-"+s.ID, 8, y, c.width()-16, 27, s.Description, func() { e.go1(u, s.ID, "") }) && s.ID != now.ID {
+			if c.hit("rs-"+s.ID, 8, y, c.width()-16, 27, firstIf(c.textW(s.Name) > c.width()-34, s.Name+"\n", "")+s.Description, func() { e.go1(u, s.ID, "") }) && s.ID != now.ID {
 				c.box(8, y, c.width()-16, 27, min(c.radius, 6), c.hover)
 			}
 			if s.ID == now.ID {
@@ -609,6 +604,21 @@ func (e *ruleEditor) sets(c canvas, now *keywords.Set) {
 		}
 		return y + 6
 	})
+}
+
+func (e *ruleEditor) load(u *UI) { u.loadSets(func(ids []string) { e.go1(u, ids[0], "") }) }
+
+// making is what can be created.
+func (e *ruleEditor) making(u *UI, now *keywords.Set) []entry {
+	return []entry{{name: "Rule set…", run: func() {
+		u.askText("New rule set", "Name", "", func(name string) {
+			e.create(u, keywords.Set{Name: name, Rules: []keywords.Rule{{ID: "first", Name: "First rule", Pattern: "text", Color: "info", Level: 1}}}, "first")
+		})
+	}}, {name: "Collection of sets…", note: "several files, one slider", run: func() {
+		u.askText("New collection", "Name", "", func(name string) {
+			e.create(u, keywords.Set{Name: name, Include: []keywords.Include{{ID: now.ID}}, Rules: []keywords.Rule{}}, "")
+		})
+	}}, {name: "Copy of " + now.Name + "…", off: isCollection(now), run: func() { e.copySet(u, now) }}}
 }
 
 func (e *ruleEditor) create(u *UI, s keywords.Set, rule string) {
@@ -661,8 +671,11 @@ func ruleName(r keywords.Rule) string {
 func (e *ruleEditor) list(c canvas, s *keywords.Set, collection bool) {
 	u, w := c.UI, c.width()
 	changed := slices.ContainsFunc(s.Rules, func(r keywords.Rule) bool { return r.Overridden || r.Own })
-	c.label(14, 0, w-28, 46, 16, c.fg, s.Name, font.Medium)
-	nw, _ := c.measure(s.Name, 16, false, 0)
+	nw := 0
+	if !e.narrow {
+		c.label(14, 0, w-28, 46, 16, c.fg, s.Name, font.Medium)
+		nw, _ = c.measure(s.Name, 16, false, 0)
+	}
 	note := firstIf(s.Builtin, "Built in", "Yours")
 	if collection {
 		note = "Several files with one thoroughness slider"
@@ -715,14 +728,33 @@ func (e *ruleEditor) list(c canvas, s *keywords.Set, collection bool) {
 			})
 		}})
 	}
-	put(btn{name: "This set", icon: "more", fn: func() { u.openMenu(more...) }})
-	c.small(26+nw, 1, x-nw-30, 46, c.sub, note)
+	put(btn{name: "This set", icon: "more", fn: func() {
+		if e.narrow {
+			more = append(append(e.making(u, &set), entry{name: "Load .ini…", run: func() { e.load(u) }}, entry{kind: 'l'}), more...)
+		}
+		u.openMenu(more...)
+	}})
+	if e.narrow {
+		var opts []option
+		for _, g := range setGroups(u.rules.Sets) {
+			opts = append(opts, option{name: g.name, more: entry{kind: 'h'}})
+			for _, s := range g.sets {
+				opts = append(opts, option{value: s.ID, name: s.Name})
+			}
+		}
+		f.dropdown("set", 14, 8, x-20, s.ID, opts, func(id string) { e.go1(u, id, "") })
+	} else if x-nw-30 > 90 {
+		c.small(26+nw, 1, x-nw-30, 46, c.sub, note)
+	}
 	c.box(0, 46, w, 1, 0, c.border)
 	if collection {
 		e.collection(c, s)
 		return
 	}
-	const topics = 176
+	topics, top := 176, 47
+	if w < 600 { // the topics are in a menu then
+		topics, top = 0, 90
+	}
 	var names []string
 	count := map[string]int{}
 	for _, r := range s.Rules {
@@ -748,16 +780,31 @@ func (e *ruleEditor) list(c canvas, s *keywords.Set, collection bool) {
 	for _, n := range names {
 		items = append(items, item{n, n, count[n], ""})
 	}
+	turn := func(it item) {
+		if it.set != "" {
+			e.go1(u, it.set, "")
+		} else {
+			e.topic = it.key
+		}
+	}
+	if topics == 0 {
+		var opts []option
+		for i, it := range items {
+			opts = append(opts, option{value: digits(i), name: it.name + ", " + digits(it.n)})
+		}
+		now := slices.IndexFunc(items, func(it item) bool { return it.set == "" && it.key == e.topic })
+		f.dropdown("topic", 14, 53, min(260, w-28), digits(max(now, 0)), opts, func(v string) {
+			for i, it := range items {
+				if digits(i) == v {
+					turn(it)
+				}
+			}
+		})
+	}
 	c.list(e.k.scroll("topics:"+s.ID), 0, 48, topics, c.height()-49, len(items), func(c canvas, i int) int {
 		c.reach = true
 		it := items[i]
-		over := c.hit("topic-"+digits(i), 6, 2, topics-12, 27, firstIf(it.set != "", "Rules that this set takes over", ""), func() {
-			if it.set != "" {
-				e.go1(u, it.set, "")
-			} else {
-				e.topic = it.key
-			}
-		})
+		over := c.hit("topic-"+digits(i), 6, 2, topics-12, 27, firstIf(it.set != "", "Rules that this set takes over", ""), func() { turn(it) })
 		if it.set == "" && it.key == e.topic {
 			c.box(6, 2, topics-12, 27, min(c.radius, 6), c.active)
 		} else if over {
@@ -773,14 +820,17 @@ func (e *ruleEditor) list(c canvas, s *keywords.Set, collection bool) {
 		c.text(14, 2, topics-50, 27, fg, it.name)
 		return 29
 	})
-	c.box(topics, 47, 1, c.height()-47, 0, c.border)
+	if topics > 0 {
+		c.box(topics, 47, 1, c.height()-47, 0, c.border)
+		topics++
+	}
 	var shown []keywords.Rule
 	for _, r := range s.Rules {
 		if e.topic == "" || first(r.Topic, "Other") == e.topic {
 			shown = append(shown, r)
 		}
 	}
-	e.rules(c, s, shown, topics+1)
+	e.rules(c, s, shown, topics, top)
 }
 
 func (e *ruleEditor) newRule(u *UI, s *keywords.Set) {
@@ -813,21 +863,24 @@ func (e *ruleEditor) texts(lines []string) map[string]string {
 	return e.examples
 }
 
-func (e *ruleEditor) rules(c canvas, s *keywords.Set, list []keywords.Rule, left int) {
+func (e *ruleEditor) rules(c canvas, s *keywords.Set, list []keywords.Rule, left, top int) {
 	u := c.UI
 	w := c.width() - left
 	examples := e.texts(e.output(u))
 	const on, steps = 46, 118
 	name := (w - on - steps - 40) * 54 / 100
 	ex := w - on - steps - name - 40
+	if ex < 120 { // an example of three letters says nothing
+		name, ex = w-on-steps-20, 0
+	}
 	bg, fg, mode := (&tab{ui: u}).colors()
-	c.box(left, 47, w-1, 27, 0, blend(c.panel, c.fg, .05))
-	c.small(left+13, 47, 30, 27, c.sub, "On")
-	c.small(left+on+8, 47, name, 27, c.sub, "Rule")
-	c.small(left+on+name+18, 47, ex, 27, c.sub, "Example")
-	c.small(left+w-steps-8, 47, steps, 27, c.sub, "Shown from step")
+	c.box(left, top, w-1, 27, 0, blend(c.panel, c.fg, .05))
+	c.small(left+13, top, 30, 27, c.sub, "On")
+	c.small(left+on+8, top, name, 27, c.sub, "Rule")
+	c.small(left+on+name+18, top, ex, 27, c.sub, "Example")
+	c.small(left+w-steps-8, top, steps, 27, c.sub, "Shown from step")
 	if len(list) == 0 {
-		c.text(left+13, 80, w-26, 24, c.sub, "No rules here.")
+		c.text(left+13, top+33, w-26, 24, c.sub, "No rules here.")
 		return
 	}
 	compiled := map[string]*rule{}
@@ -836,7 +889,7 @@ func (e *ruleEditor) rules(c canvas, s *keywords.Set, list []keywords.Rule, left
 			compiled[r.Set+"/"+r.ID] = r
 		}
 	}
-	c.list(e.k.scroll("rules:"+s.ID+e.topic), left, 74, w-1, c.height()-75, len(list), func(c canvas, i int) int {
+	c.list(e.k.scroll("rules:"+s.ID+e.topic), left, top+27, w-1, c.height()-top-28, len(list), func(c canvas, i int) int {
 		const high = 31
 		c.reach = true
 		r := list[i]
@@ -864,7 +917,7 @@ func (e *ruleEditor) rules(c canvas, s *keywords.Set, list []keywords.Rule, left
 			tw := min(c.textW(title), name-26)
 			c.dot(on+8+tw+9, high/2, 3, c.accent)
 		}
-		if t := examples[s.ID+"/"+r.ID]; t != "" {
+		if t := examples[s.ID+"/"+r.ID]; t != "" && ex > 0 {
 			f := face{fg: fg, bg: bg}
 			if k := compiled[s.ID+"/"+r.ID]; k != nil {
 				span{rule: k}.apply(&f, mode)
@@ -990,7 +1043,8 @@ func (e *ruleEditor) preview(c canvas, s *keywords.Set) {
 		x -= 7
 	}
 	lines := e.output(u)
-	put(btn{name: firstIf(e.typing, "Done", "Paste your own"), pri: e.typing, fn: func() {
+	var list []btn
+	list = append(list, btn{name: firstIf(e.typing, "Done", "Paste your own"), pri: e.typing, fn: func() {
 		if e.typing {
 			e.own = strings.Split(strings.TrimRight(e.pasted, "\n"), "\n")
 			e.own = e.own[:min(400, len(e.own))]
@@ -1001,10 +1055,24 @@ func (e *ruleEditor) preview(c canvas, s *keywords.Set) {
 		e.typing = !e.typing
 	}})
 	if t := u.current(); t != nil {
-		put(btn{name: "Use this session", tip: "The last lines of the terminal", fn: func() { e.own, e.examplesOf, e.typing = t.lastLines(60), nil, false }})
+		list = append(list, btn{name: "Use this session", tip: "The last lines of the terminal", fn: func() { e.own, e.examplesOf, e.typing = t.lastLines(60), nil, false }})
 	}
 	if e.own != nil {
-		put(btn{name: "Sample", tip: "Back to the sample", fn: func() { e.own, e.examplesOf, e.typing = nil, nil, false }})
+		list = append(list, btn{name: "Sample", tip: "Back to the sample", fn: func() { e.own, e.examplesOf, e.typing = nil, nil, false }})
+	}
+	need := 0
+	for _, b := range list {
+		need += f.widthOf(b) + 7
+	}
+	if need > w-260 && !e.typing {
+		var menu []entry
+		for _, b := range list {
+			menu = append(menu, entry{name: b.name, note: b.tip, run: b.fn})
+		}
+		list = []btn{{name: "Text", icon: "more", fn: func() { u.openMenu(menu...) }}}
+	}
+	for _, b := range list {
+		put(b)
 	}
 	f.slider("step", 88, 11, 150, e.step, 1, keywords.MaxLevel, func(n int) { e.step = n })
 	about := levels[e.step-1] + ", " + digits(u.countRules(s.ID, e.step, 1)) + " of " + digits(u.countRules(s.ID, keywords.MaxLevel, 1)) + " rules"

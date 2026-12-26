@@ -52,11 +52,13 @@ func (c canvas) draw() {
 		bottom -= n + gap
 	}
 	left, right := gap, w-gap
-	if c.hideSide {
+	side := min(c.sideWidth, max(150, w/2-120))
+	// In a small window the list makes room for a pane, until that is closed.
+	c.UI.squeezed = !c.hideSide && c.paneFor(c.pane) != nil && w-side-240-40-5*gap < 280
+	if c.hideSide || c.squeezed {
 		c.reveal("reveal", left, top, 16, bottom-top, "Show the session list", c.toggleSide)
 		left += 16 + gap
 	} else {
-		side := min(c.sideWidth, max(150, w/2-120))
 		c.plate(left, top, side, bottom-top, c.side, false)
 		c.area(left, top, side, bottom-top, func(c canvas) { c.sidebar() })
 		left += side
@@ -166,8 +168,15 @@ func joined(tip, keys string) string {
 	return tip + "   " + keys
 }
 
-func (u *UI) toggleBar()  { u.hideBar = !u.hideBar; u.saveLook() }
-func (u *UI) toggleSide() { u.hideSide = !u.hideSide; u.saveLook() }
+func (u *UI) toggleBar() { u.hideBar = !u.hideBar; u.saveLook() }
+func (u *UI) toggleSide() {
+	if u.squeezed {
+		u.pane = ""
+		return
+	}
+	u.hideSide = !u.hideSide
+	u.saveLook()
+}
 
 // newMenu is what can be opened. In a tile it goes there, else where there is
 // room.
@@ -408,7 +417,7 @@ func (c canvas) footer() {
 		}
 		return c.sub
 	}
-	piece("side", "folder", "Sessions", joined(firstIf(c.hideSide, "Show", "Hide")+" the session list", c.keysFor("sidebar")), state(!c.hideSide), c.toggleSide)
+	piece("side", "folder", "Sessions", joined(firstIf(c.hideSide || c.squeezed, "Show", "Hide")+" the session list", c.keysFor("sidebar")), state(!c.hideSide && !c.squeezed), c.toggleSide)
 	piece("bar", "script", "Buttons", firstIf(c.hideBar, "Show", "Hide")+" the button bar", state(!c.hideBar), c.toggleBar)
 	piece("eye", "eye", "Highlighting", joined(firstIf(c.pane == "eye", "Hide", "Show")+" the highlighting pane", c.keysFor("highlighting")), state(c.pane == "eye"), func() { c.togglePane("eye") })
 	c.box(x+4, 7, 1, 15, 0, c.border)
