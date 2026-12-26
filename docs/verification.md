@@ -7,9 +7,9 @@ verified in this pass.
 
 | Platform or workflow | Evidence | Still to verify |
 | --- | --- | --- |
-| Linux amd64 | Desktop build with WebKitGTK 4.1, local Bash PTYs, loopback OpenSSH, Go tests with race detection, Chromium with the development bridge | Native WebKit window interaction, desktop keyring and different distributions |
-| Windows | Cross-compiled amd64 app and transport tests. CI includes Windows vault, local shell, backend and WebView2 jobs | Run those jobs on Windows. Check Credential Manager, ConPTY, DPI and USB devices |
-| macOS | Cross-compiled amd64 app and transport tests with cgo off. CI includes native shell and build jobs | Native WebKit, Keychain, IOKit enumeration and driver behavior on Apple hardware. Without cgo only port names are available |
+| Linux amd64 | Desktop build with WebKitGTK 4.1, local Bash PTYs, loopback OpenSSH, Go tests with race detection, Chromium with the development bridge, GNOME Keyring 48 in an isolated D-Bus session | Native WebKit window interaction, desktop login integration and different distributions |
+| Windows | Cross-compiled amd64 and arm64 desktop executables, app tests and transport tests. CI includes Windows vault, local shell, backend and WebView2 jobs | Run those jobs on Windows. Check Credential Manager, ConPTY, DPI and USB devices |
+| macOS | Cross-compiled amd64 and arm64 app and transport tests with cgo off. CI includes native shell and build jobs | Native WebKit, Keychain, IOKit enumeration and driver behavior on Apple hardware. Without cgo only port names are available |
 | Serial consoles | Linux pseudo-terminal with real termios RTS/CTS flag readback. Windows DCB and Darwin termios paths compiled | Physical CTS pause and resume, RTS, DTR, break, XON/XOFF, adapter removal and reattachment on each OS |
 | Switches, routers and terminal servers | Simulated slow consoles, line loss, delayed or absent echo, wrapping, prompts, paging and rejection. Imported profiles and login commands use fixtures | Real IOS, Junos, VRP, other CLIs and boot loaders. Verify prompts, line editing and pacing per device |
 | SSH, certificates and security keys | Loopback SSH, test certificates, software security key, PuTTYgen 0.83 key file interoperability | Physical FIDO2 and PIV keys, external X.509 SSH daemon, PuTTY peer and privileged telnet daemon tests |
@@ -49,6 +49,13 @@ Optional tests read absolute paths from `GP_PUTTYGEN`, `GP_TERRAFORM` and
 real local commands in test directories. Use an isolated test account and
 check the skip list with `go test -v`. An opt-in test that skips supplies no
 evidence about that device or service.
+
+For the system store test use a dedicated account or isolated desktop
+session with a usable credential store. Run
+`GP_KEYRING=1 go test -race -count=1 -run '^TestSystemStore$' ./internal/vault`.
+This exercises creation, reopening, passphrase binding, reset and deletion
+of the test entry. On Linux a private session bus and disposable profile keep
+the test separate from a user's login keyring.
 
 ## What the offline checks see
 

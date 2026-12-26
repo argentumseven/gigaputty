@@ -192,8 +192,8 @@ Import adds definitions and keeps existing IDs when they conflict. It can
 update display preferences. There is no automatic deletion or two-way merge.
 An intervening file change can require a fresh preview. Undo is available
 while you stay on the review page, for up to ten minutes from preview. A new
-preview, vault lock or exit also ends that opportunity. Rollback checks the affected files and refuses to overwrite
-newer changes. Individual file replacements are atomic. A machine failure
+preview, vault lock or exit also ends that opportunity. Rollback checks the
+affected files and refuses to overwrite newer changes. Individual file replacements are atomic. A machine failure
 between files can require restoring a backup. Keep a separate backup before
 bulk imports.
 
