@@ -288,6 +288,9 @@ func (u *UI) saveBar() {
 
 // moveTo puts an element at another place.
 func moveTo[T any](list []T, from, to int) []T {
+	if to < 0 || to >= len(list) {
+		return list
+	}
 	out := slices.Delete(slices.Clone(list), from, from+1)
 	return slices.Insert(out, to, list[from])
 }

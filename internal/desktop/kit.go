@@ -586,7 +586,10 @@ func (f *form) press(b btn, x, y, w, h int) {
 
 // push draws a button with the size it is given.
 func (c canvas) push(id string, b btn, x, y, w, h int, fn func(), dim bool) {
-	if b.why != "" && fn == nil {
+	if b.off {
+		fn = nil
+	}
+	if b.off || b.why != "" && fn == nil {
 		dim = true
 	}
 	over := fn != nil && c.hit(id, x, y, w, h, first(b.why, b.tip), fn)

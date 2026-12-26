@@ -127,6 +127,8 @@ type UI struct {
 	clipPending bool
 	clipWrite   string
 	reader      func(word) // for tests
+	strict      bool       // for tests, faults are not caught
+	faults      int        // pictures in a row that failed
 	saveAt      time.Time
 	saved       string
 	jobs        map[string]job
@@ -257,7 +259,7 @@ func (u *UI) drain() {
 	u.queue = nil
 	u.mu.Unlock()
 	for _, fn := range events {
-		fn()
+		u.try(fn)
 	}
 }
 
@@ -291,6 +293,7 @@ func (u *UI) AskQuit() {
 
 func (u *UI) task(work func() error) {
 	go func() {
+		defer u.rescue()
 		if err := work(); err != nil {
 			u.post(func() { u.problem(err) })
 		}
@@ -299,6 +302,7 @@ func (u *UI) task(work func() error) {
 
 func fetch[T any](u *UI, work func() (T, error), apply func(T)) {
 	go func() {
+		defer u.rescue()
 		v, err := work()
 		u.post(func() {
 			if err != nil {
@@ -313,6 +317,7 @@ func fetch[T any](u *UI, work func() (T, error), apply func(T)) {
 // fetchOr is fetch for one who shows what went wrong.
 func fetchOr[T any](u *UI, work func() (T, error), done func(T, error)) {
 	go func() {
+		defer u.rescue()
 		v, err := work()
 		u.post(func() { done(v, err) })
 	}()
@@ -765,10 +770,7 @@ func (u *UI) closeTab(t *tab) {
 	}
 }
 
-func (u *UI) Layout(gtx layout.Context) {
-	u.frame++
-	u.drain()
-	u.clipboard(gtx)
+func (u *UI) drawAll(gtx layout.Context) {
 	c := canvas{UI: u, gtx: gtx}
 	c.seen = image.Rect(0, 0, c.width(), c.height())
 	under := c
@@ -788,6 +790,13 @@ func (u *UI) Layout(gtx layout.Context) {
 	c.messages()
 	c.popover()
 	c.tooltip()
+}
+
+func (u *UI) Layout(gtx layout.Context) {
+	u.frame++
+	u.drain()
+	u.clipboard(gtx)
+	u.tryDraw(gtx, func() { u.drawAll(gtx) })
 	if u.focus != nil {
 		gtx.Execute(key.FocusCmd{Tag: u.focus})
 		u.focus = nil
@@ -795,14 +804,14 @@ func (u *UI) Layout(gtx layout.Context) {
 	todo := u.next
 	u.next = nil
 	for _, fn := range todo {
-		fn()
+		u.try(fn)
 	}
 	if len(todo) > 0 {
 		gtx.Execute(op.InvalidateCmd{})
 	}
 	if !u.saveAt.IsZero() {
 		if time.Now().After(u.saveAt) {
-			u.save()
+			u.try(u.save)
 		} else {
 			gtx.Execute(op.InvalidateCmd{At: u.saveAt})
 		}
@@ -813,7 +822,7 @@ func (u *UI) Layout(gtx layout.Context) {
 		}
 		if time.Now().After(*at) {
 			*at = time.Time{}
-			fn()
+			u.try(fn)
 		} else {
 			gtx.Execute(op.InvalidateCmd{At: *at})
 		}
