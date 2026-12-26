@@ -352,10 +352,11 @@ func (x *comparing) draw(f *form, d *dialog) {
 	switch {
 	case x.sides[0] == nil || x.sides[1] == nil:
 		empty = "Choose two outputs. Right click in a terminal and Keep the last output to compare remembers one, for a look before and after a change."
-	case x.differ == 0 && !x.bad:
+	case len(x.a) == 0 && len(x.b) == 0:
 		empty = "Both are empty."
+	case x.differ == 0 && !x.bad && x.few:
 		if n := max(len(x.a), len(x.b)); n > 0 {
-			empty = "All " + thousands(n) + " lines are the same" + firstIf(x.spaces || x.pattern != "", ", apart from what is ignored.", ".")
+			empty = plural(n, "The line is the same", "lines are the same") + firstIf(x.spaces || x.pattern != "", ", apart from what is ignored.", ".")
 		}
 	}
 	if empty != "" {
@@ -402,10 +403,10 @@ func (x *comparing) table(k *keep) func(canvas) {
 			if r.fold > 0 {
 				id := k.id + "fold" + digits(r.pair)
 				bg := blend(c.base, c.fg, .05)
-				if c.hit(id, 0, 1, w, h-2, "", func() { x.open[r.pair] = true }) {
+				if c.hit(id, 0, 1, w+10, h-2, "", func() { x.open[r.pair] = true }) {
 					bg = blend(c.base, c.fg, .1)
 				}
-				c.box(0, 1, w, h-2, 0, bg)
+				c.box(0, 1, w+10, h-2, 0, bg)
 				c.small(num+pad, 0, w-num, h, c.sub, thousands(r.fold)+" lines are the same")
 				c.icon("chev", num-18, 8, 10, c.sub)
 				return h

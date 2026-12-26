@@ -539,13 +539,19 @@ func (c canvas) messages() {
 		width := min(460, max(200, right-c.stage.Min.X-24))
 		tw, th := c.measure(n.text, 13, false, width-46)
 		w, h := tw+48, max(th, 19)+20
+		aw := 0
+		if n.act != "" {
+			aw = c.textW(n.act) + 22
+			w += aw + 6
+		}
 		x := right - w
 		y -= h
 		for i := range 6 {
 			c.box(x-i*2, y+5-i, w+i*4, h+i*3, c.radius+i*2, ink{A: 24})
 		}
+		gone := func() { c.UI.toasts = slices.DeleteFunc(c.UI.toasts, func(o note) bool { return o.text == n.text }) }
 		over := c.hit("toast"+n.text, x, y, w, h, "", func() {
-			c.UI.toasts = slices.DeleteFunc(c.UI.toasts, func(o note) bool { return o == n })
+			gone()
 		})
 		bg := c.panel
 		if over {
@@ -557,7 +563,13 @@ func (c canvas) messages() {
 			col = c.palette.bad
 		}
 		c.dot(x+17, y+h/2, 4, col)
-		c.para(x+31, y+10, w-42, 13, c.fg, n.text, false)
+		c.para(x+31, y+10, tw+6, 13, c.fg, n.text, false)
+		if n.act != "" {
+			ax := x + w - aw - 8
+			on := c.hit("act"+n.text, ax, y+h/2-13, aw, 26, "", func() { gone(); n.run() })
+			c.outline(ax, y+h/2-13, aw, 26, min(c.radius, 6), firstInk(on, c.active, bg), c.border)
+			c.label(ax+11, y+h/2-13, aw-20, 26, 13, c.accent, n.act, font.Medium)
+		}
 		y -= 8
 	}
 }

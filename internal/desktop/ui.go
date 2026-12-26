@@ -151,6 +151,8 @@ type note struct {
 	text string
 	bad  bool
 	till time.Time
+	act  string // a button beside the text
+	run  func()
 }
 
 type job struct {
@@ -349,8 +351,15 @@ func (u *UI) say(s string, bad bool) {
 	if bad {
 		life = 9 * time.Second
 	}
-	u.toasts = append(u.toasts, note{s, bad, time.Now().Add(life)})
+	u.toasts = append(u.toasts, note{text: s, bad: bad, till: time.Now().Add(life)})
 	u.wake()
+}
+
+// undo says what was done, with a button that takes it back.
+func (u *UI) undo(s string, run func()) {
+	u.say(s, false)
+	n := &u.toasts[len(u.toasts)-1]
+	n.act, n.run, n.till = "Undo", run, time.Now().Add(9*time.Second)
 }
 
 func (u *UI) changed() {

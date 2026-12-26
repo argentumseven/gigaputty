@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -87,6 +88,7 @@ func (u *UI) top() *dialog {
 func (d *dialog) next() { d.tall, d.placed = 0, false; d.step++ }
 
 func (u *UI) show(title string) *dialog {
+	u.toasts = slices.DeleteFunc(u.toasts, func(n note) bool { return n.act != "" }) // what they take back may be changed there
 	d := &dialog{title: title, k: newKeep(), width: 460, private: true}
 	u.closePopover()
 	u.modal = append(u.modal, d)
@@ -210,13 +212,23 @@ func (u *UI) confirm(title, text, accept string, fn func()) *dialog {
 func (u *UI) confirmDanger(title, text, accept string, fn func()) *dialog {
 	d := u.confirm(title, text, accept, fn)
 	d.danger = true
+	if accept == "Discard" {
+		d.no = "Keep editing"
+	}
 	return d
 }
 
 func (u *UI) askText(title, label, value string, fn func(string)) *dialog {
 	d := u.show(title)
 	d.body = func(f *form) { f.text(label, &value) }
-	d.ok("OK", func() error { v := strings.TrimSpace(value); u.later(func() { fn(v) }); return nil })
+	verb := "OK"
+	for start, v := range map[string]string{"New ": "Create", "Rename ": "Rename", "Copy ": "Copy"} {
+		if strings.HasPrefix(title, start) {
+			verb = v
+		}
+	}
+	d.ready = func() string { return firstIf(strings.TrimSpace(value) == "", "Enter a name", "") }
+	d.ok(verb, func() error { v := strings.TrimSpace(value); u.later(func() { fn(v) }); return nil })
 	return d
 }
 

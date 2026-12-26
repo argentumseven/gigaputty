@@ -255,6 +255,22 @@ func (u *UI) changeBar(b *model.ButtonBar, list []model.Button, at int) {
 	u.wake()
 }
 
+func (u *UI) dropButton(b *model.ButtonBar, list []model.Button, i int) {
+	id, v := b.ID, list[i]
+	u.changeBar(b, slices.Delete(slices.Clone(list), i, i+1), max(0, i-1))
+	u.undo(first(v.Label, "The button")+" is removed from "+b.Name, func() {
+		for k := range u.state.Bars {
+			if now := &u.state.Bars[k]; now.ID == id {
+				if u.barDraft != nil && u.barDraft.ID == id {
+					now = u.barDraft
+				}
+				at := min(i, len(now.Buttons))
+				u.changeBar(now, slices.Insert(slices.Clone(now.Buttons), at, v), at)
+			}
+		}
+	})
+}
+
 func (u *UI) saveBar() {
 	d := u.barDraft
 	u.barSave = time.Time{}
@@ -503,7 +519,7 @@ func (u *UI) buttonMenu(bar *model.ButtonBar, i int) {
 	u.openMenu(
 		entry{name: "Edit…", icon: "edit", run: func() { u.editBar(bar.ID, b.ID) }},
 		entry{name: "Duplicate", icon: "copy", run: func() { u.changeBar(bar, slices.Insert(slices.Clone(list), i+1, copied), i+1) }},
-		entry{name: "Remove", icon: "trash", danger: true, run: func() { u.changeBar(bar, slices.Delete(slices.Clone(list), i, i+1), max(0, i-1)) }},
+		entry{name: "Remove", icon: "trash", danger: true, run: func() { u.dropButton(bar, list, i) }},
 		ruleLine,
 		entry{name: "Add a button here…", icon: "plus", run: func() {
 			d := clone(*bar)
@@ -554,7 +570,7 @@ func (c canvas) barTools(bar *model.ButtonBar, w int) {
 			n.ID, n.Hotkey, n.Label = "", "", b.Label+" copy"
 			c.changeBar(bar, slices.Insert(slices.Clone(list), i+1, n), i+1)
 		}})
-		put(btn{name: "Remove", fn: func() { c.changeBar(bar, slices.Delete(slices.Clone(list), i, i+1), max(0, i-1)) }})
+		put(btn{name: "Remove", fn: func() { c.dropButton(bar, list, i) }})
 	}
 	right := w - 9 - 96
 	if x < right-50 {

@@ -7,11 +7,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/widget"
 
 	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/model"
@@ -205,12 +207,23 @@ func (s *filesState) name(x *fileSide) string {
 func (s *filesState) rename(name string) {
 	u := s.ui
 	from := s.join(&s.there, name)
-	u.askText("Rename "+name, "New name", name, func(v string) {
+	d := u.askText("Rename "+name, "New name", name, func(v string) {
 		if v != "" && v != name {
 			to := s.join(&s.there, v)
 			s.change(func() error { return u.a.RenameRemote(s.t.info.ID, from, to) })
 		}
 	})
+	if stem := strings.TrimSuffix(name, path.Ext(name)); stem != "" && stem != name {
+		body, once := d.body, sync.Once{}
+		d.body = func(f *form) { // typing replaces the name and leaves its ending
+			body(f)
+			once.Do(func() {
+				if ed, ok := f.k.auto.(*widget.Editor); ok {
+					ed.SetCaret(len([]rune(stem)), 0)
+				}
+			})
+		}
+	}
 }
 
 func (s *filesState) remove() {
@@ -222,7 +235,15 @@ func (s *filesState) remove() {
 	if len(list) > 1 {
 		what = digits(len(list)) + " entries"
 	}
-	u.confirmDanger("Delete "+what+"?", "On "+s.t.title()+". Folders are deleted with everything in them. It cannot be undone.", "Delete", func() {
+	folder := slices.ContainsFunc(list, func(p string) bool { e := s.entry(&s.there, path.Base(p)); return e != nil && e.Dir })
+	text := "It is on " + s.t.title() + " and cannot be brought back."
+	if len(list) > 1 {
+		text = "They are on " + s.t.title() + " and cannot be brought back."
+	}
+	if folder {
+		text += firstIf(len(list) == 1, " Everything in this folder is deleted too.", " Everything in the folders is deleted too.")
+	}
+	u.confirmDanger("Delete "+what+"?", text, "Delete", func() {
 		s.change(func() error { return u.a.DeleteRemote(s.t.info.ID, list) })
 	})
 }
@@ -301,7 +322,7 @@ func (s *filesState) edit(name string) {
 				f.indents(b.ed, "\t")
 			}
 			f.area("", &text, max(200, min(560, f.room-60)))
-			note := many(strings.Count(text, "\n")+1, "line", "lines")
+			note := many(strings.Count(strings.TrimSuffix(text, "\n"), "\n")+1, "line", "lines")
 			if windows {
 				note += ", with the line breaks of Windows, which it keeps"
 			}
@@ -766,7 +787,11 @@ func (c canvas) transferRow(k *keep, j job, w int) int {
 	}
 	tw, _ := c.measure(word, 12, false, 0)
 	tw = min(tw, (w-2*pad)*6/10)
-	c.touch(f.id("job"), 0, 0, w, 28, j.Name+firstIf(j.Error != "", "\n"+j.Error, ""), touch{plain: true, quiet: true, menu: func() {
+	tip := ""
+	if full, _ := c.measure(j.Name, 13, false, 0); full > w-2*pad-tw-12 || j.Error != "" {
+		tip = j.Name + firstIf(j.Error != "", "\n"+j.Error, "")
+	}
+	c.touch(f.id("job"), 0, 0, w, 28, tip, touch{plain: true, quiet: true, menu: func() {
 		u.openMenu(entry{name: "Copy the message", icon: "copy", off: j.Error == "", run: func() { u.copy(j.Error) }}, entry{name: "Clear this list", icon: "trash", run: func() { u.past = nil }})
 	}})
 	c.text(pad, 2, w-2*pad-tw-12, 26, c.fg, j.Name)
