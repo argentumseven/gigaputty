@@ -44,9 +44,18 @@ func (a *App) DeleteRequest(id string) error {
 	return a.changed("automation", a.editSecrets(removeSecrets(requestKey(id)), nil, func() error { return a.store.DeleteRequest(id) }))
 }
 
+// noBody tells whether the body of a request is not sent. It may still have the
+// one that it had with another method.
+func noBody(r *model.Request) bool {
+	return r.Method == http.MethodGet || r.Method == http.MethodHead
+}
+
 // parts are the texts of a request that may contain tags.
 func parts(r *model.Request) []string {
-	list := []string{r.URL, r.Body}
+	list := []string{r.URL}
+	if !noBody(r) {
+		list = append(list, r.Body)
+	}
 	for _, h := range r.Headers {
 		list = append(list, h.Value)
 	}
@@ -128,7 +137,7 @@ func render(ctx context.Context, r *model.Request, env macro.Env, answers map[st
 		return nil, "", errors.New(address + " is no web address")
 	}
 	body := ""
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+	if !noBody(r) {
 		start := strings.TrimSpace(r.Body)
 		isJSON := strings.HasPrefix(start, "{") || strings.HasPrefix(start, "[")
 		escape := func(s string) string { return s }

@@ -558,7 +558,7 @@ func (b *workbench) changes(c canvas, r *automation.Report, x, y, width, h int) 
 		if now.State == "failed" || now.State == "not made" {
 			state = planned(*now) + firstIf(now.State == "failed", ", failed", ", not made")
 		}
-		if now.Seconds != nil {
+		if now.Seconds != nil && *now.Seconds >= 1 {
 			state += fmt.Sprintf(", after %.0f s", *now.Seconds)
 		}
 		if now.ID != "" {

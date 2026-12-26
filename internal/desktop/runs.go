@@ -765,9 +765,11 @@ func (b *workbench) runView(c canvas, w *automationWindow, x *app.ConnectionView
 		at -= total
 		v := view
 		f.segAt("view", at, y-1, 0, &v, pages)
-		if v != view {
-			b.view = v
-		}
+		f.later(func() {
+			if v != view {
+				b.view = v
+			}
+		})
 		at -= 7
 	}
 	if watching {
@@ -852,8 +854,8 @@ func (b *workbench) runView(c canvas, w *automationWindow, x *app.ConnectionView
 
 func pastLabel(p *automation.Past, server bool) string {
 	kind := p.Kind
-	if strings.Contains(strings.ToLower(p.Text), kind) {
-		kind = ""
+	if len(kind) > 4 && strings.HasPrefix(strings.ToLower(p.Text), kind[:4]) || strings.Contains(strings.ToLower(p.Text), kind) {
+		kind = "" // "Applied" says it
 	}
 	l := []string{first(ago(p.At), "not started"), kind, p.Text}
 	if p.By != "" {

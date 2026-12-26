@@ -460,11 +460,11 @@ func (e *linkEditor) look(w *automationWindow, fresh bool) {
 }
 
 func (e *linkEditor) filters() string {
-	var out []string
+	out := digits(len(e.x.Fills)) // one without conditions is something else than none
 	for _, v := range e.x.Fills {
-		out = append(out, v.Filter)
+		out += "\n" + v.Filter
 	}
-	return strings.Join(out, "\n")
+	return out
 }
 
 func (e *linkEditor) folders(f *form, w *automationWindow, v *app.ConnectionView) {
@@ -589,7 +589,7 @@ func (e *linkEditor) fill(f *form, w *automationWindow, i int) {
 	f.press(b, f.x, y, bw, 29)
 	say := "Read the list of devices below to choose from what is there."
 	if e.found != nil {
-		say = "Finds nothing yet"
+		say = firstIf(e.asking || e.filters() != e.looked, "", "Finds nothing")
 		if i < len(e.found.Samples) && len(e.found.Samples[i]) > 0 {
 			say = "Finds " + strings.Join(e.found.Samples[i], ", ") + firstIf(len(e.found.Samples[i]) == 5, " …", "")
 		}

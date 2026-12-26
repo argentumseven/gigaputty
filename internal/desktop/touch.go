@@ -173,13 +173,14 @@ func (c canvas) touch(id string, x, y, w, h int, tip string, t touch) bool {
 	if a.focus && c.gtx.Focused(a) {
 		c.ringAt(x, y, w, h)
 	}
-	if a.hover && tip != "" && !a.drag {
+	hover := a.hover && c.gtx.Enabled() // not below a dialog
+	if hover && tip != "" && !a.drag {
 		if c.tipID != id {
 			c.tipID, c.tipSince = id, c.gtx.Now
 		}
 		c.tipSeen, c.tipText, c.tipPlace = c.frame, tip, place
 	}
-	return a.hover && !t.quiet
+	return hover && !t.quiet
 }
 
 // ringAt shows what has the keyboard.

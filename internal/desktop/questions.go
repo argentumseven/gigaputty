@@ -180,6 +180,9 @@ func (u *UI) ask(m map[string]any) {
 		}
 		d.body = func(f *form) {
 			for i, x := range list {
+				if len(list) == 1 {
+					x.Label = "" // the title says it
+				}
 				if len(x.Choices) > 0 {
 					var opts []option
 					for _, c := range x.Choices {

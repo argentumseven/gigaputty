@@ -73,7 +73,11 @@ func (l *loader[T]) load(u *UI, key string, fn func() (T, error)) {
 	}()
 }
 
-func (l *loader[T]) again() { l.done, l.busy = false, false }
+// again loads it once more. What is still on its way does not count any more.
+func (l *loader[T]) again() {
+	l.seq++
+	l.done, l.busy = false, false
+}
 
 // renew is for what must not be shown any more until it is loaded again.
 func (l *loader[T]) renew() {
@@ -284,7 +288,7 @@ func (w *automationWindow) nav(c canvas, width, h int) {
 		c.box(10, y, width-24, 1, 0, c.border)
 		y += 10
 		n := len(u.auto.Requests)
-		item("requests", "Web requests", firstIf(n > 0, many(n, "request", "requests")+" to use in buttons", "Any HTTP API behind a button"), "", "link")
+		item("requests", "Web requests", firstIf(n > 0, capital(many(n, "request", "requests"))+", also for buttons", "Any HTTP API behind a button"), "", "link")
 		api := u.auto.API
 		text, state := "Local API, off", ""
 		if api.On {
@@ -359,11 +363,13 @@ func (a *automationWindow) head(c canvas, w int, title, sub string, warn bool, l
 		y = 32 + max(sh, 16) + 8
 	}
 	if len(pages) > 0 {
-		page := a.page
+		page := first(a.page, "work")
 		at += f.segAt("page", at, y-1, 0, &page, pages) + 8
-		if page != a.page {
-			a.goTo(a.at, page)
-		}
+		f.later(func() {
+			if page != a.page {
+				a.goTo(a.at, page)
+			}
+		})
 	}
 	for _, b := range list {
 		bw := f.widthOf(b)
@@ -564,7 +570,7 @@ func (f *form) quote(id, s string) {
 func (w *automationWindow) activity(c canvas, width, h int) {
 	u, k := w.u, w.keep("page")
 	w.log.load(u, "log", func() ([]app.Activity, error) { return u.a.ActivityLog(1000) })
-	top := w.head(c, width, "Activity log", "What was done with other tools, and what programs did here. Tokens and passwords from the vault are never in it.", false)
+	top := w.head(c, width, "Activity log", "What was done with other tools, and what programs did here. Names, addresses and values are left out of it, as they could tell something secret.", false)
 	var list []app.Activity
 	for _, a := range w.log.value {
 		if w.find == "" || strings.Contains(strings.ToLower(a.Source+" "+a.What+" "+a.Target+" "+a.Result), strings.ToLower(w.find)) {
@@ -578,6 +584,21 @@ func (w *automationWindow) activity(c canvas, width, h int) {
 			return
 		}
 		none := firstIf(w.log.busy && !w.log.done, "Loading…", firstIf(w.find != "", "Nothing found.", "Nothing has happened yet."))
+		cols := []col{
+			{name: "When", w: 100, fr: .6, dim: true, text: func(i int) string { return when(list[i].Time) }, by: func(i, j int) int { return list[i].Time.Compare(list[j].Time) }},
+			{name: "What", w: 60, fr: 1.4, text: func(i int) string { return list[i].What }, by: byText(func(i int) string { return list[i].What })},
+			{name: "By", w: 60, fr: 1, text: func(i int) string { return list[i].Source }, by: byText(func(i int) string { return list[i].Source })},
+			{name: "Result", w: 60, fr: 1, dim: true, text: func(i int) string { return first(list[i].Result, "Done") }, by: byText(func(i int) string { return list[i].Result }), ink: func(i int) ink {
+				if list[i].Failed {
+					return u.palette.bad
+				}
+				return ink{}
+			}},
+		}
+		// Older versions noted that too.
+		if slices.ContainsFunc(list, func(a app.Activity) bool { return a.Target != "" }) {
+			cols = slices.Insert(cols, 3, col{name: "Where", w: 60, fr: 1.2, text: func(i int) string { return list[i].Target }, by: byText(func(i int) string { return list[i].Target })})
+		}
 		f.table("log", len(list), table{height: f.rest(200), fill: true, none: none, sort: sorting{col: -1}, tip: func(i int) string {
 			a := list[i]
 			return a.Time.Local().Format("Jan 2, 2006, 15:04:05") + "\n" + strings.Trim(a.Target+"\n"+a.Result, "\n")
@@ -587,16 +608,7 @@ func (w *automationWindow) activity(c canvas, width, h int) {
 				u.copy(strings.Join([]string{a.Time.Local().Format(time.DateTime), a.Source, a.What, a.Target, a.Result}, "\t"))
 			}})
 		}},
-			col{name: "When", w: 100, dim: true, text: func(i int) string { return when(list[i].Time) }, by: func(i, j int) int { return list[i].Time.Compare(list[j].Time) }},
-			col{name: "With", w: 60, fr: .8, text: func(i int) string { return list[i].Source }, by: byText(func(i int) string { return list[i].Source })},
-			col{name: "What", w: 60, fr: 1, text: func(i int) string { return list[i].What }, by: byText(func(i int) string { return list[i].What })},
-			col{name: "Where", w: 60, fr: 1.2, text: func(i int) string { return list[i].Target }, by: byText(func(i int) string { return list[i].Target })},
-			col{name: "Result", w: 60, fr: 1, dim: true, text: func(i int) string { return list[i].Result }, ink: func(i int) ink {
-				if list[i].Failed {
-					return u.palette.bad
-				}
-				return ink{}
-			}})
+			cols...)
 	})
 }
 
