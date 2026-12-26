@@ -26,6 +26,7 @@ try {
   const problems = [];
   const sent = new Map(), acked = new Map(), tail = new Map();
   const macros = [];
+  const networkActions = [];
   const add = (counts, tab, n) => counts.set(tab, (counts.get(tab) ?? 0) + n);
   page.on('pageerror', (e) => problems.push(e.message));
   page.on('websocket', (ws) => {
@@ -48,6 +49,7 @@ try {
     }
     if (target.pathname === '/rpc') {
       const rpc = JSON.parse(req.postData());
+      if (['CheckConnection', 'Explore', 'Refresh', 'Start'].includes(rpc.method)) networkActions.push(rpc.method);
       if (rpc.method === 'RunMacroAt') macros.push(rpc.args);
       if (rpc.method === 'Ack') add(acked, rpc.args[0], rpc.args[1]);
     }
@@ -56,8 +58,30 @@ try {
   page.setDefaultTimeout(9000);
   await page.goto(url.href);
   await page.locator('.launch').first().waitFor();
-  await sleep(11000); // includes the first inventory timer, with no sources configured
+  // Simulate reopening a moved workspace. Both the first inventory timer
+  // and opening the Automation dialog must leave the network alone.
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ restoreTabs: true }));
+  writeFileSync(join(dir, 'state.json'), JSON.stringify({ open: {
+    at: 0, spaces: [{ name: 'Saved', root: { kind: 'leaf', id: 'pane', tabs: ['old'], active: 'old' }, focus: 'old' }],
+    tabs: { old: { protocol: 'ssh', host: '192.0.2.5', port: 22 } },
+  } }));
+  writeFileSync(join(dir, 'automation.json'), JSON.stringify({ connections: [{
+    id: 'saved', kind: 'netbox', name: 'Saved inventory', url: 'https://inventory.invalid', refreshMin: 15, fills: [{ folder: 'Devices', filter: '' }],
+  }] }));
+  await page.reload();
+  const restored = page.getByRole('status').filter({ hasText: 'Restored offline' });
+  await restored.getByRole('button', { name: /connect/i }).waitFor();
   const tools = page.getByRole('navigation', { name: 'Tools' });
+  await tools.getByRole('button', { name: 'Automation' }).click();
+  const automation = page.getByRole('dialog', { name: 'Automation' });
+  await automation.getByRole('button', { name: 'Preview live inventory' }).waitFor();
+  assert.equal(await automation.getByRole('switch', { name: /Run scheduled refreshes/ }).getAttribute('aria-checked'), 'false');
+  await sleep(11000);
+  assert.deepEqual(networkActions, []);
+  await automation.getByRole('button', { name: 'Close', exact: true }).click();
+  await restored.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.locator('.launch').first().waitFor();
+  console.log('Saved session and scheduled inventory stayed offline');
   await tools.getByRole('button', { name: 'Settings' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Layout and tools' }).click();

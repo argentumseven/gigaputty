@@ -13,7 +13,7 @@ export interface Attribute { name: string; values: string[] | null; }
 export interface AuthorityOptions { system?: boolean; lists?: string; needList?: boolean; }
 export interface AutomationAttribute { name: string; before?: string; after?: string; secret?: boolean; unknown?: boolean; }
 export interface AutomationQuestion { variable: string; label: string; about?: string; kind: string; choices?: string[]; default?: string; required?: boolean; password?: boolean; }
-export interface AutomationView { connections: ConnectionView[] | null; requests: RequestView[] | null; api: APIView; wsl: boolean; problem?: string; }
+export interface AutomationView { schedules: boolean; connections: ConnectionView[] | null; requests: RequestView[] | null; api: APIView; wsl: boolean; problem?: string; }
 export interface Button { id: string; label: string; tooltip?: string; color?: string; action: string; value: string; target?: string; hotkey?: string; ask?: string; confirm?: boolean; }
 export interface ButtonBar { id: string; name: string; group?: string; builtin?: boolean; buttons: Button[] | null; }
 export interface Change { address: string; action: string; state: string; id?: string; seconds?: number; attributes?: AutomationAttribute[]; problems?: Problem[]; }
@@ -238,6 +238,7 @@ export const api = {
   ResetLibraries: () => call<void>('ResetLibraries', []),
   ResetRuleSet: (id: string) => call<void>('ResetRuleSet', [id]),
   Resize: (tab: string, cols: number, rows: number) => call<void>('Resize', [tab, cols, rows]),
+  RestoreTab: (id: string, s: Session | null) => call<TabInfo>('RestoreTab', [id, s]),
   RevocationLists: (path: string) => call<RevocationList[]>('RevocationLists', [path]),
   RuleSets: () => call<RuleSets>('RuleSets', []),
   Rules: (refs: Ref[]) => call<Rule[]>('Rules', [refs]),
@@ -272,6 +273,7 @@ export const api = {
   SendRequest: (id: string, tab: string) => call<Answer | null>('SendRequest', [id, tab]),
   SerialPorts: () => call<SerialPort[]>('SerialPorts', []),
   Servers: () => call<ServerView>('Servers', []),
+  SetInventorySchedules: (on: boolean) => call<void>('SetInventorySchedules', [on]),
   SetLocalAPI: (c: APIChange) => call<void>('SetLocalAPI', [c]),
   SetPaletteColor: (name: string, dark: string, light: string) => call<void>('SetPaletteColor', [name, dark, light]),
   SetUIState: (key: string, v: unknown) => call<void>('SetUIState', [key, v]),

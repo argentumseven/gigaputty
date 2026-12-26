@@ -430,7 +430,7 @@ async function restore(m: Memory) {
   for (const [old, what] of Object.entries(m.tabs ?? {})) {
     const safe = typeof what === 'string' ? what : workspaceSession(what);
     if (!safe) continue;
-    const t = await (typeof safe === 'string' ? api.NewTab(safe, null) : api.NewTab('', safe)).catch(() => null); // deleted meanwhile
+    const t = await (typeof safe === 'string' ? api.RestoreTab(safe, null) : api.RestoreTab('', safe)).catch(() => null); // deleted meanwhile
     if (t) (ids[old] = t.id, tabs[t.id] = t);
   }
   const spaces = m.spaces.map((w, i): Workspace => {

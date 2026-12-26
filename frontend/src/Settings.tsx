@@ -41,7 +41,7 @@ export function SettingsDialog({ first }: { first: string }) {
     : put({ keepLogDays: n || undefined }));
   const log = (p: Partial<Values['logging']>) => put({ logging: { ...v.logging, ...p } });
   return (
-    <Modal title="Settings" width={920} onClose={() => set({ dialog: null })} foot={<><span className="g cut" title={cfg.dir} style={{ flex: 1 }}>GigaPuTTY {cfg.version}. Everything is kept in {cfg.dir}{cfg.policy.off?.length ? <span title={`${cfg.policy.source}\n${cfg.policy.off.join('\n')}`}>. Your administrator has turned off {cfg.policy.off.length === 1 ? 'one feature' : `${cfg.policy.off.length} features`}</span> : null}</span><Btn pri onClick={() => set({ dialog: null })}>Done</Btn></>}>
+    <Modal title="Settings" width={920} onClose={() => set({ dialog: null })} foot={<><span className="g cut" title={cfg.dir} style={{ flex: 1 }}>GigaPuTTY {cfg.version}. Profile in {cfg.dir}{cfg.policy.off?.length ? <span title={`${cfg.policy.source}\n${cfg.policy.off.join('\n')}`}>. Your administrator has turned off {cfg.policy.off.length === 1 ? 'one feature' : `${cfg.policy.off.length} features`}</span> : null}</span><Btn pri onClick={() => set({ dialog: null })}>Done</Btn></>}>
       <div className="pages">
         <nav aria-label="Settings">{pages.map((p, i) => (p ? <button type="button" key={p[0]} className={'nav' + (page === p[0] ? ' y' : '')} aria-current={page === p[0]} onClick={() => setPage(p[0])}><Ic n={p[2]} s={14} />{p[1]}</button> : <div key={i} className="rule" />))}</nav>
         <div className="page" key={page}>
@@ -78,7 +78,7 @@ export function SettingsDialog({ first }: { first: string }) {
               <Field label="Font of the window" style={{ flex: '0 1 300px' }}><Select label="Font of the window" value={look.font ?? ''} options={windowFonts.map(([id, name, css]) => [id, name, { look: { fontFamily: css } }])} onChange={(font) => set({ look: { ...look, font } })} /></Field>
             </Row>
             <Switch on={v.overAnsi} onChange={(overAnsi) => put({ overAnsi })}>Highlight text that the server colored itself, too</Switch>
-            <Switch on={v.restoreTabs} onChange={(restoreTabs) => put({ restoreTabs })}>Open the sessions and workspaces of last time when the program starts. Each connects when it is first shown</Switch>
+            <Switch on={v.restoreTabs} onChange={(restoreTabs) => put({ restoreTabs })}>Restore tabs and workspaces offline at startup. Select Connect in each tab when ready</Switch>
           </>}
           {page === 'mouse' && <>
             <Row>
@@ -419,8 +419,9 @@ function Guide() {
     <Head>Privacy and storage</Head>
     <span>Private tabs skip saving credentials, logs, command history, recent connections and restore. Selected shared logins and SSH keys can still use existing credentials. Scrollback is still visible. Host trust decisions, explicit exports, scripts, remote history, clipboard and OS records can outlive a tab. Use Settings → Storage for retention and cleanup.</span>
     <Head>Move between computers</Head>
+    <span>Close GigaPuTTY and move the whole folder, including gigaputty-data. When changing platforms, take just the profile to a fresh copy for that platform. A passphrase-only vault travels with it. System keys, external files and installed tools may be tied to the old computer.</span>
     <span>Use Import sessions for OpenSSH, SecureCRT or PuTTY. Review proxies, jump hosts, key paths and legacy algorithms before connecting. Encrypted sync offers manual preview and undo. It cannot recover a lost passphrase.</span>
     <Head>Tools and trust</Head>
-    <span>Use Alt+X to search commands, workspaces, snippets and sessions. Review macros, sign-in steps and output triggers before enabling them. Run only trusted scripts. Inventory polling, local API access and file servers are separate choices. Your administrator can turn features off.</span>
+    <span>Use Alt+X to search commands, workspaces, snippets and sessions. Review macros, sign-in steps and output triggers before enabling them. Run only trusted scripts. Scheduled inventory refreshes start paused. Enable them in Automation for this run. Local API access and file servers are separate choices. Your administrator can turn features off.</span>
   </>;
 }

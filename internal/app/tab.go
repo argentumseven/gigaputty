@@ -168,6 +168,16 @@ func (a *App) tab(id string) (*Tab, error) {
 // NewTab prepares a terminal for a saved session, or for s when id is empty.
 // It connects once Start is called.
 func (a *App) NewTab(id string, s *model.Session) (TabInfo, error) {
+	return a.prepareTab(id, s, false)
+}
+
+// RestoreTab restores a workspace without connecting from a different
+// computer or network. A normal Connect action starts the session.
+func (a *App) RestoreTab(id string, s *model.Session) (TabInfo, error) {
+	return a.prepareTab(id, s, true)
+}
+
+func (a *App) prepareTab(id string, s *model.Session, restored bool) (TabInfo, error) {
 	if id != "" {
 		found, err := a.session(id)
 		if err != nil {
@@ -178,7 +188,7 @@ func (a *App) NewTab(id string, s *model.Session) (TabInfo, error) {
 	if s == nil {
 		return TabInfo{}, errors.New("no session given")
 	}
-	return a.newTab(*s, nil, false)
+	return a.makeTab(*s, nil, false, restored)
 }
 
 // ConnectOnce keeps entered passwords scoped to one tab, including reconnects.
@@ -196,7 +206,14 @@ func (a *App) ConnectOnce(s model.Session, p Passwords, privateTab bool) (TabInf
 }
 
 func (a *App) newTab(s model.Session, p *Passwords, private bool) (TabInfo, error) {
+	return a.makeTab(s, p, private, false)
+}
+
+func (a *App) makeTab(s model.Session, p *Passwords, private, restored bool) (TabInfo, error) {
 	t := &Tab{ID: store.NewID(), app: a, session: s, temporary: p != nil, private: private, run: store.NewID(), state: "new", cols: 80, rows: 24}
+	if restored {
+		t.state, t.status = "closed", "Restored offline"
+	}
 	if p != nil {
 		for k, v := range passwordChanges(&s, *p) {
 			if v != nil {

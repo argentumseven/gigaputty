@@ -26,11 +26,12 @@ import (
 type links struct {
 	http *http.Client
 
-	mu     sync.Mutex
-	open   map[string]*link
-	health map[string]Health
-	tried  map[string]time.Time // last refresh by itself
-	logins map[string]fetchedLogin
+	mu        sync.Mutex
+	open      map[string]*link
+	health    map[string]Health
+	tried     map[string]time.Time // last refresh by itself
+	schedules bool                 // this process only. A portable profile can move between networks.
+	logins    map[string]fetchedLogin
 
 	trust   sync.Mutex // one question about a certificate at a time
 	trusted map[string]time.Time
@@ -331,6 +332,7 @@ type RequestView struct {
 
 // AutomationView is everything the Automation window needs at the start.
 type AutomationView struct {
+	Schedules   bool             `json:"schedules"`
 	Connections []ConnectionView `json:"connections"`
 	Requests    []RequestView    `json:"requests"`
 	API         APIView          `json:"api"`
@@ -347,6 +349,7 @@ func (a *App) Automation() AutomationView {
 	found := a.store.FoundAt()
 	a.links.mu.Lock()
 	defer a.links.mu.Unlock()
+	out.Schedules = a.links.schedules
 	for _, c := range v.Connections {
 		f := found[c.ID]
 		x := ConnectionView{Connection: c, Secret: a.vault.Has(secretKey(c.ID)), Health: a.links.health[c.ID], Found: len(f.Sessions), Looked: f.At, Counts: make([]int, len(c.Fills))}
@@ -690,8 +693,31 @@ func sessionOf(l *link, h *automation.Host, f *model.Fill) model.Session {
 	return s
 }
 
+// SetInventorySchedules allows already configured intervals to run until
+// the program exits. Loading a profile alone never grants that permission.
+func (a *App) SetInventorySchedules(on bool) error {
+	if on {
+		if err := a.allowed("automation"); err != nil {
+			return err
+		}
+	}
+	a.links.mu.Lock()
+	a.links.schedules = on
+	a.links.mu.Unlock()
+	if on {
+		go a.refreshDue()
+	}
+	return a.changed("automation", nil)
+}
+
 // refreshDue looks again where that is due, without asking anything.
 func (a *App) refreshDue() {
+	a.links.mu.Lock()
+	on := a.links.schedules
+	a.links.mu.Unlock()
+	if !on {
+		return
+	}
 	v, err := a.store.Automation()
 	if err != nil {
 		return
@@ -703,7 +729,7 @@ func (a *App) refreshDue() {
 		}
 		every := time.Duration(c.RefreshMin) * time.Minute
 		a.links.mu.Lock()
-		due := time.Since(found[c.ID].At) >= every && time.Since(a.links.tried[c.ID]) >= min(every, 15*time.Minute)
+		due := a.links.schedules && time.Since(found[c.ID].At) >= every && time.Since(a.links.tried[c.ID]) >= min(every, 15*time.Minute)
 		if due {
 			a.links.tried[c.ID] = time.Now()
 		}

@@ -15,7 +15,7 @@ export const kinds: Record<string, { name: string; about: string; sub: string; u
   proxmox: { name: 'Proxmox', about: 'Virtual machines and containers become sessions', sub: 'Sessions built from machines and kept up to date', url: 'https://pve-01.example.net:8006' },
   vault: { name: 'Vault', about: 'Passwords and signed SSH certificates when a session connects', sub: 'Credentials fetched at connect time, never written to disk', url: 'https://vault.example.net:8200' },
 };
-export const blankConnection = (kind: string, wsl: boolean): Connection => ({ id: '', kind, name: kinds[kind].name, url: '', on: kind === 'ansible' && wsl ? 'wsl' : '', refreshMin: ['netbox', 'aws', 'proxmox'].includes(kind) ? 60 : 0 });
+export const blankConnection = (kind: string, wsl: boolean): Connection => ({ id: '', kind, name: kinds[kind].name, url: '', on: kind === 'ansible' && wsl ? 'wsl' : '', refreshMin: 0 });
 
 type Up = (p: Partial<Connection>) => void;
 const wide = { flex: '1 1 210px' } as const;
@@ -74,11 +74,11 @@ const addresses: Record<string, [string, string][]> = {
 };
 const four = '1.2fr 1.5fr 84px 1fr 26px';
 
-function Folders({ x, up, id, known, health }: { x: Connection; up: Up; id: string; known: number[]; health: string }) {
+function Folders({ x, up, id, known }: { x: Connection; up: Up; id: string; known: number[] }) {
   const s = useApp((y) => y);
   const [open, setOpen] = useState(-1);
   const [e, setE] = useState<Explored | null>(null);
-  const [state, setState] = useState(id ? 'Reading the list of devices…' : '');
+  const [state, setState] = useState('');
   const fills = x.fills ?? [];
   const wanted = fills.map((f) => f.filter).join('\n');
   const look = (fresh: boolean) => {
@@ -86,10 +86,12 @@ function Folders({ x, up, id, known, health }: { x: Connection; up: Up; id: stri
     return api.Explore(id, fills, fresh).then((r) => (setE(r), setState('')), (err: Error) => setState(err.message));
   };
   useEffect(() => {
-    if (!id) return;
-    const t = window.setTimeout(() => void look(false), e ? 250 : 0);
+    // Previewing a live inventory is an explicit action. Once loaded, update
+    // the matches while editing its filters.
+    if (!e) return;
+    const t = window.setTimeout(() => void look(false), 250);
     return () => window.clearTimeout(t);
-  }, [id, wanted, health]);
+  }, [id, wanted]);
   const edit = (i: number, p: Partial<Fill>) => up({ fills: fills.map((f, k) => (k === i ? { ...f, ...p } : f)) });
   const move = (i: number, by: number) => {
     const l = [...fills];
@@ -116,7 +118,9 @@ function Folders({ x, up, id, known, health }: { x: Connection; up: Up; id: stri
       <div style={{ padding: '12px 14px', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <Btn icon="plus" onClick={() => (up({ fills: [...fills, { folder: x.name, filter: '' }] }), setOpen(fills.length))}>Folder</Btn>
         <span className="g" style={{ flex: '1 1 300px' }}>{fills.length > 1 ? 'A device goes into the first folder that fits. ' : ''}Generated folders are read only. Your notes and overrides on a session survive a refresh.</span>
-        {id && (state ? <span className={state.endsWith('…') ? 'g' : 'warn'} role="status">{state}</span> : <><span className="g">{e?.total} devices</span><IconBtn icon="again" size={24} label="Read the list again" onClick={() => void look(true)} /></>)}
+        {state && <span className={state.endsWith('…') ? 'g' : 'warn'} role="status">{state}</span>}
+        {e && <span className="g">{e.total} devices</span>}
+        <Btn icon="again" disabled={state.endsWith('…')} onClick={() => void look(true)}>{e ? 'Reload preview' : 'Preview live inventory'}</Btn>
       </div>
     </section>
   );
@@ -279,13 +283,19 @@ export function ConnectionPage({ c, view, show, tabs, dirty, onSaved }: { c: Con
           {tabs}
           {c.url && <Btn onClick={() => openURL(c.url!)}>Open in browser</Btn>}
           {c.id && show !== 'folders' && <Btn onClick={() => set({ popup: { kind: 'confirm', title: `Delete ${c.name}?`, text: view?.found ? `The ${view.found} sessions in its folders go with it.` : 'Its token is removed too.', ok: 'Delete', danger: true, run: () => void attempt(api.DeleteConnection(c.id).then(() => onSaved(''))) } })}>Delete</Btn>}
+          {c.id && fields && <Btn disabled={!!busy || changed} onClick={async () => {
+            setBusy('Checking…');
+            const text = await attempt(api.CheckConnection(c.id, false));
+            if (alive.current) setBusy('');
+            if (text) toast(text);
+          }}>Check connection</Btn>}
           {c.id && folders && <Btn disabled={!!busy || changed || !c.fills?.length} onClick={() => void reload(c.id)}>Refresh now</Btn>}
-          <Btn pri type="submit" disabled={!!busy || (!changed && !!c.id)}>{c.id ? 'Save' : 'Connect'}</Btn>
+          <Btn pri type="submit" disabled={!!busy || (!changed && !!c.id)}>{!c.id ? 'Connect' : fields ? 'Save and test' : 'Save and refresh'}</Btn>
         </Head>
         {fields && <Fields x={x} up={up} way={way} setWay={(w) => (setWay(w), mark())} secret={secret} setSecret={(v) => (setSecret(v), mark())} stored={!!view?.secret} refresh={folders && refresh} />}
         {folders && !fields && <div style={{ ...row, padding: '13px 14px' }}>{refresh}</div>}
       </section>
-      {folders && (c.id ? <Folders x={x} up={up} id={c.id} known={view?.counts ?? []} health={view?.health.state ?? ''} /> : <section className="tile" style={{ flex: 1, padding: '13px 14px' }}><span className="g">Once it is connected, you choose here which devices go into which folder.</span></section>)}
+      {folders && (c.id ? <Folders x={x} up={up} id={c.id} known={view?.counts ?? []} /> : <section className="tile" style={{ flex: 1, padding: '13px 14px' }}><span className="g">Once it is connected, you choose here which devices go into which folder.</span></section>)}
       {!inventory && show !== 'folders' && <Logins x={x} up={up} id={c.id} />}
     </form>
   );

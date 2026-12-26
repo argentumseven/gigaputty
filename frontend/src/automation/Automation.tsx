@@ -17,22 +17,18 @@ export function Automation({ first }: { first?: string }) {
   const list = v?.connections ?? [];
   const [at, setAt] = useState(first ?? list[0]?.id ?? '');
   const [fresh, setFresh] = useState<Connection | null>(null);
-  const [page, setPage] = useState<Page>('work');
+  const [page, setPage] = useState<Page>('settings');
   const [adding, setAdding] = useState(false);
   const unsaved = useRef(false);
   const root = useFocus();
   const mode = modeOf(s);
   const guard = (run: () => void) => (unsaved.current ? set({ popup: { kind: 'confirm', title: 'Discard the changes?', text: 'There are changes that are not saved.', ok: 'Discard', danger: true, run: () => ((unsaved.current = false), run()) } }) : run());
-  const go = (id: string, p: Page = 'work') => guard(() => (setAt(id), setPage(p), setFresh(null)));
+  const go = (id: string, p: Page = 'settings') => guard(() => (setAt(id), setPage(p), setFresh(null)));
   const close = () => guard(() => set({ dialog: null }));
   const dirty = (d: boolean) => void (unsaved.current = d);
-  useEffect(() => {
-    // Look how they are doing, without asking for anything.
-    for (const c of list) if (c.health.state === 'unknown') void api.CheckConnection(c.id, true).catch(() => {});
-  }, []);
   const c = list.find((x) => x.id === at);
   const works = c && (c.kind === 'ansible' || c.kind === 'terraform');
-  const saved = (id: string) => (setFresh(null), setAt(id || list.find((x) => x.id !== at)?.id || ''), setPage((p) => (id && !fresh ? p : 'work')));
+  const saved = (id: string) => (setFresh(null), setAt(id || list.find((x) => x.id !== at)?.id || ''), setPage((p) => (id && !fresh ? p : 'settings')));
   const tabs = works && <Seg label="Page" value={page} onChange={(p) => guard(() => setPage(p))} options={[['work', c.kind === 'ansible' ? 'Jobs' : 'Plans'], ['folders', 'Sessions'], ['settings', 'Settings']]} />;
   const detail = (x: (typeof list)[number]) => {
     if (x.health.state === 'failed') return x.health.text;
@@ -61,6 +57,8 @@ export function Automation({ first }: { first?: string }) {
           <Nav id="api" name="This app" text={v?.api.on ? v.api.problem || `Local API, ${v.api.address.replace('http://', '')}` : 'Local API, off'} led={v?.api.on ? (v.api.problem ? 'warn' : 'good') : undefined} />
           <div style={{ padding: '8px 4px' }}><Btn icon="plus" onClick={() => guard(() => setAdding(true))}>Connection</Btn></div>
           <span style={{ flex: 1 }} />
+          {v && (v.schedules || list.some((x) => (x.refreshMin ?? 0) > 0 && x.fills?.length)) &&
+            <Switch on={v.schedules} onChange={(on) => void attempt(api.SetInventorySchedules(on))}>Run scheduled refreshes until exit</Switch>}
           <span className="g" style={{ padding: 8 }}>Without a server, the same screens use the command-line tools installed on this computer or on a session you choose.</span>
         </nav>
         <main style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 'var(--gap)' }}>
