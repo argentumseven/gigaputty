@@ -86,3 +86,31 @@ func TestHeld(t *testing.T) {
 		t.Errorf("left behind: %v", left)
 	}
 }
+
+func TestInterruptedReplacement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := Write(path, []byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	interrupted := errors.New("interrupted before commit")
+	err := Update(path, func([]byte) ([]byte, error) { return []byte("incomplete"), interrupted })
+	if !errors.Is(err, interrupted) {
+		t.Fatal(err)
+	}
+	if err := ReplaceIf(path, []byte("first"), []byte("second")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplaceIf(path, []byte("first"), nil); err == nil {
+		t.Fatal("stale restore removed newer data")
+	}
+	if got, err := Read(path); err != nil || string(got) != "second" {
+		t.Fatal(string(got), err)
+	}
+	if err := ReplaceIf(path, []byte("second"), nil); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(filepath.Dir(path))
+	if err != nil || len(files) > 0 {
+		t.Fatal("temporary file or lock remains", files, err)
+	}
+}

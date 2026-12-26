@@ -22,6 +22,7 @@ jobs:
         run: go run ./internal/gen && git diff --exit-code frontend/src/api.ts
       - run: test -z "$(gofmt -l assets.go cmd internal)"
       - run: go mod verify
+      - run: sh test/upstream.sh --updates
       - run: go vet -tags webkit2_41 ./...
       - run: go test -tags webkit2_41 ./...
         env: { GP_FIDO: 1 }
