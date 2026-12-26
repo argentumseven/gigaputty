@@ -9,8 +9,8 @@ for those devices.
 
 | Platform or workflow | Evidence | Still to verify |
 | --- | --- | --- |
-| Linux amd64 | Desktop build with WebKitGTK 4.1, local Bash PTYs, loopback OpenSSH, Go tests with race detection, Chromium with the development bridge, GNOME Keyring 48 in an isolated D-Bus session | Native WebKit window interaction, desktop login integration and different distributions |
-| Windows | Cross-compiled amd64 and arm64 desktop executables, app tests and transport tests. CI includes Windows vault, local shell, backend and WebView2 jobs | Run those jobs on Windows. Check Credential Manager, ConPTY, DPI and USB devices |
+| Linux amd64 | Native GTK 3 and WebKitGTK 4.1 archive opened before and after a move under Xvfb on Debian 13, local Bash PTYs, loopback OpenSSH, Go tests with race detection, Chromium with the development bridge, GNOME Keyring 48 in an isolated D-Bus session | Other distributions and desktop sessions, hardware graphics, file pickers, USB media and desktop login integration |
+| Windows | Cross-packaged x64 and ARM64 archives with pinned WebView2. CI checks both runtime signatures and runs the x64 UI | Windows CI results, native ARM64 launch, Windows 10 NTFS permissions, Credential Manager, ConPTY, DPI and USB devices |
 | macOS | Cross-compiled amd64 and arm64 app and transport tests with cgo off. CI includes native shell and build jobs | Native WebKit, Keychain, IOKit enumeration and driver behavior on Apple hardware. Without cgo only port names are available |
 | Serial consoles | Linux pseudo-terminal with real termios RTS/CTS flag readback. Windows DCB and Darwin termios paths compiled | Physical CTS pause and resume, RTS, DTR, break, XON/XOFF, adapter removal and reattachment on each OS |
 | Switches, routers and terminal servers | Simulated slow consoles, line loss, delayed or absent echo, wrapping, prompts, paging and rejection. Imported profiles and login commands use fixtures | Real IOS, Junos, VRP, other CLIs and boot loaders. Verify prompts, line editing and pacing per device |
@@ -73,24 +73,61 @@ This exercises creation, reopening, passphrase binding, reset and deletion
 of the test entry. On Linux a private session bus and disposable profile keep
 the test separate from a user's login keyring.
 
+## Testing portable archives
+
+Build with [the packager](../internal/pack/main.go) and keep each runtime with its
+executable. The [Linux window check](../test/window/portable.sh) uses Xvfb,
+D-Bus, xauth and xdotool. From a Linux build machine run
+
+```sh
+xvfb-run -a dbus-run-session -- sh test/window/portable.sh dist/*-linux-amd64.tar.gz
+```
+
+The check unpacks into a temporary path with spaces and brackets and starts
+from another working directory without `LD_LIBRARY_PATH`. It checks the
+loader's GTK, JavaScriptCore and WebKit paths, saves a sidebar change with
+Alt+S, moves the folder and verifies that the next Alt+S reverses the same
+setting. It checks selected legacy home paths for writes. This does not
+establish compatibility with all desktop graphics, sandbox or driver setups.
+
+The Windows packager checks hashes, paths and the PE architecture of the
+fixed runtime. The [Windows signature check](../test/window/verify-runtime.ps1)
+uses Authenticode on both builds. The [Windows window test](../test/window/run.mjs)
+checks that the shipped x64 program uses its own runtime and a sibling
+profile with outbound firewall rules in place. Only the separate test
+executable allows browser automation.
+
+For a cold-start check on target hardware, disconnect networking, use a
+fresh account without development packages, verify the checksum and extract
+to a writable local drive. Start a local shell, change a setting, quit, move
+the entire folder and restart. Repeat with a passphrase vault, a saved
+workspace and a scheduled inventory. Confirm the vault unlocks, tabs wait
+for Connect, schedules start paused and only the expected profile changes.
+
 ## What the offline checks see
 
 - [Linux](../test/window/linux.mjs) traces the server and its descendants
   from startup with strace. It checks IPv4 and IPv6 socket addresses on
   connection and send calls, including UDP, port 53 on loopback and the
   systemd resolver socket. It separately checks page requests and WebSockets
-  against the loopback origin. The test starts with an empty profile, idles
-  past the first inventory timer, visits settings and encrypted sync, opens
-  private local shells and counts terminal output and acknowledgements by tab.
+  against the loopback origin. The test starts with an empty profile,
+  reloads a saved SSH tab and scheduled inventory, opens Automation and
+  waits past the first inventory timer. It checks for unsolicited connection
+  and preview calls, visits settings and encrypted sync, opens private local
+  shells and counts terminal output and acknowledgements by tab.
 - [Windows](../test/window/measure.ps1) samples the application process tree
   and fails in quiet mode for observed non-loopback TCP connections. UDP
   bindings are counted without inferring where packets went. It leaves the
   system DNS cache alone. Short-lived connections and DNS through OS services
   can escape sampling.
-- The Linux test covers selected actions and a development bridge. It does
-  not trace Chromium's own background services, every resolver or native
-  WebViews. There is no equivalent macOS network trace here. Neither test
-  rules out traffic outside its process scope and observation interval.
+- The development bridge check excludes Chromium's own background services.
+  In a separate Debian 13 run, strace followed the native archive check and
+  its children through both launches, a sidebar change and relocation.
+  It observed no IPv4 or IPv6 socket creation or resolver calls in those
+  steps. To repeat, insert `strace -f -qq -e trace=socket,connect,sendto,sendmsg,sendmmsg -o /path/to/trace`
+  after `dbus-run-session --` in the Linux command above and inspect the trace.
+  There is no equivalent macOS network trace here. These tests only cover
+  the observed processes, actions and time window.
   Connecting a saved profile, enabling scheduled inventory refresh, using a
   remote directory or running a command can intentionally generate traffic.
 

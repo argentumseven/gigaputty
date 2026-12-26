@@ -15,4 +15,8 @@ sed 's/WithAdditionalBrowserArguments(additionalBrowserArgs)/WithAdditionalBrows
 mv "$t/new.go" "$file"
 cp go.mod go.sum "$t/"
 go mod edit -replace "$name=$t/view" "$t/go.mod"
-GOFLAGS=-modfile=$t/go.mod go run ./internal/pack -os windows -arch amd64 -version 0.0.1 -skip-ui
+# The window job runs this test binary beside the shipped fixed runtime.
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOFLAGS=-modfile=$t/go.mod \
+  go build -trimpath -tags desktop,production,wv2runtime.error \
+  -ldflags '-s -w -H windowsgui -X main.bundled=1' \
+  -o dist/gigaputty-0.0.1-windows-amd64/GigaPuTTY.exe ./cmd/gigaputty

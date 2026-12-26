@@ -8,17 +8,22 @@ developers, and not endorsed by them.
 
 ## Offline use
 
-Fonts, themes, rules and help ship with the app. GigaPuTTY has no telemetry or
-automatic update client. A fresh profile can run a local shell without an
-Internet connection. Saved tabs can reconnect at startup when restoration is
-enabled. A configured inventory with a positive refresh interval can poll while
-the app is idle. Disable its schedule to refresh manually. Hiding its button
-leaves the schedule in effect.
+Unpack the complete archive on a writable local drive. **First launch works
+offline.** There is no installer, sign-in, automatic update client or telemetry.
+The UI, fonts, help and rules are local. Windows and Linux archives carry the
+window runtime too. Keep the folder together when moving it.
 
-Scripts, local programs, system services, shared folders and the WebView2
-Runtime have their own network behavior. Windows can update the runtime.
-The [verification matrix](docs/verification.md) describes the traffic tests
-and their limits.
+Restored tabs wait for **Connect** or Enter. Opening Automation leaves saved
+connections idle. Choose **Preview live inventory** or **Refresh now** to
+contact an inventory. Configured intervals start paused each time. Turn on
+**Run scheduled refreshes until exit** in Automation to resume them. Hiding
+the tool leaves an enabled schedule running.
+
+Local shells and serial consoles work without Internet access. SSH and other
+network connections still need a route to the target. Scripts, tools you run,
+shared drives and OS services have their own network behavior. See the
+[verification matrix](docs/verification.md) for the traffic checks and their
+limits.
 
 ## Working in a terminal
 
@@ -81,21 +86,29 @@ See the [verification notes](docs/verification.md) for tested behavior.
 
 ## Install
 
-**Windows 10 and 11, Server 2019 and later.** Unpack the folder anywhere and
-start `GigaPuTTY.exe`. It needs no administrator.
+Choose the archive for the operating system and CPU. Extract the entire
+folder before launching. Use a private folder where you can write files and
+run programs. Avoid shared drives, read-only media and protected application
+directories.
 
-The window is drawn with Microsoft Edge WebView2, which Windows 11 and most
-installations of Windows 10 have. If it is missing, bring one of these from a
-computer with a connection:
+- **Windows x64 and ARM64.** On Windows 10 or 11 with a graphical desktop,
+  run `GigaPuTTY.exe`. Keep `webview2` beside it. The fixed Microsoft
+  WebView2 runtime works without Evergreen. Use a local NTFS drive. On
+  Windows 10 the app grants the renderer read and execute access to the
+  runtime folder using Microsoft's [documented permissions](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution#details-about-the-fixed-version-runtime-distribution-mode).
+- **Linux x86-64.** Extract the tar archive with executable permissions
+  intact and run `./gigaputty`. The `lib` folder includes GTK 3, WebKitGTK
+  4.1 and its helper processes. Use a recent glibc desktop such as Ubuntu
+  24.04 or Debian 13 with a display, graphics drivers, D-Bus, `/proc` and
+  support for the WebKit sandbox (including `bwrap` where required).
+  Minimal servers, musl systems and older glibc versions are outside this
+  target.
+- **macOS Apple silicon.** Open `GigaPuTTY.app` in a writable folder.
+  It uses macOS WebKit. Keep the profile next to the app bundle.
 
-- the *Evergreen Standalone Installer* from Microsoft, which installs offline, or
-- the *Fixed Version* from Microsoft, unpacked into a folder named `webview2`
-  next to `GigaPuTTY.exe`. This needs no installation.
-
-**Linux.** It needs GTK 3 and WebKitGTK 4.1 from your distribution, named
-`libwebkit2gtk-4.1-0` on Debian and Ubuntu and `webkit2gtk4.1` on Fedora.
-
-**macOS.** Move `GigaPuTTY.app` to Applications.
+Python scripts, external automation tools and AI command lines require
+their own programs, libraries and models. Bring these separately if you
+use them. Hardware still needs OS drivers and permissions.
 
 The programs carry no signature of a publisher, so Windows and macOS warn at the
 first start of a downloaded copy. Compare the archive with its `.sha256` file
@@ -105,15 +118,26 @@ versions. See `LICENSES.txt` for their licenses.
 
 ## Where things are kept
 
-Settings shows the active configuration directory at the bottom. Defaults are
+By default the first launch creates `gigaputty-data` next to the program.
+**Settings** shows the active folder. An explicit `-dir` takes precedence
+over `GIGAPUTTY_HOME`, which overrides the default. A write failure stops
+startup. New default logs and configuration captures are tracked relative
+to the profile so they still open after a move.
 
-- Windows: `%AppData%\GigaPuTTY`
-- Linux: `~/.config/GigaPuTTY`
-- macOS: `~/Library/Application Support/GigaPuTTY`
+**Moving or upgrading.** Close all windows and back up the profile. Move
+the whole folder to another compatible computer, or copy `gigaputty-data`
+into a fresh build for its platform. Keep a passphrase-only vault if you
+need it to travel. A vault bound to a system key needs that key on the
+original computer. Change its protection there before moving. Review key
+files, explicit paths, agents and trust settings on the new machine.
+Absolute paths, exports and system credentials stay external.
 
-An existing `gigaputty-data` directory next to the executable overrides the
-default. `GIGAPUTTY_HOME` takes precedence over both. Logs, explicit exports,
-system credentials and tools can use other locations.
+**Earlier versions.** The new default leaves previous profiles untouched.
+To keep using one, close the app and copy the contents of the old profile
+into an empty `gigaputty-data` folder, or point `-dir` at it. Check
+`%AppData%\GigaPuTTY` on Windows, `~/.config/GigaPuTTY` on Linux
+(or the configured XDG directory), and `~/Library/Application Support/GigaPuTTY`
+on macOS. Protect the whole profile like a backup.
 
 Passwords are only saved when you say so, in `vault.json`. It is encrypted with
 a passphrase, with a key in the credential store of the system, or with both.
@@ -129,7 +153,7 @@ These limits apply to the corresponding app data.
 | Reports of crashes | up to five legacy reports. Raw panic dumps are no longer copied into new reports |
 | Recently opened | the last 30 sessions, and 30 addresses that are not saved, without passwords |
 | Known hosts, authorities, passwords, sessions | until removed. A session owns its own secrets. A shared login can have several users |
-| Files of the web view, on Windows | its cache is limited, and it can be emptied |
+| Web view data on Windows and Linux | clear the cache at the next start from Storage |
 | Outputs kept to compare them | in memory only, the last 20, until the program ends |
 | Commands of devices | in memory until close, or encrypted on disk until purged when enabled |
 | Command history of a device | not kept: it is asked from the device, and gone when the pane closes |
@@ -346,10 +370,9 @@ stays in the device. A file only names it.
 - The server needs OpenSSH 8.2 or something else that knows these keys.
 
 Windows 10 1903 and later can show a system window for the PIN and touch.
-Linux and macOS need the library `libfido2`
-(`libfido2-1` on Debian and Ubuntu, `libfido2` on Fedora and in Homebrew). Only
-these keys need it. A Linux system also has to let you use the device, which the
-package takes care of on most.
+The Linux archive includes `libfido2`. Linux must also allow access to the
+device. Check the system's udev rules if a key is inaccessible. On macOS,
+these keys require `libfido2` from Homebrew or MacPorts.
 
 ## Python scripts
 
@@ -388,12 +411,39 @@ be writable by nobody else:
 
 ## Build
 
-Go and Node.js, in the versions named in `go.mod` and
-`.github/workflows/build.yml`:
+Use the Go and Node versions in `go.mod` and the [build workflow](.github/workflows/build.yml).
+Windows supports cross-compilation. Use native Linux and macOS builders.
 
 ```sh
-go run ./internal/pack -os windows
+go run ./internal/pack -os windows -arch amd64
+go run ./internal/pack -os windows -arch arm64
+go run ./internal/pack -os linux -arch amd64
 ```
 
-The archive is in `dist`. Windows supports cross-compilation. Use native
-builders for Linux and macOS.
+The packager writes archives, checksums and unpacked copies under `dist`.
+Move a used copy out of `dist` before rebuilding. The packager refuses to
+overwrite a profile. Rebuild and redistribute complete folders to update
+the bundled runtimes. They do not update themselves.
+
+First builds need Go modules, npm packages and the target's build inputs.
+For Windows, the packager downloads checksum-pinned `WebView2.Runtime`
+NuGet packages into `dist/.runtime-cache`. These are third-party repackages
+of Microsoft's fixed runtime. The [packager](internal/pack/webview.go)
+records their IDs, version and SHA-256 pins. Windows CI verifies Microsoft
+signatures on the extracted executables and DLLs. Review the [WebView2
+distribution terms](https://developer.microsoft.com/microsoft-edge/webview2/)
+before redistribution. For Linux use the Debian or Ubuntu development
+packages and build tools listed in the workflow. The [staging script](build/linux-runtime.py)
+copies library dependencies and notices, rebases the paths of WebKit's
+private helpers and records the package versions.
+
+To rebuild without downloads, first populate the Go module cache and
+`frontend/node_modules`, build `frontend/dist` and cache the fixed runtime
+packages for the target. For example, on a POSIX shell run
+
+```sh
+GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64 -skip-ui -runtime-cache dist/.runtime-cache
+```
+
+With `-runtime-cache`, a missing or incorrect package fails the build.
+These build inputs are unnecessary on the computer running the archive.

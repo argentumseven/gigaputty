@@ -85,8 +85,15 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
       - if: matrix.os == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libgtk-3-common \
+            libgles2 libegl1 libgl1 libglx0 libglvnd0 libglib2.0-bin gsettings-desktop-schemas \
+            patchelf xdg-dbus-proxy libfido2-1 xvfb xauth xdotool dbus-x11
       - run: go run ./internal/pack -os ${{ matrix.os }} -arch ${{ matrix.arch }} -version ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0' }}
+      - if: matrix.os == 'linux'
+        name: Launch and move the portable archive
+        run: xvfb-run -a dbus-run-session -- sh test/window/portable.sh dist/*.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gigaputty-${{ matrix.os }}-${{ matrix.arch }}
@@ -142,16 +149,25 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { name: gigaputty-windows-amd64, path: program }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: gigaputty-windows-arm64, path: program-arm64 }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { name: only-for-the-test, path: drivable }
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: test/window
       - shell: pwsh
         run: |
           Expand-Archive (Get-ChildItem program -Recurse -Filter *.zip)[0].FullName program/x
-          ./test/window/measure.ps1 (Get-ChildItem program/x -Recurse -Filter GigaPuTTY.exe)[0].FullName -Quiet
+          Expand-Archive (Get-ChildItem program-arm64 -Recurse -Filter *.zip)[0].FullName program-arm64/x
+          $exe = (Get-ChildItem program/x -Recurse -Filter GigaPuTTY.exe)[0]
+          ./test/window/verify-runtime.ps1 $exe.FullName x64
+          ./test/window/verify-runtime.ps1 (Get-ChildItem program-arm64/x -Recurse -Filter GigaPuTTY.exe)[0].FullName arm64
+          ./test/window/measure.ps1 $exe.FullName -Quiet
       - shell: pwsh
         run: |
-          node test/window/run.mjs (Get-ChildItem program/x -Recurse -Filter GigaPuTTY.exe)[0].FullName drivable/GigaPuTTY.exe pictures
+          $exe = (Get-ChildItem program/x -Recurse -Filter GigaPuTTY.exe)[0]
+          $test = Join-Path $exe.DirectoryName 'GigaPuTTY-test.exe'
+          Copy-Item drivable/GigaPuTTY.exe $test
+          node test/window/run.mjs $exe.FullName $test pictures
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: pictures-windows, path: pictures }

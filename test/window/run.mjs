@@ -34,7 +34,7 @@ const press = (pid, keys) => powershell(`Add-Type -AssemblyName System.Windows.F
 const screen = (name) => powershell(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $i.Save('${path.join(out, name)}.png')`);
 
 const run = (exe, dir) => {
-  const p = spawn(exe, ['-dir', dir], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` }, stdio: ['ignore', 'inherit', 'inherit'] });
+  const p = spawn(exe, dir ? ['-dir', dir] : [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` }, stdio: ['ignore', 'inherit', 'inherit'] });
   p.alive = () => p.exitCode === null && p.signalCode === null;
   return p;
 };
@@ -66,15 +66,16 @@ async function start() {
 powershell(`$k='HKCU:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments'; New-Item -Path $k -Force | Out-Null; Set-ItemProperty -Path $k -Name '${path.basename(exe)}' -Value '--remote-debugging-port=${port}'`);
 
 // As on a network without a way out. What stays on this computer is not blocked.
-const views = powershell(`(Get-ChildItem 'C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application' -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'msedgewebview2.exe') }).FullName`).split(/\r?\n/).filter(Boolean);
-for (const f of [real, exe, ...views.map((v) => path.join(v, 'msedgewebview2.exe'))]) powershell(`New-NetFirewallRule -DisplayName 'gigaputty test' -Direction Outbound -Action Block -Program '${f}' | Out-Null`);
+const own = path.join(path.dirname(real), 'webview2');
+const renderer = path.join(own, 'msedgewebview2.exe');
+for (const f of [real, exe, renderer]) powershell(`New-NetFirewallRule -DisplayName 'gigaputty test' -Direction Outbound -Action Block -Program '${f}' | Out-Null`);
 /** Connections of the program itself to anywhere else. */
 const outside = (pid = p.pid) => powershell(`Get-NetTCPConnection -OwningProcess ${pid} -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Listen' -and $_.RemoteAddress -notin '127.0.0.1','::1','0.0.0.0','::' } | ForEach-Object { "$($_.RemoteAddress):$($_.RemotePort) $($_.State)" }`);
 
 // What people get.
 {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gigaputty-'));
-  const p = run(real, dir);
+  const dir = path.join(path.dirname(real), 'gigaputty-data');
+  const p = run(real);
   const lines = (script) => powershell(script).split(/\r?\n/).filter(Boolean);
   const shells = () => lines(`Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq ${p.pid} -and $_.Name -notin 'msedgewebview2.exe','conhost.exe','OpenConsole.exe' } | ForEach-Object { $_.Name }`);
   const views = () => lines(`Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq ${p.pid} -and $_.Name -eq 'msedgewebview2.exe' } | ForEach-Object { $_.CommandLine }`);
@@ -82,6 +83,9 @@ const outside = (pid = p.pid) => powershell(`Get-NetTCPConnection -OwningProcess
   ok('shipped: the window opens', await until(() => title() !== '' && views().length, 60000), title());
   await sleep(6000);
   screen('s1-start');
+  ok('shipped: the default profile is portable', fs.existsSync(path.join(dir, 'webview')));
+  const paths = lines(`Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq ${p.pid} -and $_.Name -eq 'msedgewebview2.exe' } | ForEach-Object { $_.ExecutablePath }`);
+  ok('shipped: the fixed runtime is in use', paths.length && paths.every((v) => v.toLowerCase() === renderer.toLowerCase()), paths.join(', '));
   const port9333 = lines(`Get-NetTCPConnection -State Listen -LocalPort ${port} -ErrorAction SilentlyContinue | ForEach-Object { $_.OwningProcess }`);
   ok('shipped: nobody can look into the window from outside', !port9333.length && !views().some((c) => c.includes('remote-debugging')), views().join('\n'));
   const proof = 'C:\\gigaputty-works.txt';
@@ -274,11 +278,8 @@ try {
   ok('without an error', p.exitCode === 0, `code ${p.exitCode}`);
   await browser.close().catch(() => {});
 
-  // The second start must not report a crash. It uses a web view that lies next
-  // to the program, for computers where none is installed.
+  // Restart against the same bundled runtime and explicit test profile.
   await sleep(1500);
-  const own = path.join(path.dirname(exe), 'webview2');
-  if (views.length) fs.cpSync(views.at(-1), path.join(own, path.basename(views.at(-1))), { recursive: true });
   ({ p, page, browser } = await start());
   await page.waitForSelector('.launch, .xterm', { timeout: 60000 });
   await sleep(800);
