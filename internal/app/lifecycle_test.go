@@ -137,6 +137,16 @@ func TestRecoverOwnPlan(t *testing.T) {
 	if err := a.trackPlan(root)(rel, true); err != nil {
 		t.Fatal(err)
 	}
+	other := &App{store: a.store}
+	other.recoverPlans()
+	if _, err := os.Stat(file); err != nil {
+		t.Fatal("a second window removed an active plan", err)
+	}
+	// A marker from an earlier build has no active owner.
+	marker := filepath.Join(a.store.Dir, "pending-plans", filepath.Base(rel))
+	if err := os.WriteFile(marker, []byte(file), 0600); err != nil {
+		t.Fatal(err)
+	}
 	a.recoverPlans()
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
 		t.Fatal("crash left plan behind")

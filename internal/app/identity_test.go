@@ -1,9 +1,10 @@
 package app
 
 import (
-	"github.com/argentumseven/gigaputty/internal/model"
 	"strconv"
 	"testing"
+
+	"github.com/argentumseven/gigaputty/internal/model"
 )
 
 func TestLiveInventoryIdentity(t *testing.T) {
