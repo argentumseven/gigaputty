@@ -21,6 +21,7 @@ import (
 // Simulate the Cisco banner, a one-channel limit and a disabled subsystem
 // independently. No shell or host files are exposed.
 type switchConfig struct {
+	prompts       bool // after every line, as a device does
 	singleChannel bool
 	noSFTP        bool
 }
@@ -70,7 +71,23 @@ func simulatedSwitch(t *testing.T, config switchConfig) (model.Session, *atomic.
 					case "shell":
 						r.Reply(true, nil)
 						io.WriteString(channel, "lab-switch# ")
-						go io.Copy(channel, channel)
+						if !config.prompts {
+							go io.Copy(channel, channel)
+							continue
+						}
+						go func() {
+							b := make([]byte, 1)
+							for {
+								if _, err := channel.Read(b); err != nil {
+									return
+								}
+								if b[0] == '\r' {
+									io.WriteString(channel, "\r\nlab-switch# ")
+								} else {
+									channel.Write(b)
+								}
+							}
+						}()
 					case "subsystem":
 						var sub struct{ Name string }
 						if config.noSFTP || ssh.Unmarshal(r.Payload, &sub) != nil || sub.Name != "sftp" {

@@ -294,3 +294,64 @@ func TestNoLigatures(t *testing.T) {
 		t.Errorf("only %d fonts looked at", n)
 	}
 }
+
+// Commands that are kept between sessions: they come back after closing, are
+// marked by when they were typed, and are gone after a purge.
+func TestEarlierCommands(t *testing.T) {
+	session, _ := simulatedSwitch(t, switchConfig{prompts: true})
+	p := sit(t)
+	if err := p.a.VaultProtect("", vault.Protection{Passphrase: "only for this test"}); err != nil {
+		t.Fatal(err)
+	}
+	session.Name, session.Terminal.Commands = "delta", "saved"
+	if _, err := p.a.SaveSession(session, app.Passwords{}); err != nil {
+		t.Fatal(err)
+	}
+	p.changed()
+	p.wait("the session", func() bool { return p.sees("delta") })
+	saved := p.state.Sessions[0]
+	v := p.launch(saved, false)
+	p.signIn(v)
+	p.a.Input(v.info.ID, "show the first thing")
+	p.wait("the echo", func() bool { return strings.Contains(v.all(), "show the first thing") })
+	p.a.Input(v.info.ID, "\r")
+	p.togglePane("history")
+	p.expect("show the first thing")
+	p.a.CloseTab(v.info.ID)
+	p.wait("the end", func() bool { return p.current() == nil })
+
+	v = p.launch(saved, false)
+	p.signIn(v)
+	p.look()
+	if p.pane != "history" {
+		t.Fatal("the pane is gone")
+	}
+	if p.sees("show the first thing") {
+		t.Error("a command of another session is among those of this one")
+	}
+	p.click("Earlier")
+	p.expect("show the first thing")
+	if err := p.a.VaultLock(); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("the lock", func() bool { return p.state.Vault.Locked })
+	p.look()
+	if p.sees("show the first thing") {
+		t.Error("still there after locking the vault")
+	}
+	if err := p.a.VaultUnlock("only for this test"); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("the vault", func() bool { return !p.state.Vault.Locked })
+	p.click("This session")
+	p.click("Earlier")
+	p.expect("show the first thing")
+	p.purgeAll()
+	p.look()
+	p.click("Purge all")
+	p.wait("the end of the question", func() bool { return p.top() == nil })
+	p.wait("nothing left", func() bool { return !p.sees("show the first thing") })
+	p.click("This session")
+	p.click("Earlier")
+	p.expect("Nothing was saved of earlier sessions yet.")
+}
