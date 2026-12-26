@@ -119,7 +119,6 @@ type UI struct {
 	tabs       map[string]*tab
 	spaces     []*space
 	space      int
-	kept       []sample
 	cast       map[string]int
 
 	clipRead    func(string)
@@ -130,6 +129,9 @@ type UI struct {
 	jobs        map[string]job
 	past        []job // transfers that ended, the latest first
 	typed       *historyPane
+	outputs     []*sample // to compare, in memory only
+	prints      []string  // what scripts have printed
+	scriptsOpen bool
 	ended       int                  // counts the copies that have ended
 	jobSince    map[string]time.Time // when a copy was seen first
 	holds       string               // what is dragged from a list of files
@@ -300,6 +302,14 @@ func fetch[T any](u *UI, work func() (T, error), apply func(T)) {
 	}()
 }
 
+// fetchOr is fetch for one who shows what went wrong.
+func fetchOr[T any](u *UI, work func() (T, error), done func(T, error)) {
+	go func() {
+		v, err := work()
+		u.post(func() { done(v, err) })
+	}()
+}
+
 func (u *UI) toast(s string) { u.say(s, false) }
 func (u *UI) problem(err error) {
 	// Whoever says no to a question knows it.
@@ -308,11 +318,14 @@ func (u *UI) problem(err error) {
 	}
 }
 
-var startsLower = regexp.MustCompile(`^(the|an?|this|that|these|no|only|port|choose|set|make|look|it|there|one|cannot|could|is|not|nothing|wrong|start|enter|unknown|open|the)\b`)
+var startsLower = regexp.MustCompile(`^[a-z]+(['’][a-z]+)?[ ,.]`)
+
+// commandWords begin a sentence as they are.
+var commandWords = regexp.MustCompile(`^(ssh|scp|sftp|ftp|tftp|telnet|rz|sz|sudo|show|python|ansible|terraform|git|dial|read|write|lookup)`)
 
 // sentence starts a message with a capital. Names stay as they are.
 func sentence(s string) string {
-	if startsLower.MatchString(s) {
+	if startsLower.MatchString(s) && !commandWords.MatchString(s) {
 		return strings.ToUpper(s[:1]) + s[1:]
 	}
 	return s
@@ -498,18 +511,10 @@ func (u *UI) Emit(name string, data any) {
 				}
 				u.toast(name + first(e.Text, e.Line))
 			}
-		case "print", "run":
-			var r struct{ Script, ID, Text, Add, State string }
+		case "print":
+			var r struct{ Script, Text string }
 			decode(data, &r)
-			k := first(r.ID, r.Script)
-			s := u.runs[k] + r.Text + r.Add
-			if len(s) > 256<<10 {
-				s = s[len(s)-(256<<10):]
-			}
-			u.runs[k] = s
-			if r.State != "" {
-				u.toast(k + " · " + r.State)
-			}
+			u.printed(r.Script, r.Text)
 		}
 	})
 }

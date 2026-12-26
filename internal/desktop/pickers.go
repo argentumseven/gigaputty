@@ -179,6 +179,17 @@ func (u *UI) picker(title, initial string, dirs, many, save bool, accept func([]
 		}()
 	}
 	visit(dir)
+	// typed goes to a folder, or takes the file that was named.
+	typed := func() {
+		at := strings.TrimSpace(dir)
+		if fi, err := os.Stat(at); err == nil && !fi.IsDir() && !dirs && filepath.IsAbs(at) {
+			name, picked = at, nil
+			dir = shown
+			u.submit(d)
+			return
+		}
+		visit(at)
+	}
 	full := func(name string) string { return u.a.JoinLocal(l.Path, name) }
 	choose := func(e app.Entry) {
 		if many {
@@ -196,10 +207,10 @@ func (u *UI) picker(title, initial string, dirs, many, save bool, accept func([]
 		y := f.next(31)
 		f.press(btn{icon: "chevu", tip: "The folder above this one", off: l.Parent == l.Path || shown == "", fn: func() { visit(l.Parent) }}, f.x, y, 31, 31)
 		b := f.bind(&dir, false, opt{mono: true})
-		f.field(b.ed, f.x+39, y, f.w-39-120, 31, opt{mono: true, submit: func() { visit(strings.TrimSpace(dir)) }})
+		f.field(b.ed, f.x+39, y, f.w-39-120, 31, opt{mono: true, submit: typed})
 		f.sync(b, &dir)
 		if strings.TrimSpace(dir) != shown {
-			f.press(btn{name: "Go there", pri: true, fn: func() { visit(strings.TrimSpace(dir)) }}, f.x+f.w-112, y, 112, 31)
+			f.press(btn{name: "Go there", pri: true, fn: typed}, f.x+f.w-112, y, 112, 31)
 		} else {
 			f.press(btn{name: "New folder…", fn: func() {
 				u.askText("New folder", "Name", "", func(v string) {
@@ -237,15 +248,7 @@ func (u *UI) picker(title, initial string, dirs, many, save bool, accept func([]
 			}
 			f.x, f.w = f.x+side, f.w-side
 		}
-		folderFirst := func(by func(i, j int) int) func(i, j int) int {
-			return func(i, j int) int {
-				if rows[i].Dir != rows[j].Dir {
-					return firstInt(rows[i].Dir, -1, 1)
-				}
-				return by(i, j)
-			}
-		}
-		t := table{height: h, rowH: 28, none: firstIf(dirs, "No folders in here.", "Nothing in here."), click: func(i int) {
+		t := table{height: h, rowH: 28, fill: true, first: func(i int) bool { return rows[i].Dir }, none: firstIf(dirs, "No folders in here.", "Nothing in here."), click: func(i int) {
 			if !rows[i].Dir {
 				choose(rows[i])
 			}
@@ -268,22 +271,19 @@ func (u *UI) picker(title, initial string, dirs, many, save bool, accept func([]
 			col{name: "Name", w: 120, fr: 1, draw: func(c canvas, i, w int) {
 				c.icon(firstIf(rows[i].Dir, "folder", "note"), 0, 7, 14, c.sub)
 				c.text(22, 0, w-22, 28, c.fg, rows[i].Name)
-			}, by: folderFirst(byText(func(i int) string { return rows[i].Name }))},
+			}, by: byText(func(i int) string { return rows[i].Name })},
 			col{name: "Size", w: 68, num: true, dim: true, text: func(i int) string {
 				if rows[i].Dir {
 					return ""
 				}
 				return size(rows[i].Size)
-			}, by: folderFirst(byNumber(func(i int) int64 { return rows[i].Size }))},
-			col{name: "Changed", w: 96, dim: true, text: func(i int) string { return since(rows[i].Time) }, by: folderFirst(byNumber(func(i int) int64 { return rows[i].Time }))})
-		if n := h - (28 + max(1, len(rows))*28 + 2); n > 0 { // the window keeps its size
-			f.space(n)
-		}
+			}, by: byNumber(func(i int) int64 { return rows[i].Size })},
+			col{name: "Changed", w: 96, dim: true, text: func(i int) string { return since(rows[i].Time) }, by: byNumber(func(i int) int64 { return rows[i].Time })})
 		if wide {
 			f.x, f.w = f.x-side, f.w+side
 		}
 		if !dirs {
-			f.text(firstIf(many, "Files", "File name"), &name)
+			f.text(firstIf(many, "Files", "File name"), &name, opt{focus: true})
 		}
 		f.toggle("Show hidden files", &hidden)
 	}

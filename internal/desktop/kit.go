@@ -351,8 +351,11 @@ func (f *form) bind(p *string, multi bool, o opt) *bound {
 		if o.focus {
 			f.UI.focus = b.ed
 		}
-		if f.k.auto == nil && !o.read {
+		if (f.k.auto == nil || o.focus) && !o.read {
 			f.k.auto = b.ed
+			if !multi && !o.secret && *p != "" {
+				b.ed.SetCaret(b.ed.Len(), 0) // typing replaces what is proposed
+			}
 		}
 	}
 	b.ed.ReadOnly, b.ed.Mask = o.read, 0
@@ -826,7 +829,7 @@ func (f *form) slider(name string, x, y, w, value, least, most int, fn func(int)
 	knob := x + 9 + (w-18)*(value-least)/max(1, most-least)
 	f.canvas.box(x, y+8, w, 6, 3, blend(f.panel, f.fg, .2))
 	f.canvas.box(x, y+8, knob-x, 6, 3, f.accent)
-	for i := range most - least + 1 {
+	for i := range firstInt(most-least > 24, 0, most-least+1) {
 		f.dot(x+9+(w-18)*i/max(1, most-least), y+11, 1, blend(f.panel, f.fg, .5))
 	}
 	f.dot(knob, y+12, 9, ink{A: 90})

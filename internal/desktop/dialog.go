@@ -6,6 +6,7 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/op"
 	"gioui.org/widget"
@@ -41,6 +42,7 @@ type dialog struct {
 	paint   func(canvas)
 	keys    func(canvas)
 	busy    bool
+	halt    func() // stops what it is busy with
 	quit    bool
 	private bool // goes away when the vault is locked
 	askID   string
@@ -106,6 +108,10 @@ func (u *UI) finish(d *dialog) {
 
 func (u *UI) cancel() {
 	d := u.top()
+	if d != nil && d.busy && d.halt != nil {
+		d.halt()
+		return
+	}
 	if d == nil || d.busy || d.leave != nil && !d.leave() {
 		return
 	}
@@ -244,6 +250,21 @@ func (c canvas) dialog(d *dialog) {
 	}
 	if d.keys != nil {
 		d.keys(c)
+	} else if d == c.top() {
+		// Enter is the answer when no field has the keyboard. Questions that come
+		// by themselves are left out: a key that was meant for a terminal must not
+		// answer them.
+		keysOnly(c, d, func(e key.Event) {
+			if (e.Name == key.NameReturn || e.Name == key.NameEnter) && d.askID == "" {
+				c.later(func() {
+					if d.safe {
+						c.cancel()
+					} else {
+						c.submit(d)
+					}
+				})
+			}
+		})
 	}
 	if d.paint != nil {
 		d.paint(c)
@@ -311,6 +332,9 @@ func (c canvas) footerButtons(d *dialog) []btn {
 	no := d.no
 	if no == "" {
 		no = firstIf(d.commit != nil || d.accept == "" && len(d.foot) > 0, "Cancel", "")
+	}
+	if d.busy && d.halt != nil {
+		no = "Stop"
 	}
 	var list []btn
 	if no != "" {

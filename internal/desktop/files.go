@@ -298,15 +298,7 @@ func (s *filesState) edit(name string) {
 		d.width = 860
 		d.body = func(f *form) {
 			if b := f.k.eds[&text]; b != nil {
-				for {
-					e, ok := f.gtx.Event(key.Filter{Focus: b.ed, Name: key.NameTab})
-					if !ok {
-						break
-					}
-					if k, ok := e.(key.Event); ok && k.State == key.Press {
-						b.ed.Insert("\t")
-					}
-				}
+				f.indents(b.ed, "\t")
 			}
 			f.area("", &text, max(200, min(560, f.room-60)))
 			note := plural(strings.Count(text, "\n")+1, "line", "lines")

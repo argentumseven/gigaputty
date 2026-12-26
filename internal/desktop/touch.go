@@ -232,6 +232,7 @@ type scroll struct {
 	total   int
 	view    int
 	reveal  int // row to bring into view, counted from 1
+	mid     int // row to put into the upper half, counted from 1
 	flick   gesture.Scroll
 	bar     bool // the handle has the mouse
 	over    bool
@@ -241,6 +242,7 @@ type scroll struct {
 
 func (s *scroll) top()           { s.off = 0 }
 func (s *scroll) scrollTo(i int) { s.reveal = i + 1 }
+func (s *scroll) center(i int)   { s.mid = i + 1 }
 func (s *scroll) atEnd() bool    { return s.total <= s.view || int(s.off)+s.view >= s.total-2 }
 func (s *scroll) clamp() (m float32) {
 	m = float32(max(0, s.total-s.view))
@@ -273,16 +275,23 @@ func (c canvas) list(s *scroll, x, y, w, h, n int, row func(canvas, int) int) {
 		if s.reveal > 0 && s.reveal <= n {
 			from := 0
 			for _, v := range s.heights[:s.reveal-1] {
-				from += c.p(max(v, 24))
+				from += c.p(first1(v, 24))
 			}
-			to := from + c.p(max(s.heights[s.reveal-1], 24))
+			to := from + c.p(first1(s.heights[s.reveal-1], 24))
 			if float32(from) < s.off {
 				s.off = float32(from)
 			} else if float32(to) > s.off+float32(s.view) {
 				s.off = float32(to - s.view)
 			}
 		}
-		s.reveal = 0
+		if s.mid > 0 && s.mid <= n {
+			from := 0
+			for _, v := range s.heights[:s.mid-1] {
+				from += c.p(first1(v, 24))
+			}
+			s.off = float32(max(0, from-s.view/3))
+		}
+		s.reveal, s.mid = 0, 0
 		pos, seen := 0, 0
 		off := int(math.Round(float64(s.off)))
 		for i := range n {

@@ -47,6 +47,7 @@ type tab struct {
 	cols, rows                      int
 	started, unread, bracket, mouse bool
 	files                           *filesState
+	played                          bool // shows a recording
 	selected, selecting             bool
 	from, to                        image.Point
 	scroll                          float32
@@ -646,7 +647,7 @@ func (c canvas) terminal(t *tab) {
 	offset := v.ScrollOffset()
 	view := t.read(rows, cols)
 	t.color(view, rows, cols, pos.Y)
-	showCursor := t.online() && !v.CursorHidden() && offset == 0
+	showCursor := (t.online() || t.played) && !v.CursorHidden() && offset == 0
 	focused := c.current() == t && c.top() == nil && g.Focused(t)
 	_, cast := c.cast[t.info.ID]
 	style, blink := t.cursorStyle()
@@ -655,7 +656,7 @@ func (c canvas) terminal(t *tab) {
 		showCursor, next = t.cursorPhase(g.Now)
 		g.Execute(op.InvalidateCmd{At: next})
 	}
-	block := showCursor && (focused || cast) && style == "block"
+	block := showCursor && (focused || cast || t.played) && style == "block"
 	lo, hi := t.from, t.to
 	if lo.Y > hi.Y || lo.Y == hi.Y && lo.X > hi.X {
 		lo, hi = hi, lo
@@ -704,7 +705,7 @@ func (c canvas) terminal(t *tab) {
 		thin := max(1, c.p(1))
 		fill := func(r image.Rectangle) { paint.FillShape(g.Ops, cursor, clip.Rect(r).Op()) }
 		switch {
-		case !focused && !cast:
+		case !focused && !cast && !t.played:
 			// A hollow box shows where another terminal has its cursor.
 			fill(image.Rect(x, y, x+cw, y+thin))
 			fill(image.Rect(x, y+ch-thin, x+cw, y+ch))
