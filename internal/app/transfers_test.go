@@ -44,6 +44,9 @@ func TestTerminalTransfers(t *testing.T) {
 		os.WriteFile(p, make([]byte, 40<<20), 0o600)
 	}
 	a, w := open(t)
+	// rx asks every ten seconds whether it can begin. On a busy computer the
+	// first time can be before the transfer is there.
+	w.patience = 6
 	w.reply["receive"], w.reply["send"] = here, []string{own, more}
 	id := connect(t, a, w, model.Session{Protocol: "local", Local: model.LocalOptions{Command: "sh", Dir: there}})
 	prompts := func() int { return strings.Count(w.text(id), "# ") + strings.Count(w.text(id), "$ ") }

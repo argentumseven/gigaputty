@@ -25,17 +25,18 @@ import (
 
 // window is a user interface that answers questions by itself.
 type window struct {
-	t      *testing.T
-	app    *App
-	mu     sync.Mutex
-	out    map[string]*strings.Builder
-	tabs   map[string]TabInfo
-	jobs   []job
-	prints []string
-	runs   map[string]Run // with all of their output
-	asked  []string
-	reply  map[string]any // kind -> answer
-	told   []string
+	patience int // times ten seconds
+	t        *testing.T
+	app      *App
+	mu       sync.Mutex
+	out      map[string]*strings.Builder
+	tabs     map[string]TabInfo
+	jobs     []job
+	prints   []string
+	runs     map[string]Run // with all of their output
+	asked    []string
+	reply    map[string]any // kind -> answer
+	told     []string
 }
 
 func (w *window) Emit(event string, data any) {
@@ -88,7 +89,7 @@ func (w *window) Clipboard() (string, error)               { return "from clipbo
 
 func (w *window) wait(what string, ok func() bool) {
 	w.t.Helper()
-	for range 1000 {
+	for range 1000 * max(1, w.patience) {
 		w.mu.Lock()
 		done := ok()
 		w.mu.Unlock()
