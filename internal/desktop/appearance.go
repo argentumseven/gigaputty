@@ -24,6 +24,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/text"
+	fontapi "github.com/go-text/typesetting/font"
 	"github.com/go-text/typesetting/fontscan"
 )
 
@@ -107,6 +108,7 @@ var loadArtwork = sync.OnceFunc(func() {
 		if err != nil {
 			panic(err)
 		}
+		plainCode(f.Face())
 		desc := f.Font()
 		// The medium and semibold WOFF subsets include the style in the family name.
 		for _, suffix := range []string{" Medium", " SemiBold", " Semi Bold"} {
@@ -115,6 +117,21 @@ var loadArtwork = sync.OnceFunc(func() {
 		fonts = append(fonts, font.FontFace{Font: desc, Face: f})
 	}
 })
+
+// plainCode takes the ligatures out of a font for code. In a command or a
+// pattern, != has to look like the two characters that it is.
+func plainCode(f *fontapi.Face) {
+	narrow, _ := f.NominalGlyph('i')
+	wide, _ := f.NominalGlyph('M')
+	if f.HorizontalAdvance(narrow) != f.HorizontalAdvance(wide) {
+		return
+	}
+	for i, x := range f.GSUB.Features {
+		if tag := x.Tag.String(); tag == "calt" || tag == "liga" || tag == "clig" {
+			f.GSUB.Features[i].LookupListIndices = nil
+		}
+	}
+}
 
 // These names also occur in older window profiles and encrypted snapshots.
 // Use the base theme for missing fields and preserve unknown keys on save.

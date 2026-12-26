@@ -1,9 +1,16 @@
 package desktop
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"gioui.org/font/opentype"
+	"github.com/go-text/typesetting/di"
+	fontapi "github.com/go-text/typesetting/font"
+	"github.com/go-text/typesetting/language"
+	"github.com/go-text/typesetting/shaping"
 
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -252,5 +259,38 @@ func TestKeyboardAfterSignIn(t *testing.T) {
 	p.look()
 	if p.tree.find != "alpha" {
 		t.Fatalf("the filter is %q", p.tree.find)
+	}
+}
+
+// Signs that are next to each other stay as they are in code.
+func TestNoLigatures(t *testing.T) {
+	loadArtwork()
+	n := 0
+	for _, f := range fonts {
+		face := f.Face.(opentype.Face).Face()
+		one := func(s string) (out []fontapi.GID) {
+			r := []rune(s)
+			var h shaping.HarfbuzzShaper
+			for _, g := range h.Shape(shaping.Input{Text: r, RunEnd: len(r), Face: face, Size: 16 << 6, Script: language.Latin, Direction: di.DirectionLTR}).Glyphs {
+				out = append(out, g.GlyphID)
+			}
+			return out
+		}
+		if len(one("i")) == 0 || f.Font.Typeface != "JetBrains Mono" && !strings.Contains(string(f.Font.Typeface), "Code") {
+			continue
+		}
+		n++
+		for _, s := range []string{"!=", "=>", ":=", "--", "=:", "->", "www", "===", "||", "<!--"} {
+			var each []fontapi.GID
+			for _, r := range s {
+				each = append(each, one(string(r))...)
+			}
+			if got := one(s); !slices.Equal(got, each) {
+				t.Errorf("%s %q: %v and not %v", f.Font.Typeface, s, got, each)
+			}
+		}
+	}
+	if n < 4 {
+		t.Errorf("only %d fonts looked at", n)
 	}
 }
