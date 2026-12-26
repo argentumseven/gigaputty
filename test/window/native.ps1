@@ -60,8 +60,12 @@ try {
     if ($children.Name -match 'webview|chrome') { throw 'Unexpected browser child process' }
     $keyboard.SendKeys('exit{ENTER}')
     Start-Sleep -Seconds 3
-    $keyboard.SendKeys('^+q')
+    $keyboard.SendKeys('%{F4}')
     if (-not $process.WaitForExit(15000) -or $process.ExitCode -ne 0) { throw 'Failed to exit cleanly' }
+    if (-not (Test-Path (Join-Path $testProfile 'cache/font_index*'))) { throw 'The list of fonts is not in the profile' }
+    foreach ($outside in $env:LOCALAPPDATA, $env:APPDATA) {
+        if (Test-Path (Join-Path $outside 'gigaputty')) { throw "Something was written to $outside" }
+    }
 } finally {
     if (-not $process.HasExited) { $process.Kill($true) }
 }
