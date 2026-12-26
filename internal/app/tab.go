@@ -985,14 +985,17 @@ func (t *Tab) send(ctx context.Context, text string) error {
 	if p, _ := ctx.Value(pasting{}).(*pasting); p != nil && p.pace != "" {
 		how = p.pace
 	}
-	if how == paceEcho {
-		return t.careful(ctx, text)
+	if how == paceEcho || how == paceStrict {
+		return t.careful(ctx, text, how == paceStrict)
 	}
 	// The computer takes a text for a serial line at once and sends it slowly, so
 	// a pause has to begin when that is through.
 	wire := t.wire()
 	pause := func(ms, sent int) error {
 		return wait(ctx, time.Duration(ms)*time.Millisecond+time.Duration(sent)*wire)
+	}
+	if how == paceFixed && o.CharDelayMs <= 0 && o.LineDelayMs <= 0 && o.PromptPattern == "" {
+		o.LineDelayMs = 100
 	}
 	if how == paceFast {
 		// Large pastes go out in pieces so that they can be stopped.
@@ -1072,6 +1075,14 @@ func (a *App) Paste(tab, text string, bracketed bool, pace string) error {
 		return err
 	}
 	text = strings.NewReplacer("\r\n", "\r", "\n", "\r").Replace(plainText(text))
+	switch pace {
+	case "", paceStrict, paceFast, paceEcho, paceFixed:
+	default:
+		return errors.New("unknown paste mode")
+	}
+	if bracketed && (pace == paceStrict || pace == "" && t.pace(text) == paceStrict) {
+		return errors.New("strict verification cannot use bracketed paste. Select fixed delays or best effort")
+	}
 	if bracketed {
 		text = "\x1b[200~" + text + "\x1b[201~"
 	}

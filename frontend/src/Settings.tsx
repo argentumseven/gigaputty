@@ -86,8 +86,8 @@ export function SettingsDialog({ first }: { first: string }) {
             </Row>
             <span className="g">{v.rightClick === 'paste' ? 'Ctrl + right click shows the menu.' : 'Shift + right click pastes. The menu has a switch for this too.'}</span>
             <Field label="Look at a text before it is pasted" style={{ maxWidth: 360 }}><Select label="Look at a text before it is pasted" value={v.pasteGuard} options={[['multiline', 'When it has a line break, which runs it'], ['always', 'Always'], ['production', 'When it has a line break, only in production']]} onChange={(pasteGuard) => put({ pasteGuard })} /></Field>
-            <Field label="Texts of several lines" style={{ maxWidth: 360 }}><Select label="Texts of several lines" value={t.pace ?? ''} options={[['', 'With care on a console, else at once'], ['echo', 'Always with care'], ['fast', 'Always at once']]} onChange={(pace) => term({ pace })} /></Field>
-            <span className="g">With care, a line is only sent off when all of it has come back as it was sent. Serial lines, terminal servers and what says that it is a console count as one. A session can have its own way.</span>
+            <Field label="Texts of several lines" style={{ maxWidth: 360 }}><Select label="Texts of several lines" value={t.pace ?? ''} options={[['', 'With care on a console, else at once'], ['strict', 'Strict'], ['echo', 'Best effort'], ['fixed', 'Fixed delays'], ['fast', 'Always at once']]} onChange={(pace) => term({ pace })} /></Field>
+            <span className="g">Strict waits for a complete echo before Enter. Best effort tolerates terminal redraws and asks before continuing without echo. Fixed delays use 100 ms per line unless configured.</span>
             <Field label="Characters that end a word on double click" style={{ maxWidth: 360 }}><Text mono value={v.wordChars} onChange={(wordChars) => put({ wordChars })} /></Field>
             <Switch on={v.copyOnSelect} onChange={(copyOnSelect) => put({ copyOnSelect })}>Copy as soon as a text is selected</Switch>
           </>}

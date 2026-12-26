@@ -84,7 +84,7 @@ export function PasteDialog({ tab, text }: { tab: string; text: string }) {
   };
   const production = to.some((x) => tabs[x]?.session.production);
   const now = pace || how?.pace;
-  const paced = !!how && (how.console || how.pace !== 'fast') && (lines.length > 1 || all.length > 64);
+  const paced = !!how;
   const long = longLines(v);
   const bracketed = to.every((x) => termOf(x)?.term.modes.bracketedPasteMode);
   return (
@@ -107,10 +107,10 @@ export function PasteDialog({ tab, text }: { tab: string; text: string }) {
       {paced && <div className="box" style={{ gap: 7, padding: '10px 12px' }}>
         <div style={{ display: 'flex', gap: 9, alignItems: 'center' }}>
           <span style={{ flex: 1 }}>{how.console ? 'This goes to a console' : 'How fast'}</span>
-          <Seg label="How fast" value={now ?? ''} onChange={setPace} options={[['echo', 'With care'], ...(how.pace === 'fixed' ? [['fixed', 'With pauses'] as [string, string]] : []), ['fast', 'All at once']]} />
+          <Seg label="How fast" value={now ?? ''} onChange={setPace} options={[['strict', 'Strict'], ['echo', 'Best effort'], ['fixed', 'Fixed delay'], ['fast', 'All at once']]} />
         </div>
-        <span className={now === 'fast' && how.console ? 'warn' : 'g'}>{now === 'echo'
-          ? `A line is only sent off when all of it has come back as it was sent, and the next one when the device is ready.${how.perSecond ? ` It takes ${lasts((all.length / how.perSecond) * 1.4)}, because of the speed of the line.` : ''}`
+        <span className={now === 'fast' && how.console ? 'warn' : 'g'}>{now === 'strict' ? 'Enter waits for a full echo. Unverifiable lines require a decision.' : now === 'echo'
+          ? `Checks the echo where possible. A prompt does not prove success.${how.perSecond ? ` It takes ${lasts((all.length / how.perSecond) * 1.4)}, because of the speed of the line.` : ''}`
           : now === 'fixed' ? 'With the pauses that are set for this session. Nobody looks at what comes back.'
           : how.console ? 'A console can lose characters this way: letters go missing, or two lines become one.' : 'Nobody looks at what comes back.'}</span>
       </div>}
@@ -122,7 +122,7 @@ export function PasteDialog({ tab, text }: { tab: string; text: string }) {
   );
 }
 
-export interface Wrong { line: number; lines: number; sent: string; came: string }
+export interface Wrong { strict?: boolean; line: number; lines: number; sent: string; came: string }
 /** A line that has not come back as it was sent. The device has not run it, because Enter was not sent. */
 export function WrongLine({ name, q, answer }: { name: string; q: Wrong; answer: (v: unknown) => void }) {
   const silent = !q.came;
@@ -130,7 +130,7 @@ export function WrongLine({ name, q, answer }: { name: string; q: Wrong; answer:
   return (
     <Modal
       width={660} title={silent ? `${name} does not answer` : `Line ${q.line} of ${q.lines} did not arrive whole`} onClose={() => answer('stop')} onSubmit={() => answer('again')}
-      foot={<><Btn onClick={() => answer('stop')}>Stop here</Btn><Btn onClick={() => answer('on')}>{silent ? 'Go on without checking' : 'Send it off as it is'}</Btn><Btn pri type="submit">Erase it, send it again</Btn></>}
+      foot={<><Btn onClick={() => answer('stop')}>Stop here</Btn><Btn onClick={() => answer('on')}>{q.strict ? 'Submit this line unverified' : silent ? 'Go on without checking' : 'Submit as shown'}</Btn><Btn pri type="submit">Erase it, send it again</Btn></>}
     >
       <span>{silent ? `Nothing has come back of line ${q.line} of ${q.lines}. It has not been sent off, and neither has anything after it.` : 'It is still at the prompt. The device has not run it, because Enter was not sent.'}</span>
       <Field label="Sent"><div className="m sentence">{silent ? q.sent : <>{same}{sent && <mark>{sent}</mark>}{end}</>}</div></Field>

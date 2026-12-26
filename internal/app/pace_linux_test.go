@@ -241,6 +241,7 @@ func TestPasteIntoAShell(t *testing.T) {
 func TestPasteWithoutEcho(t *testing.T) {
 	t.Parallel()
 	a, w := open(t)
+	w.says("wrong-line", "on") // explicitly allow unverified delivery
 	c := &console{baud: 115200, room: 64, mute: true}
 	id := connect(t, a, w, c.telnet(t))
 	w.wait("the prompt", func() bool { return strings.Contains(w.text(id), "sw-01#") })
@@ -328,6 +329,41 @@ func TestTakesText(t *testing.T) {
 	for line, want := range map[string]bool{"Destination filename [startup-config]?": true, "Password:": true, "Proceed with reload? [confirm]": true, "Are you sure (y/n)": true, "ftp>": true, "!!!!!!!!": false, "Working...": false, "Generating keys": false, "Copied 45%": false} {
 		if waitsFor(line) != want {
 			t.Error(line)
+		}
+	}
+}
+
+func TestStrictPasteWithholdsEnter(t *testing.T) {
+	for _, c := range []*console{{eat: 5}, {mute: true}} {
+		a, w := open(t)
+		id := connect(t, a, w, c.telnet(t))
+		w.wait("prompt", func() bool { return strings.HasSuffix(w.text(id), "sw-01#") })
+		if err := a.Paste(id, strings.Repeat("a", 95)+"end of line 123\n", false, paceStrict); err != nil {
+			t.Fatal(err)
+		}
+		if j := w.finished("Paste"); j.State != "stopped" || len(c.lines()) != 0 || len(w.questions()) != 1 {
+			t.Fatalf("unverified submission: %+v, %d lines", j, len(c.lines()))
+		}
+	}
+}
+
+func TestCompleteEcho(t *testing.T) {
+	for _, strict := range []bool{false, true} {
+		tab := &Tab{cols: 20}
+		s := sender{t: tab, strict: strict}
+		tab.stream.Write([]byte("same suffix# "))
+		p := tab.stream.Cursor()
+		if s.whole(p, "suffix# ") {
+			t.Fatal("trusted stale output")
+		}
+		tab.stream.Write([]byte("lost prefix 123456789012"))
+		if s.whole(p, "different prefix 123456789012") {
+			t.Fatal("accepted suffix")
+		}
+		p = tab.stream.Cursor()
+		tab.stream.Write([]byte("é界\r\nsecond"))
+		if !s.whole(p, "é界second") {
+			t.Fatal("lost wrapped Unicode")
 		}
 	}
 }

@@ -25,9 +25,10 @@ import (
 
 // How a text of more than one line is sent.
 const (
-	paceEcho  = "echo"  // with care, as above
-	paceFixed = "fixed" // with the pauses that are set
-	paceFast  = "fast"  // all at once
+	paceStrict = "strict"
+	paceEcho   = "echo"  // with care, as above
+	paceFixed  = "fixed" // with the pauses that are set
+	paceFast   = "fast"  // all at once
 )
 
 const (
@@ -69,6 +70,8 @@ func (t *Tab) pace(text string) string {
 	t.mu.Unlock()
 	short := len(text) <= 2*mostOut && !strings.Contains(strings.TrimSuffix(text, "\r"), "\r")
 	switch {
+	case o.Pace == paceStrict:
+		return paceStrict
 	case o.Pace == paceFixed, o.Pace == "" && (o.CharDelayMs > 0 || o.LineDelayMs > 0 || o.PromptPattern != ""):
 		return paceFixed
 	case o.Pace == paceFast, short, o.Pace == "" && !t.console():
@@ -147,46 +150,49 @@ func (t *Tab) tell(text string) {
 // Wrong is a line that has not come back as it was sent. It is still at the
 // prompt, because the end of it was not sent.
 type Wrong struct {
-	Line  int    `json:"line"`
-	Lines int    `json:"lines"`
-	Sent  string `json:"sent"`
-	Came  string `json:"came"`
-	rest  string // what was not sent any more
+	Strict bool   `json:"strict,omitempty"`
+	Line   int    `json:"line"`
+	Lines  int    `json:"lines"`
+	Sent   string `json:"sent"`
+	Came   string `json:"came"`
+	rest   string // what was not sent any more
 }
 
 func (w Wrong) Error() string {
 	if w.Came == "" {
 		return fmt.Sprintf("the device does not answer since line %d of %d, so the end of that line was not sent", w.Line, w.Lines)
 	}
-	return fmt.Sprintf("line %d of %d came back as %q, so the end of it was not sent", w.Line, w.Lines, w.Came)
+	return fmt.Sprintf("line %d of %d could not be verified. Enter was withheld", w.Line, w.Lines)
 }
 
 // sender sends a text with care.
 type sender struct {
-	t     *Tab
-	most  int             // characters that may be on their way
-	waits map[string]bool // lines at which it has waited: prompts of any form
-	blind bool            // the device does not show what it gets
-	seen  bool            // it has shown something of this text
-	text  bool            // it takes lines without a prompt, as for a certificate
-	busy  bool            // it may still work on the last line
-	now   string          // the line that is sent
-	next  string          // the one after it
-	idle  func()          // is called when it takes a while until the next prompt
+	strict     bool
+	unverified bool
+	t          *Tab
+	most       int             // characters that may be on their way
+	waits      map[string]bool // lines at which it has waited: prompts of any form
+	blind      bool            // the device does not show what it gets
+	seen       bool            // it has shown something of this text
+	text       bool            // it takes lines without a prompt, as for a certificate
+	busy       bool            // it may still work on the last line
+	now        string          // the line that is sent
+	next       string          // the one after it
+	idle       func()          // is called when it takes a while until the next prompt
 
-	done    int      // lines that were sent off
-	unsure  int      // lines that were too long to be checked
+	done int // lines that were sent off
+
 	wrong   int      // lines that somebody sent off as they were
 	refused []string // what the device did not like
 }
 
 // careful sends a text so that nothing of it gets lost.
-func (t *Tab) careful(ctx context.Context, text string) error {
+func (t *Tab) careful(ctx context.Context, text string, strict bool) error {
+	parent := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stopped := false
 	t.mu.Lock()
-	t.sending = func() { stopped = true; cancel() }
+	t.sending = cancel
 	t.mu.Unlock()
 	defer func() {
 		t.mu.Lock()
@@ -195,10 +201,13 @@ func (t *Tab) careful(ctx context.Context, text string) error {
 	}()
 	p, _ := ctx.Value(pasting{}).(*pasting)
 	line, _, _ := t.stream.Next()
-	s := &sender{t: t, most: mostOut, waits: map[string]bool{strings.TrimSpace(line): true}}
+	s := &sender{t: t, strict: strict, most: mostOut, waits: map[string]bool{strings.TrimSpace(line): true}}
 	// A program that takes the text as one paste shows nothing until its end, and
 	// one that has the whole screen cannot be read line by line.
 	s.blind = strings.HasPrefix(text, "\x1b[200~") || t.stream.FullScreen()
+	if strict && s.blind {
+		return fmt.Errorf("strict verification requires a line-oriented console. Choose fixed delays for a full-screen program")
+	}
 	lines := strings.SplitAfter(text, "\r")
 	if lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
@@ -221,6 +230,7 @@ func (t *Tab) careful(ctx context.Context, text string) error {
 			if !ok || ctx.Err() != nil {
 				break
 			}
+			w.Strict = strict
 			w.Line, w.Lines = i+1, len(lines)
 			err = w
 			if p == nil {
@@ -236,7 +246,8 @@ func (t *Tab) careful(ctx context.Context, text string) error {
 			case "again":
 				err = s.again(ctx, l, enter, w.Came, i == len(lines)-1)
 			case "on": // as it is, or without a look at what comes back
-				if s.blind = s.blind || w.Came == ""; !s.blind {
+				s.unverified = true
+				if s.blind = s.blind || (!strict && w.Came == ""); !s.blind {
 					s.wrong++
 				}
 				if err = s.unseen(ctx, w.rest); err == nil {
@@ -246,7 +257,7 @@ func (t *Tab) careful(ctx context.Context, text string) error {
 				err = transport.ErrCanceled
 			}
 		}
-		if stopped {
+		if ctx.Err() != nil && parent.Err() == nil {
 			err = transport.ErrCanceled
 		}
 		if err != nil {
@@ -260,7 +271,7 @@ func (t *Tab) careful(ctx context.Context, text string) error {
 			return err
 		}
 	}
-	if p != nil && len(lines) > 1 {
+	if p != nil && (len(lines) > 1 || strict || s.unverified || s.blind) {
 		t.tell(s.report(len(lines)))
 	}
 	return nil
@@ -272,10 +283,9 @@ func (s *sender) report(n int) string {
 	switch {
 	case s.blind:
 		out = fmt.Sprintf("%d lines were sent. The other side does not show them, so nobody knows whether they arrived whole", n)
-	case s.unsure == 1:
-		out = fmt.Sprintf("%d lines were sent. One was too long to be checked", n)
-	case s.unsure > 1:
-		out = fmt.Sprintf("%d lines were sent. %d were too long to be checked", n, s.unsure)
+	case s.unverified:
+		out = fmt.Sprintf("%d lines submitted. Delivery unverified", s.done)
+
 	}
 	if s.wrong == 1 {
 		out = fmt.Sprintf("%d lines were sent. One of them had not come back whole", n)
@@ -294,7 +304,11 @@ func (s *sender) report(n int) string {
 // line sends one line and waits until the device is through with it.
 func (s *sender) line(ctx context.Context, l string, enter, last bool) error {
 	cur, _, _ := s.t.stream.Next()
-	if s.blind || asksSecret.MatchString(cur) && !history.IsPrompt(cur) { // the answer to such a question is not shown
+	if s.blind || asksSecret.MatchString(cur) && !history.IsPrompt(cur) {
+		if s.strict {
+			return Wrong{rest: l}
+		} // never include a password in a diagnostic
+		s.unverified = true // the answer to such a question is not shown
 		if err := s.unseen(ctx, l); err != nil {
 			return err
 		}
@@ -306,7 +320,7 @@ func (s *sender) line(ctx context.Context, l string, enter, last bool) error {
 		for n < len(rest) && !utf8.RuneStart(rest[n]) {
 			n++
 		}
-		if err := s.t.write(rest[:n]); err != nil {
+		if err := s.t.writeContext(ctx, rest[:n]); err != nil {
 			return err
 		}
 		rest = rest[n:]
@@ -329,7 +343,10 @@ func (s *sender) line(ctx context.Context, l string, enter, last bool) error {
 	if enter && s.t.stream.Mark().Line > pos.Line {
 		_, answer, _ := strings.Cut(s.t.stream.Since(pos), "\n")
 		if no := capture.Complaint(answer); no != "" && strings.Count(answer, "\n") <= 6 {
-			s.refused = append(s.refused, strings.TrimSpace(l))
+			s.refused = append(s.refused, fmt.Sprintf("line %d", s.done))
+			if s.strict {
+				return fmt.Errorf("device rejected line %d", s.done)
+			}
 		}
 	}
 	return nil
@@ -342,13 +359,13 @@ func came(text string) string { return strings.TrimSpace(strings.ReplaceAll(text
 func (s *sender) back(ctx context.Context, from textstream.Pos, sent string, end bool) error {
 	begun := time.Now()
 	for {
-		line, quiet, more := s.t.stream.Next()
+		_, quiet, more := s.t.stream.Next()
 		text := history.WithoutMessages(s.t.stream.Since(from))
 		there := false
 		if end {
 			there = s.whole(from, sent)
 		} else { // so many may still be on their way when the next ones follow
-			there = ends(line, sent) && text != "" || len(sent)-follows(text, sent) <= max(s.most-piece, 0)
+			there = len(sent)-follows(text, sent) <= max(s.most-piece, 0)
 		}
 		if there {
 			if text != "" {
@@ -371,10 +388,6 @@ func (s *sender) back(ctx context.Context, from textstream.Pos, sent string, end
 			quiet = patience // it writes messages all the time, but not this
 		}
 		if quiet >= patience {
-			if text == "" && !s.seen {
-				s.blind = true // it does not show anything
-				return nil
-			}
 			return Wrong{Sent: sent, Came: came(text)}
 		}
 		select {
@@ -396,37 +409,36 @@ func follows(text, sent string) (n int) {
 	return n
 }
 
-// ends tells whether the end of what was sent is the end of the line. That holds
-// for a device too that scrolls a long line sideways.
-func ends(line, sent string) bool {
-	if len(sent) > 12 {
-		sent = sent[len(sent)-12:]
-	}
-	return sent != "" && strings.HasSuffix(line, sent)
-}
-
-// whole tells whether the line has come back as it was sent.
+// whole only accepts a complete echo received after the cursor mark. A
+// sideways scrolling display with a matching tail is not evidence of delivery.
 func (s *sender) whole(from textstream.Pos, l string) bool {
-	text, line := history.WithoutMessages(s.t.stream.Exact(from)), s.t.stream.Current()
-	if strings.HasSuffix(text, l) || strings.HasSuffix(line, l) {
+	text := history.WithoutMessages(s.t.stream.Exact(from))
+	if text == l {
 		return true
 	}
-	// Blanks in front are dropped by some, and Tab is shown as blanks.
-	if x := strings.TrimLeft(l, " "); x != "" && strings.TrimLeft(text, " ") == x {
-		return true
+	if strings.Contains(l, "\t") {
+		var expanded strings.Builder
+		col := from.Col
+		for _, r := range l {
+			if r == '\t' {
+				n := 8 - col%8
+				expanded.WriteString(strings.Repeat(" ", n))
+				col += n
+			} else {
+				expanded.WriteRune(r)
+				col++
+			}
+		}
+		if text == expanded.String() {
+			return true
+		}
 	}
-	bare := func(x string) string { return strings.Join(strings.Fields(x), " ") }
-	if strings.Contains(l, "\t") && strings.HasSuffix(bare(text), bare(l)) {
-		return true
+	if s.strict {
+		return false
 	}
-	s.t.mu.Lock()
-	cols := s.t.cols
-	s.t.mu.Unlock()
-	if ends(line, l) && from.Col+utf8.RuneCountInString(l) >= min(cols, 80)-2 {
-		s.unsure++ // only its end is there, or it has gone to the next row
-		return true
-	}
-	return false
+	// Some shells strip indentation or redraw a full line with a prompt.
+	return strings.HasSuffix(text, l) || strings.TrimLeft(l, " ") != "" && strings.TrimLeft(text, " ") == strings.TrimLeft(l, " ") ||
+		strings.Contains(l, "\t") && strings.Join(strings.Fields(text), " ") == strings.Join(strings.Fields(l), " ")
 }
 
 // unseen sends what does not come back, as fast as a slow console can take it.
@@ -440,7 +452,7 @@ func (s *sender) unseen(ctx context.Context, l string) error {
 		for n < len(l) && !utf8.RuneStart(l[n]) {
 			n++
 		}
-		if err := s.t.write(l[:n]); err != nil {
+		if err := s.t.writeContext(ctx, l[:n]); err != nil {
 			return err
 		}
 		if err := wait(ctx, time.Duration(n)*wire+2*time.Millisecond); err != nil {
@@ -457,11 +469,11 @@ func (s *sender) enter(ctx context.Context, enter, last bool) error {
 		return nil
 	}
 	pos, begun := s.t.stream.Mark(), time.Now()
-	if err := s.t.write("\r"); err != nil {
+	if err := s.t.writeContext(ctx, "\r"); err != nil {
 		return err
 	}
 	s.done++
-	if last {
+	if last && !s.strict {
 		return nil
 	}
 	if closes.MatchString(s.now) {
@@ -470,6 +482,9 @@ func (s *sender) enter(ctx context.Context, enter, last bool) error {
 	told := false
 	pages := 0
 	for {
+		if time.Since(begun) >= longest {
+			return fmt.Errorf("timed out after submitting line %d; check the device before retrying", s.done)
+		}
 		line, quiet, more := s.t.stream.Next()
 		quiet = min(quiet, time.Since(begun))
 		if strings.TrimSpace(line) == "" && !s.blind && !s.text {
@@ -500,10 +515,13 @@ func (s *sender) enter(ctx context.Context, enter, last bool) error {
 			patience = longest // it works
 		}
 		if quiet >= patience {
-			if page && pages < 10000 {
+			if page && pages >= 10000 {
+				return fmt.Errorf("paging limit reached after line %d", s.done)
+			}
+			if page {
 				pages++
 				begun = time.Now()
-				if err := s.t.write(" "); err != nil {
+				if err := s.t.writeContext(ctx, " "); err != nil {
 					return err
 				}
 				if err := s.moved(ctx, line); err != nil {
@@ -594,15 +612,21 @@ func (s *sender) moved(ctx context.Context, old string) error {
 // with fewer characters at a time.
 func (s *sender) again(ctx context.Context, l string, enter bool, was string, last bool) error {
 	s.most = piece / 2
-	if err := s.t.write("\x15"); err != nil { // Ctrl+U
+	if err := s.t.writeContext(ctx, "\x15"); err != nil { // Ctrl+U
 		return err
 	}
 	begun := time.Now()
 	for {
 		line, quiet, more := s.t.stream.Next()
+		if time.Since(begun) > 5*time.Second {
+			return fmt.Errorf("could not confirm that the line was erased")
+		}
 		if quiet = min(quiet, time.Since(begun)); quiet >= 300*time.Millisecond {
 			if bare := strings.TrimSpace(line); was != "" && bare != "" && !s.waits[bare] && strings.HasSuffix(bare, was) {
 				return Wrong{Sent: l, Came: was} // it does not know the key
+			}
+			if s.strict && !s.waits[strings.TrimSpace(line)] && !history.IsPrompt(line) {
+				return Wrong{Sent: l, Came: came(line)}
 			}
 			return s.line(ctx, l, enter, last)
 		}
