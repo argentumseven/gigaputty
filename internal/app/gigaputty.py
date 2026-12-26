@@ -45,7 +45,9 @@ class _Print:
         return len(s)
 
     def flush(self):
-        pass
+        if self.rest:
+            line, self.rest = self.rest, ""
+            _call("print", line)
 
     def isatty(self):
         return False
@@ -81,12 +83,13 @@ ui = types.SimpleNamespace(
 if __name__ == "__main__":
     path = sys.argv[1]
     sys.argv = sys.argv[1:]
-    sys.stdout = _Print()
+    sys.stdout = output = _Print()
     sys.path.append(os.path.dirname(os.path.abspath(path)))
-    runpy.run_path(
-        path,
-        init_globals={"term": term, "session": session, "ui": ui, "args": sys.argv[1:], "sleep": lambda s: _call("sleep", s)},
-        run_name="__main__",
-    )
-    if sys.stdout.rest:
-        sys.stdout.write("\n")
+    try:
+        runpy.run_path(
+            path,
+            init_globals={"term": term, "session": session, "ui": ui, "args": sys.argv[1:], "sleep": lambda s: _call("sleep", s)},
+            run_name="__main__",
+        )
+    finally:
+        output.flush()

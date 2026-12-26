@@ -68,6 +68,7 @@ type scriptsWindow struct {
 	was                     string // the name when it was opened
 	args                    string
 	seq                     int
+	busy                    bool
 }
 
 func (s *scriptsWindow) dirty() bool { return s.name != "" && (s.text != s.saved || s.name != s.was) }
@@ -148,7 +149,43 @@ func (s *scriptsWindow) fresh(kind string) {
 	})
 }
 
+func (s *scriptsWindow) remove(x app.ScriptFile) {
+	if s.busy {
+		return
+	}
+	msg := "Permanently delete " + x.Path + "? Buttons and triggers that use this script will stop working."
+	if s.path == x.Path && s.dirty() {
+		msg += " Unsaved edits will also be lost."
+	}
+	s.u.confirmDanger("Delete "+x.Name+"?", msg, "Delete", func() {
+		s.busy = true
+		s.seq++ // ignore any outstanding read of this file
+		fetchOr(s.u, func() (app.ScriptList, error) {
+			if err := s.u.a.DeleteScript(x.Path); err != nil {
+				return app.ScriptList{}, err
+			}
+			return s.u.a.Scripts()
+		}, func(l app.ScriptList, err error) {
+			s.busy = false
+			if err != nil {
+				s.u.problem(err)
+				return
+			}
+			s.list = l
+			if s.path == x.Path {
+				s.path, s.name, s.text, s.saved, s.was, s.args = "", "", "", "", "", ""
+				if len(l.Files) > 0 {
+					s.open(l.Files[0].Path)
+				}
+			}
+		})
+	})
+}
+
 func (s *scriptsWindow) save(then func(path string)) {
+	if s.busy {
+		return
+	}
 	to := strings.TrimSpace(s.name)
 	if s.path != "" && s.name == s.was {
 		to = s.path
@@ -162,7 +199,13 @@ func (s *scriptsWindow) save(then func(path string)) {
 		return
 	}
 	text, name := s.text, s.name
-	fetch(s.u, func() (string, error) { return s.u.a.SaveScript(to, text) }, func(p string) {
+	s.busy = true
+	fetchOr(s.u, func() (string, error) { return s.u.a.SaveScript(to, text) }, func(p string, err error) {
+		s.busy = false
+		if err != nil {
+			s.u.problem(err)
+			return
+		}
 		if s.name == name {
 			s.path, s.saved, s.was = p, text, name
 		}
@@ -199,6 +242,8 @@ func (s *scriptsWindow) run() {
 func (s *scriptsWindow) why() string {
 	t := s.u.current()
 	switch {
+	case s.busy:
+		return "Waiting for the script file"
 	case t == nil || t.blank:
 		return "Open a session first. A script runs on one"
 	case t.info.State != "open" || model.FilesOnly(t.info.Session.Protocol):
@@ -212,13 +257,19 @@ func (s *scriptsWindow) why() string {
 func (s *scriptsWindow) draw(f *form, d *dialog) {
 	u := s.u
 	d.left = nil
+	for _, x := range s.list.Files {
+		if s.path == x.Path {
+			d.left = append(d.left, btn{name: "Delete script…", icon: "trash", off: s.busy, fn: func() { s.remove(x) }})
+			break
+		}
+	}
 	for _, j := range u.running() {
 		if j.Kind == "script" {
 			d.left = append(d.left, btn{name: "Stop " + j.Name, fn: func() { u.a.StopJob(j.ID) }})
 		}
 	}
 	d.foot = []btn{
-		{name: "Save", off: !s.dirty(), tip: shortcut("Ctrl+S"), fn: func() { s.save(nil) }},
+		{name: "Save", off: s.busy || !s.dirty(), tip: shortcut("Ctrl+S"), fn: func() { s.save(nil) }},
 		{name: "Run on " + firstTitle(u.current()), icon: "chevr", pri: true, why: s.why(), fn: s.run},
 	}
 	h := f.rest(260)
@@ -266,12 +317,37 @@ func (s *scriptsWindow) draw(f *form, d *dialog) {
 	y += high + 12
 	f.outline(x, y, mid, low, min(f.radius, 7), f.base, f.border)
 	f.label(x+12, y, mid, 32, 13, f.fg, "Output", font.Medium)
+	if j := u.lastScript; j.ID != "" {
+		state := first(j.Result, capital(j.State))
+		if j.State == "running" {
+			state = "Running…"
+		}
+		if j.Error != "" {
+			state = j.Error
+		}
+		right := firstInt(len(u.prints) > 0, 132, 12)
+		f.small(x+72, y, max(0, mid-72-right), 32, firstInk(j.Error != "", f.warn, f.sub), state+" · "+j.Name)
+	}
 	if len(u.prints) > 0 {
 		f.press(btn{name: "Copy", fn: func() { u.copy(strings.Join(u.prints, "\n")) }}, x+mid-122, y+5, 54, 24)
-		f.press(btn{name: "Clear", fn: func() { u.prints = nil }}, x+mid-62, y+5, 54, 24)
+		f.press(btn{name: "Clear", fn: func() {
+			u.prints = nil
+			if u.lastScript.State != "running" {
+				u.lastScript = job{}
+			}
+		}}, x+mid-62, y+5, 54, 24)
 		f.console(f.k, "prints", x+1, y+34, mid-2, low-35, u.prints, nil)
 	} else {
-		f.small(x+12, y+32, mid-24, 20, f.sub, "What scripts print appears here.")
+		msg := "What scripts print appears here."
+		switch j := u.lastScript; j.State {
+		case "running":
+			msg = "Waiting for output…"
+		case "failed":
+			msg = j.Error
+		case "done":
+			msg = first(j.Result, "Output cleared")
+		}
+		f.para(x+12, y+34, mid-24, 12, f.sub, msg, false)
 	}
 }
 
@@ -304,7 +380,8 @@ func (s *scriptsWindow) files(c canvas, k *keep, w, h int) {
 				s.guard(func() { s.open(x.Path) })
 			}
 		}, menu: func() {
-			c.openMenu(entry{name: "Copy the path", icon: "copy", run: func() { c.copy(x.Path) }})
+			c.openMenu(entry{name: "Copy the path", icon: "copy", run: func() { c.copy(x.Path) }},
+				entry{name: "Delete script…", icon: "trash", danger: true, off: s.busy, run: func() { s.remove(x) }})
 		}}) || on {
 			c.box(5, 3, w-14, rh-3, min(c.radius, 6), firstInk(on, c.active, c.hover))
 		}

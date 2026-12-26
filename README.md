@@ -462,7 +462,13 @@ The Linux archive includes `libfido2`. Linux must also allow access to the
 device. Check the system's udev rules if a key is inaccessible. On macOS,
 these keys require `libfido2` from Homebrew or MacPorts.
 
-## Python scripts
+## Scripts
+
+Choose **Run** in the script editor to save and run on the selected terminal.
+The Output pane shows printed text and the latest run status. Choose
+**Delete script…** in the footer or right-click a script in the list to
+permanently remove it from the scripts folder. Check buttons and triggers
+that use it before confirming.
 
 Scripts in JavaScript need nothing else. Scripts in Python use the Python of the
 computer, and libraries that you add from a folder of `.whl` files. The window

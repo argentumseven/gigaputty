@@ -37,15 +37,20 @@ var jsPrelude string
 
 // scriptAPI is what a script can do.
 type scriptAPI struct {
-	a    *App
-	t    *Tab // the tab the script talks to; changes with session.open
-	pos  textstream.Pos
-	file string
-	args []string
-	own  []string // tabs opened by the script
+	a       *App
+	t       *Tab // the tab the script talks to; changes with session.open
+	pos     textstream.Pos
+	file    string
+	args    []string
+	own     []string // tabs opened by the script
+	ran     bool     // an implicit prompt was already used on this tab
+	printed bool
 }
 
 func (s *scriptAPI) print(text string) {
+	if strings.TrimSpace(text) != "" {
+		s.printed = true
+	}
 	s.a.shell.Emit("print", map[string]any{"tab": s.t.ID, "script": filepath.Base(s.file), "text": text})
 }
 
@@ -137,19 +142,24 @@ func (s *scriptAPI) call(ctx context.Context, name string, raw []json.RawMessage
 		var pats []pattern
 		arg(1, &pats)
 		if len(pats) == 0 {
-			if prompt == "" {
-				// Right after connecting, or while a command still runs, the prompt is on its way.
-				wctx, cancel := context.WithTimeout(ctx, min(10*time.Second, msOr(num(2), 10*time.Second)))
-				s.t.stream.WaitIdle(wctx, 200*time.Millisecond, func(line string) bool { return strings.TrimSpace(line) != "" })
+			if !s.ran || prompt == "" {
+				// A banner or the first fragment of a prompt can be on screen
+				// already. Only infer a prompt from a settled, nonempty line.
+				timeout := min(10*time.Second, msOr(num(2), 10*time.Second))
+				wctx, cancel := context.WithTimeout(ctx, timeout)
+				err := s.t.stream.WaitIdle(wctx, min(200*time.Millisecond, timeout/2), func(line string) bool {
+					prompt = strings.TrimSpace(line)
+					return prompt != ""
+				})
 				cancel()
-				if err := ctx.Err(); err != nil {
-					return nil, err
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
 				}
-				prompt = strings.TrimSpace(s.t.stream.Current())
+				if err != nil {
+					return nil, errors.New("term.run needs a stable prompt on screen, or an explicit prompt as the second argument")
+				}
 			}
-			if prompt == "" {
-				return nil, errors.New("term.run needs a prompt: none is on screen, pass one as the second argument")
-			}
+			s.ran = true
 			pats = []pattern{{Text: `^\s*` + rx.Quote(prompt) + `\s*$`, Case: true}}
 		}
 		if err := s.send(ctx, cmd+"\r"); err != nil {
@@ -279,7 +289,7 @@ func (s *scriptAPI) open(ctx context.Context, name string) error {
 	t, err := s.a.openTab(ctx, x)
 	if err == nil {
 		s.t, s.own = t, append(s.own, t.ID)
-		s.pos = textstream.Pos{}
+		s.pos, s.ran = textstream.Pos{}, false
 	}
 	return err
 }
@@ -400,6 +410,39 @@ func (a *App) SaveScript(path, text string) (string, error) {
 	return path, a.changed("scripts", disk.Write(path, []byte(text)))
 }
 
+// DeleteScript is limited to regular scripts in the configured library.
+// An editor can also open arbitrary external paths, which are never removed.
+func (a *App) DeleteScript(path string) error {
+	if err := a.allowed("scripts"); err != nil {
+		return err
+	}
+	dir := a.scriptDir()
+	if filepath.IsAbs(path) {
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		path = rel
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	if !filepath.IsLocal(path) || (ext != ".js" && ext != ".py") {
+		return errors.New("choose a Python or JavaScript file in the scripts folder")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	info, err := root.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("only regular script files can be deleted")
+	}
+	return a.changed("scripts", root.Remove(path))
+}
+
 // RunScript starts a script in a tab. A relative path is looked up in the
 // script folder.
 func (a *App) RunScript(tab, path string, args []string) error {
@@ -437,11 +480,17 @@ func (a *App) runScript(ctx context.Context, tab string, generation int, path st
 		args = []string{}
 	}
 	s := &scriptAPI{a: a, t: t, file: path, args: args, pos: t.stream.Mark()}
-	a.start(ctx, t.ID, "script", filepath.Base(path), func(ctx context.Context, _ *job) error {
+	a.start(ctx, t.ID, "script", filepath.Base(path), func(ctx context.Context, j *job) error {
+		var err error
 		if strings.EqualFold(filepath.Ext(path), ".py") {
-			return s.python(ctx)
+			err = s.python(ctx)
+		} else {
+			err = s.javascript(ctx, string(src))
 		}
-		return s.javascript(ctx, string(src))
+		if err == nil && !s.printed {
+			a.result(j, "Finished without output")
+		}
+		return err
 	})
 	return nil
 }
@@ -577,12 +626,13 @@ func (s *scriptAPI) python(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+	if msg := strings.TrimSpace(stderr.String()); msg != "" {
+		if err != nil {
 			msg, short := pythonFault(msg, s.file)
 			s.print(msg)
 			return errors.New(short)
 		}
+		s.print(msg)
 	}
 	return err
 }

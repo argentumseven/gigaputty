@@ -145,6 +145,7 @@ type UI struct {
 	outputs     []*sample // to compare, in memory only
 	prints      []string  // what scripts have printed
 	scriptsOpen bool
+	lastScript  job
 	ended       int                  // counts the copies that have ended
 	jobSince    map[string]time.Time // when a copy was seen first
 	holds       string               // what is dragged from a list of files
@@ -422,7 +423,7 @@ func (u *UI) changed() {
 		// Password entries, pending confirmations and broadcast selection
 		// belong to the unlocked session. Explicitly cancel outstanding asks.
 		u.cast, u.clipRead, u.clipWrite = nil, nil, ""
-		u.runs, u.prints = nil, nil
+		u.runs, u.prints, u.lastScript = nil, nil, job{}
 		clear(u.answers)
 		for i := len(u.modal) - 1; i >= 0; i-- {
 			d := u.modal[i]
@@ -562,6 +563,9 @@ func (u *UI) Emit(name string, data any) {
 				}
 			}
 			u.jobs[j.ID] = j
+			if j.Kind == "script" && (j.State == "running" || u.lastScript.ID == j.ID) {
+				u.lastScript = j
+			}
 			u.recordJob(j)
 			if _, ok := u.jobSince[j.ID]; !ok {
 				u.jobSince[j.ID] = time.Now()

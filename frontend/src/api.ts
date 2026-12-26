@@ -162,6 +162,7 @@ export const api = {
   DeleteRequest: (id: string) => call<void>('DeleteRequest', [id]),
   DeleteRule: (set: string, rule: string) => call<void>('DeleteRule', [set, rule]),
   DeleteRuleSet: (id: string) => call<void>('DeleteRuleSet', [id]),
+  DeleteScript: (path: string) => call<void>('DeleteScript', [path]),
   DeleteSecrets: (keys: string[]) => call<void>('DeleteSecrets', [keys]),
   DeleteSessions: (ids: string[]) => call<void>('DeleteSessions', [ids]),
   DeleteSnippet: (id: string) => call<void>('DeleteSnippet', [id]),
