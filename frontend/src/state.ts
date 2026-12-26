@@ -18,6 +18,7 @@ export interface Look {
 export interface Panels { layout?: 'network' | 'admin' | 'full'; hideAutomation?: boolean; hideServers?: boolean; side: boolean; bar: boolean; pane: string | null; sideWidth: number; paneWidth: number; locked: boolean; /** How many lines of the button bar are there at once. */ lines: number; /** Folders that are folded. */ closed?: Record<string, boolean> }
 
 export type Dialog =
+  | { kind: 'connection'; tab: string }
   | { kind: 'session'; session: Session; folder?: string }
   | { kind: 'buttons'; bar: string; button?: string }
   | { kind: 'rules'; set: string }

@@ -32,8 +32,9 @@ and their limits.
   administration or All tools. Hiding automation and servers changes the
   interface. Stop running services before hiding their controls.
 - Check the destination and production indicator before sending. A peer
-  address is shown when the transport reports one. Through a jump host,
-  proxy or tunnel the visible peer may be an intermediate address.
+  address is shown when the transport reports one. For the full details in
+  a narrow tile, select the address or use **Alt+X → Connection details**.
+  Through a jump host, proxy or tunnel the peer may be an intermediate address.
   Editing a saved destination leaves a live tab on its original connection.
   A pending change needs a manual reconnect. Check its details first.
 - In a session's steps, choose a paging command for Cisco IOS, Junos or Huawei
@@ -313,7 +314,8 @@ stays in the device. A file only names it.
   and the password are still tried.
 - The server needs OpenSSH 8.2 or something else that knows these keys.
 
-Windows 10 1903 and later can show a system window for the PIN and touch. Linux and macOS need the library `libfido2`
+Windows 10 1903 and later can show a system window for the PIN and touch.
+Linux and macOS need the library `libfido2`
 (`libfido2-1` on Debian and Ubuntu, `libfido2` on Fedora and in Homebrew). Only
 these keys need it. A Linux system also has to let you use the device, which the
 package takes care of on most.

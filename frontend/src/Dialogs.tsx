@@ -23,12 +23,49 @@ import { termOf } from './term';
 import { Btn, Field, Modal, Part, Scale, Seg, Select, Switch, Text } from './ui';
 import { NewVault, Unlock, UnlockPopup } from './Vault';
 
+function ConnectionDetails({ tab }: { tab: string }) {
+  const t = useApp((s) => s.tabs[tab]);
+  const sharing = useApp((s) => s.broadcast.includes(tab));
+  const close = () => set({ dialog: null });
+  const rows = t ? [
+    ['Session', t.session.name],
+    ['Status', t.state + ' · connection ' + t.generation],
+    ['Protocol', t.info.protocol || t.session.protocol],
+    ['Destination', t.endpoint],
+    ['Connected peer', t.info.peer],
+    ['Remote', t.info.remote !== t.info.peer && t.info.remote !== t.endpoint && t.info.remote],
+    ['Classification', t.session.production ? 'Production' : 'Not marked production'],
+    ['Privacy', t.private ? 'Private' : t.temporary ? 'Connect without saving' : 'Standard'],
+    ['Logging', t.logging || 'Off'],
+    ['Recording', t.recording ? 'On' : 'Off'],
+    ['Broadcast', sharing ? 'Sharing keys' : 'Off'],
+  ] : [];
+  return (
+    <Modal title="Connection details" width={520} onClose={close} onSubmit={close}
+      foot={<Btn pri type="submit">Done</Btn>}>
+      {t ? <>
+        <dl style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '8px 16px', margin: 0 }}>
+          {rows.map(([label, value]) => value && <div key={String(label)} style={{ display: 'contents' }}>
+            <dt className="g">{label}</dt><dd style={{ margin: 0, overflowWrap: 'anywhere' }}>{value}</dd>
+          </div>)}
+        </dl>
+        {t.info.peer && <span className="g">A proxy or jump host may be the connected peer.</span>}
+        {t.deleted && <span className="warn">The saved session was removed.</span>}
+        {t.pending && <span className="warn" style={{ overflowWrap: 'anywhere' }}>
+          Pending reconnect · {[t.pending.name, t.pending.protocol, t.pending.host || t.pending.serial.device, t.pending.port, t.pending.production ? 'Production' : 'Not marked production'].filter(Boolean).join(' · ')}
+        </span>}
+      </> : <span>This tab has closed.</span>}
+    </Modal>
+  );
+}
+
 export function Dialogs() {
   const d = useApp((s) => s.dialog);
   const q = useApp((s) => s.popup);
   const ask = useApp((s) => s.asks[0]);
   return (
     <>
+      {d?.kind === 'connection' && <ConnectionDetails tab={d.tab} />}
       {d?.kind === 'session' && <SessionDialog key={d.session.id} first={d.session} />}
       {d?.kind === 'buttons' && <ButtonEditor bar={d.bar} button={d.button} />}
       {d?.kind === 'rules' && <RuleEditor first={d.set} />}

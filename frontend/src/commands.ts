@@ -150,6 +150,7 @@ export const commands: Command[] = [
   { id: 'open', name: 'Quick connect…', icon: 'link', group: 'Sessions', keys: 'Alt+Q', run: openAnything },
   { id: 'new-session', name: 'New session…', icon: 'plus', group: 'Sessions', run: () => newSession() },
   { id: 'local-shell', name: 'New local shell', icon: 'script', group: 'Sessions', when: (_, s) => s.cfg.shells?.length, keys: 'Alt+T', run: () => startShell() },
+  { id: 'connection', name: 'Connection details…', icon: 'link', group: 'Sessions', when: (t) => t, run: (t) => set({ dialog: { kind: 'connection', tab: t.id } }) },
   { id: 'duplicate', name: 'Open the same session again', icon: 'copy', group: 'Sessions', keys: 'Alt+A', when: (t) => t, run: (t) => openSession(t.session.id || t.session, undefined, t.private ? 'private' : t.temporary ? 'once' : undefined) },
   { id: 'connect', name: 'Connect again', icon: 'again', group: 'Sessions', keys: 'Alt+R', when: (t) => t && !isOpen(t), run: (t) => termOf(t.id)?.start() },
   { id: 'disconnect', name: 'Disconnect', icon: 'x', group: 'Sessions', when: isOpen, run: (t) => attempt(api.Disconnect(t.id)) },

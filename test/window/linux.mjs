@@ -71,6 +71,10 @@ try {
   await shell.click();
   await page.locator('main .xterm').first().waitFor();
   await page.getByText('Private', { exact: true }).first().waitFor();
+  await page.getByRole('button', { name: /^Connection details for / }).click();
+  await dialog.getByText('Private', { exact: true }).waitFor();
+  await dialog.getByText('Not marked production', { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Done' }).click();
   await page.keyboard.press('Alt+a');
   await page.locator('main .xterm').nth(1).waitFor();
   await page.getByText('Private', { exact: true }).nth(1).waitFor();

@@ -117,7 +117,7 @@ function tileMenu(at: HTMLElement | { clientX: number; clientY: number }, id: st
   };
   openMenu(at, 'Tile', [
     t && (t.state === 'open' ? cmd('disconnect') : cmd('connect')),
-    t && cmd('duplicate'), t && cmd('session-settings'), t && cmd('config').off === false && cmd('config'), t && cmd('log-start').off === false && cmd('log-start'), t && cmd('log-to').off === false && cmd('log-to'), t && cmd('log-stop').off === false && cmd('log-stop'),
+    t && cmd('connection'), t && cmd('duplicate'), t && cmd('session-settings'), t && cmd('config').off === false && cmd('config'), t && cmd('log-start').off === false && cmd('log-start'), t && cmd('log-to').off === false && cmd('log-to'), t && cmd('log-stop').off === false && cmd('log-stop'),
     line, cmd('split-right'), cmd('split-below'), cmd('new-tab'),
     line, L.leaves(w.root).length > 1 && cmd('fill', w.full ? 'Show all tiles' : 'Fill the workspace'),
     l && l.tabs.length > 1 && { name: 'Move into a tile of its own', icon: 'split', run: () => setSpace((x) => ({ ...x, full: false, root: L.move(x.root!, id, l.id, 'right'), focus: id })) },
@@ -191,14 +191,18 @@ function Tile({ l, w }: { l: L.Leaf; w: Workspace }) {
             <strong style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>{nameOf(t, l.active)}</strong>
           </span>
         )}
-        {t?.private && <strong title="No recent connections, workspace restore, saved credentials, logging or history">Private</strong>}
+        {t?.private && <strong title="No recent connections, workspace restore, new saved credentials, logging or history">Private</strong>}
         {t?.logging && <span title={t.logging}>Logging</span>}
         {t?.recording && <strong className="bad">Recording</strong>}
         {t?.session.production && <Production />}
         {!!t?.session.criticality && <Criticality full n={t.session.criticality} onClick={() => askCriticality([t.session], t.session.name)} />}
         {t?.pending && <button type="button" className="todo" title={`Next connection: ${t.pending.name} · ${t.pending.host || t.pending.serial.device || t.pending.protocol}. Review settings`} onClick={() => set({dialog:{kind:'session',session:t.pending!}})}>Reconnect to apply</button>}
         {t?.deleted && <span className="bad">Removed</span>}
-        <span className="address">{t && <><i /><span className="g" title={[t.info.protocol || t.session.protocol, t.endpoint, t.info.peer || t.info.remote, t.session.production ? 'Production' : 'Not marked production'].filter(Boolean).join(' · ')}>{t.info.protocol || t.session.protocol} {[t.session.username, t.endpoint].filter(Boolean).join('@')}{t.info.peer && t.info.peer !== t.endpoint ? ` · ${t.info.peer}` : ''}</span></>}</span>
+        {t ? <button type="button" className="address g" aria-label={'Connection details for ' + nameOf(t, t.id)}
+          onClick={() => set({ dialog: { kind: 'connection', tab: t.id } })}
+          title={[t.info.protocol || t.session.protocol, t.endpoint, t.info.peer || t.info.remote, t.session.production ? 'Production' : 'Not marked production'].filter(Boolean).join(' · ')}>
+          {t.info.protocol || t.session.protocol} {[t.session.username, t.endpoint].filter(Boolean).join('@')}{t.info.peer && t.info.peer !== t.endpoint ? ` · ${t.info.peer}` : ''}
+        </button> : <span className="address" />}
         {t && cast.length > 0 && gets(t) && (
           <button type="button" aria-pressed={cast.includes(t.id)} onClick={() => share(t)} title="Keys typed into one of these tiles go to all of them" style={{ fontSize: 12, fontWeight: 600, padding: '1px 8px', borderRadius: 'min(var(--r),4px)', flex: 'none', ...(cast.includes(t.id) ? { background: 'var(--bcast)', color: '#111' } : { border: '1px solid currentColor', opacity: 0.8 }) }}>{cast.includes(t.id) ? 'Shares keys' : 'Left out'}</button>
         )}
