@@ -54,6 +54,7 @@ type dialog struct {
 	missing bool // problem is not a fault, something is still to be filled in
 	placed  bool // the first field has the keyboard
 	step    int  // another one is laid out anew
+	back    *hit // the control that it was opened with
 }
 
 type page struct {
@@ -91,7 +92,7 @@ func (d *dialog) next() { d.tall, d.placed = 0, false; d.step++ }
 
 func (u *UI) show(title string) *dialog {
 	u.toasts = slices.DeleteFunc(u.toasts, func(n note) bool { return n.act != "" }) // what they take back may be changed there
-	d := &dialog{title: title, k: newKeep(), width: 460, private: true}
+	d := &dialog{title: title, k: newKeep(), width: 460, private: true, back: u.by}
 	u.closePopover()
 	u.modal = append(u.modal, d)
 	u.focus = d
@@ -113,7 +114,9 @@ func (u *UI) finish(d *dialog) {
 		}
 		// The palette and quick connect belong to no list, and after a question of
 		// a connection its terminal is what one goes on with.
-		if d.paint != nil || d.askID != "" {
+		if u.shown(d.back) && u.top() != nil && i == len(u.modal) {
+			u.focus = d.back
+		} else if d.paint != nil || d.askID != "" {
 			u.refocus()
 		} else {
 			u.giveBack()
@@ -281,6 +284,9 @@ func (c canvas) dialog(d *dialog) {
 		// Enter is the answer when no field has the keyboard. Questions that come
 		// by themselves are left out: a key that was meant for a terminal must not
 		// answer them.
+		if c.UI.focus == nil && c.pop == nil && c.gtx.Focused(nil) {
+			c.UI.focus = d // what had the keyboard is gone
+		}
 		keysOf(c, d, func(e key.Event) {
 			if (e.Name == key.NameReturn || e.Name == key.NameEnter) && d.askID == "" {
 				c.later(func() {

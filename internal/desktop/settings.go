@@ -24,23 +24,48 @@ type loaded[T any] struct {
 	err       error
 }
 
+// get reads in the background. The first time it waits a moment, because most
+// lists are there at once, and a page that is empty for one picture flickers.
 func (l *loaded[T]) get(u *UI, read func() (T, error)) (T, bool) {
-	if !l.asked {
-		l.asked = true
-		l.seq++
-		seq := l.seq
-		go func() {
-			v, err := read()
-			u.post(func() {
-				if seq != l.seq {
-					return
-				}
-				l.v, l.err = v, err
-				if l.ok = err == nil; err != nil {
-					u.problem(err)
-				}
-			})
-		}()
+	if l.asked {
+		return l.v, l.ok
+	}
+	first := l.seq == 0
+	l.asked = true
+	l.seq++
+	seq := l.seq
+	type result struct {
+		v   T
+		err error
+	}
+	c := make(chan result, 1)
+	use := func(r result) {
+		if seq != l.seq {
+			return
+		}
+		l.v, l.err = r.v, r.err
+		if l.ok = r.err == nil; !l.ok {
+			u.later(func() { u.problem(r.err) })
+		}
+	}
+	go func() {
+		defer u.rescue()
+		v, err := read()
+		c <- result{v, err}
+		u.post(func() {
+			select {
+			case r := <-c:
+				use(r)
+			default: // it was there in time
+			}
+		})
+	}()
+	if first {
+		select {
+		case r := <-c:
+			use(r)
+		case <-time.After(60 * time.Millisecond):
+		}
 	}
 	return l.v, l.ok
 }

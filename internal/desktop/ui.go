@@ -115,6 +115,7 @@ type UI struct {
 	lastKeyAt       time.Time
 	installed       []string // fonts of this computer
 	lastDir         string
+	by              *hit            // the control that somebody uses with the keyboard now
 	rev             int             // counts changes of the configuration
 	before          *model.Settings // those that are saved
 	setAt           time.Time

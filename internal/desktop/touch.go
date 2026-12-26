@@ -171,11 +171,11 @@ func (c canvas) touch(id string, x, y, w, h int, tip string, t touch) bool {
 						continue
 					}
 					c.typing()
-					if t.click != nil {
-						run(t.click)
-					} else {
-						run(t.double)
+					fn := t.click
+					if fn == nil {
+						fn = t.double
 					}
+					run(func() { c.UI.from(a, fn) })
 				}
 			}
 		}

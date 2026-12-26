@@ -303,6 +303,64 @@ func TestTabToButtons(t *testing.T) {
 	}
 }
 
+// Menus and windows give the keyboard back to the control that opened them.
+func TestKeyboardComesBack(t *testing.T) {
+	p := sit(t)
+	size, on := "13", false
+	d := p.show("Parts")
+	d.body = func(f *form) {
+		f.toggle("First", &on)
+		f.pick("Size", &size, options("12", "12", "13", "13", "14", "14"))
+		f.button(btn{name: "Remove", fn: func() {
+			p.confirm("Remove it?", "", "Remove", func() {})
+		}})
+		f.toggle("Last", &on)
+	}
+	p.look()
+	to := func(part string) string {
+		t.Helper()
+		for range 12 {
+			if at := p.focused(); strings.Contains(at, part) {
+				return at
+			}
+			p.tab()
+		}
+		t.Fatal("Tab does not reach ", part)
+		return ""
+	}
+	menu := to("Size")
+	p.key(key.NameSpace, 0)
+	if p.pop == nil {
+		t.Fatal("no menu")
+	}
+	p.key(key.NameDownArrow, 0)
+	p.key(key.NameReturn, 0)
+	if p.look(); size != "14" || p.pop != nil || p.focused() != menu {
+		t.Fatalf("size %s, and the keyboard is at %q", size, p.focused())
+	}
+	p.key(key.NameSpace, 0)
+	p.key(key.NameEscape, 0)
+	if p.look(); p.top() != d || p.pop != nil || p.focused() != menu {
+		t.Fatalf("after Escape the keyboard is at %q", p.focused())
+	}
+	remove := to("Remove")
+	p.key(key.NameReturn, 0)
+	if p.top() == d {
+		t.Fatal("no question")
+	}
+	p.key(key.NameEscape, 0)
+	if p.look(); p.top() != d || p.focused() != remove {
+		t.Fatalf("after the question the keyboard is at %q", p.focused())
+	}
+	// What had the keyboard goes away: the window has it then.
+	d.body = func(f *form) { f.plain("Nothing left.") }
+	p.look()
+	p.look()
+	if !p.router.Source().Focused(d) {
+		t.Fatal("the keyboard is lost")
+	}
+}
+
 // Signs that are next to each other stay as they are in code.
 func TestNoLigatures(t *testing.T) {
 	loadArtwork()

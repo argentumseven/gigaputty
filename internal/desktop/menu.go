@@ -86,6 +86,9 @@ func hasMore(items []entry) bool {
 
 func (u *UI) openPopover(p *popover) {
 	u.closePopover()
+	if p.back == nil && u.by != nil {
+		p.back = u.by
+	}
 	u.pop, u.focus = p, p
 	u.wake()
 }
@@ -96,7 +99,7 @@ func (u *UI) closePopover() {
 		return
 	}
 	u.pop = nil
-	if p.back != nil {
+	if by, ok := p.back.(*hit); p.back != nil && (!ok || u.shown(by)) {
 		u.focus = p.back
 	} else if d := u.top(); d != nil {
 		u.focus = d
@@ -135,9 +138,21 @@ func (u *UI) choose1(p *popover, i int) {
 	u.anchor = p.at
 	u.closePopover()
 	if fn != nil {
-		fn()
+		by, _ := p.back.(*hit)
+		u.from(by, fn)
 	}
 }
+
+// from does what somebody asked for with the keyboard. A menu or a window that
+// opens then gives the keyboard back to that control.
+func (u *UI) from(by *hit, fn func()) {
+	u.by = by
+	defer func() { u.by = nil }()
+	fn()
+}
+
+// shown tells whether a control is still there.
+func (u *UI) shown(b *hit) bool { return b != nil && u.frame-b.frame <= 1 }
 
 func (c canvas) popoverKeys(p *popover) {
 	for {
