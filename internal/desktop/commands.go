@@ -277,14 +277,14 @@ func (u *UI) command(id string) {
 			t.start()
 		case "disconnect":
 			go u.a.Disconnect(tab)
-		case "files":
-			if t.info.Session.Protocol == "ssh" || model.FilesOnly(t.info.Session.Protocol) {
+		case "files", "transfer":
+			if t.info.State != "open" {
+				u.toast("Connect before transferring files")
+			} else if model.FilesOnly(t.info.Session.Protocol) {
 				u.files(t, "")
 			} else {
-				u.transfer(t)
+				u.transfer(t, nil)
 			}
-		case "transfer":
-			u.transfer(t)
 		case "tunnels":
 			u.tunnels(t)
 		case "copy":

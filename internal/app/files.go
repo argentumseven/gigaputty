@@ -20,6 +20,7 @@ import (
 	"github.com/pkg/sftp"
 
 	"github.com/argentumseven/gigaputty/internal/transport"
+	ssh "github.com/argentumseven/gigaputty/internal/xssh"
 )
 
 // Entry is one file in a listing.
@@ -106,8 +107,24 @@ func (a *App) remote(tab string) (remoteFS, error) {
 	return remoteSet{f}, nil
 }
 
-func openSFTP(c *transport.SSHClient) (*sftp.Client, error) {
+// A rejected session channel occurs before a subsystem is requested. The
+// same server might still accept SFTP on a separate SSH connection.
+var (
+	ErrFileChannelLimit = errors.New("The device refused the file transfer channel. It may have reached its SSH session limit.")
+	ErrNoSFTP           = errors.New("The device did not accept the SFTP subsystem.")
+)
+
+func fileSession(c *transport.SSHClient) (*ssh.Session, error) {
 	s, err := c.NewSession()
+	var refusal *ssh.OpenChannelError
+	if errors.As(err, &refusal) && refusal.Reason == ssh.ResourceShortage {
+		return nil, ErrFileChannelLimit
+	}
+	return s, err
+}
+
+func openSFTP(c *transport.SSHClient) (*sftp.Client, error) {
+	s, err := fileSession(c)
 	if err != nil {
 		return nil, err
 	}
@@ -119,12 +136,12 @@ func openSFTP(c *transport.SSHClient) (*sftp.Client, error) {
 	}
 	if err := s.RequestSubsystem("sftp"); err != nil {
 		s.Close()
-		return nil, errors.New("this server offers no file browser (SFTP)")
+		return nil, ErrNoSFTP
 	}
 	f, err := sftp.NewClientPipe(out, in, sftp.UseConcurrentWrites(true))
 	if err != nil {
 		s.Close()
-		return nil, fmt.Errorf("this server offers no file browser (SFTP): %w", err)
+		return nil, fmt.Errorf("could not start the SFTP browser: %w", err)
 	}
 	return f, nil
 }
@@ -738,7 +755,7 @@ func shellQuote(s string) string {
 }
 
 func scp(ctx context.Context, c *transport.SSHClient, cmd string, fn func(r *bufio.Reader, w io.Writer) error) error {
-	s, err := c.NewSession()
+	s, err := fileSession(c)
 	if err != nil {
 		return err
 	}

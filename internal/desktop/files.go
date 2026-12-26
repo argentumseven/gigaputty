@@ -140,132 +140,153 @@ func (u *UI) guard(t *tab) func() bool {
 func (u *UI) files(t *tab, dir string) {
 	id := t.info.ID
 	valid := u.guard(t)
-	fetch(u, func() (app.Listing, error) { return u.a.ListRemote(id, dir) }, func(l app.Listing) {
-		if !valid() {
-			return
-		}
-		d := u.menu(t.title() + "  ·  " + l.Path)
-		d.wide = true
-		open := func(to string) {
-			u.finish(d)
-			if valid() {
-				u.files(t, to)
-			}
-		}
-		run := func(work func() error) {
+	if t.browsing || !valid() {
+		return
+	}
+	t.browsing = true
+	go func() {
+		l, err := u.a.ListRemote(id, dir)
+		u.post(func() {
 			if !valid() {
 				return
 			}
-			u.task(func() error {
-				if err := work(); err != nil {
-					return err
+			t.browsing = false
+			if err != nil {
+				if t.info.Session.Protocol == model.ProtoSSH && dir == "" {
+					u.transfer(t, err)
+				} else {
+					u.info("Cannot browse files  ·  "+t.title(), err.Error())
 				}
-				u.post(func() {
-					if u.top() == d {
-						open(l.Path)
+				return
+			}
+			u.fileList(t, l)
+		})
+	}()
+}
+
+func (u *UI) fileList(t *tab, l app.Listing) {
+	id, valid := t.info.ID, u.guard(t)
+	d := u.menu(t.title() + "  ·  " + l.Path)
+	d.wide = true
+	open := func(to string) {
+		u.finish(d)
+		if valid() {
+			u.files(t, to)
+		}
+	}
+	run := func(work func() error) {
+		if !valid() {
+			return
+		}
+		u.task(func() error {
+			if err := work(); err != nil {
+				return err
+			}
+			u.post(func() {
+				if u.top() == d {
+					open(l.Path)
+				}
+			})
+			return nil
+		})
+	}
+	if l.Path != l.Parent {
+		d.item("back", "Parent folder", l.Parent, func() { open(l.Parent) })
+	}
+	d.item("refresh", "Refresh", l.Path, func() { open(l.Path) })
+	d.item("folder", "Go to path…", "", func() {
+		p := u.show("Go to path")
+		f := p.edit("Remote path", l.Path, "")
+		p.ok("Go", func() error { open(f.value()); return nil })
+	})
+	d.item("upload", "Upload files", "Keep both files on name conflicts", func() {
+		u.picker("Upload to "+l.Path, "", false, true, false, func(paths []string) {
+			if len(paths) > 0 && valid() {
+				u.task(func() error { return u.a.Upload(id, paths, l.Path, "rename") })
+			}
+		})
+	})
+	d.item("add", "New remote folder", "", func() {
+		p := u.show("New folder")
+		f := p.edit("Name", "", "")
+		p.ok("Create", func() error {
+			if !fileName(f.value()) {
+				return errors.New("Enter a folder name")
+			}
+			dst := path.Join(l.Path, f.value())
+			run(func() error { return u.a.MakeRemoteDir(id, dst) })
+			return nil
+		})
+	})
+	for _, e := range l.Entries {
+		if !fileName(e.Name) {
+			continue
+		}
+		target := path.Join(l.Path, e.Name)
+		icon := "file"
+		desc := fmt.Sprintf("%s    %d bytes", e.Mode, e.Size)
+		if e.Dir {
+			icon = "folder"
+			desc = e.Mode
+		}
+		d.item(icon, e.Name, desc, func() {
+			if !valid() {
+				return
+			}
+			p := u.show(e.Name)
+			if e.Dir {
+				p.item("folder", "Open folder", "", func() { u.finish(p); open(target) })
+			}
+			p.item("download", "Download", "Keep both files on name conflicts", func() {
+				u.finish(p)
+				u.picker("Download "+e.Name, "", true, false, false, func(paths []string) {
+					if len(paths) > 0 && valid() {
+						u.task(func() error { return u.a.Download(id, []string{target}, paths[0], "rename") })
 					}
 				})
-				return nil
 			})
-		}
-		if l.Path != l.Parent {
-			d.item("back", "Parent folder", l.Parent, func() { open(l.Parent) })
-		}
-		d.item("refresh", "Refresh", l.Path, func() { open(l.Path) })
-		d.item("folder", "Go to path…", "", func() {
-			p := u.show("Go to path")
-			f := p.edit("Remote path", l.Path, "")
-			p.ok("Go", func() error { open(f.value()); return nil })
-		})
-		d.item("upload", "Upload files", "Keep both files on name conflicts", func() {
-			u.picker("Upload to "+l.Path, "", false, true, false, func(paths []string) {
-				if len(paths) > 0 && valid() {
-					u.task(func() error { return u.a.Upload(id, paths, l.Path, "rename") })
-				}
-			})
-		})
-		d.item("add", "New remote folder", "", func() {
-			p := u.show("New folder")
-			f := p.edit("Name", "", "")
-			p.ok("Create", func() error {
-				if !fileName(f.value()) {
-					return errors.New("Enter a folder name")
-				}
-				dst := path.Join(l.Path, f.value())
-				run(func() error { return u.a.MakeRemoteDir(id, dst) })
-				return nil
-			})
-		})
-		for _, e := range l.Entries {
-			if !fileName(e.Name) {
-				continue
-			}
-			target := path.Join(l.Path, e.Name)
-			icon := "file"
-			desc := fmt.Sprintf("%s    %d bytes", e.Mode, e.Size)
-			if e.Dir {
-				icon = "folder"
-				desc = e.Mode
-			}
-			d.item(icon, e.Name, desc, func() {
-				if !valid() {
-					return
-				}
-				p := u.show(e.Name)
-				if e.Dir {
-					p.item("folder", "Open folder", "", func() { u.finish(p); open(target) })
-				}
-				p.item("download", "Download", "Keep both files on name conflicts", func() {
+			if !e.Dir {
+				p.item("edit", "View or edit text", "", func() {
 					u.finish(p)
-					u.picker("Download "+e.Name, "", true, false, false, func(paths []string) {
-						if len(paths) > 0 && valid() {
-							u.task(func() error { return u.a.Download(id, []string{target}, paths[0], "rename") })
+					fetch(u, func() (string, error) { return u.a.ReadRemote(id, target) }, func(old string) {
+						if !valid() {
+							return
 						}
-					})
-				})
-				if !e.Dir {
-					p.item("edit", "View or edit text", "", func() {
-						u.finish(p)
-						fetch(u, func() (string, error) { return u.a.ReadRemote(id, target) }, func(old string) {
-							if !valid() {
-								return
-							}
-							q := u.show(target)
-							q.wide = true
-							value := q.area("Contents", old, false)
-							q.ok("Save", func() error {
-								body := value.value()
-								run(func() error { return u.a.WriteRemote(id, target, old, body) })
-								return nil
-							})
+						q := u.show(target)
+						q.wide = true
+						value := q.area("Contents", old, false)
+						q.ok("Save", func() error {
+							body := value.value()
+							run(func() error { return u.a.WriteRemote(id, target, old, body) })
+							return nil
 						})
 					})
-				}
-				p.item("edit", "Rename", "", func() {
-					u.finish(p)
-					q := u.show("Rename")
-					f := q.edit("Name", e.Name, "")
-					q.ok("Rename", func() error {
-						if !fileName(f.value()) {
-							return errors.New("Enter a file name")
-						}
-						dst := path.Join(l.Path, f.value())
-						run(func() error { return u.a.RenameRemote(id, target, dst) })
-						return nil
-					})
 				})
-				p.item("shield", "Permissions", e.Mode, func() {
-					u.finish(p)
-					q := u.show("Permissions")
-					f := q.edit("Octal mode", "", "0644")
-					q.ok("Apply", func() error { v := f.value(); run(func() error { return u.a.ChmodRemote(id, target, v) }); return nil })
-				})
-				p.item("trash", "Delete", "", func() {
-					u.confirm("Delete from "+t.title()+"?", target, "Delete", func() { u.finish(p); run(func() error { return u.a.DeleteRemote(id, []string{target}) }) })
+			}
+			p.item("edit", "Rename", "", func() {
+				u.finish(p)
+				q := u.show("Rename")
+				f := q.edit("Name", e.Name, "")
+				q.ok("Rename", func() error {
+					if !fileName(f.value()) {
+						return errors.New("Enter a file name")
+					}
+					dst := path.Join(l.Path, f.value())
+					run(func() error { return u.a.RenameRemote(id, target, dst) })
+					return nil
 				})
 			})
-		}
-	})
+			p.item("shield", "Permissions", e.Mode, func() {
+				u.finish(p)
+				q := u.show("Permissions")
+				f := q.edit("Octal mode", "", "0644")
+				q.ok("Apply", func() error { v := f.value(); run(func() error { return u.a.ChmodRemote(id, target, v) }); return nil })
+			})
+			p.item("trash", "Delete", "", func() {
+				u.confirm("Delete from "+t.title()+"?", target, "Delete", func() { u.finish(p); run(func() error { return u.a.DeleteRemote(id, []string{target}) }) })
+			})
+		})
+	}
 }
 
 func fileName(name string) bool {

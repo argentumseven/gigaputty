@@ -75,6 +75,19 @@ Free-form tile dragging, the custom terminal theme editor, terminal
 recording replay, advanced output comparison and some bulk editing tools
 from the earlier interface are unavailable in this build.
 
+## Files on an SSH device
+
+**Files and transfers** (Ctrl+F1) shows the available methods before making
+a request. **Browse over SFTP** uses the terminal's SSH connection. If a
+device refuses a second channel, choose **Open separate SFTP tab**.
+This starts a temporary connection to the same host and port. You may need
+to sign in again. The original terminal stays open.
+
+If the device declines the SFTP subsystem, a new login may not help. Try
+SCP if the device supports it and accepts another channel, or use
+**File servers on this computer** to initiate the transfer from the device.
+TFTP is unencrypted and unauthenticated. Use it only on a trusted network.
+
 ## Self-hosted AI controls
 
 Open a local shell or SSH to a host you manage. Press **Alt+X** and search for
