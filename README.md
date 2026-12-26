@@ -6,17 +6,48 @@ serial and more in tiles, output colored by rules, and buttons that do work.
 GigaPuTTY is a separate project. It is not affiliated with PuTTY or its
 developers, and not endorsed by them.
 
-## No network needed
+## Offline use
 
-The program contacts only what you connect to. It looks for no updates, sends
-nothing about its use, and downloads nothing. Fonts, rules, themes and help are
-inside.
+Fonts, themes, rules and help ship with the app. GigaPuTTY has no telemetry or
+automatic update client. A fresh profile can run a local shell without an
+Internet connection. Saved tabs can reconnect at startup when restoration is
+enabled. A configured inventory with a positive refresh interval can poll while
+the app is idle. Disable its schedule to refresh manually. Hiding its button
+leaves the schedule in effect.
 
-On Windows the window is drawn by a web view, which is a whole browser and would
-look for updates of its own parts. It is started without a way to any network:
-no name and no address leads anywhere for it. Every build starts the finished
-program on Windows and fails when it or its web view contacts anything. The
-WebView2 Runtime itself belongs to Windows and is updated by Windows.
+Scripts, local programs, system services, shared folders and the WebView2
+Runtime have their own network behavior. Windows can update the runtime.
+The [verification matrix](docs/verification.md) describes the traffic tests
+and their limits.
+
+## Working in a terminal
+
+- Press **Alt+Q** to focus quick connect. Enter `ops@switch:2222` or
+  `ssh://ops@[2001:db8::1]:22`. Use the arrows and Enter to open a result.
+  Enter passwords only at a credential prompt.
+- **Alt+X** searches the palette for commands, saved sessions, snippets and
+  workspaces. **Alt+A** opens another connection. A duplicate of a private
+  tab stays private and may ask for credentials again.
+- Under **Settings → Layout and tools**, choose Network equipment, Server
+  administration or All tools. Hiding automation and servers changes the
+  interface. Stop running services before hiding their controls.
+- Check the destination and production indicator before sending. A peer
+  address is shown when the transport reports one. Through a jump host,
+  proxy or tunnel the visible peer may be an intermediate address.
+  Editing a saved destination leaves a live tab on its original connection.
+  A pending change needs a manual reconnect. Check its details first.
+- In a session's steps, choose a paging command for Cisco IOS, Junos or Huawei
+  VRP. Review the expected prompt before saving. On an SSH server with tmux
+  installed, enable the reattach option to run `tmux new -A -s main` instead
+  of the normal shell. Detach with the server's tmux prefix and `d`.
+  Remote processes persist according to the server's configuration.
+- Use **Save the configuration** from the palette to capture a device's
+  response. For example, capture `show running-config` from a privileged
+  Cisco prompt. Compare with the previous capture using the same commands.
+  Protect these files as carefully as credentials.
+
+The [workflow notes](docs/workflows.md) describe the equipment and server
+layouts, connection reuse and the public references used for this review.
 
 ## Install
 
@@ -38,57 +69,137 @@ computer with a connection:
 
 The programs carry no signature of a publisher, so Windows and macOS warn at the
 first start of a downloaded copy. Compare the archive with its `.sha256` file
-before you unpack it. `sbom.cdx.json`
-lists every part of the program with its version, and `LICENSES.txt` has their
-licenses.
+before you unpack it. A matching checksum helps detect corruption. Verify
+the source of the download separately. `sbom.cdx.json` lists components and
+versions. See `LICENSES.txt` for their licenses.
 
 ## Where things are kept
 
-Settings, sessions, rules and the vault are in one folder. Settings shows it at
-the bottom:
+Settings shows the active configuration directory at the bottom. Defaults are
 
 - Windows: `%AppData%\GigaPuTTY`
 - Linux: `~/.config/GigaPuTTY`
 - macOS: `~/Library/Application Support/GigaPuTTY`
 
-For a portable copy, make a folder named `gigaputty-data` next to the program.
-Then everything stays in there.
+An existing `gigaputty-data` directory next to the executable overrides the
+default. `GIGAPUTTY_HOME` takes precedence over both. Logs, explicit exports,
+system credentials and tools can use other locations.
 
 Passwords are only saved when you say so, in `vault.json`. It is encrypted with
 a passphrase, with a key in the credential store of the system, or with both.
 
-Settings, *Storage* lists all that is kept, with its size and how long it stays:
+**Settings → Storage** shows app-managed storage and cleanup options.
+These limits apply to the corresponding app data.
 
 | What | Limit |
 | --- | --- |
 | Logs of sessions | none, or deleted after a time that you choose in *Logs* |
 | Saved configurations | they are yours, in the folder that you choose |
 | Activity log of other tools | 4 MB, then the oldest goes |
-| Reports of crashes | the last five |
+| Reports of crashes | up to five legacy reports. Raw panic dumps are no longer copied into new reports |
 | Recently opened | the last 30 sessions, and 30 addresses that are not saved, without passwords |
-| Known hosts, authorities, passwords, sessions | until you remove them; a password goes with its session |
+| Known hosts, authorities, passwords, sessions | until removed. A session owns its own secrets. A shared login can have several users |
 | Files of the web view, on Windows | its cache is limited, and it can be emptied |
 | Outputs kept to compare them | in memory only, the last 20, until the program ends |
-| Commands of devices | in memory until the session is closed; on disk, encrypted, only when you choose that, until you purge them |
+| Commands of devices | in memory until close, or encrypted on disk until purged when enabled |
 | Command history of a device | not kept: it is asked from the device, and gone when the pane closes |
 
-What a playbook or a plan returned is only kept in memory until the program ends,
-because it may have anything in it. Runs of a controller or a Terraform server
-are read from there. A plan that was made on the command line waits in a file for
-its owner alone, which is removed when the plan is applied or discarded, or when
-the program ends.
+**Trust and recovery.** The vault protects passwords. Ordinary session JSON,
+inventory caches, login steps, snippets, buttons, SSH configuration and notes
+can be read by anyone who can read the profile. Use credential references and keep
+literal passwords out of those fields. Activity logs contain action type, time,
+general source, failure status and limited result metadata such as counts.
+Old activity files and legacy state can still contain sensitive data.
+Review and clear them before sharing a profile. Saved workspaces use saved
+IDs or a limited address and serial description for eligible unsaved tabs.
+Saved session IDs resolve the saved configuration on restore.
 
-Revocation lists, key files and downloads are yours. They are used where they
-are, and no copy is made. To remove every trace, delete the folder above and the
-one with the logs.
+If settings conflict, review the reloaded values before editing again. Damaged
+JSON is kept on read or update failure. Close other windows, back up the
+directory, then repair the named file or move it aside and restore a known
+good copy. A passphrase cannot recover a missing system key from a bound
+vault. Do not delete the vault to resolve a lock. Unlock it to remove or
+duplicate credentials. A reported keyring cleanup error may require removing
+the named obsolete entry from the operating system's credential manager.
+
+**Private sessions.** Choose Private session in quick connect or the session
+editor. It excludes the tab from recent connections, workspace restore,
+app command history, automatic and manual logging, and macro recording.
+It does not save new credentials. An explicitly selected shared login or
+SSH key can still use an existing credential.
+Temporary credentials stay scoped to the tab, including reconnects, and are
+dropped on close. Connect without saving also scopes new credentials to the
+tab. Choose private mode for the additional logging and history restrictions.
+The local API omits private tabs. Output remains visible in scrollback.
+Host trust decisions, explicit captures and exports, scripts, remote history,
+shell startup files, the clipboard, OS memory and backups can leave records.
+
+**Automation and Terraform.** Treat remote output as untrusted. Scripts can
+read and write files with your account's privileges. Run only trusted scripts,
+macros and inventory commands. A matching output trigger can send fixed text.
+Dynamic replies, scripts and production sends through these triggers require
+approval. Review agent forwarding and certificate prompts separately.
+Only enable the loopback API with the capabilities a caller needs. Protect
+its bearer token and rotate it if exposed. Stop file servers when done and
+limit the shared folder and listening address.
+
+Run output can contain secrets. The app holds it in memory. Remote controllers
+have their own retention policies. A local CLI plan lives under
+`.terraform/gigaputty/plan-…` in its working directory. Its path is recorded
+in `pending-plans` until cleanup. Startup retries abandoned local files and
+skips owners that may still be running. For a reported cleanup failure,
+verify no operation is active, inspect the marker and remove only the matching
+abandoned file. Remote CLI plans may need manual cleanup after a crash.
+Use a private working directory and appropriate Windows ACLs.
+
+## Import and encrypted sync
+
+1. Open **Alt+X → Import sessions**. Choose the SecureCRT configuration
+   folder or exported XML, PuTTY on this computer or exported `.reg`, or
+   OpenSSH. For example, this entry in `~/.ssh/config` gives a named target.
+
+   ```sshconfig
+   Host lab-router
+       HostName 192.0.2.14
+       User ops
+       Port 2222
+   ```
+
+2. Inspect the preview and warnings. Recheck host fingerprints, paths,
+   forwarded ports, jump hosts, production flags and login steps. Supply
+   credentials separately. CSV is plain text. Export omits notes by default.
+   Select the separate export-with-notes command only after reviewing notes.
+   Open untrusted CSV as text to avoid spreadsheet formula evaluation.
+3. For an offline exchange, use **Settings → Encrypted sync → Export**.
+   Enter and repeat a strong file passphrase, choose a local or shared
+   `.gpsync` file, review and write it. Existing snapshots require the same
+   passphrase. On the other computer, select Import, review and apply.
+   No account, file watcher or hosted service is involved.
+
+Snapshots use Argon2id and authenticated XChaCha20-Poly1305 via the existing
+vault libraries. They contain eligible saved session definitions, folders,
+custom themes and highlighting sets, supported custom buttons, appearance
+and font size. Inventory entries, local commands, SSH keys, proxy and jump
+profiles, authentication steps, credentials, notes, histories and logs stay
+local. Sending macros requires a separate opt-in on each side. Names, tags,
+patterns and selected macros can themselves contain sensitive text.
+Use only trusted snapshots.
+
+Import adds definitions and keeps existing IDs when they conflict. It can
+update display preferences. There is no automatic deletion or two-way merge.
+An intervening file change can require a fresh preview. Undo is available
+from the review page for ten minutes from preview, until another preview,
+vault lock or exit. Rollback checks the affected files and refuses to overwrite
+newer changes. Individual file replacements are atomic. A machine failure
+between files can require restoring a backup. Keep a separate backup before
+bulk imports.
 
 ## Command history
 
-`Ctrl+F5` opens a pane that searches the commands of a session. Every command
-comes with its user, its level and its place in the configuration, such as
+`Ctrl+F5` opens a pane that searches the commands of a session. Detected commands
+can include the user, privilege level and configuration context, such as
 `interface Gi1/0/3`, so a search for `shut 1/0/3` finds that shutdown. One click
-goes to its output. Nothing is run from there: a command is only put at the
-prompt.
+goes to its output. Selecting a command places it at the prompt for review.
 
 *This session* has the commands that were typed since the session was opened. They
 are remembered for devices that keep no history or have it turned off, on SSH,
@@ -100,55 +211,65 @@ the button, never by itself. It opens no other connection.
 How long they are kept is chosen in the settings, for one session or for all:
 
 - **Until the session is closed.** This is the default. They are encrypted in
-  memory (XChaCha20-Poly1305) with a key of their own for each session, and never
-  on disk. A reconnect keeps them. Closing the session destroys them with the key.
+  memory (XChaCha20-Poly1305) with a key for each session. The app skips saving
+  this history to disk. A reconnect keeps it. Closing the tab drops the key.
 - **Between sessions.** They are also saved on disk, encrypted with ML-KEM-1024
-  and P-384 together, HKDF-SHA384 and AES-256-GCM (RFC 9180), so a quantum
-  computer does not open them either. The key is in the vault, so reading them
+  and P-384 together, HKDF-SHA384 and AES-256-GCM (RFC 9180). The key is in the vault, so reading them
   needs the vault. This is for saved sessions, and asks for a vault if there is
   none.
-- **Not at all.** Nothing is remembered.
+- **Not at all.** The app skips collecting command history for that tab.
 
-*Purge* destroys the commands of a session at once, in memory and on disk, and
-the output in the window too if you want that. Scripts and other programs have no
-way to read them.
+*Purge* clears application history for the same saved session across this
+window's tabs. You can also clear the visible output. It cannot erase copies
+made by scripts, external programs, other computers or the device itself.
+Scrollback is readable in process memory. Hibernation, crash dumps, swap and
+backups can retain sensitive data. Encrypt the disk and restrict profile access.
 
-What this cannot do: the output in the window has the commands in it as well, and
-that is not encrypted in memory. The key is in the memory of the same program.
-The system is asked to keep it out of the swap file, and on Linux out of crash
-dumps. A computer that hibernates writes all of its memory to disk, so encrypt that disk.
-A deleted file can leave traces on an SSD or in a backup, which nobody can read
-without the key.
-
-A history often has passwords and keys in it. The answer of the device appears
-only in the pane: not in the terminal, the log of the session, scripts, or any
-file. Two things are outside of the program: the device may write down that it
-was asked, and what you copy is in the clipboard.
-
-If an answer does not end, it is stopped, and what came is shown in the terminal
-so that you see what the device is doing. It still stays out of the log.
+Device history normally appears in its own pane. If the request fails to
+finish, the terminal may show the partial reply. Copying text puts it on the
+system clipboard.
 
 ## Consoles
 
-A serial line, or the port of a terminal server, loses characters when a text
-comes faster than the device takes it: letters go missing, or two lines become
-one. So a longer text goes to a console with care. A line is only sent off when
-all of it has come back as it was sent, and the next one when the device is ready
-for it. This works for commands, certificates and keys, and for macros and
-scripts as well as for pasting.
+Select the correct adapter, speed, parity, stop bits and data bits. Port
+selectors refresh while visible and show product, USB ID and serial number
+when available. Recheck the adapter after reconnecting. An OS may reuse a
+device name. Hardware RTS/CTS uses the native driver and takes control of RTS.
+XON/XOFF and no flow control remain available. A driver can report successful
+configuration even on a cable without handshake wires.
 
-- When a line does not come back whole, Enter is not sent, and you see what was
-  sent and what came. You can erase it and send it again, send it off as it is,
-  or stop.
-- At the end it says whether all lines came back, and which ones the device has
-  refused. A device that shows nothing of what it gets is sent the text slowly,
-  and then it says that nobody knows whether it arrived.
-- Keys do not get through meanwhile, because they would end up in the middle of a
-  line. `Ctrl+C` stops it.
-- When a command takes long, it waits up to 30 seconds for the next prompt.
+Choose the paste mode in settings, the session or the paste preview.
 
-The settings and every session have a choice of their own: with care, with fixed
-pauses, or all at once. The window before a paste has it too.
+| Mode | Behavior |
+| --- | --- |
+| Strict | Wait for a complete echo before automatic Enter. A bare Enter, ambiguous redraws, missing text or hidden input need a decision or stop the operation. |
+| Best effort | Allow some redraws and whitespace changes. An incomplete echo can prompt for a retry. Some password prompts and full-screen programs have no observable echo. |
+| Fixed delay | Pace input by configured delays, using a default line delay when none is set. Delivery is unverified. |
+| All at once | Send in chunks without echo verification. Use only where the receiver can keep up. |
+
+**Alt+G** selects broadcast destinations. Production devices start unchecked.
+Each broadcast paste has a review. Check the endpoint before retrying.
+A reconnect removes the target. A retry can repeat earlier lines or a whole
+macro, so check device state first. Ordinary tabs retain retry text in memory
+for up to five minutes in the results panel. Private tabs omit retry text.
+Dismiss results and close open reviews to clear them. Raw keystrokes have
+no device acceptance report. Stop a job from its progress indicator. During checked paste,
+`Ctrl+C` stops the sender. Retrying an uncertain line first sends `Ctrl+U`,
+which has different meanings on different devices.
+
+Echo confirms only what came back. Submission means Enter was written.
+A prompt is not proof of success. Explicit OK replies and recognized error
+messages inform the result, but devices vary. A timeout or disconnection
+after submission leaves an uncertain result. Verify the device directly
+before repeating a change.
+
+## Host verification
+
+Verify a new or changed SSH host key or TLS certificate through a trusted
+channel before accepting it. Telnet over TLS and FTPS default to TLS 1.2 or
+later. For old equipment, obsolete TLS and accepting any certificate are
+separate per-session choices. The administrator can disable these exceptions.
+Avoid cleartext protocols on untrusted networks.
 
 ## Certificates and smart cards
 
@@ -160,19 +281,18 @@ file. The private key stays where it is. A session can insist on the certificate
 or also offer the plain key. A login that many sessions share can name one too.
 
 The reader belongs to the computer on which GigaPuTTY runs, and Windows talks to
-the card. Nothing of USB goes to the server, which only gets a signature that
-the card has made. If GigaPuTTY itself runs on a remote desktop, the smart card
+the card. The server receives the public certificate and the signature. The
+reader stays on the client. If GigaPuTTY itself runs on a remote desktop, the smart card
 redirection of that remote desktop has to be on. On Linux and macOS a card works
 through a key agent that holds it, for example after `ssh-add -s` with the
 library of the card.
 
 **A server to you.** Settings, *Certificates* has the authorities that you trust.
 A server passes without a question when the chain to such an authority, the
-names, the dates and the purpose are right. Everything is checked with files on
-this computer: authorities in PEM, DER or P7B, and revocation lists in a file or
-a folder that something else keeps up to date. A revoked certificate is refused.
-When the lists cannot be read, or one is required and none is current, no
-certificate is trusted.
+names, dates and purpose meet the configured checks. Supply authorities in
+PEM, DER or P7B and keep local revocation lists current. Revocation checks
+depend on the lists and policy you configure. Review the issuer, host and
+fingerprint when a certificate cannot be validated.
 
 The algorithms are `x509v3-ecdsa-sha2-nistp256`, `-nistp384`, `-nistp521`,
 `x509v3-rsa2048-sha256`, and `x509v3-ssh-rsa` with old devices. There is no
@@ -186,15 +306,14 @@ agent. Settings, *SSH keys* makes one, and files made by
 stays in the device. A file only names it.
 
 - `ed25519-sk` is the better choice. Devices that do not know it take `ecdsa-sk`.
-- With *Ask for the PIN* every use needs the PIN and a touch, and servers can
-  insist on both. The PIN is never saved.
+- Use *Ask for the PIN* to request user verification. Device and server policies
+  determine PIN and touch prompts. GigaPuTTY does not store that PIN.
 - `id_ed25519_sk` and `id_ecdsa_sk` in `~/.ssh` are found by themselves. A
   session can name other files. When the device is not at hand, the other keys
   and the password are still tried.
 - The server needs OpenSSH 8.2 or something else that knows these keys.
 
-Windows 10 1903 and later has all that it takes, and shows its own window for
-the PIN and the touch. Linux and macOS need the library `libfido2`
+Windows 10 1903 and later can show a system window for the PIN and touch. Linux and macOS need the library `libfido2`
 (`libfido2-1` on Debian and Ubuntu, `libfido2` on Fedora and in Homebrew). Only
 these keys need it. A Linux system also has to let you use the device, which the
 package takes care of on most.
@@ -213,7 +332,7 @@ change that. If the rules cannot be read, everything in this list is off.
 
 | Name | Turns off |
 | --- | --- |
-| `insecureProtocols` | telnet, rlogin, raw, FTP without TLS and SSH 1 |
+| `insecureProtocols` | telnet, rlogin, raw, FTP without TLS, SSH 1 including fallback, TFTP transfers and cleartext embedded servers |
 | `oldEncryption` | obsolete encryption in SSH and TLS, whatever a session says |
 | `savedPasswords` | saving passwords, and commands between sessions |
 | `commandHistory` | remembering the commands of a session |
@@ -243,5 +362,5 @@ Go and Node.js, in the versions named in `go.mod` and
 go run ./internal/pack -os windows
 ```
 
-The archive is in `dist`. Windows can be built from every system, Linux and macOS
-need their own.
+The archive is in `dist`. Windows supports cross-compilation. Use native
+builders for Linux and macOS.

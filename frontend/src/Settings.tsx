@@ -414,7 +414,7 @@ function Guide() {
     <span>Strict mode checks each full echo before Enter. If the device redraws or hides input, check the prompt. Retrying sends Ctrl+U. Fixed delays and fast paste cannot verify delivery. An echo or a returned prompt alone cannot prove the device accepted a command.</span>
     <span>Stop broadcasting in the status bar. Review any partial delivery on the target before retrying. A reconnect removes that target.</span>
     <Head>Privacy and storage</Head>
-    <span>Private tabs skip saved credentials, logs, command history, recent connections and restore. Scrollback is still visible. Host trust decisions, explicit exports, scripts, remote history, clipboard and OS records can outlive a tab. Use Settings → Storage for retention and cleanup.</span>
+    <span>Private tabs skip saving credentials, logs, command history, recent connections and restore. Selected shared logins and SSH keys can still use existing credentials. Scrollback is still visible. Host trust decisions, explicit exports, scripts, remote history, clipboard and OS records can outlive a tab. Use Settings → Storage for retention and cleanup.</span>
     <Head>Move between computers</Head>
     <span>Use Import sessions for OpenSSH, SecureCRT or PuTTY. Review proxies, jump hosts, key paths and legacy algorithms before connecting. Encrypted sync offers manual preview and undo. It cannot recover a lost passphrase.</span>
     <Head>Tools and trust</Head>

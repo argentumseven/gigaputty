@@ -1,0 +1,112 @@
+# Verification and equipment coverage
+
+The results below describe local development checks. A cross-compile checks
+types, platform APIs and linking for the named packages. It cannot exercise
+the OS, WebView, serial driver or physical cable. No physical equipment was
+verified in this pass.
+
+| Platform or workflow | Evidence | Still to verify |
+| --- | --- | --- |
+| Linux amd64 | Desktop build with WebKitGTK 4.1, local Bash PTYs, loopback OpenSSH, Go tests with race detection, Chromium with the development bridge | Native WebKit window interaction, desktop keyring and different distributions |
+| Windows | Cross-compiled amd64 app and transport tests. CI includes Windows vault, local shell, backend and WebView2 jobs | Run those jobs on Windows. Check Credential Manager, ConPTY, DPI and USB devices |
+| macOS | Cross-compiled amd64 app and transport tests with cgo off. CI includes native shell and build jobs | Native WebKit, Keychain, IOKit enumeration and driver behavior on Apple hardware. Without cgo only port names are available |
+| Serial consoles | Linux pseudo-terminal with real termios RTS/CTS flag readback. Windows DCB and Darwin termios paths compiled | Physical CTS pause and resume, RTS, DTR, break, XON/XOFF, adapter removal and reattachment on each OS |
+| Switches, routers and terminal servers | Simulated slow consoles, line loss, delayed or absent echo, wrapping, prompts, paging and rejection. Imported profiles and login commands use fixtures | Real IOS, Junos, VRP, other CLIs and boot loaders. Verify prompts, line editing and pacing per device |
+| SSH, certificates and security keys | Loopback SSH, test certificates, software security key, PuTTYgen 0.83 key file interoperability | Physical FIDO2 and PIV keys, external X.509 SSH daemon, PuTTY peer and privileged telnet daemon tests |
+| Automation | Terraform 1.12.2 using local built-in resources, Ansible Core 2.18.20 with two local inventory aliases, simulated runners and HTTP responses | Real controllers, provider accounts, remote filesystem permissions and cleanup after network loss |
+| Files and storage | Temporary profiles, test credential stores, locked vault, rollback, stale writes, damaged files, sync preview, conflict and undo | OS store failures on user machines, shared drive semantics, full disk and real power loss between files |
+| Scale | Synthetic 4,000-row refresh with 200 tab objects and 3,000-row inventory edits. Mixed sizes and concurrent xterm parsers | Interactive latency on target machines, sustained input from real equipment and hundreds of live network peers |
+
+## Repeat the checks
+
+Use the Go and Node versions in the repository and the Linux packages in
+[the build workflow](../.github/workflows/build.yml). Start in the project
+root. These checks use the working tree and temporary profiles. They need
+a functional local PTY, OpenSSH, a Chromium executable, strace and the
+software FIDO test dependencies. Set `CHROME` if needed.
+
+```sh
+(cd frontend && npm ci --no-audit --no-fund && npm ls --all &&
+ npm run build -- --emptyOutDir false && npm test)
+go run ./internal/gen
+git diff --exit-code -- frontend/src/api.ts
+test -z "$(gofmt -l assets.go cmd internal)"
+go mod verify
+sh test/upstream.sh
+go vet -tags webkit2_41 ./...
+GP_FIDO=1 go test -count=1 -timeout 20m -tags webkit2_41 ./...
+GP_FIDO=1 go test -race -p 2 -parallel 2 -count=1 -timeout 20m -tags webkit2_41 ./...
+go test -run '^$' -fuzz '^FuzzMigration$' -fuzztime 15s ./internal/importer
+build=$(mktemp -d)
+go build -tags desktop,production,webkit2_41 -o "$build/gigaputty" ./cmd/gigaputty
+npm ci --prefix test/window --ignore-scripts --no-audit --no-fund
+go build -o "$build/devserver" ./cmd/devserver
+node test/window/linux.mjs "$build/devserver"
+```
+
+Optional tests read absolute paths from `GP_PUTTYGEN`, `GP_TERRAFORM` and
+`GP_ANSIBLE` (the ansible-playbook executable). Terraform and Ansible execute
+real local commands in test directories. Use an isolated test account and
+check the skip list with `go test -v`. An opt-in test that skips supplies no
+evidence about that device or service.
+
+## What the offline checks see
+
+- [Linux](../test/window/linux.mjs) traces the server and its descendants
+  from startup with strace. It checks IPv4 and IPv6 socket addresses on
+  connection and send calls, including UDP, port 53 on loopback and the
+  systemd resolver socket. It separately checks page requests and WebSockets
+  against the loopback origin. The test starts with an empty profile, idles
+  past the first inventory timer, visits settings and encrypted sync, opens
+  private local shells and counts terminal output and acknowledgements by tab.
+- [Windows](../test/window/measure.ps1) samples the application process tree
+  and fails in quiet mode for observed non-loopback TCP connections. UDP
+  bindings are counted without inferring where packets went. It leaves the
+  system DNS cache alone. Short-lived connections and DNS through OS services
+  can escape sampling.
+- The Linux test covers selected actions and a development bridge. It does
+  not trace Chromium's own background services, every resolver or native
+  WebViews. There is no equivalent macOS network trace here. Neither test
+  rules out traffic outside its process scope and observation interval.
+  Connecting a saved profile, enabling scheduled inventory refresh, using a
+  remote directory or running a command can intentionally generate traffic.
+
+## Hardware checklist
+
+Use a spare device and a fully wired cable. Record OS and driver version,
+adapter model, USB IDs, firmware, wiring, baud, framing and observed result.
+Keep addresses, console output, passwords and hardware serial numbers out of
+public logs.
+
+1. Verify the named adapter at 9600 and 115200 8N1. Unplug and reconnect it.
+   Confirm which port is selected if its device name changes.
+2. Select RTS/CTS. Hold CTS inactive, send more than the adapter buffer and
+   check the wire stops. Restore CTS and compare the received bytes. Check
+   RTS under load and independent DTR on a safe test fixture.
+3. Repeat with no flow control and with XON/XOFF. Check pause, resume and
+   closure during a pause. Send break only where safe. Some devices reset
+   when modem lines change.
+4. Use a read-only command on each CLI. Test a wrapped line, an unexpected
+   message, paging, loss of echo, cancellation and reconnect. Verify a
+   stopped or queued operation cannot reach a replacement device.
+
+The serial package currently has no public native handle accessor. The
+transport checks the pinned implementation's type and numeric handle via
+reflection before sharing the port, sets the native mode and reads it back.
+Retest when changing the serial dependency. Unsupported layouts or refused
+flags produce an error.
+
+## CI and upstream maintenance
+
+The `validation` job requires all seven prerequisites, including the window
+test, to succeed. Earlier downloadable artifacts are inputs to validation.
+Require the aggregate check in branch protection to enforce it when merging.
+Repository settings and hosted runner results are external to this checkout.
+
+`sh test/upstream.sh` compares the recorded bases of [xssh](../internal/xssh/FORK.md)
+and [webview2](../internal/webview2/FORK.md) with go.mod and checks their
+licenses exist. CI uses `--updates` to check newer upstream module tags and
+emit notices. A maintainer still needs to review diffs and advisories. The
+application never runs this command.
+
+See also the [workflow comparison](workflows.md) and [user guide](../README.md).
