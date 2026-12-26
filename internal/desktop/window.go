@@ -22,6 +22,8 @@ type dialogWindow struct {
 	zoomStart          time.Time
 	placed             bool
 	size               image.Point
+	room               image.Point // the window it was laid out in
+	step, top          int
 	maximized          bool
 	moving, sizing     bool
 	pointer            pointer.ID
@@ -187,6 +189,12 @@ func (c canvas) windowFrame(d *dialog, width, height int) (x, y, w, h int) {
 	x, y = (ww-w)/2, (wh-h)/2
 	if win.placed {
 		x, y = win.bounds.Min.X, win.bounds.Min.Y
+	} else if in := (image.Point{X: ww, Y: wh}); win.room == in && win.step == d.step && c.gtx.Now.Sub(win.opened) > 400*time.Millisecond {
+		// When the content changes its height the top stays where it is, so that
+		// nothing moves away from under the mouse.
+		y = min(win.top, max(10, wh-h-10))
+	} else {
+		win.room, win.step, win.top = in, d.step, y
 	}
 	if win.maximized {
 		x, y, w, h = 10, 10, ww-20, wh-20
@@ -232,19 +240,19 @@ func (c canvas) windowFrame(d *dialog, width, height int) (x, y, w, h int) {
 	}
 	// Keep window controls outside the draggable area.
 	defer clip.UniformRRect(image.Rect(c.p(x), c.p(y), c.p(x+w), c.p(y+h)), c.p(c.radius)).Push(c.gtx.Ops).Pop()
-	bar := c.bar
+	bar, color := c.bar, c.fg
 	if top {
-		bar = c.focused
+		bar, color = c.focused, c.title
 	}
 	c.gradient(x, y, w, 44, 0, bar)
 	c.box(x, y+43, w, 1, 0, c.edge)
 	edge := x + w - 41
 	if !d.busy {
-		c.tool(d.k.id+".x", edge, y+6, 31, "x", "Close  Esc", false, c.cancel)
+		c.toolOn(d.k.id+".x", edge, y+6, 31, "x", "Close  Esc", color, c.cancel)
 	}
 	if expandable {
 		edge -= 35
-		c.tool(d.k.id+".zoom", edge, y+6, 31, firstIf(win.maximized, "copy", "fill"), firstIf(win.maximized, "Restore", "Maximize"), false, func() { win.toggleMaximize(c.gtx.Now) })
+		c.toolOn(d.k.id+".zoom", edge, y+6, 31, firstIf(win.maximized, "copy", "fill"), firstIf(win.maximized, "Restore", "Maximize"), color, func() { win.toggleMaximize(c.gtx.Now) })
 		if !win.maximized {
 			for i := range 3 {
 				for j := range 3 - i {
@@ -253,10 +261,6 @@ func (c canvas) windowFrame(d *dialog, width, height int) (x, y, w, h int) {
 			}
 			c.handle(&win.sizing, image.Rect(x+w-17, y+h-17, x+w, y+h), pointer.CursorNorthWestSouthEastResize)
 		}
-	}
-	color := c.fg
-	if top {
-		color = c.title
 	}
 	c.label(x+18, y, edge-x-26, 43, 16, color, d.title, font.SemiBold)
 	c.handle(&win.moving, image.Rect(x, y, edge, y+43), grab)

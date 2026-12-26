@@ -43,7 +43,7 @@ func (c canvas) tiles(x, y, w, h int) {
 		}
 		return
 	}
-	leaves := ws.root.leaves()
+	leaves, gap := ws.root.leaves(), c.between
 	if ws.full && ws.focus != nil {
 		if len(leaves) > 1 {
 			c.plate(x, y, w, 36, c.bar, false)
@@ -62,7 +62,7 @@ func (c canvas) view(ws *space, n *node, x, y, w, h int) {
 		c.tile(ws, n, x, y, w, h)
 		return
 	}
-	row := n.dir == "row"
+	row, gap := n.dir == "row", c.between
 	room := h
 	if row {
 		room = w
@@ -84,10 +84,11 @@ func (c canvas) view(ws *space, n *node, x, y, w, h int) {
 		at += size
 		if i < len(n.kids)-1 {
 			id := "split" + ws.name + k.leaves()[0].id + digits(i) + n.dir
-			box := image.Rect(x+at-1, y, x+at+gap+1, y+h)
+			more := max(2, 8-gap) / 2 // a theme can have no room there
+			box := image.Rect(x+at-more, y, x+at+gap+more, y+h)
 			cursor := pointer.CursorColResize
 			if !row {
-				box = image.Rect(x, y+at-1, x+w, y+at+gap+1)
+				box = image.Rect(x, y+at-more, x+w, y+at+gap+more)
 				cursor = pointer.CursorRowResize
 			}
 			over := c.touch(id, box.Min.X, box.Min.Y, box.Dx(), box.Dy(), "", touch{

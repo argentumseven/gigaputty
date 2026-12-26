@@ -775,6 +775,14 @@ func (f *form) seg(label string, p *string, opts []option) {
 	f.segAt(label, f.x, y, 0, p, opts)
 }
 
+func (f *form) segWidth(opts []option) int {
+	n := 6
+	for _, o := range opts {
+		n += f.textW(o.name) + 22
+	}
+	return n
+}
+
 func (f *form) segAt(label string, x, y, w int, p *string, opts []option) int {
 	total, widths := 6, make([]int, len(opts))
 	for i, o := range opts {

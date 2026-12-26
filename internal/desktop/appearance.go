@@ -111,9 +111,14 @@ var loadArtwork = sync.OnceFunc(func() {
 // These names also occur in older window profiles and encrypted snapshots.
 // Use the base theme for missing fields and preserve unknown keys on save.
 type customTheme struct {
-	ID, Name, From, Backdrop string
-	Colors, Colours          map[string][2]string
-	Shape                    map[string]int
+	ID       string               `json:"id"`
+	Name     string               `json:"name"`
+	From     string               `json:"from"`
+	Colors   map[string][2]string `json:"colors"`
+	Colours  map[string][2]string `json:"colours,omitempty"`
+	Shape    map[string]int       `json:"shape,omitempty"`
+	Backdrop string               `json:"backdrop,omitempty"`
+	Glow     *bool                `json:"glow,omitempty"`
 }
 
 func (t customTheme) color(name string, mode int, fallback ink) ink {
@@ -126,7 +131,10 @@ func (t customTheme) color(name string, mode int, fallback ink) ink {
 
 type palette struct {
 	own                                                                                                                customTheme
+	kind                                                                                                               string // the built-in theme, with its own way of drawing
 	texture                                                                                                            string
+	glows                                                                                                              bool
+	between, edgeW, ringW                                                                                              int // the room between the parts, and how thick their borders are
 	prod, castMarker, ring                                                                                             ink
 	ansi                                                                                                               [2][16]ink
 	base, panel, raised, hover, border, fg, sub, muted, accent, onAccent, warn, bad, active, up, backdrop, edge, title ink
@@ -145,29 +153,30 @@ func (u *UI) Caption() Caption {
 	return Caption{u.bar.top, u.fg, u.edge, u.state.Settings.Appearance != "light"}
 }
 
-func (u *UI) applyLook() {
+// paletteOf works out all colors of a theme, for the light or the dark side.
+func paletteOf(id string, custom []customTheme, light bool, accent string) palette {
 	var own customTheme
-	baseID := u.look
-	for _, t := range u.custom {
-		if t.ID == u.look {
+	baseID := id
+	for _, t := range custom {
+		if t.ID == id {
 			own, baseID = t, t.From
 			break
 		}
 	}
 	t, ok := themes[baseID]
 	if !ok {
-		t = themes["faceplate"]
+		baseID, t = "faceplate", themes["faceplate"]
 	}
 	mode := 0
-	light := u.state.Settings.Appearance == "light"
 	if light {
 		mode = 1
 	}
 	s := t[mode]
 	col := func(v string) ink { return hex(v, ink{}) }
 	stops := func(v [2]string) surface { return surface{col(v[0]), col(v[1])} }
+	base := plainShape(baseID)
 	p := palette{
-		own: own, texture: first(own.Backdrop, map[string]string{"faceplate": "dots", "phosphor": "scan", "blueprint": "grid"}[baseID]),
+		own: own, kind: baseID, texture: first(own.Backdrop, base.backdrop), glows: base.glow, between: 8, edgeW: 1, ringW: base.shape["fw"],
 		base: col(s.Field), panel: col(s.Side[0]), raised: col(s.Raise[0]), border: col(s.Line),
 		fg: col(s.Ink), sub: col(s.Sub), accent: col(s.Acc), onAccent: col(s.On),
 		warn: rgb(0xf2cc60), bad: rgb(0xff7b72), active: col(s.Sel), up: rgb(0x7ee787),
@@ -182,24 +191,43 @@ func (u *UI) applyLook() {
 		p.bad = rgb(0xc0261c)
 	}
 	if own.ID != "" {
+		p.kind = ""
 		for name, dst := range map[string]*ink{
 			"field": &p.base, "line": &p.border, "ink": &p.fg, "sub": &p.sub, "acc": &p.accent, "on": &p.onAccent, "sel": &p.active,
 			"bg": &p.backdrop, "edge": &p.edge, "thi": &p.title, "prod": &p.prod, "bcast": &p.castMarker, "alert": &p.warn, "up": &p.up,
 		} {
 			*dst = own.color(name, mode, *dst)
 		}
-		if radius, ok := own.Shape["r"]; ok {
-			p.radius = min(16, max(0, radius))
+		size := func(name string) int {
+			n, ok := own.Shape[name]
+			if !ok {
+				n = base.shape[name]
+			}
+			for _, r := range shapeRange {
+				if r.id == name {
+					n = min(r.most, max(r.least, n))
+				}
+			}
+			return n
 		}
-		shade := float64(min(16, max(0, own.Shape["sh"]))) / 100
+		p.radius, p.between, p.edgeW, p.ringW = size("r"), size("gap"), size("bw"), size("fw")
+		if own.Glow != nil {
+			p.glows = *own.Glow
+		}
+		shade := float64(size("sh")) / 100
 		for name, dst := range map[string]*surface{"bar": &p.bar, "side": &p.side, "th": &p.head, "thf": &p.focused, "raise": &p.buttonFace, "fill": &p.primary} {
-			if color := own.color(name, mode, ink{}); color.A != 0 {
+			_, shaded := own.Shape["sh"]
+			color := own.color(name, mode, ink{})
+			if color.A == 0 && shaded {
+				color = blend(dst.top, dst.bottom, .5)
+			}
+			if color.A != 0 {
 				*dst = surface{blend(color, rgb(0xffffff), shade), blend(color, rgb(0), shade)}
 			}
 		}
 	}
 	p.panel, p.raised = p.side.top, p.buttonFace.top
-	p.accent = hex(u.state.Settings.Accent, p.accent)
+	p.accent = hex(accent, p.accent)
 	p.ring = own.color("focus", mode, p.accent)
 	p.muted = p.sub
 	p.hover = blend(p.panel, p.fg, .11)
@@ -208,7 +236,11 @@ func (u *UI) applyLook() {
 			p.ansi[i][j] = own.color("a"+digits(j), i, rgb(color))
 		}
 	}
-	u.palette = p
+	return p
+}
+
+func (u *UI) applyLook() {
+	u.palette = paletteOf(u.look, u.custom, u.state.Settings.Appearance == "light", u.state.Settings.Accent)
 	u.uiFont = map[string]font.Typeface{"inter": "Inter", "plex": "IBM Plex Sans", "atkinson": "Atkinson Hyperlegible", "system": "system-ui"}[u.fontName]
 	if u.uiFont == "" {
 		u.uiFont = "Barlow"
@@ -231,7 +263,9 @@ func (c canvas) gradient(x, y, w, h, r int, s surface) {
 
 func (c canvas) plate(x, y, w, h int, s surface, focus bool) {
 	r := c.radius
-	if focus {
+	if focus && !c.glows {
+		c.box(x-c.ringW, y-c.ringW, w+2*c.ringW, h+2*c.ringW, r+c.ringW, c.ring)
+	} else if focus {
 		// Clip the glow to the exposed edges. The opaque tile hides the
 		// entire center, especially on a maximized terminal.
 		ops := c.gtx.Ops
@@ -252,13 +286,16 @@ func (c canvas) plate(x, y, w, h int, s surface, focus bool) {
 		border(x-12, y+h-corner, x+w+12, y+h+12)
 		border(x-12, y+corner, x, y+h-corner)
 		border(x+w, y+corner, x+w+12, y+h-corner)
-		c.box(x-1, y-1, w+2, h+2, r+1, c.ring)
+		c.box(x-c.ringW, y-c.ringW, w+2*c.ringW, h+2*c.ringW, r+c.ringW, c.ring)
 	} else {
-		c.box(x-1, y, w+2, h+3, r+2, ink{A: 90})
-		c.box(x-1, y-1, w+2, h+2, r+1, c.edge)
+		n := c.edgeW
+		c.box(x-n, y, w+2*n, h+2+n, r+1+n, ink{A: 90})
+		if n > 0 {
+			c.box(x-n, y-n, w+2*n, h+2*n, r+n, c.edge)
+		}
 	}
 	c.gradient(x, y, w, h, r, s)
-	if c.look == "faceplate" {
+	if c.kind == "faceplate" {
 		c.box(x+r, y, w-2*r, 1, 0, ink{R: 255, G: 255, B: 255, A: 14})
 	}
 }
@@ -273,13 +310,16 @@ func (c canvas) bevel(x, y, w, h int, pri, hover bool) {
 		s.bottom = blend(s.bottom, c.fg, .09)
 	}
 	r := min(c.radius, h/2)
-	if c.look == "faceplate" || c.look == "copper" || c.look == "classic" {
+	if c.kind == "faceplate" || c.kind == "copper" || c.kind == "classic" {
 		c.box(x-1, y, w+2, h+2, r+1, ink{A: 65})
 		c.box(x, y+1, w, h, r, ink{A: 130})
 		c.gradient(x, y, w, h, r, s)
 		c.box(x+r, y, w-r*2, 1, 0, ink{R: 255, G: 255, B: 255, A: 34})
-	} else {
+	} else if pri {
 		c.gradient(x, y, w, h, r, s)
+	} else {
+		c.box(x, y, w, h, r, c.border)
+		c.gradient(x+1, y+1, w-2, h-2, max(0, r-1), s)
 	}
 }
 

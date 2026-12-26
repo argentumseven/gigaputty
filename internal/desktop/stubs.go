@@ -2,14 +2,6 @@ package desktop
 
 import "gioui.org/layout"
 
-// Screens that still have to be written.
-
-func (u *UI) missing(what string) { u.toast(what + " is not there yet") }
-
-func (u *UI) importDialog() { u.missing("Import") }
-func (u *UI) colors()       { u.missing("Colors") }
-func (u *UI) themes()       { u.missing("Themes") }
-
 type paneState struct{ k *keep }
 
 func (c canvas) paneFor(id string) func(canvas) {

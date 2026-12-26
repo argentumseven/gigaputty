@@ -502,6 +502,7 @@ const headBar = 44
 // benchHead is the bar on top of an editor that fills the window. The first
 // button is the one at the right end.
 func (c canvas) benchHead(k *keep, title, note string, list ...btn) {
+	gap := c.between
 	w := c.width() - 2*gap
 	c.plate(gap, gap, w, headBar, c.bar, false)
 	c.area(gap, gap, w, headBar, func(c canvas) {
@@ -545,6 +546,7 @@ func (e *ruleEditor) draw(c canvas, d *dialog) {
 				}
 			})
 		}})
+	gap := c.between
 	top := gap + headBar + gap
 	bottom := h - gap
 	nav := min(226, w/5)

@@ -37,16 +37,26 @@ func (u *UI) markerInk(c string) ink {
 	if strings.HasPrefix(c, "#") {
 		return hex(c, u.sub)
 	}
-	id := markerID(c)
-	for _, m := range markers {
-		if m.id == id {
-			if u.light() {
-				return rgb(m.light)
-			}
-			return rgb(m.dark)
-		}
+	if col := markerOf(markerID(c), u.light()); col.A != 0 {
+		return col
 	}
 	return u.sub
+}
+
+func markerOf(id string, light bool) ink {
+	for _, m := range markers {
+		if m.id == id {
+			return rgb(firstOf(light, m.light, m.dark))
+		}
+	}
+	return ink{}
+}
+
+func firstOf[T any](ok bool, a, b T) T {
+	if ok {
+		return a
+	}
+	return b
 }
 
 func markerName(c string) string {
@@ -359,15 +369,16 @@ func levelName(n int) string {
 }
 
 func (u *UI) levelInk(n int) ink {
+	at, col := "1", "green"
 	switch {
 	case n > 8:
-		return u.markerInk("red")
+		at, col = "4", "red"
 	case n > 6:
-		return u.markerInk("orange")
+		at, col = "3", "orange"
 	case n > 3:
-		return u.markerInk("yellow")
+		at, col = "2", "yellow"
 	}
-	return u.markerInk("green")
+	return u.own.color("crit"+at, firstInt(u.light(), 1, 0), u.markerInk(col))
 }
 
 func levelTip(n int) string { return fmt.Sprintf("Criticality %d of 10, %s", n, levelName(n)) }

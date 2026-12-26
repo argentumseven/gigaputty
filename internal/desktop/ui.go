@@ -1148,7 +1148,13 @@ func (u *UI) save() {
 	}
 }
 
-func (u *UI) saveLook() {
+func (u *UI) saveLook() { u.storeLook(false) }
+
+// saveThemes also saves the list of one's own themes. It is left alone
+// otherwise, because settings from another computer can add to it.
+func (u *UI) saveThemes() { u.storeLook(true) }
+
+func (u *UI) storeLook(themes bool) {
 	raw, err := u.a.UIState("window")
 	if err != nil {
 		u.problem(err)
@@ -1187,6 +1193,9 @@ func (u *UI) saveLook() {
 	look["reduceMotion"] = u.reduceMotion
 	look["font"] = u.fontName
 	look["term"] = first(u.terminalMode, "follow")
+	if themes {
+		look["custom"] = u.custom
+	}
 	b, _ := json.Marshal(v)
 	u.problem(u.a.SetUIState("window", b))
 }

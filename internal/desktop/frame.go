@@ -14,8 +14,6 @@ import (
 	"github.com/argentumseven/gigaputty/internal/model"
 )
 
-const gap = 8 // between the parts of the window
-
 // wall is what lies behind the parts of the window.
 func (c canvas) wall() {
 	w, h := c.width(), c.height()
@@ -40,12 +38,13 @@ func (c canvas) wall() {
 
 // draw puts the parts of the window in their places.
 func (c canvas) draw() {
-	w, h := c.width(), c.height()
+	w, h, gap := c.width(), c.height(), c.between
 	c.wall()
 	c.plate(gap, gap, w-2*gap, 47, c.bar, false)
 	c.area(gap, gap, w-2*gap, 47, func(c canvas) { c.topbar() })
 
-	const top, foot = 63, 29
+	const foot = 29
+	top := 2*gap + 47
 	bottom := h - gap - foot - gap
 	if n := c.resultsHeight(); n > 0 {
 		c.plate(gap, bottom-n, w-2*gap, n, c.bar, false)
@@ -121,6 +120,9 @@ func (c canvas) reveal(id string, x, y, w, h int, tip string, fn func()) {
 func (c canvas) grab(id string, x, y, w, h int, tip string, now, sign, least, most int, set func(int), usual int) {
 	id = "grab-" + id
 	a := c.buttons[id]
+	if w < 6 { // a theme can have no room there
+		x, w = x-(6-w)/2, 6
+	}
 	over := c.touch(id, x-1, y, w+2, h, tip, touch{
 		cursor: pointer.CursorColResize,
 		drag: func() {

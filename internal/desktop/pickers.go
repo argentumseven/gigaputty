@@ -188,6 +188,10 @@ func (u *UI) picker(title, initial string, dirs, many, save bool, accept func([]
 			u.submit(d)
 			return
 		}
+		if dirs && at == shown {
+			u.submit(d)
+			return
+		}
 		visit(at)
 	}
 	full := func(name string) string { return u.a.JoinLocal(l.Path, name) }

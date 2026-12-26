@@ -132,6 +132,7 @@ func (e *buttonEditor) draw(c canvas, d *dialog) {
 		}})
 	}
 	c.benchHead(e.k, "Buttons", "Bars, macros and hotkeys", head...)
+	gap := c.between
 	top, bottom := 2*gap+headBar, h-gap
 	nav := min(204, w/6)
 	c.plate(gap, top, nav, bottom-top, c.side, false)

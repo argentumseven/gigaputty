@@ -29,6 +29,7 @@ var ruleLine = entry{kind: 'l'}
 // popover is the menu that is open, or another small window that belongs to
 // a control and goes away with a click beside it.
 type popover struct {
+	place  image.Rectangle
 	items  []entry
 	at     image.Rectangle // of the control, in the window
 	least  int
@@ -207,7 +208,9 @@ func (c canvas) popover() {
 		if !ok {
 			break
 		}
-		if e.(pointer.Event).Kind == pointer.Press {
+		// What is in it tells of a press too.
+		press := e.(pointer.Event)
+		if at := image.Pt(c.dp(press.Position.X), c.dp(press.Position.Y)); press.Kind == pointer.Press && !at.In(p.place) {
 			c.later(func() {
 				if c.pop == p {
 					c.closePopover()
@@ -254,6 +257,7 @@ func (c canvas) popover() {
 	} else {
 		h = min(h, max(below, 80))
 	}
+	p.place = image.Rect(x, y, x+p.w, y+h)
 	for i := range 6 {
 		c.box(x-i*2, y+4-i, p.w+i*4, h+i*3, c.radius+i*2, ink{A: 22})
 	}

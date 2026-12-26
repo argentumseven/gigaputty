@@ -47,7 +47,9 @@ type dialog struct {
 	private bool // goes away when the vault is locked
 	askID   string
 	problem string
+	missing bool // problem is not a fault, something is still to be filled in
 	placed  bool // the first field has the keyboard
+	step    int  // another one is laid out anew
 }
 
 type page struct {
@@ -79,6 +81,9 @@ func (u *UI) top() *dialog {
 	}
 	return nil
 }
+
+// next lays the window out anew for another step.
+func (d *dialog) next() { d.tall, d.placed = 0, false; d.step++ }
 
 func (u *UI) show(title string) *dialog {
 	d := &dialog{title: title, k: newKeep(), width: 460, private: true}
@@ -135,10 +140,10 @@ func (u *UI) submit(d *dialog) {
 		}
 		return
 	}
-	d.problem = ""
+	d.problem, d.missing = "", false
 	if d.ready != nil {
 		if why := d.ready(); why != "" {
-			d.problem = why
+			d.problem, d.missing = why, true
 			return
 		}
 	}
@@ -277,6 +282,12 @@ func (c canvas) dialog(d *dialog) {
 	room := width - 2*pad
 	lines := c.footerLines(d, room)
 	foot += (lines - 1) * 37
+	if d.missing && d.problem != "" {
+		if d.ready != nil {
+			d.problem = d.ready()
+		}
+	}
+	d.missing = d.missing && d.problem != ""
 	if d.problem != "" {
 		_, h := c.measure(d.problem, 13, false, room)
 		foot += h + 12
@@ -316,7 +327,7 @@ func (c canvas) dialog(d *dialog) {
 	c.box(x+1, fy, width-2, 1, 0, c.border)
 	fy += 15
 	if d.problem != "" {
-		fy += c.para(x+pad, fy-2, width-2*pad, 13, c.bad, d.problem, false) + 12
+		fy += c.para(x+pad, fy-2, width-2*pad, 13, firstInk(d.missing, c.sub, c.bad), d.problem, false) + 12
 	}
 	c.reach = true
 	c.footer1(d, x+pad, fy, width-2*pad)
