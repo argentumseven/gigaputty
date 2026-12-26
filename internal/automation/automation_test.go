@@ -716,7 +716,7 @@ func TestPlaybooks(t *testing.T) {
 echo '{"_meta": {"hostvars": {"core-sw-01": {"ansible_host": "172.16.0.5", "ansible_port": 2222, "ansible_user": "{{ vault_user }}"}}}, "all": {"children": ["core"]}, "core": {"hosts": ["core-sw-01", "core-sw-02"]}}'`,
 		"ansible-playbook": `if [ "$1" = --version ]; then echo "ansible-playbook [core 2.17.1]"; exit; fi
 echo "args: $*" >&2
-case "$*" in *slow*) trap 'echo interrupted; exit 130' INT; while :; do sleep 0.05; done;; esac
+case "$*" in *slow*) trap 'echo interrupted; exit 130' INT; echo ready; while :; do sleep 0.05; done;; esac
 echo "PLAY RECAP ***"
 echo "core-sw-01 : ok=1 changed=0 unreachable=1 failed=0"
 exit 4`,
@@ -747,10 +747,18 @@ exit 4`,
 		t.Errorf("%v %v %q", r, err, l.text)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	time.AfterFunc(300*time.Millisecond, cancel)
 	l = log{}
-	begin := time.Now()
-	if r, err := p.Launch(ctx, Launch{Template: "slow.yml", All: true}, l.watch()); r.State != "stopped" || !errors.Is(err, context.Canceled) || !strings.Contains(l.text, "interrupted") || time.Since(begin) > 4*time.Second {
+	var begin time.Time
+	w := l.watch()
+	show := w.Text
+	w.Text = func(s string) {
+		show(s)
+		if begin.IsZero() && strings.Contains(s, "ready") { // starting it can take a while
+			begin = time.Now()
+			time.AfterFunc(100*time.Millisecond, cancel)
+		}
+	}
+	if r, err := p.Launch(ctx, Launch{Template: "slow.yml", All: true}, w); r.State != "stopped" || !errors.Is(err, context.Canceled) || !strings.Contains(l.text, "interrupted") || time.Since(begin) > 4*time.Second {
 		t.Errorf("%v %v %q %v", r, err, l.text, time.Since(begin))
 	}
 	p.Tool = "nowhere/ansible-playbook"

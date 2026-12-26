@@ -69,7 +69,7 @@ try {
     id: 'saved', kind: 'netbox', name: 'Saved inventory', url: 'https://inventory.invalid', refreshMin: 15, fills: [{ folder: 'Devices', filter: '' }],
   }] }));
   await page.reload();
-  const restored = page.getByRole('status').filter({ hasText: 'Restored offline' });
+  const restored = page.getByRole('status').filter({ hasText: 'Not connected' });
   await restored.getByRole('button', { name: /connect/i }).waitFor();
   const tools = page.getByRole('navigation', { name: 'Tools' });
   await tools.getByRole('button', { name: 'Automation' }).click();
