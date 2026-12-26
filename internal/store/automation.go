@@ -180,25 +180,70 @@ func (s *Store) holdsFound(folder string) bool {
 	})
 }
 
-// override remembers how a session differs from what its connection has found.
-func (s *Store) override(v model.Session) error {
-	v.Folder = cleanFolder(v.Folder)
-	return s.foundFile(func(f *foundFile) error {
-		for _, x := range f.By[v.Source].Sessions {
-			if x.ID != v.ID {
-				continue
-			}
-			d := difference(fields(x), fields(v))
-			if len(d) == 0 {
-				delete(f.Changes, v.ID)
-				return nil
-			}
-			b, err := json.Marshal(d)
-			f.Changes[v.ID] = b
-			return err
+// One read-modify-write for every selected inventory row, plus a guarded
+// restore if a mixed edit fails on the local session file.
+func (s *Store) withOverrides(changes map[string]model.Session, local func() error) error {
+	if len(changes) == 0 {
+		return local()
+	}
+	before, after := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	apply := func(f *foundFile, id string, b json.RawMessage) {
+		if len(b) == 0 {
+			delete(f.Changes, id)
+		} else {
+			f.Changes[id] = b
 		}
-		return errors.New("this session does not exist any more")
+	}
+	err := s.foundFile(func(f *foundFile) error {
+		for source, inventory := range f.By {
+			for _, base := range inventory.Sessions {
+				v, ok := changes[base.ID]
+				if !ok || v.Source != source {
+					continue
+				}
+				v.Folder = cleanFolder(v.Folder)
+				before[v.ID] = f.Changes[v.ID]
+				d := difference(fields(base), fields(v))
+				var b json.RawMessage
+				if len(d) > 0 {
+					var err error
+					b, err = json.Marshal(d)
+					if err != nil {
+						return err
+					}
+				}
+				after[v.ID] = b
+				apply(f, v.ID, b)
+			}
+		}
+		if len(after) != len(changes) {
+			return errors.New("an inventory session changed or disappeared. Reload the session list")
+		}
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if err = local(); err == nil {
+		return nil
+	}
+	undo := s.foundFile(func(f *foundFile) error {
+		for id, b := range before {
+			var current, want map[string]any
+			if len(f.Changes[id]) > 0 {
+				json.Unmarshal(f.Changes[id], &current)
+			}
+			if len(after[id]) > 0 {
+				json.Unmarshal(after[id], &want)
+			}
+			if !reflect.DeepEqual(current, want) {
+				return errors.New("another window changed inventory overrides, so the local edit could not be rolled back completely")
+			}
+			apply(f, id, b)
+		}
+		return nil
+	})
+	return errors.Join(err, undo)
 }
 
 func fields(v model.Session) (m map[string]any) {

@@ -163,18 +163,36 @@ func cleanFolder(f string) string {
 	return strings.Join(parts, "/")
 }
 
-func (t *Tree) addFolder(f string) {
-	for f != "" {
-		if !slices.Contains(t.Folders, f) {
+func (t *Tree) addFolder(f string) { t.addFolders([]string{f}) }
+
+func (t *Tree) addFolders(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	seen := make(map[string]bool, len(t.Folders))
+	for _, p := range t.Folders {
+		seen[p] = true
+	}
+	for _, f := range paths {
+		for f != "" && !seen[f] {
+			seen[f] = true
 			t.Folders = append(t.Folders, f)
+			i := strings.LastIndexByte(f, '/')
+			if i < 0 {
+				break
+			}
+			f = f[:i]
 		}
-		i := strings.LastIndex(f, "/")
-		if i < 0 {
-			break
-		}
-		f = f[:i]
 	}
 	slices.SortFunc(t.Folders, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
+}
+
+func selectedIDs(ids []string) map[string]bool {
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out
 }
 
 // Sessions returns all sessions: the saved ones and those that connections to
@@ -185,9 +203,11 @@ func (s *Store) Sessions() (Tree, error) {
 		return t, err
 	}
 	list, err := s.found()
-	for _, x := range list {
-		t.addFolder(x.Folder)
+	folders := make([]string, len(list))
+	for i := range list {
+		folders[i] = list[i].Folder
 	}
+	t.addFolders(folders)
 	t.Sessions = append(t.Sessions, list...)
 	return t, err
 }
@@ -200,43 +220,51 @@ func (s *Store) tree(fn func(t *Tree) error) error {
 // SaveSessions adds or replaces sessions and returns them with their IDs.
 func (s *Store) SaveSessions(in ...model.Session) ([]model.Session, error) {
 	own := false
+	found := map[string]model.Session{}
 	for _, v := range in {
 		if v.Source != "" && v.ID != "" {
-			if err := s.override(v); err != nil {
-				return in, err
-			}
+			found[v.ID] = v
 		} else {
 			own = true
 		}
 	}
-	if !own {
-		return in, nil
-	}
-	err := s.tree(func(t *Tree) error {
-		for i := range in {
-			v := &in[i]
-			if v.Source != "" && v.ID != "" {
-				continue
+	err := s.withOverrides(found, func() error {
+		if !own {
+			return nil
+		}
+		return s.tree(func(t *Tree) error {
+			index := make(map[string]int, len(t.Sessions))
+			for i := range t.Sessions {
+				index[t.Sessions[i].ID] = i
 			}
-			v.Source = "" // a copy of a session that was found is an ordinary one
-			v.Folder = cleanFolder(v.Folder)
-			v.Name = strings.TrimSpace(v.Name)
-			if v.Name == "" {
-				if v.Name = v.Host; v.Name == "" {
-					v.Name = v.Protocol
+			var folders []string
+			for i := range in {
+				v := &in[i]
+				if v.Source != "" && v.ID != "" {
+					continue
+				}
+				v.Source = "" // a copy of a session that was found is an ordinary one
+				v.Folder = cleanFolder(v.Folder)
+				v.Name = strings.TrimSpace(v.Name)
+				if v.Name == "" {
+					if v.Name = v.Host; v.Name == "" {
+						v.Name = v.Protocol
+					}
+				}
+				if v.ID == "" {
+					v.ID = NewID()
+				}
+				folders = append(folders, v.Folder)
+				if j, ok := index[v.ID]; ok {
+					t.Sessions[j] = *v
+				} else {
+					index[v.ID] = len(t.Sessions)
+					t.Sessions = append(t.Sessions, *v)
 				}
 			}
-			if v.ID == "" {
-				v.ID = NewID()
-			}
-			t.addFolder(v.Folder)
-			if j := slices.IndexFunc(t.Sessions, func(x model.Session) bool { return x.ID == v.ID }); j >= 0 {
-				t.Sessions[j] = *v
-			} else {
-				t.Sessions = append(t.Sessions, *v)
-			}
-		}
-		return nil
+			t.addFolders(folders)
+			return nil
+		})
 	})
 	return in, err
 }
@@ -247,33 +275,46 @@ func (s *Store) EditSessions(ids []string, fn func(*model.Session)) error {
 	if err != nil {
 		return err
 	}
+	selected := selectedIDs(ids)
+	found := map[string]model.Session{}
 	for _, x := range list {
-		if slices.Contains(ids, x.ID) {
+		if selected[x.ID] {
 			fn(&x)
-			if err := s.override(x); err != nil {
-				return err
-			}
+			found[x.ID] = x
 		}
 	}
-	return s.tree(func(t *Tree) error {
-		for i := range t.Sessions {
-			if slices.Contains(ids, t.Sessions[i].ID) {
-				fn(&t.Sessions[i])
-				t.Sessions[i].Folder = cleanFolder(t.Sessions[i].Folder)
-				t.addFolder(t.Sessions[i].Folder)
-			}
+	return s.withOverrides(found, func() error {
+		if len(found) == len(selected) {
+			return nil
 		}
-		return nil
+		return s.tree(func(t *Tree) error {
+			var folders []string
+			for i := range t.Sessions {
+				x := &t.Sessions[i]
+				if selected[x.ID] {
+					fn(x)
+					x.Folder = cleanFolder(x.Folder)
+					folders = append(folders, x.Folder)
+				}
+			}
+			t.addFolders(folders)
+			return nil
+		})
 	})
 }
 
 // DeleteSessions removes sessions.
 func (s *Store) DeleteSessions(ids []string) error {
-	if list, _ := s.found(); slices.ContainsFunc(list, func(x model.Session) bool { return slices.Contains(ids, x.ID) }) {
+	selected := selectedIDs(ids)
+	list, err := s.found()
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(list, func(x model.Session) bool { return selected[x.ID] }) {
 		return errFound
 	}
 	return s.tree(func(t *Tree) error {
-		t.Sessions = slices.DeleteFunc(t.Sessions, func(x model.Session) bool { return slices.Contains(ids, x.ID) })
+		t.Sessions = slices.DeleteFunc(t.Sessions, func(x model.Session) bool { return selected[x.ID] })
 		return nil
 	})
 }

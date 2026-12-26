@@ -16,20 +16,27 @@ import { Btn, Criticality, Ic, IconBtn } from './ui';
 interface Folder { name: string; path: string; folders: Folder[]; sessions: Session[] }
 export function treeOf(paths: string[], sessions: Session[]): Folder {
   const root: Folder = { name: '', path: '', folders: [], sessions: [] };
+  const folders = new Map<string, Folder>();
   const at = (path: string): Folder => {
     let f = root;
     for (const name of path.split('/').filter(Boolean)) {
-      let n = f.folders.find((x) => x.name === name);
-      if (!n) f.folders.push((n = { name, path: f.path ? `${f.path}/${name}` : name, folders: [], sessions: [] }));
+      const key = f.path ? f.path + '/' + name : name;
+      let n = folders.get(key);
+      if (!n) {
+        n = { name, path: key, folders: [], sessions: [] };
+        folders.set(key, n);
+        f.folders.push(n);
+      }
       f = n;
     }
     return f;
   };
   paths.forEach(at);
   sessions.forEach((s) => at(s.folder ?? '').sessions.push(s));
+  const collator = new Intl.Collator(undefined, { numeric: true });
   const sort = (f: Folder) => {
-    f.folders.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })).forEach(sort);
-    f.sessions.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    f.folders.sort((a, b) => collator.compare(a.name, b.name)).forEach(sort);
+    f.sessions.sort((a, b) => collator.compare(a.name, b.name));
   };
   sort(root);
   return root;
@@ -205,10 +212,11 @@ export function Sidebar() {
   const [over, setOver] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  const closed = s.panels.closed ?? {};
+  const closed = useMemo(() => s.panels.closed ?? {}, [s.panels.closed]);
+  const selected = useMemo(() => new Set(picked), [picked]);
   const sessions = s.cfg.sessions ?? [];
   const words = find.toLowerCase().split(/\s+/).filter(Boolean);
-  const hits = words.length ? sessions.filter((x) => matches(x, words)) : sessions;
+  const hits = useMemo(() => words.length ? sessions.filter((x) => matches(x, words)) : sessions, [s.cfg.sessions, find]);
   const address = words.some((w) => level.test(w)) ? null : parseAddress(find);
   const rows = useMemo(() => {
     const out: Row[] = [];
@@ -222,7 +230,11 @@ export function Sidebar() {
     walk(treeOf(words.length ? [] : (s.cfg.folders ?? []), hits), 0);
     return out;
   }, [s.cfg.sessions, s.cfg.folders, closed, find]);
-  const open = Object.values(s.tabs);
+  const bySession = useMemo(() => {
+    const index: Record<string, typeof s.tabs[string][]> = Object.create(null);
+    for (const t of Object.values(s.tabs)) (index[t.session.id] ??= []).push(t);
+    return index;
+  }, [s.tabs]);
   // Connections that are not saved lie below the sessions. A long history is cut, not the open ones.
   const all = useMemo(() => looseOf(s), [s.tabs, s.cfg.recent, s.cfg.sessions]);
   const loose = words.length ? all.filter((l) => matches(l.x, words)) : all.filter((l, i) => l.tabs.length || i < 12);
@@ -235,20 +247,20 @@ export function Sidebar() {
     if (address) void openSession(address).then(() => setFind(''));
     else toast(`"${find}" is no address and no saved session.`);
   };
-  const chosen = (x: Session) => (picked.includes(x.id) ? sessions.filter((y) => picked.includes(y.id)) : [x]);
+  const chosen = (x: Session) => (selected.has(x.id) ? sessions.filter((y) => selected.has(y.id)) : [x]);
   const pick = (e: React.MouseEvent, x: Session) => {
-    if (e.ctrlKey || e.metaKey) return setPicked(picked.includes(x.id) ? picked.filter((y) => y !== x.id) : [...picked, x.id]);
+    if (e.ctrlKey || e.metaKey) return setPicked(selected.has(x.id) ? picked.filter((y) => y !== x.id) : [...picked, x.id]);
     if (e.shiftKey && picked.length) {
       const ids = rows.filter((r) => r.x).map((r) => r.key);
       const [a, b] = [ids.indexOf(picked[0]), ids.indexOf(x.id)].sort((m, n) => m - n);
       return setPicked([picked[0], ...ids.slice(a, b + 1).filter((y) => y !== picked[0])]);
     }
     setPicked([x.id]);
-    look(open.filter((y) => y.session.id === x.id));
+    look(bySession[x.id] ?? []);
   };
   const enter = (x: Session) => {
     const l = chosen(x);
-    const tabs = l.length === 1 ? open.filter((y) => y.session.id === x.id) : [];
+    const tabs = l.length === 1 ? bySession[x.id] ?? [] : [];
     if (tabs.length) goOn(tabs);
     else openAll(l);
   };
@@ -353,12 +365,12 @@ export function Sidebar() {
           </button>
         ) : (() => {
           const x = r.x!;
-          const tabs = open.filter((t) => t.session.id === x.id);
+          const tabs = bySession[x.id] ?? [];
           return (
             <button type="button"
-              key={r.key} data-row={i} draggable className={'row' + (picked.includes(x.id) || x === first ? ' picked' : tabs.length ? ' used' : '')} title={[x.name, [x.username, x.host].filter(Boolean).join('@'), x.notes].filter(Boolean).join('\n')} style={{ paddingLeft: 9 + r.d * 14 }}
+              key={r.key} data-row={i} draggable className={'row' + (selected.has(x.id) || x === first ? ' picked' : tabs.length ? ' used' : '')} title={[x.name, [x.username, x.host].filter(Boolean).join('@'), x.notes].filter(Boolean).join('\n')} style={{ paddingLeft: 9 + r.d * 14 }}
               onClick={(e) => pick(e, x)} onDoubleClick={() => enter(x)} onKeyDown={(e) => keys(e, i)}
-              onContextMenu={(e) => (e.preventDefault(), picked.includes(x.id) || setPicked([x.id]), sessionMenu(e, chosen(x)))}
+              onContextMenu={(e) => (e.preventDefault(), selected.has(x.id) || setPicked([x.id]), sessionMenu(e, chosen(x)))}
               onDragStart={(e) => (e.dataTransfer.setData('text/plain', x.name), (e.dataTransfer.effectAllowed = 'copyMove'), setTimeout(() => set({ carry: chosen(x).map((y) => y.id) })))} onDragEnd={() => (set({ carry: null }), setOver(null))}
             >
               {stateLed(tabs.find((t) => t.state === 'open') ?? tabs.at(-1))}

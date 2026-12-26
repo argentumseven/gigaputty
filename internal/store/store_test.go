@@ -298,3 +298,36 @@ func TestDeleteConnectionRollback(t *testing.T) {
 		t.Fatal(a, err)
 	}
 }
+
+func TestBulkInventory(t *testing.T) {
+	s := &Store{Dir: t.TempDir()}
+	const count = 3000
+	sessions := make([]model.Session, count)
+	ids := make([]string, count)
+	for i := range sessions {
+		id := fmt.Sprint(i)
+		ids[i] = id
+		sessions[i] = model.Session{ID: id, Folder: "core/" + id, Host: "old"}
+	}
+	if err := s.SetFound("net", sessions); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EditSessions(ids, func(v *model.Session) { v.Username = "ops" }); err != nil {
+		t.Fatal(err)
+	}
+	for i := range sessions {
+		sessions[i].Host = "new"
+	}
+	if err := s.SetFound("net", sessions); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Sessions()
+	if err != nil || len(got.Sessions) != count || len(got.Folders) != count+1 {
+		t.Fatal(err, len(got.Sessions), len(got.Folders))
+	}
+	for _, x := range got.Sessions {
+		if x.Host != "new" || x.Username != "ops" || x.Folder != "core/"+x.ID {
+			t.Fatal(x)
+		}
+	}
+}

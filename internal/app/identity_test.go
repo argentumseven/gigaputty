@@ -2,6 +2,7 @@ package app
 
 import (
 	"github.com/argentumseven/gigaputty/internal/model"
+	"strconv"
 	"testing"
 )
 
@@ -41,5 +42,35 @@ func TestLiveInventoryIdentity(t *testing.T) {
 func TestEndpoint(t *testing.T) {
 	if got := endpoint(model.Session{Protocol: "ssh", Host: "::1"}); got != "[::1]:22" {
 		t.Fatal(got)
+	}
+}
+
+func TestRefreshManyTabs(t *testing.T) {
+	a, _ := open(t)
+	rows := make([]model.Session, 4000)
+	for i := range rows {
+		rows[i] = model.Session{ID: strconv.Itoa(i + 1), Source: "fleet", Name: "r", Protocol: "ssh", Host: "example.test"}
+	}
+	var tabs []*Tab
+	for i := 0; i < len(rows); i += 20 {
+		x, err := a.newTab(rows[i], nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tab, _ := a.tab(x.ID)
+		tab.mu.Lock()
+		tab.state = "closed"
+		tab.mu.Unlock()
+		tabs = append(tabs, tab)
+		rows[i].Name = "new"
+	}
+	if err := a.store.SetFound("fleet", rows); err != nil {
+		t.Fatal(err)
+	}
+	a.refresh()
+	for _, tab := range tabs {
+		if got := tab.info(); got.Pending == nil || got.Pending.Name != "new" || got.Session.Name != "r" {
+			t.Fatal(got)
+		}
 	}
 }
