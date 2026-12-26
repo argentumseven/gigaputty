@@ -647,3 +647,41 @@ func TestVaultLocksItself(t *testing.T) {
 		t.Errorf("changed without the passphrase: %v", err)
 	}
 }
+
+type heldOutput struct {
+	*window
+	sizes []int
+}
+
+func (w *heldOutput) Emit(event string, data any) {
+	if event == "out" {
+		m := data.(map[string]any)
+		b, err := base64.StdEncoding.DecodeString(m["data"].(string))
+		if err != nil || len(b) != m["n"].(int) {
+			w.t.Fatal("invalid output")
+		}
+		w.sizes = append(w.sizes, len(b))
+		return
+	}
+	w.window.Emit(event, data)
+}
+
+func TestOutputCredit(t *testing.T) {
+	a, w := open(t)
+	hold := &heldOutput{window: w}
+	a.shell = hold
+	info, err := a.NewTab("", &model.Session{Protocol: "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab, _ := a.tab(info.ID)
+	tab.show(make([]byte, maxUnacked-100))
+	tab.show(make([]byte, flushSize+100))
+	a.Ack(info.ID, -1)
+	a.Ack(info.ID, 30)
+	a.Ack(info.ID, maxUnacked)
+	a.Ack(info.ID, flushSize-30)
+	if !slices.Equal(hold.sizes, []int{maxUnacked - 100, 100, 30, flushSize - 30}) || tab.unacked != 0 || len(tab.out) != 0 {
+		t.Fatal(hold.sizes, tab.unacked)
+	}
+}

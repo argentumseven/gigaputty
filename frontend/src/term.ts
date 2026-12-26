@@ -11,6 +11,7 @@ import type { Rule } from './highlight/engine';
 import { Painter, parseColor, type Look } from './highlight/painter';
 import { get, set, subscribe, termModeOf, toast, type AppState, focused, targets } from './state';
 import { fontStack, loadFont } from './fonts';
+import { CompletedWrites } from './output';
 import { clean } from './clean';
 import { xtermTheme } from './themes';
 
@@ -70,7 +71,7 @@ export class Term {
   private queue = '';
   private queuedFor = 0;
   private busy = false;
-  private ackN = 0;
+  private completed = new CompletedWrites((n) => void api.Ack(this.tab, n).catch(() => {}));
   private lookKey = '';
   private rulesKey = '';
   /** Color counts of what is on screen, for the pane. */
@@ -277,12 +278,7 @@ export class Term {
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     this.heard();
-    this.term.write(bytes, () => {
-      this.ackN = n;
-      queueMicrotask(() => {
-        if (this.ackN === n) void api.Ack(this.tab, n).catch(() => {});
-      });
-    });
+    this.completed.write(this.term, bytes, n);
   }
 
   private bell() {

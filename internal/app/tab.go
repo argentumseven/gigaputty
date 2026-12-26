@@ -745,12 +745,15 @@ func (t *Tab) flushLocked() {
 	if len(t.out) == 0 || t.outClosed || t.unacked >= maxUnacked {
 		return
 	}
-	n := len(t.out)
-	t.app.shell.Emit("out", map[string]any{"tab": t.ID, "n": n, "data": base64.StdEncoding.EncodeToString(t.out)})
+	n := min(len(t.out), maxUnacked-t.unacked)
+	t.app.shell.Emit("out", map[string]any{"tab": t.ID, "n": n, "data": base64.StdEncoding.EncodeToString(t.out[:n])})
 	t.unacked += n
-	t.out = t.out[:0]
-	if cap(t.out) > 4*maxBuffered {
+	if n < len(t.out) {
+		t.out = t.out[n:]
+	} else if cap(t.out) > 4*maxBuffered {
 		t.out = nil
+	} else {
+		t.out = t.out[:0]
 	}
 	t.outCond.Broadcast()
 }
