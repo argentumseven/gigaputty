@@ -1249,7 +1249,7 @@ func (c canvas) paneHead(title, note string) {
 	c.label(14, 0, w-60, paneTop, 15, c.fg, title, font.Medium)
 	tw, _ := c.measure(title, 15, false, 0)
 	c.small(tw+26, 1, w-tw-70, paneTop, c.sub, note)
-	c.tool("pane-close", w-34, 7, 27, "x", "Hide this pane", false, func() { c.pane = ""; c.saveLook() })
+	c.tool("pane-close", w-34, 7, 27, "x", "Hide this pane", false, c.hidePane)
 	c.box(0, paneTop-1, w, 1, 0, c.border)
 }
 

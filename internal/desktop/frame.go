@@ -69,8 +69,11 @@ func (c canvas) draw() {
 	c.plate(right-rail, top, rail, bottom-top, c.side, false)
 	c.rail(right-rail, top, bottom-top)
 	right -= rail + gap
+	if c.pane != "history" {
+		c.dropHistory()
+	}
 	if pane := c.paneFor(c.pane); pane != nil {
-		width := min(c.paneWidth, max(240, (right-left)/2))
+		width := min(max(c.paneWidth, paneLeast[c.pane]), max(240, (right-left)/2))
 		c.plate(right-width, top, width, bottom-top, c.side, false)
 		c.area(right-width, top, width, bottom-top, pane)
 		right -= width
@@ -91,6 +94,9 @@ func (c canvas) draw() {
 	c.area(gap, h-gap-foot, w-2*gap, foot, func(c canvas) { c.footer() })
 	c.carried()
 }
+
+// paneLeast are the panes that need more room than others.
+var paneLeast = map[string]int{"history": 380, "servers": 380, "files": 460}
 
 // reveal is the edge of something that is hidden, to bring it back.
 func (c canvas) reveal(id string, x, y, w, h int, tip string, fn func()) {

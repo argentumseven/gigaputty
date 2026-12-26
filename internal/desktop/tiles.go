@@ -292,15 +292,18 @@ func (c canvas) zone(x, y, w, h int, text string) {
 
 // carried draws what is dragged beside the mouse.
 func (c canvas) carried() {
-	d := c.UI.carry
-	if d == nil {
+	name := c.holds
+	if d := c.UI.carry; d != nil {
+		name = d.name
+	}
+	if name == "" {
 		return
 	}
-	w := min(c.textW(d.name), 200) + 24
+	w := min(c.textW(name), 200) + 24
 	x, y := c.mouse.X+12, c.mouse.Y+14
 	c.box(x, y+2, w, 28, 7, ink{A: 90})
 	c.outline(x, y, w, 28, 7, c.panel, c.accent)
-	c.text(x+12, y, w-16, 28, c.fg, d.name)
+	c.text(x+12, y, w-16, 28, c.fg, name)
 	c.gtx.Execute(op.InvalidateCmd{})
 }
 
@@ -663,7 +666,7 @@ func (u *UI) tileMenu(t *tab) {
 	}
 	for i, x := range u.spaces {
 		if x != w && i < 10 {
-			items = append(items, entry{name: "Move to " + x.name, icon: "right", run: func() { u.sendTo(t, x) }})
+			items = append(items, entry{name: "Move to " + x.name, icon: "chevr", run: func() { u.sendTo(t, x) }})
 		}
 	}
 	if others {

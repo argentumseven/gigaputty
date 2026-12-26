@@ -83,7 +83,7 @@ func init() {
 		command{id: "break", name: "Send a break", icon: "script", keys: "Ctrl+Pause", when: online, run: func(u *UI, t *tab) {
 			u.task(func() error { return u.a.SendBreakAt(t.info.ID, t.info.Generation) })
 		}},
-		command{id: "history", name: "Command history", icon: "history", keys: "Ctrl+F5", on: showing("history"), run: toggle("history")},
+		command{id: "history", name: "Command history", icon: "history", keys: "Ctrl+F5", on: showing("history"), run: func(u *UI, _ *tab) { u.toggleHistory() }},
 		command{id: "config", name: "Save the configuration…", icon: "copy", when: online, run: func(u *UI, t *tab) { u.capture(t) }},
 		command{id: "transfer", name: "Transfer files over the terminal…", icon: "files", when: online, run: func(u *UI, t *tab) { u.transfer(t) }},
 		command{id: "log", name: "Log to a file, on or off", icon: "note", keys: "Ctrl+F3", on: func(u *UI, t *tab) bool { return t != nil && t.info.Logging != "" }, when: online, run: func(u *UI, t *tab) {

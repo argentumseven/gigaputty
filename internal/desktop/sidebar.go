@@ -854,7 +854,7 @@ func (u *UI) sessionMenu(list []model.Session) {
 	var items []entry
 	if one {
 		if len(tabs) > 0 {
-			items = append(items, entry{name: "Go to it", icon: "right", keys: "Enter", run: func() { u.goOn(tabs) }},
+			items = append(items, entry{name: "Go to it", icon: "chevr", keys: "Enter", run: func() { u.goOn(tabs) }},
 				entry{name: "Connect a second time", icon: "copy", run: func() { u.launch(s, false) }})
 		} else {
 			items = append(items, entry{name: "Connect", icon: "chevr", keys: "Enter", run: func() { u.launch(s, false) }})
@@ -958,7 +958,7 @@ func (u *UI) looseMenu(l *loose) {
 	local := s.Protocol == "local"
 	var items []entry
 	if len(l.tabs) > 0 {
-		items = append(items, entry{name: "Go to it", icon: "right", keys: "Enter", run: func() { u.goOn(l.tabs) }},
+		items = append(items, entry{name: "Go to it", icon: "chevr", keys: "Enter", run: func() { u.goOn(l.tabs) }},
 			entry{name: firstIf(local, "Open another one", "Connect a second time"), icon: "copy", run: func() { u.launch(s, false) }})
 	} else {
 		items = append(items, entry{name: "Connect", icon: "chevr", keys: "Enter", run: func() { u.launch(s, false) }})

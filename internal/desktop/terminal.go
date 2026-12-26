@@ -30,6 +30,7 @@ type tab struct {
 	blank                           bool // an empty tile
 	launch                          *launcher
 	alert                           bool // something happened that is worth a look
+	seq                             int  // goes up with everything that comes in
 	quiet                           bool // tell when nothing comes any more
 	quietTimer                      *time.Timer
 	clicks                          int
@@ -45,7 +46,7 @@ type tab struct {
 	vt                              *cvt.Emulator
 	cols, rows                      int
 	started, unread, bracket, mouse bool
-	browsing                        bool
+	files                           *filesState
 	selected, selecting             bool
 	from, to                        image.Point
 	scroll                          float32
@@ -85,7 +86,7 @@ func (t *tab) stop() {
 
 func (t *tab) reset(info app.TabInfo) {
 	t.stop()
-	t.browsing = false
+	t.seq++
 	t.restyle()
 	t.firstText, t.shown, t.cursorSet = time.Time{}, false, false
 	t.blinkStart = time.Time{}
@@ -165,6 +166,7 @@ func (t *tab) output(b []byte) {
 		b = []byte(strings.ReplaceAll(string(b), "\n", "\r\n"))
 	}
 	t.vt.Write(b)
+	t.seq++
 	t.count(b)
 	if t.firstText.IsZero() {
 		t.firstText = time.Now()

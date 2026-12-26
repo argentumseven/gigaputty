@@ -129,6 +129,11 @@ type UI struct {
 	saved       string
 	jobs        map[string]job
 	past        []job // transfers that ended, the latest first
+	typed       *historyPane
+	ended       int                  // counts the copies that have ended
+	jobSince    map[string]time.Time // when a copy was seen first
+	holds       string               // what is dragged from a list of files
+	serving     *serversPane
 	runs        map[string]string
 	letters     letters
 	sheets      map[string]*sheet
@@ -153,7 +158,7 @@ func New(wake func()) *UI {
 	t := material.NewTheme()
 	t.Shaper = newShaper()
 	u := &UI{theme: t, wake: wake, done: make(chan struct{}), buttons: map[string]*hit{}, look: "faceplate", sideWidth: 214, paneWidth: 300, barLines: 1, collapsed: map[string]bool{},
-		tabs: map[string]*tab{}, spaces: []*space{{name: "Workspace 1"}}, jobs: map[string]job{}, runs: map[string]string{}, panes: map[string]*paneState{}, sizes: map[sizeOf]image.Point{}, barPage: map[string]int{}, barDrag: -1}
+		tabs: map[string]*tab{}, spaces: []*space{{name: "Workspace 1"}}, jobs: map[string]job{}, jobSince: map[string]time.Time{}, runs: map[string]string{}, panes: map[string]*paneState{}, sizes: map[sizeOf]image.Point{}, barPage: map[string]int{}, barDrag: -1}
 	u.start = newLauncher()
 	u.tree.k = newKeep()
 	return u
@@ -430,6 +435,16 @@ func (u *UI) Emit(name string, data any) {
 				}
 			}
 			u.changed()
+			if data == "servers" {
+				u.serversChanged()
+			}
+			if data == "commands" && u.typed != nil {
+				h := u.typed
+				h.fresh = false
+				if h.from == "earlier" && h.earlier != nil {
+					h.readEarlier(u)
+				}
+			}
 			if data == "rules" || data == "settings" || data == "highlight" {
 				u.rules = u.a.RuleSets()
 				if data != "settings" {
@@ -439,6 +454,8 @@ func (u *UI) Emit(name string, data any) {
 					t.restyle()
 				}
 			}
+		case "server":
+			u.serversChanged()
 		case "job":
 			var j job
 			decode(data, &j)
@@ -451,8 +468,15 @@ func (u *UI) Emit(name string, data any) {
 			}
 			u.jobs[j.ID] = j
 			u.recordJob(j)
+			if _, ok := u.jobSince[j.ID]; !ok {
+				u.jobSince[j.ID] = time.Now()
+			}
+			if j.State != "running" {
+				delete(u.jobSince, j.ID)
+			}
 			if j.Kind == "transfer" && j.State != "running" {
 				u.past = append([]job{j}, u.past[:min(len(u.past), 49)]...)
+				u.ended++
 			}
 			shown := slices.ContainsFunc(u.deliveries, func(d *delivery) bool { return d.key != "" && d.key == j.Operation })
 			if j.State == "failed" && j.Kind != "config" && !shown { // its dialog or the list of results says so

@@ -510,6 +510,18 @@ func (u *UI) paste(t *tab, look bool) {
 
 func (u *UI) pasteText(t *tab, s string) { u.pasteInto(t, s, false) }
 
+// typeInto puts a text at the prompt of one session, also when what is typed
+// goes to others as well.
+func (u *UI) typeInto(t *tab, s string) {
+	tabs := []*tab{t}
+	if u.needsLook(s, tabs) {
+		u.pasteDialog(tabs, s, "")
+		return
+	}
+	u.sendPaste(destinations(tabs), s, "", "")
+	u.focusOn(t)
+}
+
 func (u *UI) pasteInto(t *tab, s string, look bool) {
 	tabs := u.targets(t)
 	if s == "" || len(tabs) == 0 {

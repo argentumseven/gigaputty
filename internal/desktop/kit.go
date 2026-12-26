@@ -856,8 +856,13 @@ type table struct {
 	rowH     int
 	none     string
 	sort     sorting
+	fill     bool // as high as it may be, also with fewer rows
 	click    func(i int)
 	double   func(i int)
+	drag     func(i int)
+	drop     func(i int, ok bool)
+	first    func(i int) bool  // these stay at the top, however it is sorted
+	sorted   func(order []int) // tells how the rows stand
 	menu     func(i int)
 	tip      func(i int) string
 	selected func(i int) bool
@@ -905,9 +910,11 @@ func natural(a, b string) int {
 // column, and a click on a heading sorts.
 func (f *form) table(label string, n int, t table, cols ...col) {
 	const headH = 28
-	rowH := max(t.rowH, 32)
+	rowH := first1(t.rowH, 32)
 	h := headH + max(1, n)*rowH + 2
-	if t.height > 0 {
+	if t.fill {
+		h = t.height
+	} else if t.height > 0 {
 		h = min(h, t.height)
 	}
 	y := f.next(h)
@@ -931,6 +938,17 @@ func (f *form) table(label string, n int, t table, cols ...col) {
 			}
 			return by(i, j)
 		})
+	}
+	if t.first != nil {
+		slices.SortStableFunc(order, func(i, j int) int {
+			if t.first(i) == t.first(j) {
+				return 0
+			}
+			return firstInt(t.first(i), -1, 1)
+		})
+	}
+	if t.sorted != nil {
+		t.sorted(order)
 	}
 	const gap, edge = 14, 11
 	least, fr := edge*2-gap, float32(0)
@@ -1000,6 +1018,10 @@ func (f *form) table(label string, n int, t table, cols ...col) {
 			}
 			if t.menu != nil {
 				do.menu = func() { t.menu(i) }
+			}
+			if t.drag != nil {
+				do.drag = func() { t.drag(i) }
+				do.drop = func(ok bool) { t.drop(i, ok) }
 			}
 			if c.touch(id+digits(i), 0, 0, f.w-2, rowH, tip, do) && (t.click != nil || t.double != nil) {
 				c.box(0, 0, f.w-2, rowH, 0, ink{R: c.fg.R, G: c.fg.G, B: c.fg.B, A: 14})

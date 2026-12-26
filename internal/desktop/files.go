@@ -1,0 +1,783 @@
+package desktop
+
+import (
+	"errors"
+	"image"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"gioui.org/font"
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+
+	"github.com/argentumseven/gigaputty/internal/app"
+	"github.com/argentumseven/gigaputty/internal/model"
+)
+
+// Files on this computer and on the server of a session, side by side. It is
+// the same over SFTP, FTP and FTPS. Devices without them get SCP, TFTP and the
+// transfers through the terminal.
+
+// fileSide is one of the two lists.
+type fileSide struct {
+	list    app.Listing
+	read    bool
+	at      string // in the field, before Enter
+	trouble error
+	busy    bool
+	seq     int
+	picked  []string
+	cursor  string
+	order   []string // the names as they stand
+	focus   bool     // a place for the keyboard
+	place   image.Rectangle
+}
+
+type filesState struct {
+	ui          *UI
+	t           *tab
+	gen         int
+	k           *keep
+	here, there fileSide
+	asked       bool // the server was asked for its files
+	policy      string
+	hidden      bool
+	ended       int
+	drag        *fileSide
+	foot        int
+}
+
+func (u *UI) filesPane(t *tab) *filesState {
+	if t.files == nil {
+		t.files = &filesState{ui: u, t: t, k: newKeep(), policy: "rename", ended: u.ended}
+		t.files.open(&t.files.here, u.lastDir)
+	}
+	s := t.files
+	if s.gen != t.info.Generation {
+		// Another connection has to be asked again.
+		s.gen, s.asked = t.info.Generation, false
+		s.there = fileSide{}
+	}
+	return s
+}
+
+// visit asks the server for a folder. A terminal session never does that by
+// itself: some devices log it, refuse it or hang up.
+func (s *filesState) visit(dir string) {
+	s.asked = true
+	s.open(&s.there, dir)
+}
+
+func (s *filesState) mine(x *fileSide) bool { return x == &s.here }
+
+func (s *filesState) open(x *fileSide, dir string) {
+	x.seq++
+	x.busy = true
+	u, seq, mine, id := s.ui, x.seq, s.mine(x), s.t.info.ID
+	go func() {
+		var l app.Listing
+		var err error
+		if mine {
+			l, err = u.a.ListLocal(dir)
+			if err != nil && dir != "" && !x.read {
+				l, err = u.a.ListLocal("")
+			}
+		} else {
+			l, err = u.a.ListRemote(id, dir)
+		}
+		u.post(func() {
+			if seq != x.seq {
+				return
+			}
+			x.busy, x.trouble = false, err
+			if err != nil {
+				return
+			}
+			if l.Path != x.list.Path {
+				x.picked, x.cursor = nil, ""
+				s.k.scroll("t:" + s.table(x)).top()
+			}
+			x.read, x.list, x.at = true, l, l.Path
+			has := func(n string) bool {
+				return slices.ContainsFunc(l.Entries, func(e app.Entry) bool { return e.Name == n })
+			}
+			x.picked = slices.DeleteFunc(x.picked, func(n string) bool { return !has(n) })
+			if mine {
+				u.lastDir = l.Path
+			}
+		})
+	}()
+}
+
+func (s *filesState) table(x *fileSide) string { return firstIf(s.mine(x), "here", "there") }
+
+func (s *filesState) again(x *fileSide) {
+	if x.read {
+		s.open(x, x.list.Path)
+	}
+}
+
+func (s *filesState) join(x *fileSide, name string) string {
+	if s.mine(x) {
+		return s.ui.a.JoinLocal(x.list.Path, name)
+	}
+	return path.Join(x.list.Path, name)
+}
+
+func (s *filesState) paths(x *fileSide) []string {
+	var out []string
+	for _, n := range x.picked {
+		out = append(out, s.join(x, n))
+	}
+	return out
+}
+
+func (s *filesState) entry(x *fileSide, name string) *app.Entry {
+	for i := range x.list.Entries {
+		if x.list.Entries[i].Name == name {
+			return &x.list.Entries[i]
+		}
+	}
+	return nil
+}
+
+// copy starts to copy what is chosen on one side to the folder of the other.
+func (s *filesState) copy(from *fileSide) {
+	u, id, list := s.ui, s.t.info.ID, s.paths(from)
+	if len(list) == 0 || !s.here.read || !s.there.read {
+		return
+	}
+	if s.mine(from) {
+		u.task(func() error { return u.a.Upload(id, list, s.there.list.Path, s.policy) })
+	} else {
+		u.task(func() error { return u.a.Download(id, list, s.here.list.Path, s.policy) })
+	}
+}
+
+// change does something on the server and reads the folder again.
+func (s *filesState) change(work func() error) {
+	u := s.ui
+	go func() {
+		err := work()
+		u.post(func() {
+			u.problem(err)
+			s.again(&s.there)
+			s.again(&s.here)
+		})
+	}()
+}
+
+func (s *filesState) enter(x *fileSide, name string) {
+	e := s.entry(x, name)
+	switch {
+	case e == nil:
+	case e.Dir:
+		s.open(x, s.join(x, name))
+	default:
+		x.picked = []string{name}
+		s.copy(x)
+	}
+}
+
+func (s *filesState) newFolder(x *fileSide) {
+	u := s.ui
+	u.askText("New folder on "+s.name(x), "Name", "", func(v string) {
+		if v == "" {
+			return
+		}
+		at := s.join(x, v)
+		s.change(func() error {
+			if s.mine(x) {
+				return u.a.MakeLocalDir(at)
+			}
+			return u.a.MakeRemoteDir(s.t.info.ID, at)
+		})
+	})
+}
+
+func (s *filesState) name(x *fileSide) string {
+	return firstIf(s.mine(x), "this computer", s.t.title())
+}
+
+func (s *filesState) rename(name string) {
+	u := s.ui
+	from := s.join(&s.there, name)
+	u.askText("Rename "+name, "New name", name, func(v string) {
+		if v != "" && v != name {
+			to := s.join(&s.there, v)
+			s.change(func() error { return u.a.RenameRemote(s.t.info.ID, from, to) })
+		}
+	})
+}
+
+func (s *filesState) remove() {
+	u, list := s.ui, s.paths(&s.there)
+	if len(list) == 0 {
+		return
+	}
+	what := path.Base(list[0])
+	if len(list) > 1 {
+		what = digits(len(list)) + " entries"
+	}
+	u.confirmDanger("Delete "+what+"?", "On "+s.t.title()+". Folders are deleted with everything in them. It cannot be undone.", "Delete", func() {
+		s.change(func() error { return u.a.DeleteRemote(s.t.info.ID, list) })
+	})
+}
+
+// fileMode reads permissions such as -rw-r--r-- as the number 644.
+func fileMode(text string) int {
+	if len(text) < 9 {
+		return 0
+	}
+	n := 0
+	for i, c := range text[len(text)-9:] {
+		// s and t stand for an x with something more, S and T for none.
+		if c != '-' && c != 'S' && c != 'T' {
+			n |= 1 << (8 - i)
+		}
+	}
+	return n
+}
+
+func (s *filesState) permissions(e app.Entry) {
+	u := s.ui
+	at := s.join(&s.there, e.Name)
+	mode := fileMode(e.Mode)
+	text := strconv.FormatInt(int64(mode), 8)
+	d := u.show("Permissions of " + e.Name)
+	d.width = 440
+	d.body = func(f *form) {
+		if n, err := strconv.ParseInt(text, 8, 32); err == nil && n >= 0 {
+			mode = int(n)
+		}
+		const first, step = 150, 76
+		y := f.next(20)
+		for i, n := range []string{"Read", "Write", "Run"} {
+			f.small(f.x+first+i*step, y, step, 20, f.sub, firstIf(e.Dir && i == 2, "Enter", n))
+		}
+		f.gap = 6
+		for r, who := range []string{"Owner", "Group", "Everyone else"} {
+			y := f.next(26)
+			f.text1(f.x, y, first, 26, f.fg, who)
+			for i := range 3 {
+				bit := 1 << (8 - r*3 - i)
+				f.check(f.id("bit"), f.x+first+i*step+7, y+5, mode&bit != 0, func() {
+					mode ^= bit
+					text = strconv.FormatInt(int64(mode), 8)
+				})
+			}
+		}
+		f.gap = 14
+		f.row(fix(120, func(f *form) { f.text("As a number", &text, opt{mono: true, focus: true}) }))
+	}
+	d.ok("Set them", func() error {
+		n, err := strconv.ParseInt(strings.TrimSpace(text), 8, 32)
+		if err != nil || n < 0 || n > 0o7777 {
+			return errors.New("the number has three or four digits from 0 to 7, for example 644")
+		}
+		s.change(func() error { return u.a.ChmodRemote(s.t.info.ID, at, strings.TrimSpace(text)) })
+		return nil
+	})
+}
+
+// edit changes a small text file on the server in place.
+func (s *filesState) edit(name string) {
+	u, id, at := s.ui, s.t.info.ID, s.join(&s.there, name)
+	fetch(u, func() (string, error) { return u.a.ReadRemote(id, at) }, func(old string) {
+		// The field works with plain line breaks. The file keeps its own.
+		windows := strings.Contains(old, "\r\n") && strings.Count(old, "\n") == strings.Count(old, "\r\n")
+		shown := old
+		if windows {
+			shown = strings.ReplaceAll(old, "\r\n", "\n")
+		}
+		text := shown
+		d := u.show(at)
+		d.width = 860
+		d.body = func(f *form) {
+			if b := f.k.eds[&text]; b != nil {
+				for {
+					e, ok := f.gtx.Event(key.Filter{Focus: b.ed, Name: key.NameTab})
+					if !ok {
+						break
+					}
+					if k, ok := e.(key.Event); ok && k.State == key.Press {
+						b.ed.Insert("\t")
+					}
+				}
+			}
+			f.area("", &text, max(200, min(560, f.room-60)))
+			note := plural(strings.Count(text, "\n")+1, "line", "lines")
+			if windows {
+				note += ", with the line breaks of Windows, which it keeps"
+			}
+			f.note(note)
+		}
+		d.leave = func() bool {
+			if text == shown {
+				return true
+			}
+			u.confirmDanger("Discard the changes?", at+" is not saved.", "Discard", func() { u.finish(d) })
+			return false
+		}
+		d.ready = func() string { return firstIf(text == shown, "Nothing was changed", "") }
+		d.ok("Save on "+s.t.title(), func() error {
+			now := text
+			if windows {
+				now = strings.ReplaceAll(text, "\n", "\r\n")
+			}
+			d.stay = true
+			u.work(d, func() error { return u.a.WriteRemote(id, at, old, now) }, func() {
+				u.finish(d)
+				u.toast("Saved " + at)
+				s.again(&s.there)
+			})
+			return nil
+		})
+	})
+}
+
+// menu are the things that can be done with what is chosen, or with a folder.
+func (s *filesState) menu(x *fileSide) {
+	u := s.ui
+	list := s.paths(x)
+	one := ""
+	var e app.Entry
+	if len(x.picked) == 1 {
+		one = x.picked[0]
+		if v := s.entry(x, one); v != nil {
+			e = *v
+		}
+	}
+	title := s.name(x)
+	if one != "" {
+		title = one
+	} else if len(list) > 1 {
+		title = plural(len(list), "entry", "entries")
+	}
+	items := []entry{heading(capital(title))}
+	ready := s.here.read && s.there.read
+	if s.mine(x) {
+		items = append(items, entry{name: "Upload", icon: "up", off: !ready || len(list) == 0, run: func() { s.copy(x) }})
+	} else {
+		items = append(items,
+			entry{name: "Download", icon: "down", off: !ready || len(list) == 0, run: func() { s.copy(x) }},
+			entry{name: "Edit…", icon: "edit", off: one == "" || e.Dir, run: func() { s.edit(one) }},
+			entry{name: "Rename…", off: one == "", keys: "F2", run: func() { s.rename(one) }},
+			entry{name: "Permissions…", icon: "lock", off: one == "", run: func() { s.permissions(e) }},
+		)
+	}
+	items = append(items, entry{name: "Copy the path", icon: "copy", off: len(list) == 0, run: func() { u.copy(strings.Join(list, "\n")) }})
+	if !s.mine(x) {
+		items = append(items, entry{name: "Delete…", icon: "trash", danger: true, off: len(list) == 0, keys: "Delete", run: s.remove})
+	}
+	items = append(items, ruleLine, entry{name: "New folder…", icon: "folder", off: !x.read, run: func() { s.newFolder(x) }},
+		entry{name: "Read again", icon: "again", run: func() { s.again(x) }},
+		entry{name: "Show hidden files", kind: 't', on: s.hidden, run: func() { s.hidden = !s.hidden }})
+	u.openMenu(items...)
+}
+
+// alone opens a connection of its own for the files of a session, for devices
+// that take no second channel beside the terminal.
+func (s *filesState) alone() {
+	u, t := s.ui, s.t
+	x := t.info.Session
+	x.Protocol, x.Name = model.ProtoSFTP, t.title()+" files"
+	// The way there and the check of the host stay as they are. Nothing is run
+	// again, and no tunnel is opened twice.
+	x.LoginSteps, x.SSH.Forwards, x.SSH.Env = nil, nil, nil
+	x.SSH.Command, x.SSH.ForwardX11, x.SSH.ForwardAgent = "", false, false
+	x.AutoReconnect, x.Logging.Auto = false, "off"
+	fetch(u, func() (app.TabInfo, error) { return u.a.ConnectOnce(x, app.Passwords{}, t.info.Private) }, func(i app.TabInfo) {
+		u.add(i)
+	})
+}
+
+func (c canvas) filesPane() {
+	t := c.current()
+	c.paneHead("Files", firstTitle(t))
+	if t == nil {
+		f := c.form(newKeep(), 13, paneTop+13, c.width()-26)
+		f.note("Open a session to see its files.")
+		return
+	}
+	c.area(0, paneTop, c.width(), c.height()-paneTop, func(c canvas) { c.filesOf(t) })
+}
+
+func (c canvas) filesOf(t *tab) {
+	u := c.UI
+	s := u.filesPane(t)
+	s.k.begin()
+	if s.ended != u.ended {
+		// A transfer that has ended changes one of the lists.
+		s.ended = u.ended
+		s.again(&s.here)
+		s.again(&s.there)
+	}
+	w, h := c.width(), c.height()
+	bottom := h - s.foot
+	if wide := w >= 720; wide {
+		half := w / 2
+		c.area(0, 0, half, bottom, func(c canvas) { s.column(c, &s.here) })
+		c.box(half, 0, 1, bottom, 0, c.border)
+		c.area(half+1, 0, w-half-1, bottom, func(c canvas) { s.column(c, &s.there) })
+	} else {
+		half := bottom / 2
+		c.area(0, 0, w, half, func(c canvas) { s.column(c, &s.here) })
+		c.box(0, half, w, 1, 0, c.border)
+		c.area(0, half+1, w, bottom-half-1, func(c canvas) { s.column(c, &s.there) })
+	}
+	c.box(0, bottom, w, 1, 0, c.border)
+	f := c.form(s.k, 11, bottom+10, w-22)
+	s.actions(f)
+	jobs := c.transfers()
+	end := f.y + 10
+	if len(jobs) > 0 {
+		high := min(len(jobs)*41+10, max(60, h*26/100))
+		c.box(0, end, w, 1, 0, c.border)
+		c.list(s.k.scroll("jobs"), 0, end+1, w-2, high-1, len(jobs)+1, func(c canvas, i int) int {
+			if i == len(jobs) {
+				return 8
+			}
+			return c.transferRow(s.k, jobs[i], w-2)
+		})
+		end += high
+	}
+	if n := end - bottom; n != s.foot {
+		s.foot = n
+		u.wake()
+	}
+}
+
+// can tells whether the server can be asked for its files.
+func (s *filesState) can() bool {
+	return s.t.info.State == "open" && (model.FilesOnly(s.t.info.Session.Protocol) || s.t.info.Session.Protocol == model.ProtoSSH)
+}
+
+func (s *filesState) actions(f *form) {
+	y := f.next(29)
+	x := f.x
+	why := func(from *fileSide) string {
+		switch {
+		case !s.there.read:
+			return firstIf(s.can(), "Open the files of "+s.t.title()+" first", "There is no connection with files")
+		case len(from.picked) == 0:
+			return "Choose files on " + s.name(from) + " first"
+		}
+		return ""
+	}
+	for _, b := range []btn{
+		{name: "Upload", icon: "up", pri: true, tip: "To " + s.t.title(), why: why(&s.here), fn: func() { s.copy(&s.here) }},
+		{name: "Download", icon: "down", pri: true, tip: "To this computer", why: why(&s.there), fn: func() { s.copy(&s.there) }},
+	} {
+		w := f.widthOf(b)
+		f.press(b, x, y, w, 29)
+		x += w + 8
+	}
+	other := btn{name: "Other ways…", tip: "SCP, TFTP, or through the terminal", fn: func() { s.ui.transfer(s.t) }}
+	ow := f.widthOf(other)
+	f.press(other, f.x+f.w-ow, y, ow, 29)
+	f.dropdown("policy", x, y-1, min(190, f.x+f.w-ow-8-x), s.policy, options("rename", "Keep both", "overwrite", "Replace files", "skip", "Skip files"), func(v string) { s.policy = v })
+}
+
+func (s *filesState) column(c canvas, x *fileSide) {
+	u, t := s.ui, s.t
+	w, h := c.width(), c.height()
+	x.place = image.Rect(c.ox, c.oy, c.ox+w, c.oy+h)
+	f := c.form(s.k, 11, 9, w-22)
+	f.gap = 8
+	name := firstIf(s.mine(x), "This computer", t.title())
+	if !s.mine(x) && !x.read {
+		f.label(f.x, f.next(28), f.w, 28, 13, c.fg, name, font.Medium)
+		s.closed(f, x)
+		return
+	}
+	y := f.next(29)
+	nw := min(f.textW(name)+4, f.w*35/100)
+	f.label(f.x, y, nw, 29, 13, c.fg, name, font.Medium)
+	at := f.x + nw + 6
+	f.press(btn{icon: "chevu", tip: "The folder above", off: x.list.Parent == x.list.Path || !x.read, fn: func() { s.open(x, x.list.Parent) }}, at, y, 29, 29)
+	b := f.bind(&x.at, false, opt{mono: true})
+	f.field(b.ed, at+35, y, f.x+f.w-at-35-70, 29, opt{mono: true, submit: func() { s.open(x, strings.TrimSpace(x.at)) }})
+	f.sync(b, &x.at)
+	f.press(btn{icon: "again", tip: "Read it again", fn: func() { s.open(x, x.list.Path) }}, f.x+f.w-64, y, 29, 29)
+	f.press(btn{icon: "more", tip: "More", fn: func() { s.menu(x) }}, f.x+f.w-29, y, 29, 29)
+	if x.trouble != nil {
+		f.fails(sentence(x.trouble.Error()) + ".")
+	}
+	s.keys(c, x)
+	var rows []app.Entry
+	for _, e := range x.list.Entries {
+		if s.hidden || !strings.HasPrefix(e.Name, ".") {
+			rows = append(rows, e)
+		}
+	}
+	cols := []col{
+		{name: "Name", w: 110, fr: 1, draw: func(c canvas, i, w int) {
+			c.icon(firstIf(rows[i].Dir, "folder", "note"), 0, 7, 14, firstInk(rows[i].Dir, c.accent, c.sub))
+			tw, _ := c.measure(rows[i].Name, 13, false, 0)
+			c.text(22, 0, w-22, 28, c.fg, rows[i].Name)
+			if rows[i].Link && tw+44 < w {
+				c.text(22+tw+6, 0, 20, 28, c.sub, "→")
+			}
+		}, by: byText(func(i int) string { return rows[i].Name })},
+		{name: "Size", w: 64, num: true, dim: true, text: func(i int) string {
+			if rows[i].Dir {
+				return ""
+			}
+			return size(rows[i].Size)
+		}, by: byNumber(func(i int) int64 { return rows[i].Size })},
+		{name: "Changed", w: 96, dim: true, text: func(i int) string { return since(rows[i].Time) }, by: byNumber(func(i int) int64 { return rows[i].Time })},
+	}
+	if w > 560 {
+		cols = append(cols, col{name: "Mode", w: 84, dim: true, mono: true, text: func(i int) string { return rows[i].Mode }})
+	}
+	y = f.y + f.gap
+	tb := table{height: h - y - 10, rowH: 28, fill: true, none: firstIf(x.busy, "Reading…", firstIf(len(x.list.Entries) > 0, "Only hidden files in here.", "Nothing in here.")),
+		sort: sorting{col: 0}, first: func(i int) bool { return rows[i].Dir },
+		selected: func(i int) bool { return slices.Contains(x.picked, rows[i].Name) },
+		click: func(i int) {
+			s.pick(x, rows[i].Name)
+			u.focus = &x.focus
+		},
+		double: func(i int) { s.enter(x, rows[i].Name) },
+		menu: func(i int) {
+			if !slices.Contains(x.picked, rows[i].Name) {
+				x.picked, x.cursor = []string{rows[i].Name}, rows[i].Name
+			}
+			s.menu(x)
+		},
+		drag: func(i int) {
+			if s.drag == nil {
+				if !slices.Contains(x.picked, rows[i].Name) {
+					x.picked, x.cursor = []string{rows[i].Name}, rows[i].Name
+				}
+				s.drag = x
+			}
+			u.holds = firstIf(len(x.picked) == 1, x.picked[0], plural(len(x.picked), "entry", "entries"))
+		},
+		drop: func(i int, ok bool) {
+			to := &s.there
+			if !s.mine(x) {
+				to = &s.here
+			}
+			over := u.mouse.In(to.place)
+			s.drag, u.holds = nil, ""
+			if ok && over {
+				s.copy(x)
+			}
+		},
+		sorted: func(order []int) {
+			x.order = x.order[:0]
+			for _, i := range order {
+				x.order = append(x.order, rows[i].Name)
+			}
+		},
+	}
+	f.table(s.table(x), len(rows), tb, cols...)
+	if s.drag != nil && s.drag != x && u.mouse.In(x.place) && x.read {
+		c.box(3, 3, w-6, h-6, min(c.radius, 8), ink{R: c.accent.R, G: c.accent.G, B: c.accent.B, A: 26})
+	}
+}
+
+// closed is what is shown instead of the files of a server.
+func (s *filesState) closed(f *form, x *fileSide) {
+	t := s.t
+	f.gap = 11
+	own := btn{name: "Open a connection for files", tip: "A second sign-in to the same address, only for files", fn: s.alone}
+	switch {
+	case t.info.State != "open":
+		f.note("Not connected.")
+	case !s.can():
+		f.note("This connection has no files of its own. Other ways… below can still copy some.")
+	case x.busy:
+		f.note("Reading…")
+	case errors.Is(x.trouble, app.ErrFileChannelLimit):
+		f.warns("The device takes no second channel beside the terminal. Files can have a connection of their own, and this terminal stays as it is.")
+		f.buttons(own, btn{name: "Try again", fn: func() { s.visit("") }})
+	case errors.Is(x.trouble, app.ErrNoSFTP):
+		f.warns("The device has no SFTP, or it is switched off. SCP may work: see Other ways… below.")
+		f.button(btn{name: "Try again", fn: func() { s.visit("") }})
+	case x.trouble != nil:
+		f.fails(sentence(x.trouble.Error()) + ".")
+		f.button(btn{name: "Try again", fn: func() { s.visit("") }})
+	default:
+		f.note("It was not asked for its files yet. Opening them starts SFTP inside the SSH connection that is there, without a second sign-in.")
+		f.button(btn{name: "Open its files", pri: true, fn: func() { s.visit("") }})
+	}
+}
+
+// pick chooses a file, with Ctrl one more, with Shift all up to it.
+func (s *filesState) pick(x *fileSide, name string) {
+	m := s.ui.mods
+	switch {
+	case m.Contain(key.ModShift) && x.cursor != "":
+		x.span(x.cursor, name)
+		return // the first one stays the start
+	case m.Contain(key.ModShortcut):
+		if i := slices.Index(x.picked, name); i >= 0 {
+			x.picked = slices.Delete(x.picked, i, i+1)
+		} else {
+			x.picked = append(x.picked, name)
+		}
+	default:
+		x.picked = []string{name}
+	}
+	x.cursor = name
+}
+
+func (x *fileSide) span(from, to string) {
+	i, j := slices.Index(x.order, from), slices.Index(x.order, to)
+	if i < 0 || j < 0 {
+		x.picked = []string{to}
+		return
+	}
+	x.picked = slices.Clone(x.order[min(i, j) : max(i, j)+1])
+}
+
+func (s *filesState) keys(c canvas, x *fileSide) {
+	c.area(0, 0, 1, 1, func(c canvas) { event.Op(c.gtx.Ops, &x.focus) })
+	move := func(to int, more bool) {
+		if len(x.order) == 0 {
+			return
+		}
+		to = min(max(to, 0), len(x.order)-1)
+		name := x.order[to]
+		if more && len(x.picked) > 0 {
+			if slices.Contains(x.picked, name) {
+				x.picked = slices.DeleteFunc(x.picked, func(n string) bool { return n == x.cursor })
+			} else {
+				x.picked = append(x.picked, name)
+			}
+		} else {
+			x.picked = []string{name}
+		}
+		x.cursor = name
+		s.k.scroll("t:" + s.table(x)).scrollTo(to)
+	}
+	keysOnly(c, &x.focus, func(e key.Event) {
+		at := slices.Index(x.order, x.cursor)
+		shift := e.Modifiers.Contain(key.ModShift)
+		switch e.Name {
+		case key.NameDownArrow:
+			move(at+1, shift)
+		case key.NameUpArrow:
+			move(at-1, shift)
+		case key.NamePageDown:
+			move(at+10, false)
+		case key.NamePageUp:
+			move(at-10, false)
+		case key.NameHome:
+			move(0, false)
+		case key.NameEnd:
+			move(len(x.order)-1, false)
+		case key.NameReturn, key.NameEnter:
+			if at >= 0 {
+				c.later(func() { s.enter(x, x.cursor) })
+			}
+		case key.NameDeleteBackward:
+			if x.list.Parent != x.list.Path {
+				s.open(x, x.list.Parent)
+			}
+		case key.NameDeleteForward:
+			if !s.mine(x) {
+				c.later(s.remove)
+			}
+		case key.NameF2:
+			if !s.mine(x) && len(x.picked) == 1 {
+				c.later(func() { s.rename(x.picked[0]) })
+			}
+		case "A":
+			if e.Modifiers.Contain(key.ModShortcut) {
+				x.picked = slices.Clone(x.order)
+			}
+		case key.NameTab:
+			other := &s.there
+			if !s.mine(x) || !s.there.read {
+				other = &s.here
+			}
+			s.ui.focus = &other.focus
+		case key.NameEscape:
+			c.later(c.refocus)
+		}
+	})
+}
+
+// transfers are the copies that go on, and then those that have ended.
+func (u *UI) transfers() []job {
+	var out []job
+	for _, j := range u.running() {
+		if j.Kind == "transfer" {
+			out = append(out, j)
+		}
+	}
+	return append(out, u.past...)
+}
+
+// pace says how fast a copy is, and how long it still takes.
+func pace(done, all int64, took time.Duration) string {
+	if done <= 0 || took < 1500*time.Millisecond {
+		return ""
+	}
+	per := float64(done) / took.Seconds()
+	s := size(int64(per)) + "/s"
+	if all > done && per > 0 {
+		left := time.Duration(float64(all-done)/per) * time.Second
+		switch {
+		case left > 90*time.Minute:
+			s += ", " + plural(int(left.Hours()+.5), "hour", "hours") + " left"
+		case left > 90*time.Second:
+			s += ", " + plural(int(left.Minutes()+.5), "minute", "minutes") + " left"
+		default:
+			s += ", " + plural(max(1, int(left.Seconds())), "second", "seconds") + " left"
+		}
+	}
+	return s
+}
+
+func (c canvas) transferRow(k *keep, j job, w int) int {
+	const pad = 12
+	u := c.UI
+	f := c.form(k, pad, 0, w-2*pad)
+	if j.State == "running" {
+		b := btn{name: "Stop", fn: func() { u.a.StopJob(j.ID) }}
+		bw := f.widthOf(b) - 4
+		f.press(b, w-pad-bw, 6, bw, 24)
+		about := size(j.Done)
+		if j.Size > 0 {
+			about += " of " + size(j.Size)
+		}
+		if p := pace(j.Done, j.Size, c.gtx.Now.Sub(u.jobSince[j.ID])); p != "" {
+			about += ", " + p
+		}
+		tw, _ := c.measure(about, 12, false, 0)
+		at := w - pad - bw - 10 - tw
+		c.small(at, 5, tw+4, 24, c.sub, about)
+		name := j.Name
+		if j.File != "" && !strings.HasSuffix(j.Name, j.File) {
+			name += "  " + j.File
+		}
+		c.text(pad, 5, at-pad-10, 24, c.fg, name)
+		c.box(pad, 33, w-2*pad, 4, 2, blend(c.panel, c.fg, .15))
+		if j.Size > 0 {
+			c.box(pad, 33, int(float64(w-2*pad)*min(1, float64(j.Done)/float64(j.Size))), 4, 2, c.accent)
+		}
+		return 41
+	}
+	word, col := "Done", c.up
+	if j.State == "done" && j.Size > 0 {
+		word += ", " + size(j.Size)
+	} else if j.State != "done" {
+		word, col = first(j.Error, "Stopped"), firstInk(j.State == "failed", c.palette.bad, c.sub)
+	}
+	tw, _ := c.measure(word, 12, false, 0)
+	tw = min(tw, (w-2*pad)*6/10)
+	c.touch(f.id("job"), 0, 0, w, 28, j.Name+firstIf(j.Error != "", "\n"+j.Error, ""), touch{plain: true, quiet: true, menu: func() {
+		u.openMenu(entry{name: "Copy the message", icon: "copy", off: j.Error == "", run: func() { u.copy(j.Error) }}, entry{name: "Clear this list", icon: "trash", run: func() { u.past = nil }})
+	}})
+	c.text(pad, 2, w-2*pad-tw-12, 26, c.fg, j.Name)
+	c.small(w-pad-tw, 2, tw+3, 26, col, word)
+	return 28
+}

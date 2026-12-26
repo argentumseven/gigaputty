@@ -283,12 +283,7 @@ func (c canvas) bevel(x, y, w, h int, pri, hover bool) {
 	}
 }
 
-var aliases = map[string]string{"add": "plus", "close": "x", "edit": "edit", "settings": "gear", "shell": "script", "commands": "script", "split": "split", "down": "chev", "right": "chevr", "file": "files", "refresh": "again", "ok": "check", "sessions": "folder", "grid": "all", "stop": "x", "palette": "eye", "arrow": "chevr", "upload": "up", "download": "down", "back": "chevu", "private": "shield", "serial": "link", "tools": "menu", "list": "menu", "flash": "link", "run": "chevr", "broadcast": "all", "save": "files", "globe": "link", "info": "help", "paste": "copy", "alert": "bell"}
-
 func (c canvas) icon(name string, x, y, size int, col ink) {
-	if key := aliases[name]; key != "" {
-		name = key
-	}
 	v := paths[name]
 	if len(v) == 0 {
 		return
