@@ -496,6 +496,7 @@ func (u *UI) palette1() {
 		}()
 	}
 	var all, rows []found
+	var idle string // a command that fits, but cannot be used now
 	look := func() {
 		all = u.everything(scripts)
 		rows = rows[:0]
@@ -508,6 +509,16 @@ func (u *UI) palette1() {
 		}
 		if q != "" {
 			slices.SortStableFunc(rows, func(a, b found) int { return b.points - a.points })
+		}
+		idle = ""
+		if len(rows) == 0 {
+			best := 0
+			for i := range commands {
+				c := &commands[i]
+				if r := (&found{name: c.name, note: c.group, words: otherWords[c.id]}); r.rate(q) > best && !u.usable(c) {
+					best, idle = r.rate(q), c.name
+				}
+			}
 		}
 		rows = rows[:min(60, len(rows))]
 		if a, err := address("ssh", q); err == nil && looksLikeAddress(q) {
@@ -590,7 +601,7 @@ func (u *UI) palette1() {
 		})
 		c.box(x, y+46, w, 1, 0, c.border)
 		if len(rows) == 0 {
-			c.text(x+17, y+53, w-34, 32, c.sub, "Nothing found.")
+			c.text(x+17, y+53, w-34, 32, c.sub, firstIf(idle != "", "“"+strings.TrimSuffix(idle, "…")+"” cannot be used right now.", "Nothing found."))
 			return
 		}
 		c.list(d.k.scroll("rows"), x+6, y+53, w-12, h-59, len(rows), func(c canvas, i int) int {
