@@ -139,6 +139,7 @@ export const api = {
   AskHistory: (tab: string, command: string, sure: boolean) => call<DeviceHistory | null>('AskHistory', [tab, command, sure]),
   Automation: () => call<AutomationView>('Automation', []),
   Certificates: () => call<StoreCertificate[]>('Certificates', []),
+  ChangeSettings: (previous: Settings, s: Settings) => call<void>('ChangeSettings', [previous, s]),
   CheckAnswer: (pattern: string, answer: string) => call<string>('CheckAnswer', [pattern, answer]),
   CheckConnection: (id: string, quiet: boolean) => call<string>('CheckConnection', [id, quiet]),
   ChmodRemote: (tab: string, p: string, octal: string) => call<void>('ChmodRemote', [tab, p, octal]),

@@ -253,3 +253,32 @@ func TestBarsAreConsistent(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsConflict(t *testing.T) {
+	s := &Store{Dir: t.TempDir()}
+	before, err := s.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := before
+	after.KeepLogDays++
+	if err = s.ChangeSettings(before, after); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ChangeSettings(before, before); err == nil {
+		t.Fatal("lost newer edit")
+	}
+	if got, err := s.Settings(); err != nil || got.KeepLogDays != after.KeepLogDays {
+		t.Fatal(got, err)
+	}
+	path := filepath.Join(s.Dir, fileSettings)
+	if err = os.WriteFile(path, []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if s.ChangeSettings(after, before) == nil {
+		t.Fatal("accepted damaged settings")
+	}
+	if b, _ := os.ReadFile(path); string(b) != "broken" {
+		t.Fatal(string(b))
+	}
+}

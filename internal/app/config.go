@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/argentumseven/gigaputty/internal/disk"
 	"maps"
 	"os"
 	"runtime"
@@ -13,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/argentumseven/gigaputty/internal/disk"
 	"github.com/argentumseven/gigaputty/internal/importer"
 	"github.com/argentumseven/gigaputty/internal/keywords"
 	"github.com/argentumseven/gigaputty/internal/macro"
@@ -26,10 +26,18 @@ import (
 
 // SaveSettings stores the global settings and applies them to open tabs.
 func (a *App) SaveSettings(s model.Settings) error {
-	days := a.settings().KeepLogDays
-	err := a.changed("settings", a.store.SaveSettings(s))
+	return a.ChangeSettings(a.settings(), s)
+}
+
+// ChangeSettings refuses to overwrite newer settings from another window.
+func (a *App) ChangeSettings(previous, s model.Settings) error {
+	days := previous.KeepLogDays
+	err := a.changed("settings", a.store.ChangeSettings(previous, s))
+	if err != nil {
+		return err
+	}
 	a.refresh()
-	if err == nil && s.KeepLogDays > 0 && s.KeepLogDays != days {
+	if s.KeepLogDays > 0 && s.KeepLogDays != days {
 		a.tidy(time.Now())
 	}
 	return err

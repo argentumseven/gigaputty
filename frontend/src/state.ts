@@ -120,11 +120,19 @@ export function set(p: Partial<AppState> | ((s: AppState) => Partial<AppState>))
   const saves = next.look || next.panels || next.barOf;
   state = { ...state, ...next };
   subs.forEach((f) => f());
-  if (saves && state.ready) later('window', () => api.SetUIState('window', { look: state.look, panels: state.panels }));
+  if (saves && state.ready) later('window', () => saveUI('window', { look: state.look, panels: state.panels }));
 }
 export const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 export function useApp<T>(pick: (s: AppState) => T): T {
   return useSyncExternalStore(subscribe, () => pick(state));
+}
+
+let savingUI = Promise.resolve();
+function saveUI(key: string, value: unknown, failed?: () => void) {
+  savingUI = savingUI.then(() => api.SetUIState(key, value)).catch((e) => {
+    failed?.();
+    toast(e.message, true);
+  });
 }
 
 const timers = new Map<string, number>();
@@ -311,10 +319,32 @@ export const modeOf = (s: AppState): Mode => {
   return a === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : a === 'light' ? 'light' : 'dark';
 };
 export const termModeOf = (s: AppState): Mode => (s.look.term === 'follow' ? modeOf(s) : s.look.term);
-export function saveSettings(p: Partial<Settings>): Promise<unknown> {
-  const settings = { ...state.cfg.settings, ...p };
-  set((s) => ({ cfg: { ...s.cfg, settings } }));
-  return attempt(api.SaveSettings(settings));
+// Keep optimistic patches apart from the last acknowledged snapshot. On a
+// failed write later edits are replayed without the failed patch.
+const edits: Partial<Settings>[] = [];
+let committed: Settings;
+let saving = Promise.resolve();
+function displaySettings() {
+  set((s) => ({ cfg: { ...s.cfg, settings: Object.assign({}, committed, ...edits) } }));
+}
+export function saveSettings(p: Partial<Settings>): Promise<void> {
+  if (!edits.length) committed = state.cfg.settings;
+  edits.push(p);
+  displaySettings();
+  return saving = saving.then(async () => {
+    const next = { ...committed, ...p };
+    try {
+      await api.ChangeSettings(committed, next);
+      committed = next;
+      refresh('settings');
+    } catch (e) {
+      toast((e as Error).message, true);
+      refresh('settings');
+    } finally {
+      edits.shift();
+      displaySettings();
+    }
+  });
 }
 
 export const blank = (protocol = 'ssh'): Session => ({ id: '', name: '', protocol, ssh: { custom: {} }, telnet: {}, serial: {}, local: {}, proxy: {}, terminal: {} as TerminalOptions, highlight: {}, logging: {}, keepAlive: {} });
@@ -322,7 +352,11 @@ export const blank = (protocol = 'ssh'): Session => ({ id: '', name: '', protoco
 /** Understands host, user@host:port and protocol://user@host:port. */
 export function parseAddress(text: string): Session | null {
   const m = /^(?:(ssh1?|telnets?|rlogin|raw|sftp|ftps?):\/\/)?(?:([^@\s]+)@)?(\[[^\]\s]+\]|[^\s:/@]+|[0-9a-fA-F:]*:[0-9a-fA-F:]*:[0-9a-fA-F:]*)(?::(\d{1,5}))?\/?$/.exec(text.trim());
-  if (!m) return null;
+  if (!m || m[2]?.includes(':') || (m[4] && (+m[4] < 1 || +m[4] > 65535)) || /[?#\\]/.test(m[3])) return null;
+  if (/[:\[\]]/.test(m[3])) {
+    const ip = m[3].replace(/^\[|\]$/g, '').split('%')[0];
+    try { new URL('http://[' + ip + ']'); } catch { return null; }
+  }
   const s = blank(m[1] ?? 'ssh');
   return { ...s, name: m[3].replace(/^\[|\]$/g, ''), host: m[3].replace(/^\[|\]$/g, ''), username: m[2], port: m[4] ? +m[4] : undefined };
 }
@@ -378,7 +412,7 @@ const refreshers: Record<string, () => void> = {
 };
 function refresh(what: string) {
   if (refreshers[what]) refreshers[what]();
-  else if (!['servers', 'scripts', 'hosts'].includes(what)) later('state', () => reload('state', api.State, (cfg) => set({ cfg })), 30);
+  else if (!['servers', 'scripts', 'hosts'].includes(what)) later('state', () => reload('state', api.State, (cfg) => set({ cfg: edits.length ? { ...cfg, settings: state.cfg.settings } : cfg })), 30);
 }
 
 export async function boot() {
@@ -428,7 +462,7 @@ export async function boot() {
       const now = JSON.stringify(remember(state));
       if (now !== was) {
         was = now;
-        void api.SetUIState('open', JSON.parse(now)).catch((e) => { if (was === now) was = ''; toast(e.message, true); });
+        saveUI('open', JSON.parse(now), () => { if (was === now) was = ''; });
       }
     }));
     for (const p of cfg.problems ?? []) toast(p, true);

@@ -112,13 +112,31 @@ func (s *Store) Versions() map[string]int64 {
 func (s *Store) Settings() (model.Settings, error) {
 	v := model.DefaultSettings()
 	err := read(s, fileSettings, &v)
+	return normalized(v), err
+}
+
+func normalized(v model.Settings) model.Settings {
 	if v.ConnectSec == 20 || v.ConnectSec == 0 { // the first versions wrote this and offered no way to choose it
 		v.ConnectSec = model.ConnectSec
 	}
 	if v.PasteGuard == "never" {
 		v.PasteGuard = "production"
 	}
-	return v, err
+	return v
+}
+
+// ChangeSettings compares and replaces under the same file lock across windows.
+func (s *Store) ChangeSettings(previous, next model.Settings) error {
+	current := model.DefaultSettings()
+	return update(s, fileSettings, &current, func() error {
+		before, _ := json.Marshal(normalized(current))
+		expected, _ := json.Marshal(previous)
+		if !bytes.Equal(before, expected) {
+			return errors.New("settings changed in another window. Review the refreshed settings and try again")
+		}
+		current = next
+		return nil
+	})
 }
 
 // SaveSettings replaces the global settings.
