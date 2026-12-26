@@ -2,4 +2,8 @@
 *.png binary
 *.ico binary
 *.icns binary
+*.woff binary
 *.woff2 binary
+
+# Keep the upstream font notices byte-for-byte, including their line endings.
+internal/desktop/fonts/*/LICENSE -text -whitespace

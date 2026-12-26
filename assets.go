@@ -1,4 +1,5 @@
-// Package gigaputty embeds the built user interface.
+// Package gigaputty provides reference assets solely for cmd/devserver.
+// The desktop executable does not import this package.
 package gigaputty
 
 import "embed"

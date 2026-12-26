@@ -88,3 +88,28 @@ func (r *Regexp) Names() []string {
 
 // Quote escapes text so that it matches itself.
 func Quote(s string) string { return regexp.QuoteMeta(s) }
+
+// Ranges visits the byte range of one capture in every match. Iterating on
+// the original text preserves anchors and lookbehind between matches.
+func (r *Regexp) Ranges(s string, group int, visit func(int, int)) error {
+	if group < 0 || group > len(s)+1024 {
+		return nil
+	}
+	if r.std != nil {
+		for _, indexes := range r.std.FindAllStringSubmatchIndex(s, -1) {
+			if group < len(indexes)/2 && indexes[group*2] >= 0 {
+				visit(indexes[group*2], indexes[group*2+1])
+			}
+		}
+		return nil
+	}
+	m, err := r.bt.FindStringMatch(s)
+	for m != nil && err == nil {
+		if g := m.GroupByNumber(group); g != nil && len(g.Captures) > 0 {
+			i, n := g.ByteRange()
+			visit(i, i+n)
+		}
+		m, err = r.bt.FindNextMatch(m)
+	}
+	return err
+}

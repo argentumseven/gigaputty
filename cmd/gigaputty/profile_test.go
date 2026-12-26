@@ -29,3 +29,22 @@ func TestPortableProfile(t *testing.T) {
 		t.Fatal("unwritable profile silently redirected")
 	}
 }
+
+func TestExclusiveNativeWindow(t *testing.T) {
+	dir := t.TempDir()
+	release, err := lockProfile(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unlock, err := lockProfile(dir); err == nil {
+		unlock()
+		release()
+		t.Fatal("two windows acquired the same profile")
+	}
+	release()
+	unlock, err := lockProfile(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+}

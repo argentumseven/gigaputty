@@ -771,7 +771,13 @@ func (t *Tab) flushLocked() {
 		return
 	}
 	n := min(len(t.out), maxUnacked-t.unacked)
-	t.app.shell.Emit("out", map[string]any{"tab": t.ID, "n": n, "data": base64.StdEncoding.EncodeToString(t.out[:n])})
+	// A native window owns the bytes until Ack. The development bridge
+	// still needs a JSON representation of arbitrary terminal output.
+	if window, ok := t.app.shell.(interface{ Output(string, []byte) }); ok {
+		window.Output(t.ID, bytes.Clone(t.out[:n]))
+	} else {
+		t.app.shell.Emit("out", map[string]any{"tab": t.ID, "n": n, "data": base64.StdEncoding.EncodeToString(t.out[:n])})
+	}
 	t.unacked += n
 	if n < len(t.out) {
 		t.out = t.out[n:]

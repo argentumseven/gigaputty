@@ -5,72 +5,22 @@
 package main
 
 import (
-	"context"
 	"flag"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"sync"
+	"sync/atomic"
 
-	"github.com/wailsapp/wails/v2"
-	"github.com/wailsapp/wails/v2/pkg/options"
-	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
-	"github.com/wailsapp/wails/v2/pkg/options/linux"
-	"github.com/wailsapp/wails/v2/pkg/options/mac"
-	"github.com/wailsapp/wails/v2/pkg/options/windows"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"gioui.org/app"
+	"gioui.org/io/system"
+	"gioui.org/op"
+	"gioui.org/unit"
 
-	gigaputty "github.com/argentumseven/gigaputty"
-	"github.com/argentumseven/gigaputty/internal/app"
+	backend "github.com/argentumseven/gigaputty/internal/app"
+	"github.com/argentumseven/gigaputty/internal/desktop"
 	"github.com/argentumseven/gigaputty/internal/store"
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
-
-// Set by internal/pack. Development builds can still use system libraries.
-var bundled string
-
-// window is the desktop window around the application.
-type window struct {
-	once  sync.Once
-	ready chan struct{}
-	ctx   context.Context
-}
-
-func (w *window) start(ctx context.Context) {
-	w.once.Do(func() {
-		w.ctx = ctx
-		close(w.ready)
-	})
-}
-
-func (w *window) Emit(event string, data any) {
-	<-w.ready
-	runtime.EventsEmit(w.ctx, event, data)
-}
-
-func (w *window) OpenFiles(title string, multiple bool) ([]string, error) {
-	o := runtime.OpenDialogOptions{Title: title, ShowHiddenFiles: true}
-	if multiple {
-		return runtime.OpenMultipleFilesDialog(w.ctx, o)
-	}
-	p, err := runtime.OpenFileDialog(w.ctx, o)
-	if err != nil || p == "" {
-		return nil, err
-	}
-	return []string{p}, nil
-}
-
-func (w *window) OpenDir(title string) (string, error) {
-	return runtime.OpenDirectoryDialog(w.ctx, runtime.OpenDialogOptions{Title: title, CanCreateDirectories: true})
-}
-
-func (w *window) SaveFile(title, name string) (string, error) {
-	return runtime.SaveFileDialog(w.ctx, runtime.SaveDialogOptions{Title: title, DefaultFilename: name, CanCreateDirectories: true})
-}
-
-func (w *window) OpenURL(url string)         { runtime.BrowserOpenURL(w.ctx, url) }
-func (w *window) Clipboard() (string, error) { return runtime.ClipboardGetText(w.ctx) }
 
 // Resolve relative overrides before any platform-specific setup.
 func profile(dir string) (string, error) {
@@ -103,14 +53,18 @@ func main() {
 	version := flag.Bool("version", false, "print the version")
 	flag.Parse()
 	if *version {
-		fmt.Println(app.Version)
+		fmt.Println(backend.Version)
 		return
 	}
 	vault.Harden()
-	if err := run(*dir); err != nil {
-		fail(err)
-		os.Exit(1)
-	}
+	go func() {
+		if err := run(*dir); err != nil {
+			fail(err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}()
+	app.Main()
 }
 
 func run(dir string) error {
@@ -118,53 +72,67 @@ func run(dir string) error {
 	if err != nil {
 		return err
 	}
-	view := app.ViewFolder(dir)
-	if err := prepareRuntime(view); err != nil {
-		return err
-	}
-	files, err := fs.Sub(gigaputty.Assets, "frontend/dist")
+	release, err := lockProfile(dir)
 	if err != nil {
-		return err
+		return fmt.Errorf("cannot open profile %s exclusively. Close its other window first. %w", dir, err)
 	}
-	w := &window{ready: make(chan struct{})}
-	a, err := app.New(w, app.Options{Dir: dir})
-	if err != nil {
-		return err
-	}
-	app.WatchCrashes(a)
-	frame := app.WindowFrame(a)
-	state := options.Normal
-	if frame.Maximized {
-		state = options.Maximised
-	}
-	return wails.Run(&options.App{
-		Title: "GigaPuTTY", Width: frame.Width, Height: frame.Height, MinWidth: 720, MinHeight: 460, WindowStartState: state,
-		AssetServer:      &assetserver.Options{Assets: files},
-		BackgroundColour: options.NewRGB(12, 13, 15),
-		Bind:             []any{a},
-		OnStartup:        w.start,
-		OnBeforeClose: func(ctx context.Context) bool {
-			if n := app.OpenCount(a); n > 0 {
-				text := fmt.Sprintf("%d sessions are connected. Close them and quit?", n)
-				if n == 1 {
-					text = "One session is connected. Close it and quit?"
-				}
-				answer, err := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{
-					Type: runtime.QuestionDialog, Title: "GigaPuTTY", Message: text, Buttons: []string{"Yes", "No"}, DefaultButton: "No", CancelButton: "No"})
-				if err == nil && answer == "No" {
-					return true
-				}
-			}
-			f := app.Frame{Maximized: runtime.WindowIsMaximised(ctx)}
-			f.Width, f.Height = runtime.WindowGetSize(ctx)
-			app.SaveWindowFrame(a, f)
-			return false
-		},
-		OnShutdown:         func(context.Context) { a.Shutdown() },
-		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: "gigaputty-" + dir, OnSecondInstanceLaunch: func(options.SecondInstanceData) { <-w.ready; runtime.WindowUnminimise(w.ctx); runtime.Show(w.ctx) }},
-		Windows: &windows.Options{WebviewBrowserPath: ownView(), Messages: &windows.Messages{Error: "GigaPuTTY cannot start", ContactAdmin: noView, Webview2NotInstalled: noView, InvalidFixedWebview2: noView,
-			WebView2ProcessCrash: "The web view has crashed. Start GigaPuTTY again."}, WebviewUserDataPath: view, IsZoomControlEnabled: false, DisablePinchZoom: true, DLLSearchPaths: windows.DLLSearchSystem32},
-		Mac:   &mac.Options{About: &mac.AboutInfo{Title: "GigaPuTTY", Message: "Version " + app.Version}},
-		Linux: &linux.Options{ProgramName: "gigaputty"},
+	defer release()
+	backend.ViewFolder(dir) // honor pending cleanup of legacy caches
+	var current atomic.Pointer[app.Window]
+	ui := desktop.New(func() {
+		if w := current.Load(); w != nil {
+			w.Invalidate()
+		}
 	})
+	a, err := backend.New(ui, backend.Options{Dir: dir})
+	if err != nil {
+		return err
+	}
+	defer a.Shutdown()
+	defer ui.Stop()
+	backend.WatchCrashes(a)
+	ui.Attach(a)
+	size := backend.WindowFrame(a)
+	for {
+		w := new(app.Window)
+		current.Store(w)
+		w.Option(app.Title("GigaPuTTY"), app.Size(unit.Dp(size.Width), unit.Dp(size.Height)), app.MinSize(720, 460))
+		if size.Maximized {
+			w.Option(app.Maximized.Option())
+		}
+		var ops op.Ops
+		closing := false
+	window:
+		for {
+			switch e := w.Event().(type) {
+			case app.ConfigEvent:
+				size.Maximized = e.Config.Mode == app.Maximized
+			case app.FrameEvent:
+				gtx := app.NewContext(&ops, e)
+				if !size.Maximized && e.Size.X > 0 && e.Size.Y > 0 {
+					size.Width = int(e.Metric.PxToDp(e.Size.X))
+					size.Height = int(e.Metric.PxToDp(e.Size.Y))
+				}
+				ui.Layout(gtx)
+				e.Frame(gtx.Ops)
+				if ui.Quitting() && !closing {
+					closing = true
+					w.Perform(system.ActionClose)
+				}
+			case app.DestroyEvent:
+				current.Store(nil)
+				if e.Err != nil {
+					return e.Err
+				}
+				break window
+			}
+		}
+		// The platform close button destroys the native surface. Retain the
+		// live sessions while confirming, even on window managers without a veto.
+		if closing || ui.CanClose() {
+			backend.SaveWindowFrame(a, size)
+			return nil
+		}
+		ui.AskQuit()
+	}
 }
