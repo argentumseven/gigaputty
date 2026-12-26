@@ -715,7 +715,7 @@ func numbers(now float64, list ...float64) []option {
 	for _, n := range list {
 		s := strconv.FormatFloat(n, 'f', -1, 64)
 		name := s
-		if i := len(s) - 3; !strings.Contains(s, ".") && i > 1 {
+		if i := len(s) - 3; !strings.Contains(s, ".") && i > 0 {
 			name = s[:i] + "," + s[i:]
 		}
 		out = append(out, option{value: s, name: name})
