@@ -6,6 +6,75 @@ serial and more in tiles, output colored by rules, and buttons that do work.
 GigaPuTTY is a separate project. It is not affiliated with PuTTY or its
 developers, and not endorsed by them.
 
+<!-- web -->
+![Three connections in tiles: a switch, a firewall and a server, with the session list on the left and a button bar below](docs/images/tiles.png)
+
+## Download
+
+| System | File |
+| --- | --- |
+| **Windows 10 and 11, 64-bit** | **[GigaPuTTY.exe](https://github.com/argentumseven/gigaputty/releases/download/v0.1.0/GigaPuTTY.exe)** or [as a zip](https://github.com/argentumseven/gigaputty/releases/download/v0.1.0/gigaputty-0.1.0-windows-amd64.zip) with licenses and this guide |
+| Windows on ARM | [zip](https://github.com/argentumseven/gigaputty/releases/download/v0.1.0/gigaputty-0.1.0-windows-arm64.zip) |
+| Linux x86-64 | [tar.gz](https://github.com/argentumseven/gigaputty/releases/download/v0.1.0/gigaputty-0.1.0-linux-amd64.tar.gz) |
+
+There is nothing to install. Put the program in a folder of its own and start it.
+It keeps its data in `gigaputty-data` next to it. Windows warns at the first
+start because the program is not signed: choose **More info**, then **Run
+anyway**. Checksums are on the [release page](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.0).
+More under [Install](#install).
+
+## How it works
+
+The devices in these pictures are simulated. Their names and addresses are
+invented.
+
+### Connect and arrange
+
+Double-click a session, or press **Alt+Q** and type an address. Every connection
+gets a tile. Drag tiles by their header, or pick a layout at the top. **Alt+Z**
+fills the window with one of them. Devices in production and critical ones are
+marked.
+
+### Colored output
+
+![The output of a switch, with states, addresses, interfaces and log messages in color, and the highlighting pane beside it](docs/images/highlighting.png)
+
+The program recognizes the system and colors its output: faults red, warnings
+yellow, what works green. There are rules for network equipment of many vendors,
+firewalls, Linux and Windows. The slider sets how thorough they are. Change every
+rule and color, or load your own `.ini` sets.
+
+### Buttons and macros
+
+![The editor for buttons: a macro asks for a MAC address, finds its port and shows that interface](docs/images/buttons.png)
+
+The bar below the terminal fits the connected device. A button can send a command,
+ask for a value, wait for output, pick a value from it and act on it. The editor
+shows a macro as bubbles to click and tries it on sample output.
+
+### Command history
+
+![The history of a session beside the terminal, with the configuration level of every command](docs/images/history.png)
+
+**Ctrl+F5** shows which commands were typed, when, and at which configuration
+level. They are encrypted in memory and gone when the session closes, unless you
+choose otherwise.
+
+### Files
+
+![The files of this computer and of a server side by side](docs/images/files.png)
+
+SFTP, SCP, FTP, TFTP and transfers over the terminal. This computer can also be the
+server from which a device fetches its files.
+
+### Light and dark
+
+![The same three connections in the light theme](docs/images/light.png)
+
+One click switches. There are several themes for the window, and all colors can be
+changed.
+<!-- /web -->
+
 ## Offline use
 
 Unpack the complete archive on a writable local drive. **First launch works

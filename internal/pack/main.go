@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -102,7 +103,14 @@ func pack(goos, arch, ver string) error {
 			return err
 		}
 	}
-	extra := map[string]string{"README.md": "README.md"}
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(out, "README.md"), offline(readme), 0o644); err != nil {
+		return err
+	}
+	extra := map[string]string{}
 	if goos == "linux" {
 		extra["build/icon.png"], extra["build/gigaputty.desktop"] = "gigaputty.png", "gigaputty.desktop"
 	}
@@ -241,6 +249,23 @@ func resources(path, arch, ver string) error {
 		return err
 	}
 	return o.Close()
+}
+
+// offline leaves out what only works on the project page: the downloads and the
+// pictures. The copy in the package is read without a connection.
+func offline(readme []byte) []byte {
+	from, to := []byte("<!-- web -->\n"), []byte("<!-- /web -->\n\n")
+	for {
+		i := bytes.Index(readme, from)
+		if i < 0 {
+			return readme
+		}
+		n := bytes.Index(readme[i:], to)
+		if n < 0 {
+			return readme
+		}
+		readme = slices.Concat(readme[:i], readme[i+n+len(to):])
+	}
 }
 
 func copyFile(src, dst string) error {
