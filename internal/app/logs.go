@@ -60,7 +60,7 @@ func (a *App) openLogs() map[string]bool {
 	for _, t := range a.tabs {
 		t.mu.Lock()
 		if t.log != nil {
-			m[t.log.Path] = true
+			m[t.log.Path()] = true
 		}
 		t.mu.Unlock()
 	}

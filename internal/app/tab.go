@@ -136,7 +136,7 @@ func (t *Tab) info() TabInfo {
 	defer t.mu.Unlock()
 	i := TabInfo{ID: t.ID, Private: t.private, Temporary: t.temporary, Generation: t.gen, Pending: t.pending, Deleted: t.deleted, Endpoint: endpoint(t.session), Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Hint: t.hint && t.state == "connecting", Error: t.err, Info: t.connInfo, Detected: t.detected, Bar: t.bar, Recording: t.recorder != nil, Ended: t.ended, Commands: t.keeps()}
 	if t.log != nil {
-		i.Logging = t.log.Path
+		i.Logging = t.log.Path()
 	}
 	if !t.since.IsZero() {
 		i.Since = t.since.UnixMilli()
@@ -1558,18 +1558,25 @@ func (t *Tab) startLog(c LogStart) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.log != nil {
-		return t.log.Path, nil
+		return t.log.Path(), nil
 	}
 	c = t.logStart(c)
+	name := t.session.Name
 	l, err := termlog.Open(termlog.Options{
-		Path: c.Path, Format: c.Format, Timestamps: c.Timestamps == "on", Overwrite: c.Exists == "replace", Cols: t.cols, Rows: t.rows, Title: t.session.Name,
+		Path: c.Path, Format: c.Format, Timestamps: c.Timestamps == "on", Overwrite: c.Exists == "replace", Cols: t.cols, Rows: t.rows, Title: name,
+		Moved: func(path string) {
+			go func() { // the terminal does not wait for it
+				t.app.store.AddLogFile(path, name)
+				t.emit()
+			}()
+		},
 	})
 	if err != nil {
 		return "", err
 	}
 	t.log = l
-	t.app.store.AddLogFile(c.Path, t.session.Name)
-	return c.Path, nil
+	t.app.store.AddLogFile(l.Path(), name)
+	return l.Path(), nil
 }
 
 func (t *Tab) stopLog() {
@@ -1622,6 +1629,11 @@ func (a *App) ReadRecording(path string) (*termlog.Recording, error) {
 		return nil, err
 	}
 	defer f.Close()
+	if i, err := f.Stat(); err != nil {
+		return nil, err
+	} else if i.Size() > 32<<20 {
+		return nil, errors.New("this recording is too large to be shown here")
+	}
 	return termlog.ReadCast(f)
 }
 

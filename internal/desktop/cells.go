@@ -209,7 +209,7 @@ func (r *rowCache) end() {
 	for h, v := range r.rows {
 		if !v.used {
 			delete(r.rows, h)
-			if len(r.free) < 300 {
+			if len(r.free) < len(r.rows)+20 {
 				r.free = append(r.free, v)
 			}
 		}

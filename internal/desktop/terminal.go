@@ -38,16 +38,16 @@ type tab struct {
 	autoAt                          time.Time
 	drag                            image.Point
 	marks                           []int // lines in which something was sent, counted from the first one ever
-	gone                            int   // lines that have left the memory
-	filled                          int
 	flash                           time.Time
 	find                            *find
 	hover                           bool
-	vt                              *cvt.Emulator
+	vt                              *screen
 	cols, rows                      int
 	started, unread, bracket, mouse bool
 	files                           *filesState
-	played                          bool // shows a recording
+	played                          bool      // shows a recording or a text, and is connected to nothing
+	paper                           bool      // a text, so there is no cursor
+	keysTo                          event.Tag // gets the keyboard when this is clicked
 	selected, selecting             bool
 	from, to                        image.Point
 	scroll                          float32
@@ -91,11 +91,10 @@ func (t *tab) reset(info app.TabInfo) {
 	t.restyle()
 	t.firstText, t.shown, t.cursorSet = time.Time{}, false, false
 	t.blinkStart = time.Time{}
-	t.marks, t.gone, t.filled = nil, 0, 0
-	v := cvt.NewEmulator(max(2, t.cols), max(2, t.rows))
+	t.marks = nil
+	v := newScreen(max(2, t.cols), max(2, t.rows), min(100000, info.Terminal.Scrollback))
 	t.vt = v
 	t.bracket, t.mouse, t.selected = false, false, false
-	v.SetScrollbackSize(min(100000, max(0, info.Terminal.Scrollback)))
 	mode := func(m ansi.Mode, on bool) {
 		switch m {
 		case ansi.ModeBracketedPaste:
@@ -139,7 +138,7 @@ func (t *tab) reset(info app.TabInfo) {
 	}()
 }
 
-func drainReplies(v *cvt.Emulator, out chan<- string, overflow func()) {
+func drainReplies(v *screen, out chan<- string, overflow func()) {
 	var buf [16384]byte
 	if out != nil {
 		defer close(out)
@@ -168,7 +167,6 @@ func (t *tab) output(b []byte) {
 	}
 	t.vt.Write(b)
 	t.seq++
-	t.count(b)
 	if t.firstText.IsZero() {
 		t.firstText = time.Now()
 	}
@@ -274,6 +272,10 @@ func (t *tab) special(k key.Event) {
 
 func (t *tab) keys(gtx layout.Context) {
 	u := t.ui
+	if t.played {
+		t.paperKeys(gtx)
+		return
+	}
 	for {
 		ev, ok := gtx.Event(key.FocusFilter{Target: t}, key.Filter{Focus: t, Name: key.NameTab, Optional: mods}, key.Filter{Focus: t, Optional: mods})
 		if !ok {
@@ -370,7 +372,7 @@ func (t *tab) pointers(gtx layout.Context, cw, ch int) {
 		if !ok {
 			break
 		}
-		if u.top() != nil {
+		if u.top() != nil && !t.played {
 			continue
 		}
 		e := ev.(pointer.Event)
@@ -381,7 +383,20 @@ func (t *tab) pointers(gtx layout.Context, cw, ch int) {
 			continue
 		}
 		u.activeNow()
-		if e.Kind == pointer.Press {
+		if e.Kind == pointer.Press && t.played {
+			var to event.Tag = t
+			if t.keysTo != nil {
+				to = t.keysTo
+			}
+			gtx.Execute(key.FocusCmd{Tag: to})
+			if e.Buttons.Contain(pointer.ButtonSecondary) {
+				u.later(func() { u.paperMenu(t) })
+				continue
+			}
+			if e.Buttons.Contain(pointer.ButtonTertiary) {
+				continue
+			}
+		} else if e.Kind == pointer.Press {
 			u.later(func() { u.selectTab(t) })
 			gtx.Execute(key.FocusCmd{Tag: t})
 		}
@@ -413,7 +428,7 @@ func (t *tab) pointers(gtx layout.Context, cw, ch int) {
 		p.Y -= t.vt.ScrollOffset()
 		switch e.Kind {
 		case pointer.Scroll:
-			if e.Modifiers.Contain(key.ModCtrl) {
+			if e.Modifiers.Contain(key.ModCtrl) && !t.played {
 				if e.Scroll.Y != 0 {
 					u.zoom(firstInt(e.Scroll.Y < 0, 1, -1))
 				}
@@ -647,7 +662,7 @@ func (c canvas) terminal(t *tab) {
 	offset := v.ScrollOffset()
 	view := t.read(rows, cols)
 	t.color(view, rows, cols, pos.Y)
-	showCursor := (t.online() || t.played) && !v.CursorHidden() && offset == 0
+	showCursor := (t.online() || t.played && !t.paper) && !v.CursorHidden() && offset == 0
 	focused := c.current() == t && c.top() == nil && g.Focused(t)
 	_, cast := c.cast[t.info.ID]
 	style, blink := t.cursorStyle()

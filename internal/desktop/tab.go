@@ -19,7 +19,7 @@ func (t *tab) wipe() {
 	}
 	t.vt.ClearScrollback()
 	t.vt.Write([]byte("\x1b[2J\x1b[3J\x1b[H"))
-	t.marks, t.gone, t.filled = nil, 0, 0
+	t.marks = nil
 	t.selected = false
 	t.painted = rowCache{}
 	t.restyle()
@@ -32,31 +32,9 @@ func (t *tab) selectAll() {
 	t.ui.wake()
 }
 
-// count keeps track of the lines that have left the memory, so that a mark
-// stays at its line.
-func (t *tab) count(b []byte) {
-	most := max(0, t.info.Terminal.Scrollback)
-	n := t.vt.ScrollbackLen()
-	if n < most || n < t.filled {
-		t.filled = n
-		return
-	}
-	if t.vt.IsAltScreen() {
-		return
-	}
-	// The memory is full. What came in pushed as many lines out at the top,
-	// give or take those that only filled the screen.
-	lines := strings.Count(string(b), "\n")
-	if t.filled < n {
-		lines -= n - t.filled
-		t.filled = n
-	}
-	t.gone += max(0, lines)
-}
-
 // lineOf is the number of a row, counted from the first line ever.
-func (t *tab) lineOf(row int) int { return t.gone + t.vt.ScrollbackLen() + row }
-func (t *tab) rowOf(line int) int { return line - t.gone - t.vt.ScrollbackLen() }
+func (t *tab) lineOf(row int) int { return t.vt.gone + t.vt.ScrollbackLen() + row }
+func (t *tab) rowOf(line int) int { return line - t.vt.gone - t.vt.ScrollbackLen() }
 
 var pager = regexp.MustCompile(`(?i)--\s*more\s*--`)
 

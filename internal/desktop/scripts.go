@@ -403,7 +403,7 @@ func (u *UI) libraries() {
 		}()
 	}
 	read()
-	counted := func(n int) string { return plural(n, "library", "libraries") }
+	counted := func(n int) string { return many(n, "library", "libraries") }
 	add := func() {
 		u.picker("Choose the folder with the .whl files", "", true, false, false, func(p []string) {
 			if len(p) == 0 {

@@ -6,10 +6,9 @@ import "gioui.org/layout"
 
 func (u *UI) missing(what string) { u.toast(what + " is not there yet") }
 
-func (u *UI) importDialog()        { u.missing("Import") }
-func (u *UI) automation(id string) { u.missing("Automation") }
-func (u *UI) colors()              { u.missing("Colors") }
-func (u *UI) themes()              { u.missing("Themes") }
+func (u *UI) importDialog() { u.missing("Import") }
+func (u *UI) colors()       { u.missing("Colors") }
+func (u *UI) themes()       { u.missing("Themes") }
 
 type paneState struct{ k *keep }
 

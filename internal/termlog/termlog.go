@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,14 +67,40 @@ type Options struct {
 	Overwrite  bool
 	Cols, Rows int
 	Title      string
+	Moved      func(path string) // a new file was begun because the old one is large
+}
+
+const (
+	maxFile  = 100 << 20 // then a new file is begun
+	keepFree = 500 << 20 // logs leave that much of the disk alone
+)
+
+// ErrSpace ends a log before the disk is full.
+var ErrSpace = errors.New("the disk is almost full")
+
+// Variables for the tests.
+var (
+	largest   int64 = maxFile
+	diskSpace       = space
+)
+
+func roomFor(path string) error {
+	free, total, ok := diskSpace(filepath.Dir(path))
+	if ok && free < min(keepFree, total/20) {
+		return ErrSpace
+	}
+	return nil
 }
 
 // Log is an open log file.
 type Log struct {
-	Path   string
 	Format string
 
 	mu     sync.Mutex
+	o      Options
+	path   string
+	size   int64 // of the file
+	seen   int64 // its size when the disk was last looked at
 	f      *os.File
 	w      *bufio.Writer
 	stream *textstream.Stream
@@ -94,23 +119,22 @@ func Open(o Options) (*Log, error) {
 	if err := os.MkdirAll(filepath.Dir(o.Path), 0o700); err != nil {
 		return nil, err
 	}
-	mode := os.O_CREATE | os.O_WRONLY | os.O_APPEND
-	if o.Overwrite || o.Format == Cast {
-		mode = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
-	}
-	f, err := os.OpenFile(o.Path, mode, 0o600)
-	if err != nil {
+	if err := roomFor(o.Path); err != nil {
 		return nil, err
 	}
-	l := &Log{Path: o.Path, Format: o.Format, f: f, w: bufio.NewWriterSize(f, 32<<10), start: time.Now(), stamp: o.Timestamps, bol: true, stop: make(chan struct{})}
-	switch o.Format {
-	case Raw:
-	case Cast:
-		head, _ := json.Marshal(map[string]any{"version": 2, "width": max(o.Cols, 1), "height": max(o.Rows, 1), "timestamp": l.start.Unix(), "title": o.Title})
-		l.w.Write(append(head, '\n'))
-	default:
+	l := &Log{Format: o.Format, o: o, start: time.Now(), stamp: o.Timestamps, bol: true, stop: make(chan struct{})}
+	if l.Format != Raw && l.Format != Cast {
 		l.Format = Clean
 		l.stream = &textstream.Stream{OnLine: l.line}
+	}
+	if err := l.open(o.Path, !o.Overwrite); err != nil {
+		return nil, err
+	}
+	if l.size >= largest {
+		if err := l.next(); err != nil {
+			l.f.Close()
+			return nil, err
+		}
 	}
 	go func() {
 		t := time.NewTicker(time.Second)
@@ -119,7 +143,9 @@ func Open(o Options) (*Log, error) {
 			select {
 			case <-t.C:
 				l.mu.Lock()
-				l.fail(l.w.Flush())
+				if l.f != nil {
+					l.fail(l.w.Flush())
+				}
 				l.mu.Unlock()
 			case <-l.stop:
 				return
@@ -127,6 +153,88 @@ func Open(o Options) (*Log, error) {
 		}
 	}()
 	return l, nil
+}
+
+// open begins with a file. A recording never goes on with an old one.
+func (l *Log) open(path string, add bool) error {
+	mode := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if !add || l.Format == Cast {
+		mode = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	}
+	f, err := os.OpenFile(path, mode, 0o600)
+	if err != nil {
+		return err
+	}
+	l.f, l.path, l.size = f, path, 0
+	if i, err := f.Stat(); err == nil {
+		l.size = i.Size()
+	}
+	l.seen = l.size
+	l.w = bufio.NewWriterSize(counted{l}, 32<<10)
+	if l.Format == Cast {
+		l.start = time.Now()
+		head, _ := json.Marshal(map[string]any{"version": 2, "width": max(l.o.Cols, 1), "height": max(l.o.Rows, 1), "timestamp": l.start.Unix(), "title": l.o.Title})
+		l.w.Write(append(head, '\n'))
+	}
+	return nil
+}
+
+// counted writes to the file and knows how large it is.
+type counted struct{ l *Log }
+
+func (c counted) Write(b []byte) (int, error) {
+	l := c.l
+	if l.size-l.seen > 4<<20 {
+		if err := roomFor(l.path); err != nil {
+			return 0, err
+		}
+		l.seen = l.size
+	}
+	n, err := l.f.Write(b)
+	l.size += int64(n)
+	return n, err
+}
+
+// next goes on in "name (2).log" and so on, and never replaces one of them.
+func (l *Log) next() error {
+	ext := filepath.Ext(l.o.Path)
+	for i := 2; ; i++ {
+		path := fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(l.o.Path, ext), i, ext)
+		if s, err := os.Lstat(path); err == nil {
+			if path == l.path || l.Format == Cast || l.o.Overwrite || !s.Mode().IsRegular() || s.Size() >= largest {
+				continue
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err := l.w.Flush(); err != nil {
+			return err
+		}
+		old := l.f
+		if err := l.open(path, true); err != nil {
+			return err
+		}
+		return old.Close()
+	}
+}
+
+// split begins a new file when this one is large.
+func (l *Log) split() {
+	if l.err != nil || l.f == nil || l.size+int64(l.w.Buffered()) < largest {
+		return
+	}
+	if err := l.next(); err != nil {
+		l.fail(err)
+	} else if l.o.Moved != nil {
+		l.o.Moved(l.path)
+	}
+}
+
+// Path is the file that is written now.
+func (l *Log) Path() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.path
 }
 
 func (l *Log) fail(err error) {
@@ -147,6 +255,10 @@ func (l *Log) line(s string) {
 func (l *Log) Write(raw, text []byte) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.f == nil {
+		return l.err
+	}
+	l.split()
 	switch l.Format {
 	case Clean:
 		l.stream.Write(text)
@@ -184,7 +296,8 @@ func (l *Log) event(kind, data string) {
 func (l *Log) Resize(cols, rows int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.Format == Cast {
+	l.o.Cols, l.o.Rows = cols, rows
+	if l.Format == Cast && l.f != nil {
 		l.event("r", fmt.Sprintf("%dx%d", cols, rows))
 	}
 }
@@ -193,7 +306,7 @@ func (l *Log) Resize(cols, rows int) {
 func (l *Log) Note(s string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.Format == Clean {
+	if l.Format == Clean && l.f != nil {
 		l.stream.Flush()
 		l.line("--- " + s + " ---")
 	}
@@ -214,48 +327,4 @@ func (l *Log) Close() error {
 	l.fail(l.f.Close())
 	l.f = nil
 	return l.err
-}
-
-// Event is one entry of a recording.
-type Event struct {
-	Time float64 `json:"t"`
-	Kind string  `json:"k"`
-	Data string  `json:"d"`
-}
-
-// Recording is a parsed asciicast file.
-type Recording struct {
-	Width  int     `json:"width"`
-	Height int     `json:"height"`
-	Title  string  `json:"title"`
-	Events []Event `json:"events"`
-}
-
-// ReadCast loads an asciicast v2 recording.
-func ReadCast(r io.Reader) (*Recording, error) {
-	d := json.NewDecoder(r)
-	var head struct {
-		Version, Width, Height int
-		Title                  string
-	}
-	if err := d.Decode(&head); err != nil || head.Version != 2 {
-		return nil, errors.New("this is not an asciicast v2 recording")
-	}
-	rec := &Recording{Width: head.Width, Height: head.Height, Title: head.Title, Events: []Event{}}
-	for {
-		var e []json.RawMessage
-		if err := d.Decode(&e); err != nil {
-			return rec, nil // the end, or a recording cut short
-		}
-		if len(e) < 3 {
-			continue
-		}
-		var ev Event
-		if json.Unmarshal(e[0], &ev.Time) != nil || json.Unmarshal(e[1], &ev.Kind) != nil || json.Unmarshal(e[2], &ev.Data) != nil {
-			continue
-		}
-		if ev.Kind == "o" || ev.Kind == "r" {
-			rec.Events = append(rec.Events, ev)
-		}
-	}
 }

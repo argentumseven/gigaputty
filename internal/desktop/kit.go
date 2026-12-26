@@ -282,6 +282,14 @@ func (f *form) frameBox(edge ink, fn func(*form)) {
 	f.y = y + h
 }
 
+// recorded is what fn draws, to be drawn after something that goes below it.
+func (f *form) recorded(fn func()) (draw func()) {
+	m := op.Record(f.gtx.Ops)
+	fn()
+	call := m.Stop()
+	return func() { call.Add(f.gtx.Ops) }
+}
+
 func (f *form) head(title, note string) {
 	if !f.fresh {
 		y := f.next(1)

@@ -830,6 +830,7 @@ func (p *Playbooks) Check(ctx context.Context) (string, error) {
 
 var (
 	isPlay   = regexp.MustCompile(`(?m)^(?:- |  )(?:hosts|(?:ansible\.builtin\.)?import_playbook)\s*:`)
+	isMap    = regexp.MustCompile(`(?m)^["'\w]`) // like an inventory, playbooks are lists
 	playName = regexp.MustCompile(`(?m)^- name:\s*(.+?)\s*$`)
 	noPlays  = regexp.MustCompile(`(?:^|/)(?:roles|tasks|handlers|vars|defaults|meta|templates|group_vars|host_vars|collections|molecule|\.\w+)/`)
 )
@@ -841,7 +842,7 @@ func (p *Playbooks) Templates(ctx context.Context) ([]Template, error) {
 	}
 	out := []Template{}
 	for _, f := range files {
-		if noPlays.MatchString(f.Name) || !isPlay.MatchString(f.Head) {
+		if noPlays.MatchString(f.Name) || !isPlay.MatchString(f.Head) || isMap.MatchString(f.Head) {
 			continue
 		}
 		t := Template{ID: f.Name, Name: f.Name, Playbook: f.Name, DryRun: true, Limit: true, Diff: true}

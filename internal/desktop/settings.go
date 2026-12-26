@@ -479,6 +479,7 @@ func (p *logsPage) draw(f *form) {
 			}
 		})
 	}))
+	f.note("A log goes on in a new file after 100 MB, and ends with a message before the disk is full.")
 	all, ok := p.all.get(u, u.a.Logs)
 	if !ok {
 		return

@@ -136,7 +136,9 @@ type UI struct {
 	jobSince    map[string]time.Time // when a copy was seen first
 	holds       string               // what is dragged from a list of files
 	serving     *serversPane
-	runs        map[string]string
+	runs        []*app.Run              // of playbooks and plans, the latest first
+	answers     map[string]app.Answered // to web requests
+	automated   *automationWindow
 	letters     letters
 	sheets      map[string]*sheet
 	patterns    sync.Map // compiled patterns, shared by the sheets
@@ -160,7 +162,7 @@ func New(wake func()) *UI {
 	t := material.NewTheme()
 	t.Shaper = newShaper()
 	u := &UI{theme: t, wake: wake, done: make(chan struct{}), buttons: map[string]*hit{}, look: "faceplate", sideWidth: 214, paneWidth: 300, barLines: 1, collapsed: map[string]bool{},
-		tabs: map[string]*tab{}, spaces: []*space{{name: "Workspace 1"}}, jobs: map[string]job{}, jobSince: map[string]time.Time{}, runs: map[string]string{}, panes: map[string]*paneState{}, sizes: map[sizeOf]image.Point{}, barPage: map[string]int{}, barDrag: -1}
+		tabs: map[string]*tab{}, spaces: []*space{{name: "Workspace 1"}}, jobs: map[string]job{}, jobSince: map[string]time.Time{}, answers: map[string]app.Answered{}, panes: map[string]*paneState{}, sizes: map[sizeOf]image.Point{}, barPage: map[string]int{}, barDrag: -1}
 	u.start = newLauncher()
 	u.tree.k = newKeep()
 	return u
@@ -171,6 +173,7 @@ func (u *UI) Attach(a *app.App) {
 	u.state = a.State()
 	u.rules = a.RuleSets()
 	u.empty.ui = u
+	u.loadAutomation()
 	if raw, err := a.UIState("window"); err == nil {
 		var v struct {
 			Panels struct {
@@ -361,7 +364,8 @@ func (u *UI) changed() {
 		// Password entries, pending confirmations and broadcast selection
 		// belong to the unlocked session. Explicitly cancel outstanding asks.
 		u.cast, u.clipRead, u.clipWrite = nil, nil, ""
-		clear(u.runs)
+		u.runs, u.prints = nil, nil
+		clear(u.answers)
 		for i := len(u.modal) - 1; i >= 0; i-- {
 			d := u.modal[i]
 			u.finish(d)
@@ -451,6 +455,9 @@ func (u *UI) Emit(name string, data any) {
 			if data == "servers" {
 				u.serversChanged()
 			}
+			if data == "automation" || data == "sessions" {
+				u.loadAutomation()
+			}
 			if data == "commands" && u.typed != nil {
 				h := u.typed
 				h.fresh = false
@@ -515,6 +522,19 @@ func (u *UI) Emit(name string, data any) {
 			var r struct{ Script, Text string }
 			decode(data, &r)
 			u.printed(r.Script, r.Text)
+		case "run":
+			if r, ok := data.(app.Run); ok {
+				u.ran(r)
+			}
+		case "answer":
+			if a, ok := data.(app.Answered); ok {
+				u.answers[a.Request] = a
+			}
+		case "activity":
+			if a, ok := data.(app.Activity); ok && u.automated != nil {
+				l := &u.automated.log
+				l.value = append([]app.Activity{a}, l.value[:min(len(l.value), 999)]...)
+			}
 		}
 	})
 }
