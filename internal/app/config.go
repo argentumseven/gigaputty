@@ -443,9 +443,16 @@ type CredentialStore struct {
 
 var storeNames = map[string]string{"windows": "Windows Credential Manager", "darwin": "macOS Keychain"}
 
-// VaultStore tries the credential store of the system.
+// StoreName is the name of the credential store of the system.
+func StoreName() string {
+	return or(storeNames[runtime.GOOS], "keyring of the desktop, Secret Service")
+}
+
+// VaultStore tries the credential store of the system. That writes, reads and
+// deletes a test entry, and a locked keyring asks for its password: only call
+// it when someone chose the store or wants to test it.
 func (a *App) VaultStore() CredentialStore {
-	s := CredentialStore{Name: or(storeNames[runtime.GOOS], "keyring of the desktop, Secret Service")}
+	s := CredentialStore{Name: StoreName()}
 	if err := a.vault.CheckStore(); err != nil {
 		s.Problem = err.Error()
 	}

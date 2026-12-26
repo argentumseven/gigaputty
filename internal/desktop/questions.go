@@ -378,15 +378,25 @@ type protect struct {
 	kind        string
 	pass, again string
 	made, bound bool
-	store       *app.CredentialStore
+	store       *app.CredentialStore // nil until it was tested
+	testing     bool
 	rated       string
 	rating      vault.Rating
 }
 
-func (u *UI) protection() *protect {
-	p := &protect{u: u, kind: "passphrase"}
-	fetch(u, func() (app.CredentialStore, error) { return u.a.VaultStore(), nil }, func(s app.CredentialStore) { p.store = &s })
-	return p
+func (u *UI) protection() *protect { return &protect{u: u, kind: "passphrase"} }
+
+// test tries the credential store. The system may ask for its password, so it
+// only happens when someone wants to use the store.
+func (p *protect) test() {
+	if p.testing {
+		return
+	}
+	p.testing = true
+	fetch(p.u, func() (app.CredentialStore, error) { return p.u.a.VaultStore(), nil }, func(s app.CredentialStore) {
+		p.testing, p.store = false, &s
+		p.bound = p.bound && s.Works
+	})
 }
 
 func (p *protect) works() bool { return p.store != nil && p.store.Works }
@@ -394,13 +404,15 @@ func (p *protect) works() bool { return p.store != nil && p.store.Works }
 func (p *protect) missing() string {
 	switch {
 	case p.kind == "keyring":
-		return firstIf(p.works(), "", "The credential store does not work here.")
+		return firstIf(p.works(), "", firstIf(p.testing, "The credential store is being tested.", "The credential store does not work here."))
 	case p.pass == "":
 		return "Enter a passphrase first, or let one be made."
 	case !p.rating.OK:
 		return "The passphrase is not strong enough yet."
 	case p.pass != p.again:
 		return "Type the same passphrase once more."
+	case p.bound && !p.works():
+		return "The credential store is being tested."
 	}
 	return ""
 }
@@ -417,18 +429,18 @@ func (p *protect) draw(f *form) {
 		p.rated, p.rating = p.pass, p.u.a.RatePassphrase(p.pass)
 	}
 	f.card("A passphrase", "Recommended. Nobody can open the vault without it, not even with a copy of your disk. You enter it once each time the program starts and after it has locked itself.", p.kind == "passphrase", func() { p.kind = "passphrase" })
-	name, text := "The credential store of this computer", "Nothing to enter: the key lies there, and your sign-in to this computer opens it. But every program that you start can read it as well, so it does not protect against malicious software."
-	if p.store != nil {
-		name = "The " + p.store.Name
-		if !p.store.Works {
-			text = "It does not work here: " + p.store.Problem + "."
+	f.card("The "+app.StoreName(), "Nothing to enter: the key lies there, and your sign-in to this computer opens it. But every program that you start can read it as well, so it does not protect against malicious software.", p.kind == "keyring", func() {
+		p.kind = "keyring"
+		if !p.works() {
+			p.test()
 		}
+	})
+	switch {
+	case p.testing:
+		f.note("Testing the credential store. The system may ask you to unlock it.")
+	case p.store != nil && !p.store.Works:
+		f.warns("The credential store does not work here: " + p.store.Problem + ".")
 	}
-	var choose func()
-	if p.works() {
-		choose = func() { p.kind = "keyring" }
-	}
-	f.card(name, text, p.kind == "keyring", choose)
 	if p.kind == "keyring" {
 		return
 	}
@@ -455,11 +467,13 @@ func (p *protect) draw(f *form) {
 	if p.again != "" && !strings.HasPrefix(p.pass, p.again) {
 		f.warns("They differ.")
 	}
-	if p.works() {
-		f.toggle("Also tie it to this computer", &p.bound)
-		if p.bound {
-			f.note("A copy of the vault is of no use elsewhere, even with the passphrase. If this computer or your account on it is lost, the saved passwords are lost as well.")
+	f.toggled("Also tie it to this computer", p.bound, func(on bool) {
+		if p.bound = on; on && !p.works() {
+			p.test()
 		}
+	})
+	if p.bound {
+		f.note("A copy of the vault is of no use elsewhere, even with the passphrase. If this computer or your account on it is lost, the saved passwords are lost as well.")
 	}
 	f.note("There is no way to get the passwords back when you forget the passphrase.")
 }

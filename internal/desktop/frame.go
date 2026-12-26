@@ -16,8 +16,8 @@ import (
 
 const gap = 8 // between the parts of the window
 
-// draw puts the parts of the window in their places.
-func (c canvas) draw() {
+// wall is what lies behind the parts of the window.
+func (c canvas) wall() {
 	w, h := c.width(), c.height()
 	c.box(0, 0, w, h, 0, c.backdrop)
 	texture := blend(c.backdrop, c.fg, .08)
@@ -36,6 +36,12 @@ func (c canvas) draw() {
 	case "dots":
 		c.drawDots(blend(c.backdrop, c.fg, .09))
 	}
+}
+
+// draw puts the parts of the window in their places.
+func (c canvas) draw() {
+	w, h := c.width(), c.height()
+	c.wall()
 	c.plate(gap, gap, w-2*gap, 47, c.bar, false)
 	c.area(gap, gap, w-2*gap, 47, func(c canvas) { c.topbar() })
 

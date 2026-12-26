@@ -266,7 +266,7 @@ func (c canvas) dialog(d *dialog) {
 		width, height = min(max(d.width, 1180), ww-32), wh-32
 	case len(d.pages) > 0:
 		width = min(max(d.width, 860), ww-32)
-		height = min(640, wh-32)
+		height = min(firstInt(len(d.pages) > 8, 772, 660), wh-32)
 	default:
 		if d.tall == 0 {
 			dry := c

@@ -74,6 +74,10 @@ type UI struct {
 	hideBar, hideSide           bool
 	barLines                    int
 	preset                      string
+	hint                        string // what a security key waits for
+	catching                    string // the shortcut that is being changed
+	caught                      bool
+	auto                        app.AutomationView
 	hideAutomation, hideServers bool
 	sideWidth, paneWidth        int
 	pane                        string
@@ -403,9 +407,7 @@ func (u *UI) Emit(name string, data any) {
 		case "answered":
 			u.dismissAsk(data.(string))
 		case "hint":
-			if text, ok := data.(string); ok {
-				u.toast(text)
-			}
+			u.hint, _ = data.(string)
 		case "notice":
 			var n struct{ Tab, Text string }
 			decode(data, &n)

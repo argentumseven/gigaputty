@@ -341,8 +341,8 @@ func (f *form) bind(p *string, multi bool, o opt) *bound {
 	b := f.k.eds[p]
 	if b == nil {
 		b = &bound{ed: newEditor(*p, multi), last: *p, secret: o.secret}
-		if multi {
-			b.ed.SetCaret(0, 0)
+		if multi || !o.focus && f.k.auto != nil {
+			b.ed.SetCaret(0, 0) // so that the start of a long text is in view
 		}
 		if o.secret {
 			b.ed.InputHint = key.HintPassword
@@ -914,7 +914,7 @@ func (f *form) table(label string, n int, t table, cols ...col) {
 	s, ok := f.k.sorted[label]
 	if !ok {
 		s = t.sort
-		if s.col >= len(cols) || cols[s.col].by == nil {
+		if s.col < 0 || s.col >= len(cols) || cols[s.col].by == nil {
 			s.col = -1
 		}
 		f.k.sorted[label] = s
@@ -1057,7 +1057,11 @@ func (c canvas) acts(id string, w int, list ...btn) {
 			bw = 27
 		}
 		x -= bw
-		c.push(id+b.name+b.icon, b, x, 4, bw-1, 24, b.fn, false)
+		fn := b.fn
+		if b.off {
+			fn = nil
+		}
+		c.push(id+b.name+b.icon, b, x, 4, bw-1, 24, fn, b.off)
 		x -= 6
 	}
 }

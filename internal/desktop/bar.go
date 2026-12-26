@@ -423,7 +423,6 @@ func (c canvas) barButton(bar *model.ButtonBar, i int, b model.Button, t *tab, x
 		add(keys)
 	}
 	id := "bar" + bar.ID + digits(i)
-	list := bar.Buttons
 	do := touch{menu: func() { c.UI.barAt = i; c.buttonMenu(bar, i) }}
 	if open {
 		do.click = func() { c.UI.barAt = i }
@@ -446,7 +445,6 @@ func (c canvas) barButton(bar *model.ButtonBar, i int, b model.Button, t *tab, x
 	} else {
 		do.click = func() { c.press(b) }
 	}
-	_ = list
 	hover := c.touch(id, x, y, w, barHigh, strings.Join(tip, "\n"), do)
 	on := !open && cmd != nil && cmd.on != nil && cmd.on(c.UI, t)
 	fg := c.fg
@@ -464,6 +462,15 @@ func (c canvas) barButton(bar *model.ButtonBar, i int, b model.Button, t *tab, x
 	if off {
 		c.box(x-1, y, w+2, barHigh+2, min(c.radius, 7)+1, ink{R: c.panel.R, G: c.panel.G, B: c.panel.B, A: 120})
 		fg = blend(c.panel, fg, .55)
+	}
+	c.buttonLabel(b, x, y, w, fg)
+}
+
+// buttonLabel draws the marker, the icon and the name of a button.
+func (c canvas) buttonLabel(b model.Button, x, y, w int, fg ink) {
+	var cmd *command
+	if b.Action == "command" {
+		cmd = commandByID[b.Value]
 	}
 	least := x + 7
 	if b.Color != "" {
@@ -533,8 +540,8 @@ func (c canvas) barTools(bar *model.ButtonBar, w int) {
 		s := digits(i+1) + " of " + digits(len(list))
 		c.text(x, y, 60, barHigh, c.sub, s)
 		x += c.textW(s) + 12
-		put(btn{icon: "left", tip: "Move it to the left", off: i == 0, fn: func() { c.changeBar(bar, moveTo(list, i, i-1), i-1) }})
-		put(btn{icon: "right", tip: "Move it to the right", off: i == len(list)-1, fn: func() { c.changeBar(bar, moveTo(list, i, i+1), i+1) }})
+		put(btn{name: "←", tip: "Move it to the left", off: i == 0, fn: func() { c.changeBar(bar, moveTo(list, i, i-1), i-1) }})
+		put(btn{name: "→", tip: "Move it to the right", off: i == len(list)-1, fn: func() { c.changeBar(bar, moveTo(list, i, i+1), i+1) }})
 		put(btn{name: "Edit", fn: func() {
 			if c.barDraft != nil {
 				c.saveAndEdit(clone(*bar), i)
