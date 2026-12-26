@@ -51,17 +51,6 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: { go-version-file: go.mod }
       - run: go test -v -count=2 -run 'Local|Store' ./internal/transport
-  # Apart, because these runners are scarce: the other systems do not wait.
-  mac-shells:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with: { go-version-file: go.mod }
-      - run: go test -v -count=2 -run 'Local|Store' ./internal/transport
-      # Whether the library for security keys loads on a Mac.
-      - run: brew install libfido2 && go test -v -run Library ./internal/fido
-        env: { GP_FIDO: 1 }
   # Everything that does not need a Unix system.
   windows:
     runs-on: windows-latest
@@ -106,21 +95,35 @@ jobs:
   # Require this aggregate check for the complete build, including the native UI.
   validation:
     if: always()
-    needs: [test, vault, shells, mac-shells, windows, program, mac, window]
+    needs: [test, vault, shells, windows, program, mac, window]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every platform and window check
         env:
-          RESULTS: ${{ join(needs.*.result, ',') }}
-        run: test "$RESULTS" = "success,success,success,success,success,success,success,success"
-  # Apart, because its runners are scarce and the test of the window waits.
+          CHECKS: ${{ toJSON(needs) }}
+        shell: python
+        run: |
+          import json, os, sys
+          checks = json.loads(os.environ["CHECKS"])
+          passed = bool(checks)
+          for name, check in checks.items():
+              result = check["result"]
+              if result != "success":
+                  print(f"::error title=Validation blocked by {name}::The {name} job reported {result}. Open that job for details.")
+                  passed = False
+          sys.exit(0 if passed else 1)
+  # Queue once for a Mac. Keep the other platforms independent of Mac availability.
   mac:
-    needs: [test, vault, mac-shells, windows]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: { go-version-file: go.mod }
+      - name: Check local macOS shells and storage
+        run: go test -v -count=2 -run 'Local|Store' ./internal/transport
+      - name: Load the security key library on macOS
+        run: brew install libfido2 && go test -v -run Library ./internal/fido
+        env: { GP_FIDO: 1 }
       - run: go run ./internal/pack -os darwin -arch arm64 -version ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0' }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

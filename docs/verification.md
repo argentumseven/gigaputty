@@ -17,6 +17,8 @@ for those devices.
 | SSH, certificates and security keys | Loopback SSH, test certificates, software security key, PuTTYgen 0.83 key file interoperability | Physical FIDO2 and PIV keys, external X.509 SSH daemon, PuTTY peer and privileged telnet daemon tests |
 | Self-hosted CLI controls | Native terminal tests with a real PTY verified button input, partial commands and broadcast blocking. Linux llama-cli b13717 loaded a synthetic GGUF and handled file input and regeneration via the native button handlers | Real Hermes Agent, Ollama and LM Studio installations, other llama.cpp versions, audio and vision models, terminal redraw during generation and model quality |
 | Automation | Terraform 1.12.2 using local built-in resources, Ansible Core 2.18.20 with two local inventory aliases, simulated runners and HTTP responses | Real controllers, provider accounts, remote filesystem permissions and cleanup after network loss |
+| File transfers and HTTPS | OpenSSH SCP round trip, a simulated single-channel switch, TFTP upload and download through the Files pane and loopback HTTPS with authentication, GET, PUT and certificate checks | Device-specific SCP paths, boot loader TFTP and certificate trust on actual switches |
+| Scripts | First runs of Python and JavaScript templates against a simulated switch, output without a trailing newline, stderr and confirmed deletion in the native interface | Timing of production login banners and prompts, locally installed Python interpreters on Windows and macOS |
 | Files and storage | Temporary profiles, test credential stores, locked vault, rollback, stale writes, damaged files, sync preview, conflict and undo | OS store failures on user machines, shared drive semantics, full disk and real power loss between files |
 | Scale | Synthetic 4,000-row refresh with 200 tab objects and 3,000-row inventory edits. Native layout tests cover all eight themes, small windows and fractional scaling. The older xterm tests exercise the development fixture | Interactive latency on target machines, sustained input from real equipment and hundreds of live network peers |
 
@@ -183,7 +185,11 @@ flags produce an error.
 ## CI and upstream maintenance
 
 The `validation` job requires all seven prerequisites, including the window
-test, to succeed. Earlier downloadable artifacts are inputs to validation.
+test, to succeed. The Mac runs its shell and security key tests before packaging
+on the same runner. A cancelled or skipped job blocks validation and appears
+by name in its annotations. If GitHub cannot assign a runner, retry the
+cancelled job so its dependent checks also run. Downloadable artifacts are
+inputs to validation.
 Require the aggregate check in branch protection to enforce it when merging.
 Repository settings and hosted runner results are external to this checkout.
 
