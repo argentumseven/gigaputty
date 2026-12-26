@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"crypto/rand"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -104,7 +105,16 @@ func TestTerminalTransfers(t *testing.T) {
 			}
 			return job != ""
 		})
-		a.StopJob(job)
+		// Keys and buttons do not end up in the middle of the file.
+		a.Input(id, "rubbish\r")
+		if tab, _ := a.tab(id); !errors.Is(tab.write("rubbish\r"), errTransfer) {
+			t.Error("a text got into the transfer")
+		}
+		if strings.HasPrefix(cmd, "r") {
+			a.StopJob(job)
+		} else {
+			a.Input(id, "\x03")
+		}
 		if j := w.finished(""); j.State != "stopped" {
 			t.Errorf("%s: %s %s", cmd, j.State, j.Error)
 		}
@@ -121,7 +131,7 @@ func TestTerminalTransfers(t *testing.T) {
 	ended("echo")
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if s := w.text(id); !strings.Contains(s, "\nstill here\r\n") || strings.Contains(s, "not found") || strings.ContainsAny(s, "\x01\x02\x04") {
+	if s := w.text(id); !strings.Contains(s, "\nstill here\r\n") || strings.Contains(s, "not found") || strings.Contains(s, "rubbish") || strings.ContainsAny(s, "\x01\x02\x04") {
 		t.Errorf("%q", s)
 	}
 }

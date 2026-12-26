@@ -105,6 +105,8 @@ func isDir(p string) bool {
 	return err == nil && st.IsDir()
 }
 
+var errTransfer = errors.New("a file transfer is running in this terminal")
+
 // transfer runs a protocol on the terminal connection. rest is input that was
 // already read.
 func (t *Tab) transfer(ctx context.Context, name string, rest []byte, fn func(ctx context.Context, p *xfer.Port) (string, error)) error {
@@ -117,14 +119,16 @@ func (t *Tab) transfer(ctx context.Context, name string, rest []byte, fn func(ct
 	ctx = bindAttempt(ctx, t, t.life)
 	if t.port != nil {
 		t.mu.Unlock()
-		return errors.New("a transfer is already running in this tab")
+		return errTransfer
 	}
-	t.port = p
+	ctx, stop := context.WithCancel(ctx)
+	t.port, t.halt = p, stop
 	t.mu.Unlock()
 	if len(rest) > 0 {
 		p.Feed(rest)
 	}
 	t.app.start(ctx, t.ID, "transfer", name, func(ctx context.Context, j *job) error {
+		defer stop()
 		p.Progress = func(x xfer.Progress) { t.app.progress(j, x.Name, x.Done, x.Size) }
 		err := ctx.Err()
 		result := ""

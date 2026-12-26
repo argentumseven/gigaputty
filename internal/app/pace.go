@@ -129,16 +129,16 @@ func wait(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// meanwhile decides about keys while a text goes out: they would end up in the
-// middle of a line. Ctrl+C stops the text. What the terminal answers by itself
-// goes through. The caller holds t.mu.
-func (t *Tab) meanwhile(data string) string {
+// meanwhile decides about keys while a text or a file goes out: they would end
+// up in the middle of it. Ctrl+C stops it. What the terminal answers by itself
+// goes through a text. The caller holds t.mu.
+func (t *Tab) meanwhile(data, what string, stop func()) string {
 	keys := reports.ReplaceAllString(data, "")
 	if strings.Contains(keys, "\x03") {
-		t.sending()
+		stop()
 	} else if keys != "" && time.Since(t.told) > 5*time.Second {
 		t.told = time.Now()
-		go t.tell("A text is on its way, so keys do not get through. Ctrl+C stops it")
+		go t.tell(what + " is on its way, so keys do not get through. Ctrl+C stops it")
 	}
 	return strings.Join(reports.FindAllString(data, -1), "")
 }

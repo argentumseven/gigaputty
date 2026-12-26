@@ -75,6 +75,7 @@ type Tab struct {
 	user     string // the name given while connecting, when the session has none
 	ended    bool   // the program or the server ended it in the usual way
 	port     *xfer.Port
+	halt     func() // stops the transfer of port
 	recorder *recorder
 	reader   *capture.Terminal // reads along while a configuration is saved
 	begun    string            // typed, but not sent off with Enter
@@ -934,6 +935,10 @@ func (t *Tab) writeContext(ctx context.Context, text string) error {
 		}
 		return errNotConnected
 	}
+	if t.port != nil {
+		t.mu.Unlock()
+		return errTransfer
+	}
 	conn, enc, enter := t.conn, t.enc, t.term.EnterSends
 	echo := t.term.LocalEcho == "on"
 	if t.term.LocalEcho == "auto" || t.term.LocalEcho == "" {
@@ -994,8 +999,11 @@ func (a *App) InputAt(tab string, generation int, data string) error {
 		t.mu.Unlock()
 		return nil
 	}
-	if t.sending != nil {
-		data = t.meanwhile(data)
+	if t.port != nil {
+		t.meanwhile(data, "A file", t.halt)
+		data = ""
+	} else if t.sending != nil {
+		data = t.meanwhile(data, "A text", t.sending)
 	}
 	t.mu.Unlock()
 	if data == "" {
