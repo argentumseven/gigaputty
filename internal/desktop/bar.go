@@ -301,7 +301,7 @@ func (c canvas) ribbon() {
 	fixed := c.fixedBar(t)
 
 	// The bar, and what is at the right end
-	const pick = 146
+	pick := min(146, max(92, w-149-2*96)) // leaves room for buttons in a narrow window
 	pinned := fixed != nil && fixed.ID == bar.ID
 	edge := c.border
 	tip := "Switch to another bar"

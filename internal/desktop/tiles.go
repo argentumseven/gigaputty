@@ -160,11 +160,10 @@ func (c canvas) glow(x, y int, col ink) {
 }
 
 func (c canvas) ringDot(x, y int) {
-	m := c.p(1)
 	r := float32(c.p(7)) / 2
 	at := f32.Pt(float32(c.p(x)), float32(c.p(y)))
 	oval := clip.Ellipse{Min: image.Pt(int(at.X-r), int(at.Y-r)), Max: image.Pt(int(at.X+r), int(at.Y+r))}
-	c.stroke(oval.Path(c.gtx.Ops), float32(max(m, 1))*1.4, blend(c.panel, c.sub, .8))
+	c.stroke(oval.Path(c.gtx.Ops), max(1, c.gtx.Metric.PxPerDp)*1.4, blend(c.panel, c.sub, .8))
 }
 
 // hidden lists the other tiles while one of them fills the workspace.

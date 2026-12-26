@@ -62,9 +62,9 @@ func (c canvas) launcher(l *launcher, t *tab, side string) {
 	}
 	x := (c.width() - w) / 2
 	l.k.begin()
-	c.list(tall, x-6, min(pad, h), w+12, h-min(pad, h), 1, func(c canvas, _ int) int {
+	c.list(tall, 1, min(pad, h), c.width()-3, h-min(pad, h), 1, func(c canvas, _ int) int {
 		c.reach = true
-		f := c.form(l.k, 6, 0, w)
+		f := c.form(l.k, x-1, 0, w)
 		f.launch(l, where)
 		return f.y + 12
 	})
@@ -160,15 +160,18 @@ func (f *form) launch(l *launcher, where func() string) {
 		l.protocol = v
 		u.focus = l.field()
 	})
-	mid := f.w - pw - bw - 16
+	mx, my, mid := f.x+pw+8, y+1, f.w-pw-bw-16
+	if mid < 190 { // the address gets a line of its own
+		mx, my, mid = f.x, f.next(33)+1, f.w
+	}
 	if serial {
 		f.serialPorts(l)
 		opts := []option{{value: "", name: firstIf(len(l.ports) == 0, "No port found", "Choose port")}}
 		for _, p := range l.ports {
 			opts = append(opts, option{value: p.Name, name: strings.Join(slices.DeleteFunc([]string{p.Name, p.Product, p.SerialNumber}, func(s string) bool { return s == "" }), " · ")})
 		}
-		f.dropdown("port", f.x+pw+8, y+1, mid-104, l.port, opts, func(v string) { l.port = v })
-		f.dropdown("speed", f.x+pw+8+mid-96, y+1, 96, digits(l.baud), speeds(l.baud), func(v string) { l.baud, _ = strconv.Atoi(v) })
+		f.dropdown("port", mx, my, mid-104, l.port, opts, func(v string) { l.port = v })
+		f.dropdown("speed", mx+mid-96, my, 96, digits(l.baud), speeds(l.baud), func(v string) { l.baud, _ = strconv.Atoi(v) })
 	} else {
 		b := f.bind(&l.text, false, opt{})
 		for {
@@ -190,7 +193,7 @@ func (f *form) launch(l *launcher, where func() string) {
 		if p := model.DefaultPort(l.protocol); p > 0 {
 			hint = "user@host or host:" + digits(p)
 		}
-		f.field(b.ed, f.x+pw+8, y+1, mid, 31, opt{hint: hint, mono: true, submit: run})
+		f.field(b.ed, mx, my, mid, 31, opt{hint: hint, mono: true, submit: run})
 		f.sync(b, &l.text)
 	}
 	can := serial && present || !serial && at >= 0

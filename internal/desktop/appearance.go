@@ -328,6 +328,7 @@ func (c canvas) bevel(x, y, w, h int, pri, hover bool) {
 type fitted struct {
 	name string
 	size int
+	line float32
 }
 
 // icons are the paths in the sizes that were needed, fitted to the pixels:
@@ -340,11 +341,11 @@ func (c canvas) icon(name string, x, y, size int, col ink) {
 	}
 	px := c.p(size)
 	scale := float32(px) / 16
-	line := max(1, float32(math.Floor(1.2*float64(scale)+.4)))
-	parts, ok := icons[fitted{name, px}]
+	line := max(1, float32(math.Floor(1.2*float64(c.gtx.Metric.PxPerDp)+.4))) // the same for all
+	parts, ok := icons[fitted{name, px, line}]
 	if !ok {
 		parts = straight(fit(paths[name], scale, line))
-		icons[fitted{name, px}] = parts
+		icons[fitted{name, px, line}] = parts
 	}
 	at := f32.Pt(float32(c.p(x)), float32(c.p(y)))
 	for i, v := range parts {
