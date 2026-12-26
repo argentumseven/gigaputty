@@ -6,6 +6,8 @@ on:
   pull_request:
 permissions:
   contents: read
+env:
+  BUILD_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.1' }}
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -79,17 +81,24 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxfixes-dev libwayland-dev libegl-dev libgles-dev \
             libgles2 libegl1 libgl1 libglx0 libglvnd0 libgl1-mesa-dri \
-            patchelf libfido2-1 xvfb xauth xdotool dbus-x11 strace
-      - run: go run ./internal/pack -os ${{ matrix.os }} -arch ${{ matrix.arch }} -version ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0' }}
+            patchelf libfido2-1 xvfb xauth xdotool dbus-x11 strace rpm rpm2cpio cpio desktop-file-utils
+      - run: go run ./internal/pack -os ${{ matrix.os }} -arch ${{ matrix.arch }} -version "$BUILD_VERSION"
       - if: matrix.os == 'linux'
         name: Launch and move the portable archive
         run: xvfb-run -a dbus-run-session -- sh test/window/portable.sh dist/*.tar.gz
+      - if: matrix.os == 'linux'
+        name: Build and launch the Debian and RPM packages
+        run: |
+          bash build/linux-packages.sh dist/*.tar.gz
+          xvfb-run -a dbus-run-session -- bash test/window/packages.sh dist/*.deb dist/*.rpm dist/*.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gigaputty-${{ matrix.os }}-${{ matrix.arch }}
           path: |
             dist/*.zip
             dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
             dist/*.sha256
           if-no-files-found: error
   # Require this aggregate check for the complete build, including the native UI.
@@ -124,7 +133,7 @@ jobs:
       - name: Load the security key library on macOS
         run: brew install libfido2 && go test -v -run Library ./internal/fido
         env: { GP_FIDO: 1 }
-      - run: go run ./internal/pack -os darwin -arch arm64 -version ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0' }}
+      - run: go run ./internal/pack -os darwin -arch arm64 -version "$BUILD_VERSION"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gigaputty-darwin-arm64
@@ -152,3 +161,34 @@ jobs:
           $arm = (Get-ChildItem program-arm64/x -Recurse -Filter GigaPuTTY.exe)[0]
           ./test/window/native.ps1 $exe.FullName $arm.FullName
           ./test/window/measure.ps1 $exe.FullName -Quiet
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: validation
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: gigaputty-*
+          path: artifacts
+          merge-multiple: true
+      - name: Verify all platform checksums and prepare downloads
+        run: bash build/release.sh "$GITHUB_REF_NAME"
+      - name: Sign build provenance with GitHub Actions
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: 'release/*'
+          create-storage-record: false
+      - name: Publish the validated release and notify watchers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest \
+            --title "GigaPuTTY $GITHUB_REF_NAME" \
+            --notes-file "docs/releases/$GITHUB_REF_NAME.md" release/*

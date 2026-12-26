@@ -35,7 +35,9 @@ while matching is pending, that ANSI attributes survive, and that a
 modifier key alone leaves the selection and scroll position intact.
 The dialog tests send pointer events through Gio at two display scales
 and check window bounds, nested pickers, draft preservation and reduced
-motion.
+motion. The button bar tests check pointer movement in both directions,
+wheel scrolling and keyboard selection at 100%, 125% and 200% scaling.
+A separate test checks headings, disabled choices and separators.
 
 For a visual check, type a command slowly and then hold Backspace in a
 local shell. Watch the prompt, the newest character and the cursor.
@@ -117,6 +119,16 @@ the shell. It moves the entire folder and repeats the test, checking that
 the sidebar preference survived the move. It closes the program with Alt+F4
 and checks that no file was written to the home folder, except for the
 history of the shell.
+
+The [system package check](../test/window/packages.sh) compares the extracted
+DEB and RPM payloads, checks the desktop launcher and icon, and starts both
+launchers under Xvfb with separate per-user settings. This was exercised on
+Debian 13. Testing on Fedora and RHEL desktops is still needed.
+
+```sh
+bash build/linux-packages.sh dist/*-linux-amd64.tar.gz
+xvfb-run -a dbus-run-session -- bash test/window/packages.sh dist/*.deb dist/*.rpm dist/*-linux-amd64.tar.gz
+```
 
 The [Windows window test](../test/window/native.ps1) checks the processor
 architecture and software inventories of both binaries. It starts the x64

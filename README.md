@@ -11,17 +11,21 @@ developers, and not endorsed by them.
 
 ## Download
 
-**[GigaPuTTY.exe](https://github.com/argentumseven/gigaputty/raw/main/download/GigaPuTTY.exe)** for Windows 10 and 11, 64-bit (43 MB)
+| System | Download |
+| --- | --- |
+| Windows 10 or 11, x64 | [Portable EXE](https://github.com/argentumseven/gigaputty/releases/latest/download/GigaPuTTY.exe) · [ZIP with documentation](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-windows-amd64.zip) |
+| Windows on ARM64 | [Portable ZIP](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-windows-arm64.zip) |
+| Linux x64, Ubuntu 24.04+ or Debian 13+ | [Debian package (.deb)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-amd64.deb) |
+| Linux x64, recent Fedora or RHEL 10 | [RPM package (.rpm)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-x86_64.rpm) |
+| Linux x64, portable | [Archive (.tar.gz)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-amd64.tar.gz) |
+| macOS, Apple silicon | [App (.zip)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-darwin-arm64.zip) |
 
-There is nothing to install. Put the program in a folder of its own and start it.
-It keeps its data in `gigaputty-data` next to it.
+[Latest release and change notes](https://github.com/argentumseven/gigaputty/releases/latest) ·
+[SHA-256 checksums](https://github.com/argentumseven/gigaputty/releases/latest/download/SHA256SUMS.txt) ·
+[Windows component licenses](https://github.com/argentumseven/gigaputty/releases/latest/download/LICENSES.txt)
 
-Windows warns at the first start because the program is not signed: choose
-**More info**, then **Run anyway**. To check the file first, compare it with its
-[checksum](download/GigaPuTTY.exe.sha256). The licenses of its parts are in
-[LICENSES.txt](download/LICENSES.txt).
-
-For Windows on ARM, Linux and macOS, [build it](#build) yourself.
+To hear about new versions, choose **Watch → Custom → Releases** on this repository.
+The app never checks for updates. See [Install](#install) for requirements and verification.
 
 ## How it works
 
@@ -94,11 +98,10 @@ changed.
 
 ## Offline use
 
-Unpack the complete archive on a writable local drive. **First launch works
-offline.** There is no installer, sign-in, automatic update client or telemetry.
+**First launch works offline.** There is no account, automatic update client or telemetry.
 The desktop draws the window and terminal natively with Gio and a Go
 terminal emulator. The themes, icons, fonts, quick guide and rules are local.
-No browser or web runtime is required. Keep the folder together when moving it.
+No browser or web runtime is required. Keep portable folders together when moving them.
 
 Restored tabs wait for **Connect** or Enter. Opening Automation leaves saved
 connections idle. Choose **Refresh now** to contact an inventory. Configured
@@ -233,35 +236,47 @@ See the [verification notes](docs/verification.md) for tested behavior.
 
 ## Install
 
-On Windows the program is a single file. A package built for any system is an
-archive for that operating system and CPU: extract the entire folder before
-launching. Use a private folder where you can write files and
-run programs. Avoid shared drives, read-only media and protected application
-directories.
+**Portable builds.** Save the Windows EXE in a private folder where you can
+write files and run programs. For archives, extract the entire folder there.
+Avoid shared drives, read-only media and protected application directories.
 
-- **Windows x64 and ARM64.** On Windows 10 or 11 with a graphical desktop,
-  run `GigaPuTTY.exe`. It uses Windows graphics and input services directly.
-- **Linux x86-64.** Keep executable permissions intact and run `./gigaputty`.
-  Keep the supplied `lib` directory beside the executable. Use a recent
-  glibc desktop such as Ubuntu 24.04 or Debian 13, with X11 or Wayland and
-  working EGL graphics drivers. Minimal servers, musl systems and older
-  glibc versions are outside this target.
+- **Windows x64 and ARM64.** On Windows 10 or 11, run `GigaPuTTY.exe`.
+- **Linux x86-64 archive.** Keep executable permissions intact and run
+  `./gigaputty`. Keep the supplied `lib` directory beside the executable.
 - **macOS Apple silicon.** Open `GigaPuTTY.app` in a writable folder.
   Keep the profile next to the app bundle.
+
+**Linux system packages.** Choose one package for your distribution. From
+the download folder, run the corresponding command.
+
+| Distribution | Install or upgrade |
+| --- | --- |
+| Ubuntu 24.04+ or Debian 13+ | `sudo apt install ./gigaputty-linux-amd64.deb` |
+| Recent Fedora or RHEL 10 | `sudo dnf install ./gigaputty-linux-x86_64.rpm` |
+
+Launch **GigaPuTTY** from the applications menu or run `gigaputty` as your
+regular user. Both packages include the same private libraries as the archive.
+All Linux builds require a recent glibc desktop, X11 or Wayland, and working
+EGL graphics drivers. Minimal servers, musl and older glibc versions are
+outside this target.
 
 Python scripts, external automation tools and AI command lines require
 their own programs, libraries and models. Bring these separately if you
 use them. Hardware still needs OS drivers and permissions.
 
-The programs carry no signature of a publisher, so Windows and macOS warn at the
-first start of a downloaded copy. Compare the archive with its `.sha256` file
-before you unpack it. A matching checksum helps detect corruption. Verify
-the source of the download separately. `sbom.cdx.json` lists components and
-versions. See `LICENSES.txt` for their licenses.
+**Verify a release.** Compare your file's SHA-256 hash with `SHA256SUMS.txt`.
+To verify GitHub's signed build provenance with a recent GitHub CLI, run
+`gh attestation verify GigaPuTTY.exe --repo argentumseven/gigaputty`, replacing
+the filename as needed. Windows and macOS may warn on first launch because
+the builds have no verified publisher certificate. Archives include
+`sbom.cdx.json` and `LICENSES.txt`. Linux packages install these files in
+`/usr/share/doc/gigaputty`.
 
 ## Where things are kept
 
-By default the first launch creates `gigaputty-data` next to the program.
+Portable builds create `gigaputty-data` next to the program. The DEB and RPM
+launchers use `$XDG_CONFIG_HOME/gigaputty` or `~/.config/gigaputty` by default.
+Reinstalling or removing a package leaves these personal settings in place.
 One window at a time can use a profile. **Settings**
 shows the active folder at the bottom. An explicit `-dir` takes precedence
 over `GIGAPUTTY_HOME`, which overrides the default. A write failure stops
@@ -500,7 +515,7 @@ stays in the device. A file only names it.
 - The server needs OpenSSH 8.2 or something else that knows these keys.
 
 Windows 10 1903 and later can show a system window for the PIN and touch.
-The Linux archive includes `libfido2`. Linux must also allow access to the
+All Linux builds include `libfido2`. Linux must also allow access to the
 device. Check the system's udev rules if a key is inaccessible. On macOS,
 these keys require `libfido2` from Homebrew or MacPorts.
 
@@ -564,7 +579,10 @@ go run ./internal/pack -os darwin -arch arm64
 The packager writes archives, checksums and unpacked copies under `dist`.
 It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
-and the corresponding notices. For an offline rebuild, populate the Go
+and the corresponding notices. To also build a DEB and RPM, install the
+`rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
+`bash build/linux-packages.sh dist/gigaputty-0.1.1-linux-amd64.tar.gz` with
+the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.
 These build inputs are unnecessary on the computer running the archive.
@@ -572,3 +590,12 @@ These build inputs are unnecessary on the computer running the archive.
 The earlier web interface remains a development and compatibility fixture
 for `cmd/devserver`. Its Node tooling, browser tests and web assets are
 separate from the native executable and portable archives.
+
+## Publishing a release
+
+For a new version, add change notes under `docs/releases/vX.Y.Z.md`, update
+the default build version and push the matching `vX.Y.Z` tag on the reviewed
+commit. The [build workflow](.github/workflows/build.yml) checks the platform
+builds and native windows before publishing. GitHub Actions signs the build
+provenance using its short-lived identity. No private signing key is needed.
+Ordinary branch pushes run validation without publishing a release.
