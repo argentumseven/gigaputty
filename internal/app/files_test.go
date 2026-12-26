@@ -243,6 +243,15 @@ func TestSCPOnly(t *testing.T) {
 	if b, err := os.ReadFile(dst); err != nil || !bytes.Equal(b, data) {
 		t.Fatalf("copy: %q, %v", b, err)
 	}
+	if err := a.ScpUpload(id, dir, remote); err != nil {
+		t.Fatal(err)
+	}
+	if j := w.finished("SCP upload " + filepath.Base(dir)); j.State != "failed" {
+		t.Fatal("SCP accepted a directory")
+	}
+	if b, err := os.ReadFile(remote); err != nil || !bytes.Equal(b, data) {
+		t.Fatal("invalid source changed the remote file")
+	}
 	for _, name := range []string{"", "-r", "dir/", "foo\nbar"} {
 		if a.ScpUpload(id, src, name) == nil || a.ScpDownload(id, name, dst) == nil {
 			t.Fatalf("accepted %q", name)

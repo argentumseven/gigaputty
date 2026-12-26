@@ -113,7 +113,7 @@ func (a *App) remote(tab string) (remoteFS, error) {
 // A rejected session channel occurs before a subsystem is requested. The
 // same server might still accept SFTP on a separate SSH connection.
 var (
-	ErrFileChannelLimit = errors.New("The device refused the file transfer channel. It may have reached its SSH session limit.")
+	ErrFileChannelLimit = errors.New("The device refused the file transfer channel. Try a separate connection in Files.")
 	ErrNoSFTP           = errors.New("The device did not accept the SFTP subsystem.")
 )
 
@@ -691,6 +691,9 @@ func (a *App) ScpUpload(tab, local, remote string) error {
 		if err != nil {
 			return err
 		}
+		if !st.Mode().IsRegular() {
+			return errors.New("choose a regular file to send over SCP")
+		}
 		return scp(ctx, c, "scp -t "+shellQuote(remote), func(r *bufio.Reader, w io.Writer) error {
 			ack := func() error {
 				b, err := r.ReadByte()
@@ -711,12 +714,12 @@ func (a *App) ScpUpload(tab, local, remote string) error {
 				return err
 			}
 			var done int64
-			if _, err := io.Copy(w, readerFunc(func(b []byte) (int, error) {
+			if _, err := io.CopyN(w, readerFunc(func(b []byte) (int, error) {
 				n, err := f.Read(b)
 				done += int64(n)
 				a.progress(j, st.Name(), done, st.Size())
 				return n, err
-			})); err != nil {
+			}), st.Size()); err != nil {
 				return err
 			}
 			if _, err := w.Write([]byte{0}); err != nil {

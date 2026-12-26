@@ -703,12 +703,31 @@ func (s *filesState) column(c canvas, x *fileSide) {
 		}, by: byNumber(func(i int) int64 { return rows[i].Size })},
 		{name: "Changed", w: 96, dim: true, text: func(i int) string { return since(rows[i].Time) }, by: byNumber(func(i int) int64 { return rows[i].Time })},
 	}
+	// Keep the name readable when Files shares a small window. The row
+	// tooltip still includes the full name and time.
+	if f.w < 322 {
+		cols = cols[:2]
+	}
+	if f.w < 212 {
+		cols = cols[:1]
+	}
 	if w > 560 {
 		cols = append(cols, col{name: "Mode", w: 84, dim: true, mono: true, text: func(i int) string { return rows[i].Mode }})
 	}
 	y = f.y + f.gap
 	tb := table{height: h - y - 10, rowH: 28, fill: true, none: firstIf(x.busy, "Reading…", firstIf(len(x.list.Entries) > 0, "Only hidden files in here.", "Nothing in here.")),
 		sort: sorting{col: 0}, first: func(i int) bool { return rows[i].Dir },
+		tip: func(i int) string {
+			e := rows[i]
+			detail := e.Name
+			if !e.Dir {
+				detail += " · " + size(e.Size)
+			}
+			if e.Time > 0 {
+				detail += " · " + time.UnixMilli(e.Time).Local().Format("2 Jan 2006, 15:04")
+			}
+			return detail
+		},
 		selected: func(i int) bool { return slices.Contains(x.picked, rows[i].Name) },
 		click: func(i int) {
 			s.pick(x, rows[i].Name)
