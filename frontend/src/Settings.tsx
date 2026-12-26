@@ -413,6 +413,9 @@ function Guide() {
     <Head>Send to a console</Head>
     <span>Strict mode checks each full echo before Enter. If the device redraws or hides input, check the prompt. Retrying sends Ctrl+U. Fixed delays and fast paste cannot verify delivery. An echo or a returned prompt alone cannot prove the device accepted a command.</span>
     <span>Stop broadcasting in the status bar. Review any partial delivery on the target before retrying. A reconnect removes that target.</span>
+    <Head>Self-hosted AI buttons</Head>
+    <span>In a local shell or SSH session, use Alt+X and search for AI tools (shell) to see launchers and model lists. Once the program is running, switch to Hermes Agent, Ollama chat or llama.cpp chat. Choose by the program, even when they run the same model.</span>
+    <span>Start at an empty prompt. Pencil buttons type text and leave Enter to you. These bars require broadcast to be off for this terminal. Check the program’s own provider, logging and tool settings before use.</span>
     <Head>Privacy and storage</Head>
     <span>Private tabs skip saving credentials, logs, command history, recent connections and restore. Selected shared logins and SSH keys can still use existing credentials. Scrollback is still visible. Host trust decisions, explicit exports, scripts, remote history, clipboard and OS records can outlive a tab. Use Settings → Storage for retention and cleanup.</span>
     <Head>Move between computers</Head>

@@ -219,6 +219,10 @@ func TestBarsDoNoHarm(t *testing.T) {
 			if b.Action == "command" {
 				continue
 			}
+			// These are literal drafts. Enter is deliberately left to the user.
+			if b.Action == "insert" && (b.Value == "/clear" || b.Value == "/stop") {
+				continue
+			}
 			text := strings.NewReplacer("commit check", "", "show configuration commit", "", "netdom query fsmo", "", "show reboot-cause", "", "show system commit", "", "no page", "", "no paging", "", "|default}}", "").Replace(b.Value)
 			if bad.MatchString(text) || strings.Contains(text, "commit") {
 				t.Errorf("%s, %s: %s", bar.Name, b.Label, b.Value)
@@ -239,7 +243,8 @@ func TestBarsAreConsistent(t *testing.T) {
 				t.Errorf("%s has two buttons %s", bar.Name, b.Label)
 			}
 			labels[bar.ID] = append(labels[bar.ID], b.Label)
-			if b.Action == "send" && !strings.HasSuffix(b.Value, `\r`) && !strings.HasSuffix(b.Value, "{{end}}") {
+			interrupt := b.Target == "single" && b.Value == `\x03`
+			if b.Action == "send" && !interrupt && !strings.HasSuffix(b.Value, `\r`) && !strings.HasSuffix(b.Value, "{{end}}") {
 				t.Errorf("%s, %s does not press Enter: %s", bar.Name, b.Label, b.Value)
 			}
 			if b.Action == "send" && strings.HasSuffix(b.Label, "…") != strings.Contains(b.Value, "{{?") {

@@ -377,6 +377,10 @@ const samples: Record<string, string[]> = {
   'cisco-iosxr': ['RP/0/RP0/CPU0:pe-01#show ipv4 interface brief', 'Interface                      IP-Address      Status          Protocol Vrf-Name', 'TenGigE0/0/0/0                 10.0.0.1        Up              Up       default', 'RP/0/RP0/CPU0:pe-01#'],
   juniper: ['admin@fw> show interfaces terse ge-0/0/2', 'Interface               Admin Link Proto    Local', 'ge-0/0/2.0              up    down inet     10.0.2.1/24', 'admin@fw>'],
   linux: ['root@web-02:~# systemctl is-active nginx', 'failed', 'root@web-02:~# ss -tln', 'LISTEN  0  511  127.0.0.1:8080  0.0.0.0:*', 'root@web-02:~#'],
+  'hermes-agent': ['❯ /status', 'Session', 'Model   llama3.2', '❯ '],
+  'ollama-chat': ['>>> /show info', '  Model', '    architecture        llama', '>>> '],
+  'llama-cli': ['available commands:', '  /regen    regenerate the last response', '> '],
+  'ai-shell': ['$ ollama list', 'NAME           ID              SIZE', 'hermes3:8b     123456789abc    4.7 GB', '$ '],
   windows: ['PS C:\\Users\\svc-admin> Get-Service Spooler,MSSQLSERVER', 'Running  Spooler            Print Spooler', 'Stopped  MSSQLSERVER        SQL Server (MSSQLSERVER)', 'PS C:\\Users\\svc-admin>'],
 };
 samples['active-directory'] = samples.windows;

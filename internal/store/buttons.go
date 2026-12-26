@@ -499,5 +499,6 @@ func BuiltinBars() []model.ButtonBar {
 				b("Unlock…", `Unlock-ADAccount {{?User}}\r`, cChange, ""),
 			),
 		),
+		harnesses(),
 	)
 }
