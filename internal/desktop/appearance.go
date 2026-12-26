@@ -4,13 +4,16 @@ import (
 	"embed"
 	"encoding/json"
 	"image"
+	"image/color"
 	"io/fs"
+	"math"
 	"strings"
 	"sync"
 
 	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/font/opentype"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/text"
@@ -21,6 +24,50 @@ import (
 //
 //go:embed icons.json themes.json fonts/*/*.woff
 var assets embed.FS
+
+// Reuse one tile of Faceplate perforations across keypresses and cursor
+// blinks. Only a theme or scale change needs a new texture.
+type dotTexture struct {
+	image paint.ImageOp
+	step  int
+	color ink
+}
+
+func (c canvas) drawDots(col ink) {
+	step := max(2, c.p(8))
+	size := step * 32
+	if c.dots.step != step || c.dots.color != col {
+		tile := image.NewRGBA(image.Rect(0, 0, size, size))
+		r := float64(step) / 8
+		for y := range step {
+			for x := range step {
+				dist := math.Hypot(float64(2*x+1-step)/2, float64(2*y+1-step)/2)
+				opacity := min(1, max(0, r+.5-dist))
+				if opacity == 0 {
+					continue
+				}
+				dot := col
+				dot.A = uint8(float64(col.A) * opacity)
+				pixel := color.RGBAModel.Convert(dot).(color.RGBA)
+				for j := y; j < size; j += step {
+					for i := x; i < size; i += step {
+						tile.SetRGBA(i, j, pixel)
+					}
+				}
+			}
+		}
+		c.dots = dotTexture{paint.NewImageOp(tile), step, col}
+	}
+	bounds := c.gtx.Constraints.Max
+	for y := 0; y < bounds.Y; y += size {
+		for x := 0; x < bounds.X; x += size {
+			move := op.Offset(image.Pt(x, y)).Push(c.gtx.Ops)
+			c.dots.image.Add(c.gtx.Ops)
+			paint.PaintOp{}.Add(c.gtx.Ops)
+			move.Pop()
+		}
+	}
+}
 
 type surface struct{ top, bottom ink }
 type schemeColors struct {
@@ -211,9 +258,26 @@ func (c canvas) gradient(x, y, w, h, r int, s surface) {
 func (c canvas) plate(x, y, w, h int, s surface, focus bool) {
 	r := c.radius
 	if focus {
+		// Clip the glow to the exposed edges. The opaque tile hides the
+		// entire center, especially on a maximized terminal.
+		ops := c.gtx.Ops
+		glow := op.Record(ops)
 		for i := 12; i > 0; i-- {
 			c.box(x-i, y-i, w+2*i, h+2*i, r+i, ink{R: c.accent.R, G: c.accent.G, B: c.accent.B, A: 3})
 		}
+		draw := glow.Stop()
+		border := func(x1, y1, x2, y2 int) {
+			if x2 <= x1 || y2 <= y1 {
+				return
+			}
+			defer clip.Rect(image.Rect(c.p(x1), c.p(y1), c.p(x2), c.p(y2))).Push(ops).Pop()
+			draw.Add(ops)
+		}
+		corner := min(r, h/2)
+		border(x-12, y-12, x+w+12, y+corner)
+		border(x-12, y+h-corner, x+w+12, y+h+12)
+		border(x-12, y+corner, x, y+h-corner)
+		border(x+w, y+corner, x+w+12, y+h-corner)
 		c.box(x-1, y-1, w+2, h+2, r+1, c.ring)
 	} else {
 		c.box(x-1, y, w+2, h+3, r+2, ink{A: 90})

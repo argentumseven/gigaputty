@@ -38,6 +38,7 @@ type UI struct {
 	queue []func()
 	done  chan struct{}
 	theme *material.Theme
+	dots  dotTexture
 	palette
 	buttons                           map[string]*hit
 	custom                            []customTheme
@@ -484,6 +485,10 @@ func (u *UI) Layout(gtx layout.Context) {
 	u.frame++
 	u.tip = ""
 	u.drain()
+	if t := u.current(); t != nil && t.awaitEcho && t.outputChanged {
+		t.awaitEcho, t.outputChanged = false, false
+		t.prepareHighlight()
+	}
 	u.clipboard(gtx)
 	u.shortcuts(gtx)
 	c := canvas{u, gtx}

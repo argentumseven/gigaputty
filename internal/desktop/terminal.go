@@ -37,7 +37,8 @@ type tab struct {
 	selected, selecting             bool
 	from, to                        image.Point
 	scroll                          float32
-	lastClick                       time.Time
+	lastClick, blinkStart           time.Time
+	awaitEcho, outputChanged        bool
 	lastPoint                       image.Point
 	bar                             string
 	page                            int
@@ -64,6 +65,9 @@ func (t *tab) stop() {
 
 func (t *tab) reset(info app.TabInfo) {
 	t.stop()
+	t.scheme = nil
+	t.awaitEcho, t.outputChanged = false, false
+	t.blinkStart = time.Time{}
 	v := cvt.NewEmulator(max(2, t.cols), max(2, t.rows))
 	t.vt = v
 	t.bracket, t.mouse, t.selected = false, false, false
@@ -142,6 +146,7 @@ func (t *tab) output(b []byte) {
 		b = []byte(strings.ReplaceAll(string(b), "\n", "\r\n"))
 	}
 	t.vt.Write(b)
+	t.outputChanged = true
 }
 
 func (t *tab) start() {
@@ -228,6 +233,9 @@ func (t *tab) special(k key.Event) {
 			return
 		}
 	}
+	// A modifier key, or a printable key awaiting its EditEvent, has
+	// not sent anything. In particular Ctrl+Shift must not cancel a copy.
+	t.typed()
 	if k.Modifiers == 0 {
 		if code == cvt.KeyEnter {
 			switch t.info.Terminal.EnterSends {
@@ -270,6 +278,7 @@ func (t *tab) keys(gtx layout.Context) {
 		switch e := ev.(type) {
 		case key.FocusEvent:
 			if e.Focus {
+				t.blinkStart = time.Time{}
 				t.vt.Focus()
 			} else {
 				t.vt.Blur()
@@ -311,14 +320,35 @@ func (t *tab) keys(gtx layout.Context) {
 				continue
 			}
 			for _, to := range u.targets(t, false) {
-				to.typed()
 				to.special(e)
 			}
 		}
 	}
 }
 
-func (t *tab) typed() { t.selected = false; t.vt.SetScrollOffset(0) }
+func (t *tab) typed() {
+	t.selected = false
+	t.awaitEcho, t.outputChanged = true, false
+	t.vt.SetScrollOffset(0)
+	t.blinkStart = time.Time{}
+}
+
+const blinkInterval = 550 * time.Millisecond
+
+// Start a full visible period on focus or input, regardless of the wall
+// clock phase. A continuous run of keystrokes keeps the cursor visible.
+func (t *tab) cursorPhase(now time.Time) (visible bool, next time.Time) {
+	if t.blinkStart.IsZero() || now.Before(t.blinkStart) {
+		t.blinkStart = now
+	}
+	elapsed := now.Sub(t.blinkStart)
+	return elapsed/blinkInterval%2 == 0, now.Add(blinkInterval - elapsed%blinkInterval)
+}
+
+func allowHighlight(style uv.Style, overANSI bool) bool {
+	return overANSI || (style.Fg == nil && style.Bg == nil && style.Underline == 0 && style.Attrs&(uv.AttrReverse|uv.AttrBold) == 0)
+}
+
 func (t *tab) pointers(gtx layout.Context, index, cw, ch int) {
 	u := t.ui
 	for {
@@ -484,11 +514,12 @@ func (c canvas) terminal(t *tab, index int) {
 	}
 	v := t.vt
 	pos := v.CursorPosition()
+	t.scheme.begin(rows, cols, v.ScrollOffset(), v.IsAltScreen())
 	showCursor := c.current() == t && c.top() == nil && g.Focused(t) && t.online() && !v.CursorHidden() && v.ScrollOffset() == 0
 	if showCursor && t.info.Terminal.CursorBlink == "on" {
-		now := g.Now
-		showCursor = now.UnixMilli()/550%2 == 0
-		g.Execute(op.InvalidateCmd{At: now.Truncate(550 * time.Millisecond).Add(550 * time.Millisecond)})
+		var next time.Time
+		showCursor, next = t.cursorPhase(g.Now)
+		g.Execute(op.InvalidateCmd{At: next})
 	}
 	lo, hi := t.from, t.to
 	if lo.Y > hi.Y || lo.Y == hi.Y && lo.X > hi.X {
@@ -518,7 +549,7 @@ func (c canvas) terminal(t *tab, index int) {
 			line = append(line, glyph{x, cell.Width, s, cell.Style})
 			raw.WriteString(s)
 		}
-		spans := t.scheme.lookup(strings.TrimRight(raw.String(), " "))
+		spans := t.scheme.lookup(r, strings.TrimRight(raw.String(), " "), row == pos.Y && v.ScrollOffset() == 0)
 		start, end, idx, offset := 0, 0, 0, 0
 		var style face
 		var text strings.Builder
@@ -540,7 +571,7 @@ func (c canvas) terminal(t *tab, index int) {
 			for idx < len(spans) && offset >= spans[idx].end {
 				idx++
 			}
-			if idx < len(spans) && spans[idx].start <= offset && (s.Fg == nil || c.state.Settings.OverANSI) {
+			if idx < len(spans) && spans[idx].start <= offset && allowHighlight(s, c.state.Settings.OverANSI) {
 				spans[idx].apply(&f)
 			}
 			offset += len(cell.content)
@@ -568,6 +599,7 @@ func (c canvas) terminal(t *tab, index int) {
 		}
 		flush()
 	}
+	t.scheme.run(false)
 	if showCursor && t.info.Terminal.CursorStyle != "block" {
 		x, y := pos.X*cw, pos.Y*ch
 		rect := image.Rect(x, y, x+max(2, c.p(1)), y+ch)

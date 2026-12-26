@@ -24,7 +24,7 @@ import (
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
-func window(t *testing.T) *UI {
+func window(t testing.TB) *UI {
 	t.Helper()
 	u := New(func() {})
 	a, err := app.New(u, app.Options{Dir: t.TempDir()})
@@ -36,7 +36,7 @@ func window(t *testing.T) *UI {
 	return u
 }
 
-func waitFor(t *testing.T, u *UI, ready func() bool) {
+func waitFor(t testing.TB, u *UI, ready func() bool) {
 	t.Helper()
 	end := time.Now().Add(12 * time.Second)
 	for time.Now().Before(end) {

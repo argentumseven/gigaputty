@@ -14,7 +14,6 @@ import (
 func (c canvas) draw() {
 	w, h := c.width(), c.height()
 	c.box(0, 0, w, h, 0, c.backdrop)
-	// Only the gutters expose the perforations of the metal faceplate.
 	side := min(c.sideWidth, w/3)
 	if c.hideSide {
 		side = 16
@@ -37,14 +36,7 @@ func (c canvas) draw() {
 			c.box(0, i, w, 1, 0, texture)
 		}
 	case "dots":
-		col := blend(c.backdrop, c.fg, .09)
-		for y := 4; y < h; y += 8 {
-			for x := 4; x < w; x += 8 {
-				if y < 8 || y > 55 && y < top || y > h-45 && y < h-8 || y > h-8 || x < 8 || x > w-8 || y >= top && y < h-45 && (x >= left-8 && x < left || x >= right && x < right+8 || y >= bottom && y < bottom+8) {
-					c.dot(x, y, 1, col)
-				}
-			}
-		}
+		c.drawDots(blend(c.backdrop, c.fg, .09))
 	}
 	c.plate(8, 8, w-16, 47, c.bar, false)
 	c.area(8, 8, w-16, 47, func(c canvas) { c.topbar() })
