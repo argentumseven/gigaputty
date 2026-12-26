@@ -1,7 +1,42 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { api, type Preview } from './api';
 import { refreshThemes, toast } from './state';
 import { Btn, Field, Switch, Text } from './ui';
+
+const pageSize = 100;
+
+/** Filtering only affects the review, never which changes are applied. */
+export function ReviewList({ rows, conflicts = false }: { rows: string[]; conflicts?: boolean }) {
+  const [query, search] = useState('');
+  const [page, turn] = useState(0);
+  const label = conflicts ? 'Conflicts' : 'Changes';
+  const matches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q ? rows.filter((text) => text.toLowerCase().includes(q)) : rows;
+  }, [rows, query]);
+  const offset = page * pageSize;
+  const end = Math.min(offset + pageSize, matches.length);
+  if (!rows.length) return conflicts ? null : <span>No changes to apply.</span>;
+  return <>
+    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+      <strong className={conflicts ? 'warn' : undefined}>{label} ({rows.length})</strong>
+      {rows.length > 10 && <Text type="search" label={'Search ' + label.toLowerCase()} placeholder="Search this list"
+        style={{ flex: 1, minWidth: 120 }} value={query} onChange={(q) => { search(q); turn(0); }} />}
+      {matches.length > pageSize && <>
+        <Btn label={'Previous page of ' + label.toLowerCase()} disabled={!page} onClick={() => turn(page - 1)}>Previous</Btn>
+        <Btn label={'Next page of ' + label.toLowerCase()} disabled={end === matches.length} onClick={() => turn(page + 1)}>Next</Btn>
+      </>}
+    </div>
+    {(matches.length > pageSize || query) && <span role="status" className="g">
+      {matches.length ? (offset + 1) + '–' + end + ' of ' + matches.length : 'No matches'}
+      {query && !conflicts && ' · Search does not change what will be applied.'}
+    </span>}
+    {!!matches.length && <div key={page + query} role="list" aria-label={label} className={'list' + (conflicts ? ' warn' : '')}
+      style={{ maxHeight: conflicts ? 125 : 215, overflowY: 'auto', overflowWrap: 'anywhere' }}>
+      {matches.slice(offset, end).map((text, i) => <div role="listitem" key={i}>{text}</div>)}
+    </div>}
+  </>;
+}
 
 export function Exchange() {
   const [pass, setPass] = useState('');
@@ -14,7 +49,7 @@ export function Exchange() {
   const [applied, done] = useState(false);
   const [problem, fail] = useState('');
   const reset = () => {
-    setPass(''); confirm(''); review(undefined); done(false); show(''); fail('');
+    setPass(''); confirm(''); include(false); review(undefined); done(false); show(''); fail('');
   };
   async function choose() {
     wait(true); fail('');
@@ -44,7 +79,7 @@ export function Exchange() {
     <span>Exchange a snapshot through a local or shared folder. Each import or export runs once. The app never watches the folder.</span>
     {!preview ? <>
       <div style={{ display: 'flex', gap: 8 }}>
-        {[false, true].map((w) => <Btn key={String(w)} disabled={busy} pri={writing === w} onClick={() => { reset(); direction(w); include(false); }}>{w ? 'Export' : 'Import'}</Btn>)}
+        {[false, true].map((w) => <Btn key={String(w)} disabled={busy} pri={writing === w} onClick={() => { reset(); direction(w); }}>{w ? 'Export' : 'Import'}</Btn>)}
       </div>
       <span>Includes network and serial profiles, folders, custom themes, highlighting sets, button bars, appearance and font size. Local programs, jump and proxy profiles, keys, credentials, login steps, notes, logs and histories stay here.</span>
       <Switch on={commands} onChange={include}>Include send macros on custom buttons</Switch>
@@ -56,16 +91,12 @@ export function Exchange() {
     </> : <>
       <strong>{applied ? 'Applied' : 'Review changes'}</strong>
       <span style={{ overflowWrap: 'anywhere' }}>{file}</span>
-      {!!preview.conflicts?.length && <div className="warn" style={{ maxHeight: 125, overflowY: 'auto' }}>{preview.conflicts.map((text, i) => <div key={i}>{text}</div>)}</div>}
-      <div className="list" style={{ maxHeight: 215, overflowY: 'auto' }}>
-        {(preview.items ?? []).slice(0, 200).map((text, i) => <div key={i}>{text}</div>)}
-        {(preview.items?.length ?? 0) > 200 && <span>Showing 200 of {preview.items?.length} changes.</span>}
-        {!preview.items?.length && <span>No changes to apply.</span>}
-      </div>
-      <span className="g">Undo is available here for ten minutes from preview, until the vault locks or another preview is opened. Files changed since preview are protected.</span>
+      <ReviewList rows={preview.conflicts ?? []} conflicts />
+      <ReviewList rows={preview.items ?? []} />
+      <span className="g">Stay on this page to undo. Undo expires ten minutes after preview or when the vault locks. A changed file can require a fresh preview.</span>
       <div style={{ display: 'flex', gap: 8 }}>
         <Btn disabled={busy} onClick={reset}>{applied ? 'Finish' : 'Cancel'}</Btn>
-        <Btn pri disabled={busy || !preview.items?.length} onClick={() => void apply()}>{applied ? 'Undo' : writing ? 'Write encrypted snapshot' : 'Apply import'}</Btn>
+        <Btn pri disabled={busy || !preview.items?.length} onClick={() => void apply()}>{applied ? 'Undo' : writing ? 'Write encrypted snapshot' : 'Apply all changes'}</Btn>
       </div>
     </>}
     {busy && <span role="status">Working…</span>}

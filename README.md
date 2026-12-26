@@ -175,6 +175,8 @@ Use a private working directory and appropriate Windows ACLs.
    Enter and repeat a strong file passphrase, choose a local or shared
    `.gpsync` file, review and write it. Existing snapshots require the same
    passphrase. On the other computer, select Import, review and apply.
+   For large lists use Search, Previous and Next to inspect changes and
+   conflicts. Search only filters the view. Apply includes all changes.
    No account, file watcher or hosted service is involved.
 
 Snapshots use Argon2id and authenticated XChaCha20-Poly1305 via the existing
@@ -189,8 +191,8 @@ Use only trusted snapshots.
 Import adds definitions and keeps existing IDs when they conflict. It can
 update display preferences. There is no automatic deletion or two-way merge.
 An intervening file change can require a fresh preview. Undo is available
-from the review page for ten minutes from preview, until another preview,
-vault lock or exit. Rollback checks the affected files and refuses to overwrite
+while you stay on the review page, for up to ten minutes from preview. A new
+preview, vault lock or exit also ends that opportunity. Rollback checks the affected files and refuses to overwrite
 newer changes. Individual file replacements are atomic. A machine failure
 between files can require restoring a backup. Keep a separate backup before
 bulk imports.
