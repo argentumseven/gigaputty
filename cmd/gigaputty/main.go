@@ -23,8 +23,12 @@ import (
 
 	gigaputty "github.com/argentumseven/gigaputty"
 	"github.com/argentumseven/gigaputty/internal/app"
+	"github.com/argentumseven/gigaputty/internal/store"
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
+
+// Set by internal/pack. Development builds can still use system libraries.
+var bundled string
 
 // window is the desktop window around the application.
 type window struct {
@@ -68,17 +72,30 @@ func (w *window) SaveFile(title, name string) (string, error) {
 func (w *window) OpenURL(url string)         { runtime.BrowserOpenURL(w.ctx, url) }
 func (w *window) Clipboard() (string, error) { return runtime.ClipboardGetText(w.ctx) }
 
-// configDir prefers a folder next to the program, for a portable copy on a
-// USB stick, to the user's configuration directory.
-func configDir() (string, error) {
-	if exe, err := os.Executable(); err == nil {
-		d := filepath.Join(filepath.Dir(exe), "gigaputty-data")
-		if i, err := os.Stat(d); err == nil && i.IsDir() {
-			return d, nil
+// Resolve relative overrides before any platform-specific setup.
+func profile(dir string) (string, error) {
+	var err error
+	if dir == "" {
+		dir, err = store.DefaultDir()
+	} else {
+		dir, err = filepath.Abs(dir)
+	}
+	if err != nil {
+		return "", err
+	}
+	if err = os.MkdirAll(dir, 0o700); err == nil {
+		var probe *os.File
+		if probe, err = os.CreateTemp(dir, ".write-test-*"); err == nil {
+			err = probe.Close()
+			if removeErr := os.Remove(probe.Name()); err == nil {
+				err = removeErr
+			}
 		}
 	}
-	d, err := os.UserConfigDir()
-	return filepath.Join(d, "GigaPuTTY"), err
+	if err != nil {
+		return "", fmt.Errorf("cannot write the portable profile in %s. Unpack the whole folder in a writable location or set GIGAPUTTY_HOME. %w", dir, err)
+	}
+	return dir, nil
 }
 
 func main() {
@@ -97,12 +114,13 @@ func main() {
 }
 
 func run(dir string) error {
-	if dir == "" {
-		d, err := configDir()
-		if err != nil {
-			return err
-		}
-		dir = d
+	dir, err := profile(dir)
+	if err != nil {
+		return err
+	}
+	view := app.ViewFolder(dir)
+	if err := prepareRuntime(view); err != nil {
+		return err
 	}
 	files, err := fs.Sub(gigaputty.Assets, "frontend/dist")
 	if err != nil {
@@ -145,7 +163,7 @@ func run(dir string) error {
 		OnShutdown:         func(context.Context) { a.Shutdown() },
 		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: "gigaputty-" + dir, OnSecondInstanceLaunch: func(options.SecondInstanceData) { <-w.ready; runtime.WindowUnminimise(w.ctx); runtime.Show(w.ctx) }},
 		Windows: &windows.Options{WebviewBrowserPath: ownView(), Messages: &windows.Messages{Error: "GigaPuTTY cannot start", ContactAdmin: noView, Webview2NotInstalled: noView, InvalidFixedWebview2: noView,
-			WebView2ProcessCrash: "The web view has crashed. Start GigaPuTTY again."}, WebviewUserDataPath: app.ViewFolder(dir), IsZoomControlEnabled: false, DisablePinchZoom: true, DLLSearchPaths: windows.DLLSearchSystem32},
+			WebView2ProcessCrash: "The web view has crashed. Start GigaPuTTY again."}, WebviewUserDataPath: view, IsZoomControlEnabled: false, DisablePinchZoom: true, DLLSearchPaths: windows.DLLSearchSystem32},
 		Mac:   &mac.Options{About: &mac.AboutInfo{Title: "GigaPuTTY", Message: "Version " + app.Version}},
 		Linux: &linux.Options{ProgramName: "gigaputty"},
 	})
