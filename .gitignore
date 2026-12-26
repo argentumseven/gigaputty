@@ -9,3 +9,6 @@ node_modules/
 /frontend/test-results/
 /frontend/playwright-report/
 gigaputty-data/
+
+# Icon and version of the Windows program, made for each build.
+/cmd/gigaputty/*.syso
