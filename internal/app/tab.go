@@ -561,10 +561,12 @@ func (t *Tab) connect(tries, expected int) {
 	}
 	if err != nil {
 		t.state, t.status, t.err = "closed", "", err.Error()
-		if errors.Is(err, transport.ErrCanceled) || ctx.Err() != nil {
-			t.err = "Canceled"
+		stopped := errors.Is(err, transport.ErrCanceled) || ctx.Err() != nil
+		if stopped {
+			// That was a decision and no fault.
+			t.status, t.err = "Canceled", ""
 		}
-		again := t.session.AutoReconnect && tries > 0 && ctx.Err() == nil
+		again := t.session.AutoReconnect && tries > 0 && !stopped
 		t.mu.Unlock()
 		cancel()
 		t.emit()

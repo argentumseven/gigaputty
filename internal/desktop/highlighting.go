@@ -562,7 +562,7 @@ func (e *ruleEditor) draw(c canvas, d *dialog) {
 	}
 	mid := (bottom - top - gap) * 56 / 100
 	if collection {
-		mid = min(mid, 150+40*len(s.Include))
+		mid = min(mid, 188+36*len(s.Include))
 	}
 	c.plate(left, top, right-left, mid, c.side, false)
 	c.area(left, top, right-left, mid, func(c canvas) { e.list(c, s, collection) })
@@ -731,19 +731,22 @@ func (e *ruleEditor) list(c canvas, s *keywords.Set, collection bool) {
 			names = append(names, n)
 		}
 	}
+	if count[e.topic] == 0 {
+		e.topic = "" // its last rule is gone
+	}
 	type item struct {
 		key, name string
 		n         int
 		set       string
 	}
 	items := []item{{"", "All rules", len(s.Rules), ""}}
-	for _, n := range names {
-		items = append(items, item{n, n, count[n], ""})
-	}
 	for _, i := range s.Include {
 		if x := u.set1(i.ID); x != nil {
-			items = append(items, item{name: "and " + x.Name, set: i.ID})
+			items = append(items, item{name: "and " + x.Name, n: u.countRules(i.ID, keywords.MaxLevel, 1), set: i.ID})
 		}
+	}
+	for _, n := range names {
+		items = append(items, item{n, n, count[n], ""})
 	}
 	c.list(e.k.scroll("topics:"+s.ID), 0, 48, topics, c.height()-49, len(items), func(c canvas, i int) int {
 		c.reach = true
@@ -763,11 +766,10 @@ func (e *ruleEditor) list(c canvas, s *keywords.Set, collection bool) {
 		fg := c.fg
 		if it.set != "" {
 			fg = c.sub
-		} else {
-			n := digits(it.n)
-			tw := c.textW(n)
-			c.text(topics-14-tw, 2, tw+2, 27, c.sub, n)
 		}
+		n := digits(it.n)
+		tw := c.textW(n)
+		c.text(topics-14-tw, 2, tw+2, 27, c.sub, n)
 		c.text(14, 2, topics-50, 27, fg, it.name)
 		return 29
 	})
@@ -921,7 +923,7 @@ func (e *ruleEditor) collection(c canvas, s *keywords.Set) {
 					if on {
 						bg, fg, text = c.active, c.fg, digits(u.countRules(inc.ID, n+1, max(1, inc.From)))
 						if n+1 <= e.step {
-							bg, fg = c.accent, c.onAccent
+							bg, fg = c.accent, legibleOn(c.onAccent, c.accent, firstInk(brightness(c.accent) > .5, rgb(0x14161a), rgb(0xffffff)))
 						}
 					}
 					c.outline(n*59, 5, 56, 26, 5, bg, c.border)

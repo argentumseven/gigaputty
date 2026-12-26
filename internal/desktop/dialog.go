@@ -210,7 +210,7 @@ func (u *UI) confirm(title, text, accept string, fn func()) *dialog {
 
 // confirmDanger is for what cannot be taken back.
 func (u *UI) confirmDanger(title, text, accept string, fn func()) *dialog {
-	d := u.confirm(title, text, accept, fn)
+	d := u.confirm(title, first(text, "This cannot be undone."), accept, fn)
 	d.danger = true
 	if accept == "Discard" {
 		d.no = "Keep editing"

@@ -765,7 +765,7 @@ func (c canvas) check(id string, x, y int, on bool, fn func()) {
 	}
 	if on {
 		c.box(x, y, 15, 15, 4, c.accent)
-		c.icon("check", x+2, y+2, 11, c.onAccent)
+		c.icon("check", x+2, y+2, 11, legibleOn(c.onAccent, c.accent, firstInk(brightness(c.accent) > .5, rgb(0x14161a), rgb(0xffffff))))
 		return
 	}
 	c.outline(x, y, 15, 15, 4, c.base, edge)
