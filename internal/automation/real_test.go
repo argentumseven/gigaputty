@@ -70,7 +70,6 @@ func TestRealAnsible(t *testing.T) {
 	if tool == "" {
 		t.Skip("GP_ANSIBLE is not set")
 	}
-	t.Setenv("PATH", filepath.Dir(tool)+":"+os.Getenv("PATH"))
 	dir := t.TempDir()
 	write(t, dir, map[string]string{"hosts.ini": "[core]\ncore-01 ansible_connection=local\ncore-02 ansible_connection=local\n", "ansible.cfg": "[defaults]\nstdout_callback=minimal\ndisplay_ok_hosts=no\n",
 		"site.yml": `- name: Core
@@ -92,7 +91,8 @@ func TestRealAnsible(t *testing.T) {
       ansible.builtin.fail: {msg: "no such vlan"}
       when: inventory_hostname == 'core-02'
 `})
-	p := &Playbooks{Run: here(t, nil), Dir: dir, Inventory: "hosts.ini"}
+	// A login shell can reset PATH. Use the configured executable like the app.
+	p := &Playbooks{Run: here(t, nil), Dir: dir, Inventory: "hosts.ini", Tool: tool}
 	var l log
 	var rep *Report
 	w := l.watch()
