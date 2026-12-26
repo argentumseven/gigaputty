@@ -25,7 +25,7 @@ and their limits.
 - Press **Alt+Q** to focus quick connect. Enter `ops@switch:2222` or
   `ssh://ops@[2001:db8::1]:22`. Use the arrows and Enter to open a result.
   Enter passwords only at a credential prompt.
-- **Alt+X** searches the palette for commands, saved sessions, snippets and
+- **Alt+X** searches the palette for commands, button bars, sessions, snippets and
   workspaces. **Alt+A** opens another connection. A duplicate of a private
   tab stays private and may ask for credentials again.
 - Under **Settings → Layout and tools**, choose Network equipment, Server
@@ -49,6 +49,35 @@ and their limits.
 
 The [workflow notes](docs/workflows.md) describe the equipment and server
 layouts, connection reuse and the public references used for this review.
+
+## Self-hosted AI controls
+
+Open a local shell or SSH to a host you manage. Press **Alt+X** and search for
+a button bar by name, or use the bar menu under **Self-hosted AI**. Pick the
+program at the prompt. For example, a Hermes model running in `ollama run`
+takes the **Ollama chat** buttons. **Hermes Agent** has its own commands.
+
+| At this prompt | Choose this bar | Examples |
+| --- | --- | --- |
+| Shell | **AI tools (shell)** | List installed or loaded models in Ollama or LM Studio. Prepare `hermes`, `ollama run` or `llama-cli -m` |
+| `hermes` | **Hermes Agent** | Check status or context, choose a model, browse sessions, inspect tools and skills |
+| `ollama run` | **Ollama chat** | Inspect model settings, load a model, adjust parameters, toggle generation statistics |
+| `llama-cli` | **llama.cpp chat** | Regenerate a reply, interrupt generation, add a file on that host or clear the conversation |
+
+Start with an empty input line. A **pencil** types the command without Enter.
+Complete or review it in the terminal, then press Enter yourself. **Interrupt**
+sends Ctrl+C immediately and can exit an idle CLI. Hover for the exact keys.
+The supplied controls are disabled while that terminal is broadcasting.
+
+Changing bars sends nothing. Pin a bar in the menu for a dedicated saved
+session. Choose **Fits the device** to go back to the usual device controls.
+GigaPuTTY leaves output formatting to the CLI and your existing terminal rules.
+It does not add a model service or forward terminal output to a provider.
+
+Use an installed model and check your CLI’s own provider, tool, logging and
+download settings. Ollama can fetch a missing model. A program may keep
+history even when the GigaPuTTY tab is private. Commands vary by version.
+See the [verification notes](docs/verification.md) for tested behavior.
 
 ## Install
 

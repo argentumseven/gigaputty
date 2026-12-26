@@ -2,8 +2,10 @@
 
 The results below describe local development checks. A cross-compile checks
 types, platform APIs and linking for the named packages. It cannot exercise
-the OS, WebView, serial driver or physical cable. No physical equipment was
-verified in this pass.
+the OS, WebView, serial driver or physical cable. The maintainer reports hands-on testing with Cisco and
+Juniper equipment. Model numbers, firmware, connection types and individual
+results were not recorded here. The automated checks below used simulations
+for those devices.
 
 | Platform or workflow | Evidence | Still to verify |
 | --- | --- | --- |
@@ -13,9 +15,15 @@ verified in this pass.
 | Serial consoles | Linux pseudo-terminal with real termios RTS/CTS flag readback. Windows DCB and Darwin termios paths compiled | Physical CTS pause and resume, RTS, DTR, break, XON/XOFF, adapter removal and reattachment on each OS |
 | Switches, routers and terminal servers | Simulated slow consoles, line loss, delayed or absent echo, wrapping, prompts, paging and rejection. Imported profiles and login commands use fixtures | Real IOS, Junos, VRP, other CLIs and boot loaders. Verify prompts, line editing and pacing per device |
 | SSH, certificates and security keys | Loopback SSH, test certificates, software security key, PuTTYgen 0.83 key file interoperability | Physical FIDO2 and PIV keys, external X.509 SSH daemon, PuTTY peer and privileged telnet daemon tests |
+| Self-hosted CLI controls | Chromium, the development bridge and a real Bash PTY verified button input, partial commands and broadcast blocking. Linux llama-cli b13717 loaded a synthetic GGUF and handled file input, regeneration, clear and exit through the UI | Real Hermes Agent, Ollama and LM Studio installations, other llama.cpp versions, audio and vision models, terminal redraw during generation and model quality |
 | Automation | Terraform 1.12.2 using local built-in resources, Ansible Core 2.18.20 with two local inventory aliases, simulated runners and HTTP responses | Real controllers, provider accounts, remote filesystem permissions and cleanup after network loss |
 | Files and storage | Temporary profiles, test credential stores, locked vault, rollback, stale writes, damaged files, sync preview, conflict and undo | OS store failures on user machines, shared drive semantics, full disk and real power loss between files |
 | Scale | Synthetic 4,000-row refresh with 200 tab objects and 3,000-row inventory edits. Mixed sizes and concurrent xterm parsers | Interactive latency on target machines, sustained input from real equipment and hundreds of live network peers |
+
+The command references are the [Hermes Agent registry](https://github.com/NousResearch/hermes-agent/blob/main/hermes_cli/commands.py),
+[Ollama interactive commands](https://github.com/ollama/ollama/blob/main/cmd/interactive.go),
+[llama.cpp CLI](https://github.com/ggml-org/llama.cpp/blob/b13717/tools/cli/cli-context.cpp)
+and [LM Studio CLI guide](https://github.com/lmstudio-ai/lms/blob/main/README.md).
 
 ## Repeat the checks
 
@@ -43,6 +51,14 @@ npm ci --prefix test/window --ignore-scripts --no-audit --no-fund
 go build -o "$build/devserver" ./cmd/devserver
 node test/window/linux.mjs "$build/devserver"
 ```
+
+The Linux window test uses a local read loop for CLI buttons by default.
+To include the real llama.cpp check, set `GP_LLAMA_CLI` and `GP_LLAMA_GGUF`
+to absolute paths for a compatible executable and a small local text model
+before running the Node command. The test uses CPU inference in offline mode,
+a temporary file and a one-token generation limit. It expects the b13717
+English CLI messages. The development run used a tiny, single-layer model
+with zero weights to test the controls.
 
 Optional tests read absolute paths from `GP_PUTTYGEN`, `GP_TERRAFORM` and
 `GP_ANSIBLE` (the ansible-playbook executable). Terraform and Ansible execute
