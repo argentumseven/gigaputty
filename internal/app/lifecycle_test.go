@@ -122,3 +122,23 @@ func TestPurgeSiblingTabs(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoverOwnPlan(t *testing.T) {
+	a, _ := open(t)
+	root := t.TempDir()
+	rel := ".terraform/gigaputty/plan-ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	file := filepath.Join(root, rel)
+	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.trackPlan(root)(rel, true); err != nil {
+		t.Fatal(err)
+	}
+	a.recoverPlans()
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatal("crash left plan behind")
+	}
+}

@@ -770,7 +770,7 @@ func TestConfigurations(t *testing.T) {
 [ "$1" = version ] && { echo "Terraform v1.9.5"; exit; }
 case "$2" in
 plan) case $d in lab) echo "No changes."; exit 0;; new) echo 'Error: Inconsistent dependency lock file. Please run "terraform init"'; exit 1;; esac
-  echo plan > $d/.terraform/gigaputty/plan; echo "Plan: 1 to add, 0 to change, 2 to destroy."; exit 2;;
+  for arg in "$@"; do case "$arg" in -out=*) echo plan > "$d/${arg#-out=}";; esac; done; echo "Plan: 1 to add, 0 to change, 2 to destroy."; exit 2;;
 show) echo '{"resource_changes": [{"change": {"actions": ["create"]}}, {"change": {"actions": ["delete"]}}, {"change": {"actions": ["delete"]}}, {"change": {"actions": ["no-op"]}}]}';;
 output) [ -f $d/done ] && echo '{"web_ips": {"sensitive": false, "value": {"web1": "10.0.0.1", "n": 3}}}' || echo '{}';;
 apply) cat $d/$5 && touch $d/done && echo "Apply complete!";;
@@ -812,7 +812,7 @@ esac`})
 	if r, err := c.Apply(t.Context(), "prod", p.Run, l.watch()); err != nil || r.Text != "Applied" || l.text != "plan\nApply complete!\n" {
 		t.Error(r, err, l.text)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "prod", planFile)); err == nil {
+	if _, err := os.Stat(filepath.Join(dir, "prod", planFile+p.Run)); err == nil {
 		t.Error("the plan is still there")
 	}
 	if _, err := c.Apply(t.Context(), "prod", p.Run, new(log).watch()); err == nil {
@@ -836,5 +836,52 @@ func TestTokensNeedEncryption(t *testing.T) {
 		if !ok && err != nil && !strings.Contains(err.Error(), "https://") {
 			t.Errorf("%s: the message does not say what to do: %v", address, err)
 		}
+	}
+}
+
+func TestPlanCancellationAndReplacement(t *testing.T) {
+	dir := t.TempDir()
+	sh := here(t, map[string]string{"terraform": `case "$2" in
+ plan) for arg in "$@"; do case "$arg" in -out=*) echo plan > "${arg#-out=}";; esac; done; exit 2;;
+ show) if test -f broken; then echo bad; else echo '{"resource_changes":[]}'; fi;;
+ output) echo '{}';;
+ esac`})
+	c := &Configurations{Run: sh, Dir: dir}
+	start := func() (Result, error) { return c.Start(t.Context(), ".", new(log).watch()) }
+	if _, err := start(); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := c.Plan(t.Context(), ".")
+	if _, err := start(); err != nil {
+		t.Fatal(err)
+	}
+	next, _ := c.Plan(t.Context(), ".")
+	if old.Run == next.Run || c.Discard(t.Context(), ".", old.Run) == nil {
+		t.Fatal("old plan was accepted")
+	}
+	if _, err := os.Stat(filepath.Join(dir, planFile+old.Run)); !os.IsNotExist(err) {
+		t.Fatal("superseded file remained")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "broken"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := start(); err == nil {
+		t.Fatal("unreadable plan accepted")
+	}
+	if files, err := os.ReadDir(filepath.Join(dir, planFolder)); err != nil || len(files) != 0 {
+		t.Fatal("failed plan was not removed", err)
+	}
+	c.operation.Lock()
+	if _, err := start(); err == nil {
+		t.Fatal("overlapping writer")
+	}
+	c.operation.Unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := c.Start(ctx, ".", new(log).watch()); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := c.Start(t.Context(), "../outside", new(log).watch()); err == nil {
+		t.Fatal("accepted parent directory")
 	}
 }

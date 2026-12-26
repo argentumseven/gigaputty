@@ -113,22 +113,30 @@ func (a *App) RunDetail(id, key, run string) (*automation.Detail, error) {
 // forgetPlans removes the files of plans that wait on this computer or another.
 // Nobody can apply them after the program has ended, and they have secrets in
 // them.
+func (a *App) retirePlans(id string) error {
+	a.links.mu.Lock()
+	c := a.links.plans[id]
+	delete(a.links.plans, id)
+	delete(a.links.open, id)
+	a.links.mu.Unlock()
+	if c == nil {
+		return nil
+	}
+	return c.Forget(quietly(a.ctx))
+}
+
 func (a *App) forgetPlans() {
 	a.links.mu.Lock()
-	var list []*automation.Configurations
-	for _, l := range a.links.open {
-		if c, ok := l.terraform.(*automation.Configurations); ok {
-			list = append(list, c)
-		}
+	var ids []string
+	for id := range a.links.plans {
+		ids = append(ids, id)
 	}
 	a.links.mu.Unlock()
-	ctx, cancel := context.WithTimeout(quietly(a.ctx), 3*time.Second)
-	defer cancel()
-	var wg sync.WaitGroup
-	for _, c := range list {
-		wg.Go(func() { c.Forget(ctx) })
+	for _, id := range ids {
+		if err := a.retirePlans(id); err != nil {
+			a.shell.Emit("notice", map[string]any{"text": err.Error()})
+		}
 	}
-	wg.Wait()
 }
 
 func (l *link) keeper() automation.Keeper {

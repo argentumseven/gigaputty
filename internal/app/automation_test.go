@@ -402,6 +402,7 @@ esac`})
 	if i, err := os.Stat(folder); err != nil || i.Mode().Perm() != 0o700 {
 		t.Error("others can read the plan", err)
 	}
+	a.VaultLock()
 	a.forgetPlans()
 	if l, err := os.ReadDir(folder); err != nil || len(l) != 0 {
 		t.Errorf("%v %v is left", err, l)

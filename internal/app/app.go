@@ -123,8 +123,8 @@ func New(shell Shell, o Options) (*App, error) {
 
 // Shutdown closes all connections.
 func (a *App) Shutdown() {
-	a.forgetPlans()
 	a.stop()
+	a.forgetPlans()
 	a.mu.Lock()
 	tabs := make([]*Tab, 0, len(a.tabs))
 	for _, t := range a.tabs {

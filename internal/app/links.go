@@ -39,6 +39,7 @@ type links struct {
 	tools   map[string]*transport.SSHClient
 	got     sync.Map
 
+	plans  map[string]*automation.Configurations // independent of authenticated links
 	runsMu sync.Mutex
 	runs   []*keptRun // the latest first
 
@@ -48,6 +49,8 @@ type links struct {
 
 func (a *App) startLinks() {
 	l := &a.links
+	l.plans = map[string]*automation.Configurations{}
+	a.recoverPlans()
 	l.open, l.health, l.logins = map[string]*link{}, map[string]Health{}, map[string]fetchedLogin{}
 	l.tried, l.trusted, l.tools = map[string]time.Time{}, map[string]time.Time{}, map[string]*transport.SSHClient{}
 	l.http = &http.Client{Transport: &http.Transport{
@@ -234,7 +237,15 @@ func (a *App) build(l *link, name string) error {
 			l.ansible = &automation.Playbooks{Run: run, Dir: l.Dir, Inventory: l.Inventory, Tool: l.Tool}
 			l.inventory = l.ansible
 		case model.ConnTerraform:
-			l.terraform = &automation.Configurations{Run: run, Dir: l.Dir, Tool: l.Tool}
+			c := a.links.plans[l.ID]
+			if c == nil {
+				c = &automation.Configurations{Run: run, Dir: l.Dir, Tool: l.Tool}
+				if l.On == "" {
+					c.Track = a.trackPlan(l.Dir)
+				}
+				a.links.plans[l.ID] = c
+			}
+			l.terraform = c
 			l.inventory = l.terraform
 		case model.ConnAWS:
 			l.inventory = &automation.AWS{HTTP: a.links.http, KeyID: l.Username, Secret: l.secret, Regions: automation.Regions(l.Regions), Run: run, Tool: l.Tool, Profile: l.Profile}
@@ -388,6 +399,11 @@ func (a *App) SaveConnection(c model.Connection, secret *string) (model.Connecti
 	a.configMu.Lock()
 	defer a.configMu.Unlock()
 	old, _ := a.connection(c.ID)
+	if old.Dir != c.Dir || old.On != c.On || old.URL != c.URL || old.Tool != c.Tool || old.Kind != c.Kind {
+		if err := a.retirePlans(c.ID); err != nil {
+			return c, err
+		}
+	}
 	if err := a.editSecrets(map[string]*string{secretKey(c.ID): secret}, nil, func() error { return a.store.SaveConnection(c) }); err != nil {
 		return c, err
 	}
@@ -422,6 +438,9 @@ func (a *App) DeleteConnection(id string) error {
 		if s.Source == id {
 			ids = append(ids, s.ID)
 		}
+	}
+	if err := a.retirePlans(id); err != nil {
+		return err
 	}
 	if err := a.removeSessions(ids, func() error { return a.store.DeleteConnection(id) }, secretKey(id)); err != nil {
 		return err

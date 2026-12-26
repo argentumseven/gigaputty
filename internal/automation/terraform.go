@@ -3,10 +3,12 @@ package automation
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -627,12 +629,17 @@ type Configurations struct {
 
 	mu    sync.Mutex
 	plans map[string]*Plan
+	// One operation owns the CLI directory until publication or cleanup.
+	operation sync.Mutex
+	retired   bool
+	leftovers map[string]bool
+	Track     func(file string, pending bool) error
 }
 
 // A plan has secret values in it, so its folder is only for its owner.
 const (
 	planFolder = ".terraform/gigaputty"
-	planFile   = planFolder + "/plan"
+	planFile   = planFolder + "/plan-"
 )
 
 func (c *Configurations) args(ws string, args ...string) []string {
@@ -681,6 +688,9 @@ func (c *Configurations) set(ws string, p *Plan) {
 }
 
 func (c *Configurations) Plan(ctx context.Context, ws string) (*Plan, error) {
+	if !validWorkspace(ws) {
+		return nil, errors.New("invalid workspace folder")
+	}
 	p := Plan{Text: "No plan yet"}
 	c.mu.Lock()
 	if x := c.plans[ws]; x != nil {
@@ -762,13 +772,80 @@ func (c *Configurations) stream(ctx context.Context, w Watch, ws, command string
 	return text, raw, err
 }
 
-func (c *Configurations) Start(ctx context.Context, ws string, w Watch) (Result, error) {
+func validWorkspace(ws string) bool { return fs.ValidPath(ws) && !strings.ContainsAny(ws, "\\:") }
+
+func (c *Configurations) cleanup(ctx context.Context, file string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	err := c.Run.Remove(ctx, c.Dir, file)
+	if err == nil && c.Track != nil {
+		err = c.Track(file, false)
+	}
+	if err != nil {
+		return fmt.Errorf("could not remove temporary Terraform plan %s: %w", file, err)
+	}
+	delete(c.leftovers, file)
+	return nil
+}
+
+func (c *Configurations) begin(ws string) error {
+	if !validWorkspace(ws) {
+		return errors.New("invalid workspace folder")
+	}
+	if !c.operation.TryLock() {
+		return errors.New("another plan operation is running for this connection")
+	}
+	if c.retired {
+		c.operation.Unlock()
+		return errors.New("connection changed, reopen the workspace")
+	}
+	return nil
+}
+
+func (c *Configurations) Start(ctx context.Context, ws string, w Watch) (result Result, failure error) {
+	if err := c.begin(ws); err != nil {
+		return Result{}, err
+	}
+	defer c.operation.Unlock()
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	c.mu.Lock()
+	old := c.plans[ws]
+	c.mu.Unlock()
+	if old != nil && old.Apply {
+		c.set(ws, nil)
+		if err := c.cleanup(ctx, pathpkg.Join(ws, planFile+old.Run)); err != nil {
+			return Result{}, err
+		}
+	}
+	run := rand.Text()
+	file := planFile + run
+	rel := pathpkg.Join(ws, file)
 	w.Note("On " + c.Run.Where())
 	c.set(ws, nil)
 	if err := c.Run.Folder(ctx, c.Dir, pathpkg.Join(ws, planFolder)); err != nil {
 		return Result{}, fmt.Errorf("there is no place for the plan in %s: %w", ws, err)
 	}
-	text, raw, err := c.stream(ctx, w, ws, "plan", "-detailed-exitcode", "-out="+planFile)
+	if c.Track != nil {
+		if err := c.Track(rel, true); err != nil {
+			return Result{}, err
+		}
+	}
+	if c.leftovers == nil {
+		c.leftovers = map[string]bool{}
+	}
+	c.leftovers[rel] = true
+	defer func() {
+		if result.State != "waiting" || failure != nil || ctx.Err() != nil {
+			if ctx.Err() != nil {
+				c.set(ws, nil)
+				failure = errors.Join(failure, ctx.Err())
+			}
+			failure = errors.Join(failure, c.cleanup(ctx, rel))
+		}
+	}()
+	text, raw, err := c.stream(ctx, w, ws, "plan", "-detailed-exitcode", "-out="+file)
 	rep := tfReport{}
 	tell := func() {
 		if w.Report != nil && (rep.structured || len(rep.Changes) > 0) {
@@ -791,12 +868,11 @@ func (c *Configurations) Start(ctx context.Context, ws string, w Watch) (Result,
 			return Result{"stopped", "Stopped"}, err
 		}
 		c.set(ws, &Plan{State: "ok", Text: "No changes", Output: text, Known: true})
-		c.Run.Remove(ctx, c.Dir, pathpkg.Join(ws, planFile))
 		rep.read(raw)
 		tell()
 		return Result{"ok", "No changes"}, nil
 	}
-	b, err := output(ctx, c.Run, c.Dir, c.args(ws, "show", "-json", "-no-color", planFile)...)
+	b, err := output(ctx, c.Run, c.Dir, c.args(ws, "show", "-json", "-no-color", file)...)
 	if err != nil {
 		return Result{}, err
 	}
@@ -805,7 +881,7 @@ func (c *Configurations) Start(ctx context.Context, ws string, w Watch) (Result,
 		return Result{}, errors.New("the plan cannot be read")
 	}
 	if rep.read(raw); rep.structured { // then the output has only the names
-		if b, err := output(ctx, c.Run, c.Dir, c.args(ws, "show", "-no-color", planFile)...); err == nil {
+		if b, err := output(ctx, c.Run, c.Dir, c.args(ws, "show", "-no-color", file)...); err == nil {
 			full := "\n" + strings.TrimSpace(string(b)) + "\n"
 			text += full
 			w.Text(full)
@@ -813,7 +889,7 @@ func (c *Configurations) Start(ctx context.Context, ws string, w Watch) (Result,
 	}
 	rep.Changes = v.changes()
 	tell()
-	p := &Plan{Run: strconv.FormatInt(time.Now().UnixNano(), 36), State: "waiting", Text: "Plan waiting", Known: true, Apply: true, Discard: true, Output: text, changes: rep.Changes}
+	p := &Plan{Run: run, State: "waiting", Text: "Plan waiting", Known: true, Apply: true, Discard: true, Output: text, changes: rep.Changes}
 	for _, x := range v.Changes {
 		for _, a := range x.Change.Actions {
 			switch a {
@@ -844,13 +920,17 @@ func (c *Configurations) waiting(ws, run string) (*Plan, error) {
 }
 
 func (c *Configurations) Apply(ctx context.Context, ws, run string, w Watch) (Result, error) {
+	if err := c.begin(ws); err != nil {
+		return Result{}, err
+	}
+	defer c.operation.Unlock()
 	p, err := c.waiting(ws, run)
 	if err != nil {
 		return Result{}, err
 	}
 	c.set(ws, &Plan{State: "running", Text: "Applying", Output: p.Output})
 	w.Note("On " + c.Run.Where())
-	text, raw, err := c.stream(ctx, w, ws, "apply", planFile)
+	text, raw, err := c.stream(ctx, w, ws, "apply", planFile+run)
 	if w.Report != nil {
 		rep := tfReport{Report: Report{Changes: slices.Clone(p.changes)}}
 		rep.read(raw)
@@ -866,31 +946,33 @@ func (c *Configurations) Apply(ctx context.Context, ws, run string, w Watch) (Re
 		}
 	}
 	c.set(ws, &Plan{State: r.State, Text: r.Text, Output: p.Output + text})
-	c.Run.Remove(context.WithoutCancel(ctx), c.Dir, pathpkg.Join(ws, planFile))
-	return r, err
+	return r, errors.Join(err, c.cleanup(ctx, pathpkg.Join(ws, planFile+run)))
 }
 
 // Forget removes the files of all plans that wait.
-func (c *Configurations) Forget(ctx context.Context) {
+func (c *Configurations) Forget(ctx context.Context) error {
+	c.operation.Lock()
+	defer c.operation.Unlock()
+	c.retired = true
 	c.mu.Lock()
-	var waiting []string
-	for ws, p := range c.plans {
-		if p != nil && p.Apply {
-			waiting = append(waiting, ws)
-			delete(c.plans, ws)
-		}
-	}
+	clear(c.plans)
 	c.mu.Unlock()
-	for _, ws := range waiting {
-		c.Run.Remove(ctx, c.Dir, pathpkg.Join(ws, planFile))
+	var failure error
+	for file := range c.leftovers {
+		failure = errors.Join(failure, c.cleanup(ctx, file))
 	}
+	return failure
 }
 
 func (c *Configurations) Discard(ctx context.Context, ws, run string) error {
+	if err := c.begin(ws); err != nil {
+		return err
+	}
+	defer c.operation.Unlock()
 	p, err := c.waiting(ws, run)
 	if err != nil {
 		return err
 	}
 	c.set(ws, &Plan{State: "stopped", Text: "Discarded", Output: p.Output})
-	return c.Run.Remove(ctx, c.Dir, pathpkg.Join(ws, planFile))
+	return c.cleanup(ctx, pathpkg.Join(ws, planFile+run))
 }
