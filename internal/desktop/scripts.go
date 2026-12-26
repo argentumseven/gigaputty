@@ -81,6 +81,7 @@ func (u *UI) scripts(path string) {
 	d.width, d.big = 1560, true
 	u.scriptsOpen = true
 	d.closed = func() { u.scriptsOpen = false }
+	d.unsaved = s.dirty
 	d.leave = func() bool {
 		if !s.dirty() {
 			return true

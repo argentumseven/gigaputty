@@ -90,3 +90,43 @@ func TestSessionList(t *testing.T) {
 		t.Error("something connected by itself")
 	}
 }
+
+// Closing the program asks when something would be lost.
+func TestQuit(t *testing.T) {
+	p := sit(t)
+	if !p.CanClose() {
+		t.Fatal("asks without a reason")
+	}
+	p.scripts("")
+	p.wait("the scripts", func() bool { return p.sees("JavaScript") })
+	p.click("JavaScript")
+	p.wait("a new script", func() bool { return !p.CanClose() })
+	p.AskQuit()
+	p.expect("“Scripts” is not saved")
+	p.click("Cancel")
+	if p.quitting || p.CanClose() {
+		t.Fatal("closes nevertheless")
+	}
+	p.click("Save")
+	p.wait("the script saved", p.CanClose)
+	p.click("Close")
+
+	p.ran(app.Run{ID: "1", State: "running"})
+	p.AskQuit()
+	p.expect("A run on this computer is not finished")
+	p.key(key.NameEscape, 0)
+	p.ran(app.Run{ID: "1", State: "ok"})
+
+	session, _ := simulatedSwitch(t, switchConfig{})
+	p.signIn(p.launch(session, false))
+	p.AskQuit()
+	p.AskQuit() // a second click on the button of the window
+	p.expect("One connection is still open")
+	if len(p.modal) != 1 {
+		t.Fatal("asks twice")
+	}
+	p.click("Close and exit")
+	if !p.quitting {
+		t.Fatal("stays")
+	}
+}

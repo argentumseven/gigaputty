@@ -344,6 +344,7 @@ func (s *filesState) edit(name string) {
 			}
 			f.note(note)
 		}
+		d.unsaved = func() bool { return text != shown }
 		d.leave = func() bool {
 			if text == shown {
 				return true

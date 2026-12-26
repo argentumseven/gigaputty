@@ -489,6 +489,7 @@ func (u *UI) colors() *themeEditor {
 	e.d = d
 	d.big, d.private = true, false
 	d.closed = e.list.clear
+	d.unsaved = func() bool { return e.dirty }
 	d.leave = func() bool {
 		if !e.dirty {
 			return true

@@ -38,6 +38,7 @@ type dialog struct {
 	cancel func()
 	// leave can keep the window open, because of changes that are not saved.
 	leave   func() bool
+	unsaved func() bool
 	closed  func()
 	pages   []*page
 	page    int

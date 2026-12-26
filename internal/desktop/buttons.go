@@ -52,6 +52,7 @@ func (u *UI) editBar(bar, button string) {
 	d := u.show("Buttons")
 	d.private = false
 	d.paint = func(c canvas) { e.draw(c, d) }
+	d.unsaved = e.dirty
 	d.leave = func() bool {
 		if !e.dirty() {
 			return true

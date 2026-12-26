@@ -279,9 +279,37 @@ func (u *UI) Stop() {
 }
 
 func (u *UI) Quitting() bool { return u.quitting }
-func (u *UI) CanClose() bool { return u.quitting || app.OpenCount(u.a) == 0 }
+func (u *UI) CanClose() bool { return u.quitting || len(u.ends()) == 0 }
+
+// ends says what would be lost or cut off if the program closed now.
+func (u *UI) ends() []string {
+	var out []string
+	for _, d := range u.modal {
+		if d.unsaved != nil && d.unsaved() {
+			out = append(out, "What you changed in the window “"+d.title+"” is not saved and is lost.")
+		}
+	}
+	runs := 0
+	for _, r := range u.runs {
+		if r.State == "running" && r.Remote == "" {
+			runs++
+		}
+	}
+	if runs > 0 {
+		out = append(out, plural(runs, "A run on this computer is not finished and is", "runs on this computer are not finished and are")+" cut off.")
+	}
+	if n := len(u.a.Servers().Running); n > 0 {
+		out = append(out, plural(n, "One server on this computer is running and ends", "servers on this computer are running and end")+" too.")
+	}
+	if n := app.OpenCount(u.a); n > 0 {
+		out = append(out, plural(n, "One connection is still open and ends", "connections are still open and end")+" with it.")
+	}
+	return out
+}
+
 func (u *UI) AskQuit() {
-	if u.CanClose() {
+	list := u.ends()
+	if u.quitting || len(list) == 0 {
 		u.quitting = true
 		u.wake()
 		return
@@ -289,8 +317,12 @@ func (u *UI) AskQuit() {
 	if d := u.top(); d != nil && d.quit {
 		return
 	}
-	n := app.OpenCount(u.a)
-	d := u.confirm("Close GigaPuTTY?", plural(n, "One connection is still open and ends", "connections are still open and end")+" with it.", "Close and exit", func() { u.quitting = true })
+	d := u.confirm("Close GigaPuTTY?", "", "Close and exit", func() { u.quitting = true })
+	d.body = func(f *form) {
+		for _, s := range list {
+			f.plain(s)
+		}
+	}
 	d.quit = true
 }
 

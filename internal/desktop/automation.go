@@ -132,6 +132,7 @@ func (u *UI) automation(id string) {
 	d.width, d.big = 1560, true
 	d.no, d.stay = "Close", true
 	d.commit = func() error { return nil }
+	d.unsaved = w.dirty
 	d.leave = func() bool {
 		if !w.dirty() {
 			return true

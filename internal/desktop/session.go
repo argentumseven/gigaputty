@@ -151,6 +151,7 @@ func (u *UI) session(s model.Session) {
 	e.pages(d)
 	draw := d.pages[0].body
 	d.pages[0].body = func(f *form) { draw(f); e.pages(d) }
+	d.unsaved = e.changed
 	d.leave = func() bool {
 		if !e.changed() {
 			return true
