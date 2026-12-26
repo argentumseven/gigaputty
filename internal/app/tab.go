@@ -1009,6 +1009,9 @@ func (t *Tab) send(ctx context.Context, text string) error {
 		how = p.pace
 	}
 	if how == paceEcho || how == paceStrict {
+		if how == paceStrict {
+			text = strings.NewReplacer("\r\n", "\r", "\n", "\r").Replace(text)
+		}
 		return t.careful(ctx, text, how == paceStrict)
 	}
 	// The computer takes a text for a serial line at once and sends it slowly, so
@@ -1093,6 +1096,13 @@ func plainText(s string) string {
 // Paste sends text from the clipboard. bracketed is set when the application
 // asked for marked pastes, and pace when this text is not sent as others are.
 func (a *App) Paste(tab, text string, bracketed bool, pace string) error {
+	return a.PasteAt(tab, 0, text, bracketed, pace, "")
+}
+
+type pasteOperation struct{}
+
+// PasteAt keeps an operation on the socket that the user reviewed.
+func (a *App) PasteAt(tab string, generation int, text string, bracketed bool, pace, operation string) error {
 	t, err := a.tab(tab)
 	if err != nil {
 		return err
@@ -1109,8 +1119,27 @@ func (a *App) Paste(tab, text string, bracketed bool, pace string) error {
 	if bracketed {
 		text = "\x1b[200~" + text + "\x1b[201~"
 	}
-	t.app.start(t.app.ctx, t.ID, "paste", "Paste", func(ctx context.Context, j *job) error {
-		return t.send(context.WithValue(ctx, pasting{}, &pasting{j: j, pace: pace}), text)
+	t.mu.Lock()
+	life, gen, state := t.life, t.gen, t.state
+	t.mu.Unlock()
+	if state != "open" || life == nil || life.Err() != nil || generation != 0 && generation != gen {
+		return errNotConnected
+	}
+	if len(operation) > 80 {
+		return errors.New("invalid operation identifier")
+	}
+	ctx := context.WithValue(bindAttempt(life, t, life), pasteOperation{}, operation)
+	t.app.start(ctx, t.ID, "paste", "Paste", func(ctx context.Context, j *job) error {
+		err := t.send(context.WithValue(ctx, pasting{}, &pasting{j: j, pace: pace}), text)
+		a.mu.Lock()
+		if j.Delivery == "" {
+			j.Delivery = "unverified"
+			if err == nil && !bracketed {
+				j.Submitted = strings.Count(text, "\r")
+			}
+		}
+		a.mu.Unlock()
+		return err
 	})
 	return nil
 }

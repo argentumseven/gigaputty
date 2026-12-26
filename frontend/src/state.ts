@@ -21,7 +21,7 @@ export type Dialog =
   | { kind: 'session'; session: Session; folder?: string }
   | { kind: 'buttons'; bar: string; button?: string }
   | { kind: 'rules'; set: string }
-  | { kind: 'paste'; tab: string; text: string }
+  | { kind: 'paste'; tab: string; text: string; destinations: Record<string, number>; retry?: boolean }
   | { kind: 'palette' }
   | { kind: 'quick' } | { kind: 'compare'; sides?: [Sample, Sample]; /** What is left out. */ pattern?: string }
   | { kind: 'import' }
@@ -92,6 +92,7 @@ export interface AppState {
   find: string | null;
   /** Tabs that get the same keys. */
   broadcast: string[];
+  deliveries: Delivery[];
   /** What scripts printed. */
   prints: string[];
   automation: AutomationView | null;
@@ -110,7 +111,7 @@ let state: AppState = {
   look: { theme: 'faceplate', term: 'follow', custom: [] },
   browsing: [],
   panels: { side: true, bar: true, pane: null, sideWidth: 214, paneWidth: 300, locked: true, lines: 1 },
-  barOf: {}, barPage: {}, barPages: 1, alert: {}, kept: [], quiet: [], dialog: null, popup: null, menu: null, drag: null, carry: null, reveal: null, find: null, broadcast: [], prints: [], automation: null, runs: [], answers: {},
+  barOf: {}, barPage: {}, barPages: 1, alert: {}, kept: [], quiet: [], dialog: null, popup: null, menu: null, drag: null, carry: null, reveal: null, find: null, broadcast: [], deliveries: [], prints: [], automation: null, runs: [], answers: {},
 };
 const subs = new Set<() => void>();
 
@@ -265,6 +266,19 @@ export async function openSession(s: Session | string, side?: L.Side) {
   return info;
 }
 
+export interface Delivery {
+  key: string; tab: string; generation: number; name: string; text?: string; job?: Job; error?: string;
+}
+export const destinations = (ids: string[]) => Object.fromEntries(ids.map((id) => [id, state.tabs[id]?.generation ?? 0]));
+export const unchanged = (to: Record<string, number>, tabs = state.tabs) =>
+  Object.entries(to).every(([id, g]) => tabs[id]?.state === 'open' && tabs[id].generation === g);
+
+export function recordJob(j: Job) {
+  if (j.operation) set((s) => ({ deliveries: s.deliveries.map((d) => d.key === j.operation ? {
+    ...d, job: j, text: j.state === 'done' && j.delivery !== 'rejected' ? undefined : d.text,
+  } : d) }));
+}
+
 /** Broadcasting to a single tab is no broadcast. */
 export const cut = (list: string[], tab: string) => {
   const l = list.filter((x) => x !== tab);
@@ -279,7 +293,10 @@ export function dropTab(tab: string) {
     const { [tab]: _bar, ...barOf } = s.barOf;
     const { [tab]: _alert, ...alert } = s.alert;
     return {
-      tabs, barOf, alert, asks: s.asks.filter((a) => a.tab !== tab),
+      tabs, barOf, alert,
+      deliveries: s.deliveries.filter((d) => d.tab !== tab),
+      dialog: s.dialog?.kind === 'paste' && tab in s.dialog.destinations ? null : s.dialog,
+      asks: s.asks.filter((a) => a.tab !== tab),
       find: s.find === tab ? null : s.find,
       broadcast: cut(s.broadcast, tab),
       quiet: s.quiet.filter((x) => x !== tab),
@@ -412,7 +429,10 @@ const refreshers: Record<string, () => void> = {
 };
 function refresh(what: string) {
   if (refreshers[what]) refreshers[what]();
-  else if (!['servers', 'scripts', 'hosts'].includes(what)) later('state', () => reload('state', api.State, (cfg) => set({ cfg: edits.length ? { ...cfg, settings: state.cfg.settings } : cfg })), 30);
+  else if (!['servers', 'scripts', 'hosts'].includes(what)) later('state', () => reload('state', api.State, (cfg) => {
+    if (cfg.vault.locked && !state.cfg.vault.locked) set({ answers: {}, runs: [], prints: [], deliveries: [], popup: null, dialog: null, broadcast: [] });
+    set({ cfg: edits.length ? { ...cfg, settings: state.cfg.settings } : cfg });
+  }), 30);
 }
 
 export async function boot() {
@@ -447,6 +467,7 @@ export async function boot() {
       if (t.action === 'notify') toast(`${state.tabs[t.tab]?.session.name ?? ''}: ${t.text || t.line}`);
     });
     on('job', (j) => {
+      recordJob(j);
       set((s) => ({ jobs: j.state === 'running' ? [...s.jobs.filter((x) => x.id !== j.id), j] : s.jobs.filter((x) => x.id !== j.id) }));
       if (j.state !== 'running' && j.kind === 'transfer') set((s) => ({ history: [j, ...s.history].slice(0, 50) }));
       if (j.state === 'failed' && j.kind !== 'config') // its dialog says so

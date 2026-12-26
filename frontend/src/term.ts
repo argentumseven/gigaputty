@@ -9,7 +9,7 @@ import { clipboard, copy, on, openURL } from './bridge';
 import { Highlighter, type RuleList } from './highlight/client';
 import type { Rule } from './highlight/engine';
 import { Painter, parseColor, type Look } from './highlight/painter';
-import { get, set, subscribe, termModeOf, toast, type AppState, focused, targets } from './state';
+import { get, set, subscribe, termModeOf, toast, type AppState, focused, targets, destinations, unchanged, type Delivery } from './state';
 import { fontStack, loadFont } from './fonts';
 import { CompletedWrites } from './output';
 import { clean } from './clean';
@@ -383,11 +383,12 @@ export class Term {
   }
   /** Pastes a text, or the clipboard. What deserves a look is shown first. */
   async paste(text?: string, look = false) {
+    const to = targets(this.tab), snapshot = destinations(to);
     const t = text ?? (await clipboard().catch(() => ''));
     if (!t) return text === undefined && look ? toast('The clipboard holds no text.') : undefined;
-    const to = targets(this.tab);
-    if (look || needsLook(t, to)) set({ dialog: { kind: 'paste', tab: this.tab, text: t } });
-    else pasteTo(to, t);
+    if (!unchanged(snapshot)) return toast('A destination changed. Review the connections and try again.', true);
+    if (look || to.length > 1 || needsLook(t, to)) set({ dialog: { kind: 'paste', tab: this.tab, text: t, destinations: snapshot } });
+    else pasteTo(snapshot, t);
   }
 }
 
@@ -402,10 +403,27 @@ export function needsLook(t: string, to: string[]): boolean {
 }
 
 /** Pastes into several terminals, each in the way its program wants it, and with care on a console unless pace says something else. */
-export function pasteTo(tabs: string[], text: string, pace = '') {
+let nextOperation = 0;
+export function pasteTo(to: Record<string, number>, text: string, pace = '', track = false) {
+  if (!unchanged(to)) return toast('A connection changed. Review the targets before sending again.', true);
   const t = clean(text).text;
-  if (t.includes('\n')) for (const id of tabs) all.get(id)?.mark();
-  for (const id of tabs) void api.Paste(id, t, all.get(id)?.term.modes.bracketedPasteMode ?? false, pace).catch((e) => toast(e.message, true));
+  const rows: Delivery[] = Object.entries(to).map(([tab, generation]) => {
+    const target = get().tabs[tab];
+    return { tab, generation, key: 'paste-' + ++nextOperation, name: (target.session.name || tab) + ' · ' + target.endpoint, text: target.private ? undefined : t };
+  });
+  track ||= rows.length > 1;
+  if (track) {
+    set((s) => ({ deliveries: [...rows, ...s.deliveries.filter((d) => !d.job || d.job.state === 'running').filter((d) => !d.error)] }));
+    const keys = new Set(rows.map((r) => r.key));
+    window.setTimeout(() => set((s) => ({ deliveries: s.deliveries.map((r) => keys.has(r.key) ? { ...r, text: undefined } : r) })), 300000);
+  }
+  for (const r of rows) {
+    if (t.includes('\n')) all.get(r.tab)?.mark();
+    void api.PasteAt(r.tab, r.generation, t, all.get(r.tab)?.term.modes.bracketedPasteMode ?? false, pace, track ? r.key : '').catch((e) => {
+      if (track) set((s) => ({ deliveries: s.deliveries.map((d) => d.key === r.key ? { ...d, error: e.message } : d) }));
+      else toast(e.message, true);
+    });
+  }
 }
 
 const quietFor = 10;

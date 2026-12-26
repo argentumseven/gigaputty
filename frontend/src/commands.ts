@@ -73,7 +73,10 @@ export function broadcastHere() {
 export function share(t: TabInfo) {
   back();
   if (get().broadcast.includes(t.id)) return set((s) => ({ broadcast: cut(s.broadcast, t.id) }));
-  const add = () => set((s) => ({ broadcast: [...s.broadcast, t.id] }));
+  const add = () => {
+    if (get().tabs[t.id]?.generation !== t.generation || get().tabs[t.id]?.state !== 'open') return toast('Connection changed. Select the target again.', true);
+    set((s) => ({ broadcast: [...new Set([...s.broadcast, t.id])] }));
+  };
   if (!t.session.production) return add();
   set({ popup: { kind: 'confirm', title: `Type into ${t.session.name} as well?`, text: 'This is a production session. It gets every key you type into the other tiles.', ok: 'Include it', danger: true, run: add } });
 }

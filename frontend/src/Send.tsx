@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type PaceInfo } from './api';
 import { breakUp, clean, lasts, longLines, parting, readable } from './clean';
-import { get, saveSettings, set, targets, useApp, type Popup } from './state';
+import { get, saveSettings, set, unchanged, destinations, useApp, type Dialog, type Popup } from './state';
 import { pasteTo, termOf } from './term';
 import { Btn, Criticality, Field, Led, Modal, Off, Production, Seg, Switch } from './ui';
 
@@ -22,8 +22,12 @@ const names = (ids: string[]) => (ids.length === 1 ? (get().tabs[ids[0]]?.sessio
 /** The question before a button runs. */
 export function SendDialog({ q }: { q: Extract<Popup, { kind: 'send' }> }) {
   const close = () => set({ popup: null });
+  const [snapshot] = useState(() => destinations(q.tabs));
+  const tabs = useApp((s) => s.tabs);
+  const changed = !unchanged(snapshot, tabs);
   return (
-    <Modal width={560} title={`${q.title} ${q.tabs.length ? `on ${names(q.tabs)}` : ''}?`} onClose={close} onSubmit={() => (close(), q.run())} foot={<><Btn onClick={close}>Cancel</Btn><Btn pri type="submit" style={q.danger ? { background: 'var(--prod)', color: '#fff' } : undefined}>{q.tabs.length > 1 ? `Send to all ${q.tabs.length}` : q.ok ?? 'Send'}</Btn></>}>
+    <Modal width={560} title={`${q.title} ${q.tabs.length ? `on ${names(q.tabs)}` : ''}?`} onClose={close} onSubmit={() => !changed && (close(), q.run())} foot={<><Btn onClick={close}>Cancel</Btn><Btn pri type="submit" disabled={changed} style={q.danger ? { background: 'var(--prod)', color: '#fff' } : undefined}>{q.tabs.length > 1 ? `Send to all ${q.tabs.length}` : q.ok ?? 'Send'}</Btn></>}>
+      {changed && <span role="alert">A destination changed. Select the targets again.</span>}
       <Targets ids={q.tabs} />
       {q.text && <pre className="f m view" style={{ maxHeight: 220 }}>{readable(q.text)}</pre>}
     </Modal>
@@ -33,7 +37,8 @@ export function SendDialog({ q }: { q: Extract<Popup, { kind: 'send' }> }) {
 /** Chooses the terminals that get the same keys. */
 export function ShareDialog({ ids }: { ids: string[] }) {
   const tabs = useApp((s) => s.tabs);
-  const list = ids.map((id) => tabs[id]).filter((t) => t?.state === 'open');
+  const [snapshot] = useState(() => destinations(ids));
+  const list = ids.map((id) => tabs[id]).filter((t) => t?.state === 'open' && snapshot[t.id] === t.generation);
   const [out, setOut] = useState(() => list.filter((t) => t.session.production).map((t) => t.id));
   const chosen = list.filter((t) => !out.includes(t.id));
   const production = chosen.filter((t) => t.session.production).length;
@@ -61,10 +66,14 @@ export function ShareDialog({ ids }: { ids: string[] }) {
 
 const guards = [['always', 'For every paste'], ['multiline', 'When there is a line break'], ['production', 'Only in production']] as const;
 /** Shows the exact text before it is pasted. It can be edited here, and nothing else changes it. */
-export function PasteDialog({ tab, text }: { tab: string; text: string }) {
+export function PasteDialog({ tab, text, destinations: snapshot, retry }: Extract<Dialog, { kind: 'paste' }>) {
   const tabs = useApp((s) => s.tabs);
   const guard = useApp((s) => s.cfg.settings.pasteGuard);
-  const [to] = useState(() => targets(tab));
+  const [to] = useState(() => Object.keys(snapshot));
+  const [approved, approve] = useState(false);
+  const changed = !unchanged(snapshot, tabs);
+  const production = to.some((x) => tabs[x]?.session.production);
+  const review = (production && (to.length > 1 || retry)) || retry;
   const first = useMemo(() => clean(text), [text]);
   const [v, setV] = useState(first.text);
   const [enter, setEnter] = useState(first.text.endsWith('\n'));
@@ -79,10 +88,10 @@ export function PasteDialog({ tab, text }: { tab: string; text: string }) {
   const all = enter ? (v.endsWith('\n') ? v : v + '\n') : v.replace(/\n+$/, '');
   const close = () => (set({ dialog: null }), termOf(tab)?.term.focus());
   const send = () => {
+    if (changed || (review && !approved)) return;
     close();
-    pasteTo(to, all, pace);
+    pasteTo(snapshot, all, pace, retry);
   };
-  const production = to.some((x) => tabs[x]?.session.production);
   const now = pace || how?.pace;
   const paced = !!how;
   const long = longLines(v);
@@ -93,11 +102,13 @@ export function PasteDialog({ tab, text }: { tab: string; text: string }) {
       foot={<>
         <span style={{ flex: 1 }}><Switch on={enter} onChange={setEnter}>Press Enter at the end</Switch></span>
         <Btn onClick={close}>Cancel</Btn>
-        <Btn pri type="submit" style={production ? { background: 'var(--prod)', color: '#fff' } : undefined}>Paste {lines.length === 1 ? 'the line' : `${lines.length} lines`}</Btn>
+        <Btn pri type="submit" disabled={changed || (review && !approved)} style={production ? { background: 'var(--prod)', color: '#fff' } : undefined}>Paste {lines.length === 1 ? 'the line' : `${lines.length} lines`}</Btn>
       </>}
     >
       {(first.controls > 0 || first.hidden > 0) && <span className="warn">{[first.controls && `${first.controls} control ${first.controls === 1 ? 'character' : 'characters'}`, first.hidden && `${first.hidden} invisible ${first.hidden === 1 ? 'character' : 'characters'}`].filter(Boolean).join(' and ')} taken out. Such characters can hide what a text really does.</span>}
       <Targets ids={to} />
+      {changed && <span role="alert">A destination disconnected or reconnected. Close this preview and choose the targets again.</span>}
+      {review && <Switch on={approved} onChange={approve}>{retry ? 'I checked which lines already ran and edited the retry below' : 'Confirm sending to the production devices shown above'}</Switch>}
       <div className="f paste" style={{ height: 'min(340px,42vh)' }}>
         <div ref={numbers} aria-hidden="true" className="m g numbers">{v.split('\n').map((_, i) => <div key={i}>{i + 1}</div>)}</div>
         <textarea className="m" autoFocus aria-label="Text to paste" value={v} wrap="off" onScroll={(e) => numbers.current && (numbers.current.scrollTop = e.currentTarget.scrollTop)} onChange={(e) => setV(clean(e.target.value).text)} onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && (e.preventDefault(), send())} spellCheck={false} />
@@ -129,13 +140,42 @@ export function WrongLine({ name, q, answer }: { name: string; q: Wrong; answer:
   const [same, sent, came, end] = parting(q.sent, q.came);
   return (
     <Modal
-      width={660} title={silent ? `${name} does not answer` : `Line ${q.line} of ${q.lines} did not arrive whole`} onClose={() => answer('stop')} onSubmit={() => answer('again')}
-      foot={<><Btn onClick={() => answer('stop')}>Stop here</Btn><Btn onClick={() => answer('on')}>{q.strict ? 'Submit this line unverified' : silent ? 'Go on without checking' : 'Submit as shown'}</Btn><Btn pri type="submit">Erase it, send it again</Btn></>}
+      width={660} title={silent ? `${name} does not answer` : `Line ${q.line} of ${q.lines} did not arrive whole`} onClose={() => answer('stop')} onSubmit={() => answer('stop')}
+      foot={<><Btn pri type="submit">Stop here</Btn><Btn onClick={() => answer('on')}>{q.strict ? 'Submit this line unverified' : silent ? 'Go on without checking' : 'Submit as shown'}</Btn><Btn onClick={() => answer('again')}>Erase it, send it again</Btn></>}
     >
-      <span>{silent ? `Nothing has come back of line ${q.line} of ${q.lines}. It has not been sent off, and neither has anything after it.` : 'It is still at the prompt. The device has not run it, because Enter was not sent.'}</span>
+      <span>{silent ? `Nothing has come back of line ${q.line} of ${q.lines}. It has not been sent off, and neither has anything after it.` : 'Enter was withheld. Check the prompt before continuing.'}</span>
       <Field label="Sent"><div className="m sentence">{silent ? q.sent : <>{same}{sent && <mark>{sent}</mark>}{end}</>}</div></Field>
       {!silent && <Field label="Came back"><div className="m sentence">{same}<mark>{came || '\u00a0'}</mark>{end}</div></Field>}
       <span className="g">Erasing presses Ctrl+U, which most devices know. The rest goes with fewer characters at a time.</span>
     </Modal>
   );
+}
+
+/** Keep a broadcast visible when a workspace is switched. Retrying opens
+ * a fresh review of only the chosen failed destination. */
+export function Deliveries() {
+  const rows = useApp((s) => s.deliveries);
+  const tabs = useApp((s) => s.tabs);
+  if (!rows.length) return null;
+  return <section className="bar" aria-label="Broadcast results" style={{ maxHeight: 152, overflowY: 'auto', padding: '5px 10px', fontSize: 13 }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+      <strong>Broadcast results</strong>
+      <button type="button" onClick={() => set({ deliveries: [] })}>Dismiss</button>
+    </div>
+    {rows.map((d) => {
+      const j = d.job, failed = !!d.error || j?.state === 'failed' || j?.state === 'stopped' || j?.delivery === 'rejected';
+      const current = unchanged({ [d.tab]: d.generation }, tabs);
+      const status = d.error || (!j ? 'Queued' : j.state === 'running' ? j.file || (j.size ? 'Line ' + ((j.done ?? 0) + 1) + ' of ' + j.size : 'Sending') :
+        [j.state === 'stopped' ? 'Canceled' : j.error || j.state, j.delivery, j.submitted && j.submitted + ' submitted'].filter(Boolean).join(' · '));
+      return <div key={d.key} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 25 }}>
+        <span className="cut" title={d.name} style={{ flex: 1 }}>{d.name}</span>
+        {tabs[d.tab]?.session.production && <Production />}
+        <span className={failed ? 'warn' : 'g'} role="status">{status}</span>
+        {j?.state === 'running' && <Btn onClick={() => void api.StopJob(j.id)}>Stop</Btn>}
+        {failed && current && d.text && <Btn onClick={() => set({
+          dialog: { kind: 'paste', retry: true, destinations: { [d.tab]: d.generation }, tab: d.tab, text: d.text! },
+        })}>Review retry</Btn>}
+      </div>;
+    })}
+  </section>;
 }

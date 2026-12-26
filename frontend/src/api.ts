@@ -207,6 +207,7 @@ export const api = {
   PaceOf: (tab: string) => call<PaceInfo>('PaceOf', [tab]),
   PastRuns: (id: string, key: string) => call<Past[]>('PastRuns', [id, key]),
   Paste: (tab: string, text: string, bracketed: boolean, pace: string) => call<void>('Paste', [tab, text, bracketed, pace]),
+  PasteAt: (tab: string, generation: number, text: string, bracketed: boolean, pace: string, operation: string) => call<void>('PasteAt', [tab, generation, text, bracketed, pace, operation]),
   PickDir: (title: string) => call<string>('PickDir', [title]),
   PickFiles: (title: string, multiple: boolean) => call<string[]>('PickFiles', [title, multiple]),
   PickSave: (title: string, name: string) => call<string>('PickSave', [title, name]),

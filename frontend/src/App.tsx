@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Bar, barFor, press } from './Buttons';
 import { chord } from './chord';
 import { broadcastHere, commands, keysFor, keysOf, runKeys, stopRecording, pane } from './commands';
+import { Deliveries } from './Send';
 import { Dialogs } from './Dialogs';
 import { FilesPane } from './Files';
 import { HighlightPane } from './Highlighting';
@@ -69,6 +70,7 @@ export function App() {
           <IconBtn icon="gear" size={31} label="Settings" onClick={() => set({ dialog: { kind: 'settings', page: 'terminal' } })} />
         </nav>
       </div>
+      <Deliveries />
       <footer className="bar" style={{ display: 'flex', alignItems: 'center', gap: 16, height: 29, flex: 'none', padding: '0 8px', borderRadius: 'var(--r)', fontSize: 12.5, whiteSpace: 'nowrap', overflow: 'hidden' }}>
         <button type="button" className={s.panels.side ? '' : 'g'} aria-pressed={s.panels.side} title={`${s.panels.side ? 'Hide' : 'Show'} the session list`} onClick={() => panel({ side: !s.panels.side })} style={foot}><Ic n="folder" s={13} />Sessions</button>
         <button type="button" className={s.panels.bar ? '' : 'g'} aria-pressed={s.panels.bar} title={`${s.panels.bar ? 'Hide' : 'Show'} the button bar`} onClick={() => panel({ bar: !s.panels.bar })} style={foot}><Ic n="script" s={13} />Buttons</button>

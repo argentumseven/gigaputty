@@ -367,3 +367,21 @@ func TestCompleteEcho(t *testing.T) {
 		}
 	}
 }
+
+func TestPasteGenerationAndOutcome(t *testing.T) {
+	a, w := open(t)
+	id := connect(t, a, w, shell(t))
+	tab, _ := a.tab(id)
+	g := tab.info().Generation
+	if err := a.PasteAt(id, g+1, "wrong\n", false, paceFast, "old"); err == nil {
+		t.Fatal("stale paste accepted")
+	}
+	if err := a.PasteAt(id, g, "echo hello\n", false, paceFixed, "this"); err != nil {
+		t.Fatal(err)
+	}
+	w.wait("unverified submission", func() bool {
+		return slices.ContainsFunc(w.jobs, func(j job) bool {
+			return j.Operation == "this" && j.State == "done" && j.Submitted == 1 && j.Delivery == "unverified"
+		})
+	})
+}

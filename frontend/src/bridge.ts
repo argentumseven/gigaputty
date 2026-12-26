@@ -15,7 +15,7 @@ const wails = window as unknown as Wails;
 const token = new URLSearchParams(location.hash.slice(1)).get('token') ?? '';
 
 export interface Ask { id: string; tab: string; kind: string; question: any }
-export interface Job { id: string; tab: string; name: string; kind: string; state: 'running' | 'done' | 'failed' | 'stopped'; error?: string; file?: string; done?: number; size?: number; start: string }
+export interface Job { operation?: string; submitted?: number; delivery?: string; id: string; tab: string; name: string; kind: string; state: 'running' | 'done' | 'failed' | 'stopped'; error?: string; file?: string; done?: number; size?: number; start: string }
 /** Something that another tool does. The events carry new output, the state all of it. */
 export interface Run { id: string; link: string; key: string; name: string; state: string; note: string; add: string; start: string; end?: string; /** Its number on the server. */ remote?: string }
 export interface Answered { request: string; name: string; answer: import('./api').Answer | null; error?: string }

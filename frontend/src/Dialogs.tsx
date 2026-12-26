@@ -32,7 +32,7 @@ export function Dialogs() {
       {d?.kind === 'session' && <SessionDialog key={d.session.id} first={d.session} />}
       {d?.kind === 'buttons' && <ButtonEditor bar={d.bar} button={d.button} />}
       {d?.kind === 'rules' && <RuleEditor first={d.set} />}
-      {d?.kind === 'paste' && <PasteDialog tab={d.tab} text={d.text} />}
+      {d?.kind === 'paste' && <PasteDialog {...d} />}
       {d?.kind === 'palette' && <Palette />}
       {d?.kind === 'quick' && <QuickConnect />}
       {d?.kind === 'compare' && <CompareDialog first={d.sides} ignore={d.pattern} />}

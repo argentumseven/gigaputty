@@ -180,7 +180,8 @@ type sender struct {
 	next       string          // the one after it
 	idle       func()          // is called when it takes a while until the next prompt
 
-	done int // lines that were sent off
+	accepted int // explicit positive replies only
+	done     int // lines that were sent off
 
 	wrong   int      // lines that somebody sent off as they were
 	refused []string // what the device did not like
@@ -205,6 +206,26 @@ func (t *Tab) careful(ctx context.Context, text string, strict bool) error {
 	// A program that takes the text as one paste shows nothing until its end, and
 	// one that has the whole screen cannot be read line by line.
 	s.blind = strings.HasPrefix(text, "\x1b[200~") || t.stream.FullScreen()
+	if p != nil {
+		defer func() {
+			t.app.mu.Lock()
+			defer t.app.mu.Unlock()
+			j := p.j
+			j.Submitted = s.done
+			switch {
+			case len(s.refused) > 0:
+				j.Delivery = "rejected"
+			case s.blind || s.unverified || !s.seen:
+				j.Delivery = "unverified"
+			case s.accepted > 0 && s.accepted == s.done && strings.HasSuffix(text, "\r"):
+				j.Delivery = "accepted"
+			case s.done > 0:
+				j.Delivery = "echoed and submitted"
+			default:
+				j.Delivery = "echoed"
+			}
+		}()
+	}
 	if strict && s.blind {
 		return fmt.Errorf("strict verification requires a line-oriented console. Choose fixed delays for a full-screen program")
 	}
@@ -261,6 +282,7 @@ func (t *Tab) careful(ctx context.Context, text string, strict bool) error {
 			err = transport.ErrCanceled
 		}
 		if err != nil {
+			s.unverified = true
 			if p != nil && err == transport.ErrCanceled {
 				text := fmt.Sprintf("Stopped after %d of %d lines", s.done, len(lines))
 				if s.done == i {
@@ -344,9 +366,11 @@ func (s *sender) line(ctx context.Context, l string, enter, last bool) error {
 		_, answer, _ := strings.Cut(s.t.stream.Since(pos), "\n")
 		if no := capture.Complaint(answer); no != "" && strings.Count(answer, "\n") <= 6 {
 			s.refused = append(s.refused, fmt.Sprintf("line %d", s.done))
-			if s.strict {
+			if s.strict || ctx.Value(pasteOperation{}) != nil && ctx.Value(pasteOperation{}) != "" {
 				return fmt.Errorf("device rejected line %d", s.done)
 			}
+		} else if first, _, _ := strings.Cut(strings.TrimSpace(answer), "\n"); strings.EqualFold(strings.TrimSpace(first), "OK") || strings.TrimSpace(first) == "[OK]" {
+			s.accepted++
 		}
 	}
 	return nil
@@ -365,7 +389,7 @@ func (s *sender) back(ctx context.Context, from textstream.Pos, sent string, end
 		if end {
 			there = s.whole(from, sent)
 		} else { // so many may still be on their way when the next ones follow
-			there = len(sent)-follows(text, sent) <= max(s.most-piece, 0)
+			there = len(sent)-follows(text, sent) <= max(s.most-piece, 0) || strings.Contains(sent, "\t") && s.whole(from, sent)
 		}
 		if there {
 			if text != "" {
@@ -515,6 +539,9 @@ func (s *sender) enter(ctx context.Context, enter, last bool) error {
 			patience = longest // it works
 		}
 		if quiet >= patience {
+			if s.strict && s.t.stream.Mark().Line <= pos.Line {
+				return fmt.Errorf("timed out waiting for a response after line %d. Check the console before retrying", s.done)
+			}
 			if page && pages >= 10000 {
 				return fmt.Errorf("paging limit reached after line %d", s.done)
 			}

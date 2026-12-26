@@ -22,3 +22,15 @@ test('quick connect checks the port and IPv6, and declines embedded passwords', 
   expect(parseAddress('ssh://ops@[::1]:2222')).toMatchObject({ host: '::1', port: 2222, username: 'ops' });
   expect(parseAddress('2001:db8::1')?.host).toBe('2001:db8::1');
 });
+
+test('broadcast results stay separate and a reconnected destination is ineligible', async () => {
+  const { destinations, unchanged, recordJob } = await import('./state');
+  const tabs = { a: { generation: 1, state: 'open' }, b: { generation: 3, state: 'open' } } as unknown as ReturnType<typeof get>['tabs'];
+  set({ tabs, deliveries: ['a', 'b'].map((key) => ({ tab: key, key, name: key, generation: tabs[key].generation, text: 'line' })) });
+  const to = destinations(['a', 'b']);
+  for (const id of ['a', 'b']) recordJob({ operation: id, tab: id, id, name: id, kind: 'paste', start: '', state: id === 'a' ? 'done' : 'failed' });
+  expect(get().deliveries.map((d) => d.text)).toEqual([undefined, 'line']);
+  expect(unchanged(to)).toBe(true);
+  set({ tabs: { ...tabs, b: { ...tabs.b, generation: 4 } } });
+  expect(unchanged(to)).toBe(false);
+});

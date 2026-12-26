@@ -281,16 +281,19 @@ func (a *App) Answer(id string, answer json.RawMessage) error {
 
 // job is something that runs in a tab and can be stopped.
 type job struct {
-	ID    string    `json:"id"`
-	Tab   string    `json:"tab"`
-	Name  string    `json:"name"`
-	Kind  string    `json:"kind"`  // macro, login, paste, script, transfer, run
-	State string    `json:"state"` // running, done, failed, stopped
-	Error string    `json:"error,omitempty"`
-	Name2 string    `json:"file,omitempty"`
-	Done  int64     `json:"done,omitempty"`
-	Size  int64     `json:"size,omitempty"`
-	Start time.Time `json:"start"`
+	Operation string    `json:"operation,omitempty"`
+	Delivery  string    `json:"delivery,omitempty"`
+	Submitted int       `json:"submitted,omitempty"`
+	ID        string    `json:"id"`
+	Tab       string    `json:"tab"`
+	Name      string    `json:"name"`
+	Kind      string    `json:"kind"`  // macro, login, paste, script, transfer, run
+	State     string    `json:"state"` // running, done, failed, stopped
+	Error     string    `json:"error,omitempty"`
+	Name2     string    `json:"file,omitempty"`
+	Done      int64     `json:"done,omitempty"`
+	Size      int64     `json:"size,omitempty"`
+	Start     time.Time `json:"start"`
 
 	cancel context.CancelFunc
 	last   time.Time
@@ -320,6 +323,7 @@ func (a *App) start(ctx context.Context, tab, kind, name string, fn func(ctx con
 		}
 	}
 	j := &job{ID: store.NewID(), Tab: tab, Name: name, Kind: kind, State: "running", Start: time.Now(), cancel: cancel, ended: make(chan struct{})}
+	j.Operation, _ = ctx.Value(pasteOperation{}).(string)
 	a.mu.Lock()
 	a.jobs[j.ID] = j
 	a.mu.Unlock()
