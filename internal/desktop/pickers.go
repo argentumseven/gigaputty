@@ -252,7 +252,15 @@ func (u *UI) picker(title, initial string, dirs, many, save bool, accept func([]
 			}
 			f.x, f.w = f.x+side, f.w-side
 		}
-		t := table{height: h, rowH: 28, fill: true, first: func(i int) bool { return rows[i].Dir }, none: firstIf(dirs, "No folders in here.", "Nothing in here."), click: func(i int) {
+		none := "Nothing in here."
+		if dirs { // the files are left out of the list
+			n := 0
+			for _, e := range l.Entries {
+				n += firstInt(e.Dir, 0, 1)
+			}
+			none = "No folders in here" + firstIf(n > 0, ", but "+plural(n, "one file", "files"), "") + "."
+		}
+		t := table{height: h, rowH: 28, fill: true, first: func(i int) bool { return rows[i].Dir }, none: none, click: func(i int) {
 			if !rows[i].Dir {
 				choose(rows[i])
 			}

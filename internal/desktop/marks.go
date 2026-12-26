@@ -527,7 +527,7 @@ func (f *form) font(label, value, inherit string, change func(string)) {
 	}
 	y := f.named(label, 31)
 	name := first(value, inherit)
-	now, face := value, font.Typeface(value)
+	now, face := value, typeface(value)
 	if value == "" {
 		now = terminalFonts[0]
 		face = monospace
@@ -539,7 +539,7 @@ func (f *form) font(label, value, inherit string, change func(string)) {
 	if f.hit(f.id("font:"+label), f.x, y, f.w, 31, "", func() {
 		var items []entry
 		add := func(name string) {
-			items = append(items, entry{name: name, note: "0O 1lI {}", face: font.Typeface(name), noteFace: font.Typeface(name), kind: 't', on: name == first(value, firstIf(inherit == "", terminalFonts[0], "")), run: func() { change(name) }})
+			items = append(items, entry{name: name, note: "0O 1lI {}", face: typeface(name), noteFace: typeface(name), kind: 't', on: name == first(value, firstIf(inherit == "", terminalFonts[0], "")), run: func() { change(name) }})
 		}
 		if inherit != "" {
 			items = append(items, entry{name: "As in the settings, " + inherit, kind: 't', on: value == "", run: func() { change("") }})

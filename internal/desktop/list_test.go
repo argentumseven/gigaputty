@@ -276,7 +276,7 @@ func TestNoLigatures(t *testing.T) {
 			}
 			return out
 		}
-		if len(one("i")) == 0 || f.Font.Typeface != "JetBrains Mono" && !strings.Contains(string(f.Font.Typeface), "Code") {
+		if len(one("i")) == 0 || f.Font.Typeface != "Own JetBrains Mono" && !strings.Contains(string(f.Font.Typeface), "Code") {
 			continue
 		}
 		n++

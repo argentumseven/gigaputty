@@ -21,7 +21,7 @@ import (
 	"gioui.org/widget/material"
 )
 
-const monospace font.Typeface = "JetBrains Mono"
+const monospace font.Typeface = "Own JetBrains Mono, JetBrains Mono"
 
 type sizeOf struct {
 	text  string

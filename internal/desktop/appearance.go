@@ -88,6 +88,7 @@ type schemeColors struct {
 var themes map[string][2]schemeColors
 var paths map[string][]float32
 var fonts []font.FontFace
+var builtIn = map[string]bool{}
 var loadArtwork = sync.OnceFunc(func() {
 	for file, v := range map[string]any{"themes.json": &themes, "icons.json": &paths} {
 		b, err := assets.ReadFile(file)
@@ -114,9 +115,22 @@ var loadArtwork = sync.OnceFunc(func() {
 		for _, suffix := range []string{" Medium", " SemiBold", " Semi Bold"} {
 			desc.Typeface = font.Typeface(strings.TrimSuffix(string(desc.Typeface), suffix))
 		}
+		// An installed font with the same name would take its place, and look a
+		// little different on every computer.
+		builtIn[strings.ToLower(string(desc.Typeface))] = true
+		desc.Typeface = "Own " + desc.Typeface
 		fonts = append(fonts, font.FontFace{Font: desc, Face: f})
 	}
 })
+
+// typeface finds a font by its name. An installed one with that name is only
+// asked for what the built-in one does not have.
+func typeface(name string) font.Typeface {
+	if builtIn[strings.ToLower(name)] {
+		return font.Typeface("Own " + name + ", " + name)
+	}
+	return font.Typeface(name)
+}
 
 // plainCode takes the ligatures out of a font for code. In a command or a
 // pattern, != has to look like the two characters that it is.
@@ -267,9 +281,7 @@ func paletteOf(id string, custom []customTheme, light bool, accent string) palet
 func (u *UI) applyLook() {
 	u.palette = paletteOf(u.look, u.custom, u.state.Settings.Appearance == "light", u.state.Settings.Accent)
 	u.uiFont = map[string]font.Typeface{"inter": "Inter", "plex": "IBM Plex Sans", "atkinson": "Atkinson Hyperlegible", "system": "system-ui"}[u.fontName]
-	if u.uiFont == "" {
-		u.uiFont = "Barlow"
-	}
+	u.uiFont = typeface(first(string(u.uiFont), "Barlow"))
 }
 
 func (c canvas) gradient(x, y, w, h, r int, s surface) {

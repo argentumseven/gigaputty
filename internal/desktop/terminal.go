@@ -12,7 +12,6 @@ import (
 
 	"charm.land/cvt"
 	"gioui.org/f32"
-	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -664,9 +663,9 @@ func (t *tab) grid(c canvas) grid {
 	if m.PxPerSp == 0 {
 		pixels = float32(size)
 	}
-	family := font.Typeface(first(t.info.Terminal.FontFamily, "JetBrains Mono"))
-	if family != "JetBrains Mono" {
-		family += ", JetBrains Mono"
+	family := typeface(first(t.info.Terminal.FontFamily, terminalFonts[0]))
+	if family != monospace {
+		family += ", " + monospace
 	}
 	return c.letters.grid(family, pixels, float32(max(t.info.Terminal.LineHeight, 1.1)), c.p(1))
 }

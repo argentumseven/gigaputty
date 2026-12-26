@@ -199,7 +199,7 @@ func number1(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
 // fontSample shows how the terminal looks with a font.
 func (f *form) fontSample(family string, size, height, spacing float64) {
-	face := font.Typeface(first(family, terminalFonts[0]))
+	face := typeface(first(family, terminalFonts[0]))
 	step := size * height * 1.32
 	lines := 4
 	h := int(step*float64(lines)) + 20
