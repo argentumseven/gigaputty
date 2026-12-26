@@ -385,3 +385,29 @@ func TestPasteGenerationAndOutcome(t *testing.T) {
 		})
 	})
 }
+
+func TestBroadcastMacroGeneration(t *testing.T) {
+	a, w := open(t)
+	one, two := connect(t, a, w, shell(t)), connect(t, a, w, shell(t))
+	targets := []MacroTarget{{one, 1, "one"}, {two, 99, "two"}}
+	if err := a.RunMacroAt(targets, "Check", "echo stale\r", ""); err == nil {
+		t.Fatal("reconnected target")
+	}
+	targets[1].Generation = 1
+	if err := a.RunMacroAt(targets, "Check", "echo fresh\r", ""); err != nil {
+		t.Fatal(err)
+	}
+	w.wait("both deliveries", func() bool {
+		for _, dest := range targets {
+			if !slices.ContainsFunc(w.jobs, func(j job) bool { return j.Operation == dest.Operation && j.State == "done" && j.Done == 1 }) {
+				return false
+			}
+		}
+		return true
+	})
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if strings.Contains(w.text(one), "stale") {
+		t.Error("sent a partial batch")
+	}
+}

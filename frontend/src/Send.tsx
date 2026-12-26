@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type PaceInfo } from './api';
 import { breakUp, clean, lasts, longLines, parting, readable } from './clean';
 import { get, saveSettings, set, unchanged, destinations, useApp, type Dialog, type Popup } from './state';
-import { pasteTo, termOf } from './term';
+import { macroTo, pasteTo, termOf } from './term';
 import { Btn, Criticality, Field, Led, Modal, Off, Production, Seg, Switch } from './ui';
 
 /** The sessions that get something. */
@@ -172,9 +172,12 @@ export function Deliveries() {
         {tabs[d.tab]?.session.production && <Production />}
         <span className={failed ? 'warn' : 'g'} role="status">{status}</span>
         {j?.state === 'running' && <Btn onClick={() => void api.StopJob(j.id)}>Stop</Btn>}
-        {failed && current && d.text && <Btn onClick={() => set({
-          dialog: { kind: 'paste', retry: true, destinations: { [d.tab]: d.generation }, tab: d.tab, text: d.text! },
-        })}>Review retry</Btn>}
+        {failed && current && d.text && <Btn onClick={() => {
+          const to = { [d.tab]: d.generation };
+          if (d.macro) set({ popup: { kind: 'send', title: 'Repeat the entire macro after checking partial results', tabs: [d.tab], text: d.text!, danger: true,
+            run: () => macroTo(to, d.macro!, d.text!, termOf(d.tab)?.term.getSelection() ?? '', true) } });
+          else set({ dialog: { kind: 'paste', retry: true, destinations: to, tab: d.tab, text: d.text! } });
+        }}>Review retry</Btn>}
       </div>;
     })}
   </section>;

@@ -283,7 +283,7 @@ export async function openSession(s: Session | string, side?: L.Side, mode?: 'pr
 }
 
 export interface Delivery {
-  key: string; tab: string; generation: number; name: string; text?: string; job?: Job; error?: string;
+  key: string; tab: string; generation: number; name: string; text?: string; macro?: string; job?: Job; error?: string;
 }
 export const destinations = (ids: string[]) => Object.fromEntries(ids.map((id) => [id, state.tabs[id]?.generation ?? 0]));
 export const unchanged = (to: Record<string, number>, tabs = state.tabs) =>

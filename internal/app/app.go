@@ -341,6 +341,9 @@ func (a *App) start(ctx context.Context, tab, kind, name string, fn func(ctx con
 		}
 		a.mu.Lock()
 		delete(a.jobs, j.ID)
+		if j.Operation != "" && j.Kind == "macro" {
+			j.Delivery = "device acceptance unverified"
+		}
 		switch {
 		case err == nil:
 			j.State = "done"

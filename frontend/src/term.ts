@@ -402,21 +402,39 @@ export function needsLook(t: string, to: string[]): boolean {
   return c.text.includes('\n') && (guard !== 'production' || to.some((x) => s.tabs[x]?.session.production));
 }
 
-/** Pastes into several terminals, each in the way its program wants it, and with care on a console unless pace says something else. */
 let nextOperation = 0;
-export function pasteTo(to: Record<string, number>, text: string, pace = '', track = false) {
-  if (!unchanged(to)) return toast('A connection changed. Review the targets before sending again.', true);
-  const t = clean(text).text;
+function prepareTargets(to: Record<string, number>, t: string, track: boolean, macro?: string) {
   const rows: Delivery[] = Object.entries(to).map(([tab, generation]) => {
     const target = get().tabs[tab];
-    return { tab, generation, key: 'paste-' + ++nextOperation, name: (target.session.name || tab) + ' · ' + target.endpoint, text: target.private ? undefined : t };
+    return { tab, generation, macro, key: 'send-' + ++nextOperation, name: (target.session.name || tab) + ' · ' + target.endpoint, text: target.private ? undefined : t };
   });
-  track ||= rows.length > 1;
   if (track) {
     set((s) => ({ deliveries: [...rows, ...s.deliveries.filter((d) => !d.job || d.job.state === 'running').filter((d) => !d.error)] }));
     const keys = new Set(rows.map((r) => r.key));
     window.setTimeout(() => set((s) => ({ deliveries: s.deliveries.map((r) => keys.has(r.key) ? { ...r, text: undefined } : r) })), 300000);
   }
+  return rows;
+}
+
+export function macroTo(to: Record<string, number>, name: string, text: string, selection: string, retry = false) {
+  if (!unchanged(to)) return toast('A connection changed. Review the targets before sending again.', true);
+  const track = retry || Object.keys(to).length > 1;
+  const rows = prepareTargets(to, text, track, name || 'Macro');
+  for (const { tab } of rows) all.get(tab)?.mark();
+  const targets = rows.map(({ tab, generation, key }) => ({ tab, generation, operation: track ? key : '' }));
+  void api.RunMacroAt(targets, name, text, selection).catch((e) => {
+    const keys = new Set(rows.map((r) => r.key));
+    if (track) set((s) => ({ deliveries: s.deliveries.map((d) => keys.has(d.key) ? { ...d, error: e.message } : d) }));
+    else toast(e.message, true);
+  });
+}
+
+/** Paste into the reviewed terminals, each in the way its program wants it. */
+export function pasteTo(to: Record<string, number>, text: string, pace = '', track = false) {
+  if (!unchanged(to)) return toast('A connection changed. Review the targets before sending again.', true);
+  const t = clean(text).text;
+  track ||= Object.keys(to).length > 1;
+  const rows = prepareTargets(to, t, track);
   for (const r of rows) {
     if (t.includes('\n')) all.get(r.tab)?.mark();
     void api.PasteAt(r.tab, r.generation, t, all.get(r.tab)?.term.modes.bracketedPasteMode ?? false, pace, track ? r.key : '').catch((e) => {

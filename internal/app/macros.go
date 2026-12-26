@@ -33,6 +33,8 @@ func (a *App) snippet(name string) (string, bool) {
 
 // macroEnv connects a macro to a tab.
 type macroEnv struct {
+	job       *job
+	sent      int
 	t         *Tab
 	selection string
 	answers   map[string]string
@@ -63,6 +65,10 @@ func (e *macroEnv) Send(ctx context.Context, data string) error {
 		e.cmd = c
 	}
 	err := e.t.send(ctx, data)
+	if err == nil && e.job != nil && e.job.Operation != "" {
+		e.sent++
+		e.t.app.progress(e.job, fmt.Sprintf("%d sends", e.sent), int64(e.sent), 0)
+	}
 	e.echo = time.Now().Add(time.Second + time.Duration(len(lines))*100*time.Millisecond)
 	return err
 }
@@ -296,6 +302,21 @@ func (t *Tab) waitPrompt(ctx context.Context, pos textstream.Pos, pattern string
 
 // RunMacro sends a macro to one or more tabs. Questions are asked once.
 func (a *App) RunMacro(tabs []string, name, text, selection string) error {
+	targets := make([]MacroTarget, len(tabs))
+	for i, tab := range tabs {
+		targets[i].Tab = tab
+	}
+	return a.RunMacroAt(targets, name, text, selection)
+}
+
+type MacroTarget struct {
+	Tab        string `json:"tab"`
+	Generation int    `json:"generation"`
+	Operation  string `json:"operation"`
+}
+
+// RunMacroAt verifies every selected destination before starting any work.
+func (a *App) RunMacroAt(tabs []MacroTarget, name, text, selection string) error {
 	m, err := macro.Parse(text, a.snippet)
 	if err != nil {
 		return err
@@ -305,8 +326,8 @@ func (a *App) RunMacro(tabs []string, name, text, selection string) error {
 	}
 	list := make([]*Tab, 0, len(tabs))
 	lives := map[*Tab]context.Context{}
-	for _, id := range tabs {
-		t, err := a.tab(id)
+	for _, dest := range tabs {
+		t, err := a.tab(dest.Tab)
 		if err != nil {
 			return err
 		}
@@ -314,24 +335,27 @@ func (a *App) RunMacro(tabs []string, name, text, selection string) error {
 			continue
 		}
 		t.mu.Lock()
-		lives[t] = t.life
+		gen, life := t.gen, t.life
 		t.mu.Unlock()
-		if lives[t] == nil {
+		if life == nil || life.Err() != nil || dest.Generation != 0 && dest.Generation != gen || len(dest.Operation) > 80 {
 			return errNotConnected
 		}
+		lives[t] = context.WithValue(bindAttempt(life, t, life), pasteOperation{}, dest.Operation)
 		list = append(list, t)
 	}
 	go func() {
+		var askErr error
 		var answers map[string]string
 		if len(m.Questions) > 0 {
-			if a.ask(a.ctx, tabs[0], "macro", m.Questions, &answers) != nil {
-				return
-			}
+			askErr = a.ask(lives[list[0]], tabs[0].Tab, "macro", m.Questions, &answers)
 		}
 		seen := &looked{}
 		for _, t := range list {
-			a.start(lives[t], t.ID, "macro", or(name, "Macro"), func(ctx context.Context, _ *job) error {
-				return t.runMacro(ctx, text, &macroEnv{selection: selection, answers: answers, looked: seen})
+			a.start(lives[t], t.ID, "macro", or(name, "Macro"), func(ctx context.Context, j *job) error {
+				if askErr != nil {
+					return transport.ErrCanceled
+				}
+				return t.runMacro(ctx, text, &macroEnv{job: j, selection: selection, answers: answers, looked: seen})
 			})
 		}
 	}()

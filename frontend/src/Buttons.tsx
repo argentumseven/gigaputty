@@ -9,8 +9,8 @@ import { readAsk, readFor, readIf, readPause, readWait, tokenize, writeAsk, writ
 import { head, line, openMenu, type MenuItem, type Option } from './menu';
 import { readable } from './clean';
 import { captured, PatternEditor, patternWords, Sample } from './regex/PatternEditor';
-import { attempt, focused, get, openSession, saveAndOpen, set, subscribe, targets, toast, useApp, type AppState } from './state';
-import { stackOf, termOf } from './term';
+import { attempt, destinations, focused, get, openSession, saveAndOpen, set, subscribe, targets, toast, useApp, type AppState } from './state';
+import { macroTo, stackOf, termOf } from './term';
 import { Btn, Field, Ic, IconBtn, Range, Seg, Select, Switch, Text, useFocus } from './ui';
 
 // ---- which bar belongs to a session
@@ -69,9 +69,10 @@ export async function press(b: Button) {
   const tabs = b.target === 'all' ? Object.values(s.tabs).filter((x) => gets(x)).map((x) => x.id) : t ? targets(t.id) : [];
   if (!tabs.length) return toast(b.target === 'all' ? 'No session is connected.' : 'Open a session first.');
   if (b.action !== 'script' && t && b.target !== 'all' && !gets(t)) return toast(`${t.session.name} is not connected.`);
+  const reviewed = destinations(tabs);
   const run = () => {
-    if (b.action !== 'script') for (const id of tabs) termOf(id)?.mark();
-    void attempt(b.action === 'script' ? api.RunScript(t!.id, b.value, []) : api.RunMacro(tabs, b.label, b.value, t ? (termOf(t.id)?.term.getSelection() ?? '') : ''));
+    if (b.action === 'script') void attempt(api.RunScript(t!.id, b.value, []));
+    else macroTo(reviewed, b.label, b.value, t ? (termOf(t.id)?.term.getSelection() ?? '') : '');
     if (t) termOf(t.id)?.term.focus();
   };
   if (b.action === 'script' && !t) return toast('Open a session first.');
@@ -81,11 +82,12 @@ export async function press(b: Button) {
 
 /** Whether a button asks before it runs. This goes by where it goes and by what the user chose, never by a guess about the commands in it. */
 export function asks(b: Button, tabs: string[], s: AppState): boolean {
+  if (tabs.length > 1 && tabs.some((id) => s.tabs[id]?.session.production)) return true;
   if (b.ask === 'always') return true;
   if (b.ask === 'never') return false;
   return tabs.length > 1 || (b.ask !== 'many' && tabs.some((id) => s.tabs[id]?.session.production));
 }
-export const askChoices: [string, string][] = [['', 'In production and for several sessions'], ['many', 'Only for several sessions'], ['always', 'Always'], ['never', 'Never']];
+export const askChoices: [string, string][] = [['', 'In production and for several sessions'], ['many', 'Only for several sessions'], ['always', 'Always'], ['never', 'Only for production broadcasts']];
 
 /** The bars by group, for menus and choices. */
 export function barGroups(bars: ButtonBar[]): [string, ButtonBar[]][] {

@@ -64,6 +64,7 @@ export interface LoginStep { expect: string; send: string; timeoutSec?: number; 
 export interface Logs { files: LogFile[] | null; activity: number; folder: string; }
 export interface Look { format: string; name: string; from?: string; colors: Record<string, string[]> | null; colours?: Record<string, string[]>; shape?: Record<string, number>; backdrop?: string; glow?: boolean; rules?: Record<string, string[]>; }
 export interface MacroPreview { error?: string; questions: Question[] | null; steps: Item[] | null; }
+export interface MacroTarget { tab: string; generation: number; operation: string; }
 export interface Options { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; minutes?: number; }
 export interface Output { name: string; value: string; secret?: boolean; hosts: Known[] | null; }
 export interface PaceInfo { pace: string; console: boolean; perSecond?: number; }
@@ -241,6 +242,7 @@ export const api = {
   Rules: (refs: Ref[]) => call<Rule[]>('Rules', [refs]),
   RunDetail: (id: string, key: string, run: string) => call<Detail | null>('RunDetail', [id, key, run]),
   RunMacro: (tabs: string[], name: string, text: string, selection: string) => call<void>('RunMacro', [tabs, name, text, selection]),
+  RunMacroAt: (tabs: MacroTarget[], name: string, text: string, selection: string) => call<void>('RunMacroAt', [tabs, name, text, selection]),
   RunScript: (tab: string, path: string, args: string[]) => call<void>('RunScript', [tab, path, args]),
   RunTemplate: (id: string, name: string, launch: Launch) => call<string>('RunTemplate', [id, name, launch]),
   SaveBar: (b: ButtonBar) => call<ButtonBar>('SaveBar', [b]),
