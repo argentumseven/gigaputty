@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"gioui.org/io/key"
 	"github.com/pkg/sftp"
 
 	"github.com/argentumseven/gigaputty/internal/model"
@@ -100,18 +101,19 @@ func simulatedSwitch(t *testing.T, config switchConfig) (model.Session, *atomic.
 	return model.Session{Protocol: model.ProtoSSH, Name: "Switch", Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, Username: "test"}, &attempts
 }
 
-func waitConnected(t *testing.T, u *UI, v *tab) {
-	t.Helper()
+// signIn waits for the terminal, and trusts the key of a new host.
+func (p *person) signIn(v *tab) {
+	p.t.Helper()
 	v.fit(120, 25)
-	waitFor(t, u, func() bool {
-		if d := u.top(); d != nil && d.askID != "" {
-			if d.title != "Verify host identity" {
-				t.Fatalf("unexpected question %q", d.title)
+	p.wait("signed in", func() bool {
+		if d := p.top(); d != nil && d.askID != "" {
+			if d.accept != "Trust and connect" {
+				p.t.Fatalf("unexpected question %q", d.title)
 			}
-			u.submit(d)
+			p.click(d.accept)
 		}
 		if v.info.State == "closed" {
-			t.Fatal(v.info.Error)
+			p.t.Fatal(v.info.Error)
 		}
 		return v.info.State == "open"
 	})
@@ -119,38 +121,38 @@ func waitConnected(t *testing.T, u *UI, v *tab) {
 
 func TestRestrictedFiles(t *testing.T) {
 	session, attempts := simulatedSwitch(t, switchConfig{singleChannel: true})
-	u := window(t)
-	u.launch(session, true)
-	terminal := u.current()
-	waitConnected(t, u, terminal)
-	waitFor(t, u, func() bool { return strings.Contains(terminal.all(), "lab-switch#") })
-	u.command("files")
-	if u.top() == nil {
-		t.Fatal("Files must show the transfer methods before contacting the device")
-	}
+	p := sit(t)
+	terminal := p.launch(session, true)
+	p.signIn(terminal)
+	p.wait("prompt", func() bool { return strings.Contains(terminal.all(), "lab-switch#") })
+	p.command("files")
+	p.expect("It was not asked for its files yet")
 	if attempts.Load() != 1 {
-		t.Fatal("opening the chooser contacted the device")
+		t.Fatal("opening the files pane contacted the device")
 	}
-	chooseTransfer(t, u, "Browse over SFTP")
-	waitFor(t, u, func() bool { return u.top() != nil && u.top().problem != "" })
-	d := u.top()
-	if attempts.Load() != 2 || !strings.Contains(d.problem, "channel") || strings.Contains(d.problem, "ssh: rejected") {
-		t.Fatal(d.problem)
+	p.click("Open its files")
+	p.expect("no second channel beside the terminal")
+	if attempts.Load() != 2 {
+		t.Fatal(attempts.Load())
 	}
-	for _, f := range d.fields {
-		if strings.HasPrefix(f.label, "SCP ") {
-			t.Fatal("offered another session on the same restricted connection")
-		}
+	// SCP would need another channel on the same restricted connection.
+	p.click("Other ways…")
+	p.below("Way")
+	if p.sees("SCP") || !p.sees("TFTP") {
+		t.Fatalf("offered another channel on the same restricted connection: %s", p.all())
 	}
-	chooseTransfer(t, u, "Open separate SFTP tab")
-	files := u.current()
-	if files == terminal || files.info.Session.Protocol != model.ProtoSFTP || !files.info.Private || !files.info.Temporary {
+	p.key(key.NameEscape, 0)
+	p.click("Cancel")
+	p.click("Open a connection for files")
+	p.wait("a tab for files", func() bool { return p.current() != terminal })
+	files := p.current()
+	if files.info.Session.Protocol != model.ProtoSFTP || !files.info.Private || !files.info.Temporary {
 		t.Fatal("expected private file-only tab")
 	}
-	waitConnected(t, u, files)
-	waitFor(t, u, func() bool { return u.top() != nil })
-	if !strings.Contains(u.top().title, "/") || attempts.Load() != 3 {
-		t.Fatalf("expected listing, got %q, attempts=%d", u.top().title, attempts.Load())
+	p.signIn(files)
+	p.wait("the files", func() bool { return files.files != nil && files.files.there.read })
+	if attempts.Load() != 3 {
+		t.Fatalf("attempts=%d", attempts.Load())
 	}
 	// Round-trip a file through the separate tab. A successful listing
 	// alone would miss attempts to open a third session for data.
@@ -161,25 +163,31 @@ func TestRestrictedFiles(t *testing.T) {
 	}
 	copied := func(name string) {
 		t.Helper()
-		waitFor(t, u, func() bool {
-			for _, job := range u.jobs {
-				if job.Tab != files.info.ID || job.Name != name {
-					continue
+		p.wait(name, func() bool {
+			done := false
+			see := func(j job) {
+				if j.Tab == files.info.ID && j.Name == name {
+					if j.State == "failed" {
+						t.Fatalf("%s failed: %s", name, j.Error)
+					}
+					done = done || j.State == "done"
 				}
-				if job.State == "failed" {
-					t.Fatalf("%s failed: %s", name, job.Error)
-				}
-				return job.State == "done"
 			}
-			return false
+			for _, j := range p.jobs {
+				see(j)
+			}
+			for _, j := range p.past {
+				see(j)
+			}
+			return done
 		})
 	}
-	if err := u.a.Upload(files.info.ID, []string{src}, "/", "rename"); err != nil {
+	if err := p.a.Upload(files.info.ID, []string{src}, "/", "rename"); err != nil {
 		t.Fatal(err)
 	}
 	copied("Upload probe.txt")
 	dest := t.TempDir()
-	if err := u.a.Download(files.info.ID, []string{"/probe.txt"}, dest, "rename"); err != nil {
+	if err := p.a.Download(files.info.ID, []string{"/probe.txt"}, dest, "rename"); err != nil {
 		t.Fatal(err)
 	}
 	copied("Download probe.txt")
@@ -187,73 +195,67 @@ func TestRestrictedFiles(t *testing.T) {
 	if err != nil || string(got) != content || attempts.Load() != 3 {
 		t.Fatalf("transfer on restricted switch: %q, %v, %d channel requests", got, err, attempts.Load())
 	}
-	u.cancel()
-	u.selectTab(0)
+	p.selectTab(terminal)
 	terminal.vt.SendText("still-here")
-	waitFor(t, u, func() bool { return strings.Contains(terminal.all(), "still-here") })
+	p.wait("the terminal still answers", func() bool { return strings.Contains(terminal.all(), "still-here") })
 }
 
 func TestSFTPUnavailable(t *testing.T) {
 	session, attempts := simulatedSwitch(t, switchConfig{noSFTP: true})
-	u := window(t)
-	u.launch(session, false)
-	terminal := u.current()
-	waitConnected(t, u, terminal)
-	u.command("files")
-	chooseTransfer(t, u, "Browse over SFTP")
-	waitFor(t, u, func() bool { return u.top() != nil && u.top().problem != "" })
-	if attempts.Load() != 2 || !strings.Contains(u.top().problem, "declined SFTP") {
-		t.Fatal(u.top().problem)
+	p := sit(t)
+	terminal := p.launch(session, false)
+	p.signIn(terminal)
+	p.command("files")
+	p.look()
+	p.click("Open its files")
+	p.expect("The device has no SFTP")
+	if attempts.Load() != 2 {
+		t.Fatal(attempts.Load())
 	}
-	for _, f := range u.top().fields {
-		if strings.Contains(f.label, "SFTP") {
-			t.Fatal("another SFTP login suggested after a subsystem rejection")
-		}
+	if p.sees("Open a connection for files") {
+		t.Fatal("another SFTP sign-in suggested after a subsystem rejection")
 	}
-	chooseTransfer(t, u, "SCP download")
-	if u.top().title != "Secure copy" || !terminal.online() {
-		t.Fatal("missing manual SCP alternative")
+	p.click("Other ways…")
+	if !p.sees("Copy a file another way") || !p.sees("SCP") || !terminal.online() {
+		t.Fatalf("missing SCP alternative: %s", p.all())
 	}
 }
 
 func TestSFTPSharedChannel(t *testing.T) {
 	session, attempts := simulatedSwitch(t, switchConfig{})
-	u := window(t)
-	u.launch(session, false)
-	terminal := u.current()
-	waitConnected(t, u, terminal)
-	for range 2 {
-		u.command("files")
-		chooseTransfer(t, u, "Browse over SFTP")
-		waitFor(t, u, func() bool { return u.top() != nil })
-		if !strings.Contains(u.top().title, "/") || attempts.Load() != 2 || u.current() != terminal {
-			t.Fatalf("shared SFTP failed or reopened a channel: %q, attempts %d", u.top().title, attempts.Load())
-		}
-		u.cancel()
+	p := sit(t)
+	terminal := p.launch(session, false)
+	p.signIn(terminal)
+	p.command("files")
+	p.look()
+	p.click("Open its files")
+	p.wait("the files", func() bool { return terminal.files.there.read })
+	// Closing the pane and opening it again reads over the same channel.
+	p.command("files")
+	p.look()
+	p.command("files")
+	p.look()
+	terminal.files.visit("/")
+	p.wait("the files again", func() bool { return terminal.files.there.read && !terminal.files.there.busy })
+	if attempts.Load() != 2 || p.current() != terminal || len(p.tabs) != 1 {
+		t.Fatalf("shared SFTP failed or opened a channel again, attempts %d", attempts.Load())
 	}
 }
 
-func TestFileChooserReconnect(t *testing.T) {
+// Another connection of the same tab is not the one that was agreed to.
+func TestFilesAfterReconnect(t *testing.T) {
 	session, attempts := simulatedSwitch(t, switchConfig{})
-	u := window(t)
-	u.launch(session, false)
-	terminal := u.current()
-	waitConnected(t, u, terminal)
-	u.command("files")
+	p := sit(t)
+	terminal := p.launch(session, false)
+	p.signIn(terminal)
+	p.command("files")
+	p.look()
+	p.click("Open its files")
+	p.wait("the files", func() bool { return terminal.files.there.read })
 	terminal.info.Generation++
-	chooseTransfer(t, u, "Open separate SFTP tab")
-	if u.current() != terminal || len(u.tabs) != 1 || attempts.Load() != 1 {
-		t.Fatal("a stale dialog started a transfer")
+	p.look()
+	p.expect("It was not asked for its files yet")
+	if attempts.Load() != 2 || terminal.files.there.read || len(p.tabs) != 1 {
+		t.Fatal("a new connection was asked for files by itself")
 	}
-}
-
-func chooseTransfer(t *testing.T, u *UI, label string) {
-	t.Helper()
-	for _, f := range u.top().fields {
-		if f.label == label && f.click != nil {
-			f.click()
-			return
-		}
-	}
-	t.Fatalf("missing %q in %q", label, u.top().title)
 }

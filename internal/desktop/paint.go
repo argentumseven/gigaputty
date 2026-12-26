@@ -66,10 +66,21 @@ func (c canvas) outline(x, y, w, h, r int, bg, edge ink) {
 }
 
 func (c canvas) dot(x, y, r int, col ink) { c.box(x-r, y-r, r*2, r*2, r, col) }
+
+// shows tells a test which text is where, as far as it can be seen.
+func (c canvas) shows(x, y, w, h int, s string) {
+	if c.reader != nil {
+		if at := image.Rect(c.ox+x, c.oy+y, c.ox+x+w, c.oy+y+h).Intersect(c.seen); !at.Empty() {
+			c.reader(at, s)
+		}
+	}
+}
+
 func (c canvas) label(x, y, w, h, size int, fg ink, s string, weight font.Weight) {
 	if s == "" || w < 1 {
 		return
 	}
+	c.shows(x, y, w, h, s)
 	c.area(x, y, w, h, func(c canvas) {
 		a := material.Label(c.theme, unit.Sp(size), s)
 		a.Font.Typeface = c.uiFont

@@ -135,6 +135,9 @@ func checkSession(s *model.Session) error {
 	if err := model.CheckCriticality(s.Criticality); err != nil {
 		return err
 	}
+	if err := s.CheckPorts(); err != nil {
+		return err
+	}
 	for i, l := range s.LoginSteps {
 		if _, err := rx.Compile(l.Expect, false); err != nil {
 			return errors.New("sign-in step " + itoa(i+1) + ": " + err.Error())
@@ -833,6 +836,9 @@ func (a *App) ImportSessions(source, path string) (r importer.Result, err error)
 		err = errors.New("unknown source " + source)
 	}
 	for i := range r.Sessions {
+		if s := &r.Sessions[i]; s.DropPorts() {
+			r.Warnings = append(r.Warnings, s.Name+": a port outside of 1 to 65535 was left out")
+		}
 		if r.Sessions[i].ID == "" {
 			r.Sessions[i].ID = store.NewID()
 		}

@@ -3,6 +3,7 @@ package model
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -81,6 +82,37 @@ type Session struct {
 	// Source is the connection that a session comes from. Such sessions are
 	// not in the session file and follow what the connection finds.
 	Source string `json:"source,omitempty"`
+}
+
+// CheckPorts refuses numbers that no port has. Zero stands for the usual one.
+func (s *Session) CheckPorts() error {
+	ports := []int{s.Port, s.Proxy.Port}
+	for _, f := range s.SSH.Forwards {
+		ports = append(ports, f.BindPort, f.DestPort)
+	}
+	for _, p := range ports {
+		if p < 0 || p > 65535 {
+			return errors.New("ports go from 1 to 65535")
+		}
+	}
+	return nil
+}
+
+// DropPorts sets such ports back to the usual ones, and removes tunnels that
+// have them. It tells whether there were any.
+func (s *Session) DropPorts() bool {
+	if s.CheckPorts() == nil {
+		return false
+	}
+	for _, p := range []*int{&s.Port, &s.Proxy.Port} {
+		if *p < 0 || *p > 65535 {
+			*p = 0
+		}
+	}
+	s.SSH.Forwards = slices.DeleteFunc(s.SSH.Forwards, func(f PortForward) bool {
+		return min(f.BindPort, f.DestPort) < 0 || max(f.BindPort, f.DestPort) > 65535
+	})
+	return true
 }
 
 // CheckCriticality tells whether a level is one of 1 to 10, or 0 for none.

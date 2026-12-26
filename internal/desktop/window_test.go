@@ -28,6 +28,16 @@ func newWorkspaceTest(t *testing.T) *workspaceTest {
 	return &workspaceTest{UI: window(t), now: time.Unix(1000, 0), size: image.Pt(1360, 860), scale: 1}
 }
 
+// kept tells whether a field of the window has this text.
+func (v *workspaceTest) kept(d *dialog, s string) bool {
+	for _, b := range d.k.eds {
+		if b.ed.Text() == s {
+			return true
+		}
+	}
+	return false
+}
+
 func (v *workspaceTest) drawFrame(elapsed time.Duration) {
 	v.now = v.now.Add(elapsed)
 	v.ops.Reset()
@@ -82,18 +92,15 @@ func TestEditorDragResizeAndChildPicker(t *testing.T) {
 	if placed.Size() != want || placed.Max != v.size.Sub(image.Pt(10, 10)) {
 		t.Fatalf("window should stop at the edge without shrinking: %v", placed)
 	}
-	v.pick("Protocol", []string{"ssh", "serial"}, func(string) {})
+	v.askText("Folder", "Name", "", func(string) {})
 	v.drawFrame(200 * time.Millisecond)
 	child := v.top()
-	v.drawFrame(200 * time.Millisecond)
-	prev := child.win.bounds
-	child.query.SetText("ssh")
-	v.drawFrame(200 * time.Millisecond)
-	if child.win.bounds != prev {
-		t.Fatal("search moved the picker")
+	if child == d {
+		t.Fatal("no second window")
 	}
-	// Pressing the visible part of the editor behind a picker must not
-	// switch its page or move the parent.
+	v.drawFrame(200 * time.Millisecond)
+	// Pressing the visible part of the editor behind another window must not
+	// switch its page or move it.
 	pos := placed.Min.Add(image.Pt(60, 104))
 	v.drag(pos, pos)
 	if d.page != 0 || d.win.bounds != placed || v.top() != child {
@@ -101,8 +108,8 @@ func TestEditorDragResizeAndChildPicker(t *testing.T) {
 	}
 	v.cancel()
 	v.drawFrame(200 * time.Millisecond)
-	if v.top() != d || d.win.bounds != placed || d.pages[0].body.fields[1].value() != "lab-router" {
-		t.Fatal("picker discarded the session draft")
+	if v.top() != d || d.win.bounds != placed || !v.kept(d, "lab-router") {
+		t.Fatal("the other window discarded the session draft")
 	}
 	v.size = image.Pt(720, 460)
 	v.drawFrame(200 * time.Millisecond)
@@ -114,16 +121,18 @@ func TestEditorDragResizeAndChildPicker(t *testing.T) {
 func TestMaximizeMotionAndPageNavigation(t *testing.T) {
 	v := newWorkspaceTest(t)
 	v.scale = 1.25
-	v.settings()
+	v.settings("Terminal")
 	v.drawFrame(0)
 	v.drawFrame(time.Second)
 	d := v.top()
 	initial := d.win.displayed
-	press := initial.Min.Add(image.Pt(56, 102))
+	from, back := d.page, d.win.navTarget
+	press := initial.Min.Add(image.Pt(56, 44+back+31+16+1))
 	v.drag(press, press)
 	v.drawFrame(30 * time.Millisecond)
-	if d.page != 1 || d.win.navTarget != 32 {
-		t.Fatal("page did not change immediately")
+	next := d.page
+	if next != from+1 || d.win.navTarget <= back {
+		t.Fatalf("page did not change immediately: %d after %d", next, from)
 	}
 	v.drawFrame(time.Second)
 	zoom := initial.Min.Add(image.Pt(initial.Dx()-60, 20))
@@ -140,7 +149,7 @@ func TestMaximizeMotionAndPageNavigation(t *testing.T) {
 	zoom = image.Pt(full.Max.X-60, 30)
 	v.drag(zoom, zoom)
 	v.drawFrame(time.Second)
-	if d.win.displayed != initial || d.page != 1 {
+	if d.win.displayed != initial || d.page != next {
 		t.Fatal("restore lost position or page")
 	}
 }
@@ -149,13 +158,14 @@ func TestReducedMotionAndRestore(t *testing.T) {
 	v := newWorkspaceTest(t)
 	v.reduceMotion = true
 	v.saveLook()
-	v.settings()
+	v.settings("Terminal")
 	v.drawFrame(0)
 	d := v.top()
-	if got := d.win.bounds; got != image.Rect(230, 92, 1130, 768) {
-		t.Fatal("unexpected initial editor position", got)
+	placed := d.win.bounds
+	if middle := placed.Min.Add(placed.Max).Div(2); middle != v.size.Div(2) || !placed.In(image.Rectangle{Max: v.size}) {
+		t.Fatal("unexpected initial editor position", placed)
 	}
-	pos := image.Pt(405, 110)
+	pos := placed.Min.Add(image.Pt(175, 18))
 	v.drag(pos, pos)
 	v.drag(pos, pos)
 	v.drawFrame(100 * time.Millisecond)
@@ -167,7 +177,7 @@ func TestReducedMotionAndRestore(t *testing.T) {
 	v.drag(pos, pos)
 	v.drag(pos, pos)
 	v.drawFrame(100 * time.Millisecond)
-	if d.win.maximized || d.win.bounds != image.Rect(230, 92, 1130, 768) {
+	if d.win.maximized || d.win.bounds != placed {
 		t.Fatal("double-click did not restore")
 	}
 	v.cancel()

@@ -216,7 +216,7 @@ func (u *UI) tunnels(t *tab) {
 			})
 		}
 		port := func(f *form, label string, p *int, hint int) {
-			num(f, label, p, opt{hint: firstIf(hint > 0, digits(hint), ""), submit: start})
+			f.port(label, p, opt{hint: firstIf(hint > 0, digits(hint), ""), submit: start})
 		}
 		switch x.Kind {
 		case "local":
@@ -243,6 +243,9 @@ func (u *UI) tunnels(t *tab) {
 			}), fix(80, func(f *form) { port(f, "Its port", &x.DestPort, 8080) }), fix(116, func(f *form) { port(f, "Port on "+server, &x.BindPort, first1(sug, 8080)) }))
 			ready = x.DestPort > 0
 			then = "Who opens localhost:" + digits(first1(x.BindPort, first1(sug, 8080))) + " on " + server + " reaches " + hostPort(x.DestHost, first1(x.DestPort, 8080)) + " here. " + server + " has to allow that."
+		}
+		if err := f.k.problem(); err != nil {
+			ready, then = false, err.Error()+"."
 		}
 		f.note(then)
 		who := options("", firstIf(x.Kind == "remote", "Only "+server+" itself", "Only this computer"), "0.0.0.0", firstIf(x.Kind == "remote", "Everyone who reaches "+server, "Everyone who reaches this computer"))

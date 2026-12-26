@@ -98,6 +98,10 @@ func (s *serversPane) begin(u *UI, t *tab, kind string, port int) {
 func (s *serversPane) start(u *UI) {
 	o := *s.form
 	s.failed = ""
+	if err := s.k.problem(); err != nil {
+		s.failed = err.Error() + "."
+		return
+	}
 	go func() {
 		err := u.a.StartServer(o)
 		u.post(func() {
@@ -207,7 +211,7 @@ func (s *serversPane) options(f *form, kind string) {
 	}
 	hosts = append(hosts, option{value: "", name: "All addresses of this computer"})
 	f.pick("Listen on, the address that devices use", &o.Host, hosts)
-	f.row(fix(74, func(f *form) { num(f, "Port", &o.Port, start) }), flex(1, 120, func(f *form) {
+	f.row(fix(74, func(f *form) { f.port("Port", &o.Port, start) }), flex(1, 120, func(f *form) {
 		f.pickInt("Stop after", &o.Minutes, options("15", "15 minutes", "60", "1 hour", "480", "8 hours", "0", "Never"))
 	}))
 	if kind == serve.FTP || kind == serve.SCP || kind == serve.HTTP {

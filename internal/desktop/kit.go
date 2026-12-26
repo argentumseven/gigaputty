@@ -96,6 +96,7 @@ func (c canvas) para(x, y, w, size int, fg ink, s string, mono bool) int {
 		return 0
 	}
 	_, h := c.measure(s, size, mono, w)
+	c.shows(x, y, w, h, s)
 	c.area(x, y, w, h+3, func(c canvas) {
 		face := font.Typeface("")
 		if mono {
@@ -112,6 +113,7 @@ func (c canvas) textFont(x, y, w, h, size int, fg ink, s string, face font.Typef
 	if s == "" || w <= 0 {
 		return
 	}
+	c.shows(x, y, w, h, s)
 	c.area(x, y, w, h, func(c canvas) {
 		l := c.labelOf(s, size, fg, face, false)
 		l.MaxLines = 1
@@ -133,7 +135,7 @@ type keep struct {
 	sorted  map[string]sorting
 	vals    map[string]string
 	used    map[string]int
-	bad     map[string]string // numbers that cannot be read
+	bad     map[string]string // what is wrong with the fields that are shown
 	auto    any               // the field that gets the keyboard first
 	started bool
 }
@@ -200,7 +202,7 @@ func (c canvas) form(k *keep, x, y, w int) *form {
 }
 
 // begin starts a new frame of a window or pane.
-func (k *keep) begin() { clear(k.used) }
+func (k *keep) begin() { clear(k.used); clear(k.bad) }
 
 func (f *form) id(name string) string {
 	n := f.k.used[name]
@@ -446,32 +448,29 @@ func (k *keep) ptr(id string) *string {
 	return &b.last
 }
 
-type number interface{ ~int | ~int64 | ~float64 }
-
-// num is a field for a number. Empty means zero, shown as hint.
-func num[T number](f *form, label string, p *T, o opt) {
-	id := "num:" + label
+// port is a field for the number of a port. Empty means zero, for which the
+// hint says what is used then.
+func (f *form) port(label string, p *int, o opt) {
+	id := f.id("port:" + label)
 	ptr := f.k.ptr(id)
-	show := func(v T) string {
-		if v == 0 {
-			return ""
-		}
-		return strconv.FormatFloat(float64(v), 'f', -1, 64)
-	}
-	if v, err := strconv.ParseFloat(strings.TrimSpace(first(*ptr, "0")), 64); err == nil && T(v) != *p || f.k.vals[id] == "" {
-		*ptr = show(*p)
-		f.k.vals[id] = "y"
+	show := func() string { return "=" + firstIf(*p == 0, "", digits(*p)) }
+	if f.k.vals[id] != show() { // it was changed elsewhere
+		f.k.vals[id] = show()
+		*ptr = show()[1:]
 	}
 	f.text(label, ptr, o)
 	text := strings.TrimSpace(*ptr)
-	v, err := strconv.ParseFloat(first(text, "0"), 64)
-	if err != nil || v != math.Trunc(v) && T(v) != T(v+.5) && float64(T(v)) != v || v < -1 || v > 1e9 {
-		f.k.bad[id] = label + " needs a number"
-		f.canvas.box(f.x, f.y-1, f.w, 1, 0, f.canvas.bad)
+	n, err := strconv.Atoi(first(text, "0"))
+	if err != nil || text != "" && n < 1 || n > 65535 {
+		f.k.bad[id] = label + ": use a number from 1 to 65535"
+		w := firstInt(o.width > 0, min(f.w, o.width), f.w)
+		for _, e := range [][4]int{{0, 0, w, 1}, {0, 30, w, 1}, {0, 0, 1, 31}, {w - 1, 0, 1, 31}} {
+			f.canvas.box(f.x+e[0], f.y-31+e[1], e[2], e[3], 0, f.bad)
+		}
 		return
 	}
-	delete(f.k.bad, id)
-	*p = T(v)
+	*p = n
+	f.k.vals[id] = show()
 }
 
 // field draws an editor with its frame, and a menu for the right button.
@@ -487,6 +486,9 @@ func (c canvas) field(e *widget.Editor, x, y, w, h int, o opt) {
 	if o.icon != "" {
 		c.icon(o.icon, x+10, y+(h-14)/2, 14, c.sub)
 		off = 32
+	}
+	if c.reader != nil && e.Mask == 0 {
+		c.shows(x+off, y+1, w-off-6, h-2, first(e.Text(), o.hint))
 	}
 	c.area(x+off, y+1, w-off-6, h-2, func(c canvas) {
 		for {
@@ -632,6 +634,7 @@ func (c canvas) push(id string, b btn, x, y, w, h int, fn func(), dim bool) {
 		c.icon(b.icon, at, y+(h-14)/2, 14, fg)
 	}
 	if b.name != "" {
+		c.shows(left, y, x+w-left-3, h, b.name)
 		c.area(left, y, x+w-left-3, h, func(c canvas) {
 			l := c.labelOf(b.name, 13, fg, "", false)
 			l.MaxLines = 1

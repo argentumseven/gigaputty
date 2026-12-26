@@ -11,6 +11,7 @@ import (
 
 	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/keywords"
+	"github.com/argentumseven/gigaputty/internal/model"
 )
 
 func (t *tab) testRules(tb testing.TB) *scheme {
@@ -147,9 +148,8 @@ func TestRulesChangeWithoutFlash(t *testing.T) {
 
 func TestTypingCursorAndModifiers(t *testing.T) {
 	v := &tab{ui: window(t), cols: 26, rows: 2}
-	v.reset(app.TabInfo{})
+	v.reset(app.TabInfo{Terminal: model.TerminalOptions{Scrollback: 10}})
 	defer v.stop()
-	v.vt.SetScrollbackSize(10)
 	v.output([]byte("line1\r\nline2\r\nline3\r\nline4"))
 	v.vt.SetScrollOffset(1)
 	v.selected = true

@@ -13,6 +13,7 @@ import (
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -23,18 +24,6 @@ import (
 	"github.com/argentumseven/gigaputty/internal/rx"
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
-
-func window(t testing.TB) *UI {
-	t.Helper()
-	u := New(func() {})
-	a, err := app.New(u, app.Options{Dir: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Attach(a)
-	t.Cleanup(func() { u.Stop(); a.Shutdown() })
-	return u
-}
 
 func waitFor(t testing.TB, u *UI, ready func() bool) {
 	t.Helper()
@@ -101,40 +90,65 @@ func TestNativeWorkspaceRestore(t *testing.T) {
 }
 
 func TestNativeSessionDraft(t *testing.T) {
-	u := window(t)
+	p := sit(t)
 	original := model.Session{Protocol: "ssh", Host: "switch.test", SSH: model.SSHOptions{Jump: []string{"bastion"}}}
 	draft := clone(original)
 	draft.SSH.Jump[0] = "other"
 	if original.SSH.Jump[0] != "bastion" {
 		t.Fatal("aliased draft")
 	}
-	u.session(original)
-	d := u.top()
-	d.pages[0].body.fields[2].set("99999")
-	u.submit(d)
-	if d.problem == "" || d.busy {
+	p.session(original)
+	p.look()
+	p.fill("Port", "99999")
+	p.click("Create")
+	if p.top() == nil || len(p.a.State().Sessions) != 0 {
 		t.Fatal("invalid port accepted")
 	}
-	d.pages[0].body.fields[2].set("2222")
-	u.submit(d)
-	waitFor(t, u, func() bool { return u.top() == nil && len(u.state.Sessions) == 1 })
-	saved := u.state.Sessions[0]
+	p.expect("use a number from 1 to 65535")
+	p.fill("Port", "2222")
+	p.click("Create")
+	p.wait("the session is saved", func() bool { return p.top() == nil && len(p.state.Sessions) == 1 })
+	saved := p.state.Sessions[0]
 	if saved.Port != 2222 || saved.Host != "switch.test" || len(saved.SSH.Jump) != 1 {
 		t.Fatalf("unexpected settings: %+v", saved)
 	}
-	u.session(saved)
-	d = u.top()
-	d.pages[1].body.fields[3].set("discard secret")
-	d.connect(true)
-	if tab := u.current(); tab == nil || !tab.info.Private || !tab.info.Temporary {
-		t.Fatal("private connection was persisted")
+	if len(p.tabs) != 0 {
+		t.Fatal("a new session connected by itself")
 	}
-	if d.pages[1].body.fields[3].value() != "" {
-		t.Fatal("password not cleared")
+	// A password that was typed and then thrown away is nowhere.
+	p.session(saved)
+	p.look()
+	p.click("Sign-in")
+	p.fill("Password", "discard secret")
+	if p.reads("discard secret") {
+		t.Fatal("password can be read")
 	}
-	data, _ := json.Marshal(u.a.State().Sessions)
+	p.click("Cancel")
+	if d := p.top(); d != nil {
+		p.click(d.accept)
+	}
+	p.wait("the editor is closed", func() bool { return p.top() == nil })
+	data, _ := json.Marshal(p.a.State())
 	if strings.Contains(string(data), "discard secret") {
 		t.Fatal("secret escaped the draft")
+	}
+}
+
+// A private session is not kept anywhere.
+func TestPrivateSession(t *testing.T) {
+	u := window(t)
+	v := u.launch(model.Session{Protocol: "ssh", Host: "secret-place.test"}, true)
+	if v == nil || !v.info.Private || !v.info.Temporary {
+		t.Fatal("private connection was persisted")
+	}
+	u.save()
+	data, _ := json.Marshal(u.a.State())
+	open, _ := u.a.UIState("open")
+	look, _ := u.a.UIState("window")
+	for _, raw := range [][]byte{data, open, look} {
+		if bytes.Contains(raw, []byte("secret-place")) && !bytes.Contains(raw, []byte(`"private":true`)) {
+			t.Fatalf("private session was written down: %s", raw)
+		}
 	}
 }
 
@@ -155,7 +169,9 @@ func TestVT(t *testing.T) {
 	if u.clipWrite != "" {
 		t.Fatal("remote clipboard write")
 	}
-	v.find("DOWN")
+	v.openFind()
+	v.find.text = "DOWN"
+	v.lookUp()
 	if v.selection() != "DOWN" {
 		t.Errorf("selected %q", v.selection())
 	}
@@ -188,18 +204,13 @@ func TestLayoutPreferences(t *testing.T) {
 	if view.preset != "admin" || !view.hideBar || view.showTool("servers") || !view.collapsed["Rack A"] || view.look != "graphite" {
 		t.Fatal("legacy layout lost")
 	}
-	view.settings()
-	d := view.top()
-	for _, page := range d.pages {
-		if page.name == "Layout and tools" {
-			f := page.body.fields[0]
-			f.set("Network equipment")
-			f.change()
-		}
-	}
-	view.submit(d)
+	p := at(t, view)
+	p.setting("Layout and tools")
+	p.below("Preset")
+	p.click("Network equipment")
+	p.click("Done")
 	if view.preset != "network" || view.hideBar || view.showTool("automation") || view.showTool("servers") {
-		t.Fatalf("network layout did not apply: %s", d.problem)
+		t.Fatalf("network layout did not apply: %s, %s", view.preset, p.all())
 	}
 	raw, err := u.a.UIState("window")
 	var saved struct {
@@ -215,22 +226,38 @@ func TestLayoutPreferences(t *testing.T) {
 }
 
 func TestNativeVaultLock(t *testing.T) {
-	u := window(t)
+	p := sit(t)
+	u := p.UI
 	if err := u.a.VaultProtect("", vault.Protection{Passphrase: "only for this test"}); err != nil {
 		t.Fatal(err)
 	}
-	u.drain()
-	d := u.show("Sensitive input")
-	secret := d.password("Password")
-	secret.set("test secret")
+	p.look()
+	p.session(model.Session{Protocol: "ssh", Host: "switch.test"})
+	p.look()
+	p.click("Sign-in")
+	p.fill("Password", "test secret")
+	k := u.top().k
+	held := func() bool {
+		for _, b := range k.eds {
+			if b.ed.Text() == "test secret" {
+				return true
+			}
+		}
+		return false
+	}
+	if !held() {
+		t.Fatal("nothing was typed")
+	}
 	u.cast = map[string]int{"test": 1}
-	u.runs["script"] = "a private result"
+	u.runs = []*app.Run{{ID: "run"}}
+	u.prints = []string{"a private result"}
+	u.answers = map[string]app.Answered{"request": {}}
 	if err := u.a.VaultLock(); err != nil {
 		t.Fatal(err)
 	}
-	u.drain()
-	if !u.state.Vault.Locked || secret.value() != "" || len(u.cast)+len(u.modal)+len(u.runs) != 0 {
-		t.Fatal("vault lock left a prompt, script result or broadcast active")
+	p.look()
+	if !u.state.Vault.Locked || held() || len(u.cast)+len(u.modal)+len(u.runs)+len(u.prints)+len(u.answers) != 0 {
+		t.Fatalf("vault lock left something: typed %v, dialogs %d, runs %d, prints %d, answers %d, broadcast %d", held(), len(u.modal), len(u.runs), len(u.prints), len(u.answers), len(u.cast))
 	}
 }
 
@@ -296,29 +323,21 @@ func TestNativeLayouts(t *testing.T) {
 		}
 		frame(image.Pt(1360, 860), 1)
 	}
-	u.commands()
+	u.command("palette")
 	frame(image.Pt(1000, 630), 1.25)
-	u.cancel()
+	u.dismiss(u.top())
 	u.session(model.Session{Protocol: "ssh"})
 	for i := range u.top().pages {
 		u.top().page = i
 		frame(image.Pt(720, 460), 1)
 	}
 	u.cancel()
-	u.settings()
+	u.settings("Terminal")
 	for i := range u.top().pages {
 		u.top().page = i
 		frame(image.Pt(720, 460), 1)
 	}
 	u.cancel()
-	for _, dir := range []string{"row", "col", "grid", "main", "left"} {
-		for i := range 4 {
-			b := tileBox(900, 700, i, 4, dir)
-			if b.x < 0 || b.y < 0 || b.x+b.w > 900 || b.y+b.h > 700 || b.h <= 0 || b.w <= 0 {
-				t.Fatalf("%s: %+v", dir, b)
-			}
-		}
-	}
 }
 
 func TestNativeShell(t *testing.T) {
@@ -330,8 +349,8 @@ func TestNativeShell(t *testing.T) {
 	v := u.current()
 	v.fit(100, 30)
 	waitFor(t, u, func() bool { return v.online() })
-	ids, _, _ := targets([]*tab{v})
-	u.press(v, model.Button{Label: "Test", Action: "insert", Value: "printf 'native-%s\\n' success"})
+	ids := destinations([]*tab{v})
+	u.press(model.Button{Label: "Test", Action: "insert", Value: "printf 'native-%s\\n' success"})
 	waitFor(t, u, func() bool { return strings.Contains(v.all(), "printf") })
 	if strings.Contains(v.all(), "native-success") {
 		t.Fatal("insert ran without Enter")
@@ -369,7 +388,8 @@ func TestHarnessControls(t *testing.T) {
 		}
 		for _, item := range b.Buttons {
 			if item.Label == button {
-				u.press(first, item)
+				u.selectTab(first)
+				u.press(item)
 				if argument != "" {
 					first.vt.SendText(argument + "\r")
 				}
@@ -385,18 +405,33 @@ func TestHarnessControls(t *testing.T) {
 	check("ai-shell", "llama-cli", "local.gguf", "llama-cli -m local.gguf")
 	second := start()
 	second.info.Session.Production = true
-	u.broadcast(second)
-	d := u.top()
-	if d == nil || len(d.fields) != 3 || d.fields[2].check {
+	p := at(t, u)
+	u.broadcast()
+	p.look()
+	if d := u.top(); d == nil || d.ready() == "" {
 		t.Fatal("production must be opt-in")
 	}
-	d.fields[2].check = true
-	u.submit(d)
-	first.bar = "hermes-agent"
-	u.press(first, u.barFor(first).Buttons[0])
-	if !strings.Contains(u.message, "broadcasting") {
-		t.Fatal("single-target control ignored broadcast guard")
+	p.click(u.top().accept)
+	p.expect("Choose two or more")
+	if len(u.cast) != 0 {
+		t.Fatal("broadcast without a choice")
 	}
+	x, y := p.place("PRODUCTION")
+	p.press(x-60, y, pointer.ButtonPrimary, 0)
+	p.click(u.top().accept)
+	if len(u.cast) != 2 {
+		t.Fatalf("both should get the keys: %s", p.all())
+	}
+	u.selectTab(first)
+	p.look()
+	p.write("both of them")
+	p.key(key.NameReturn, 0)
+	for _, v := range []*tab{first, second} {
+		p.wait("the line arrives", func() bool { return strings.Contains(v.all(), "received <both of them>") })
+	}
+	first.bar = "hermes-agent"
+	u.press(u.barFor(first).Buttons[0])
+	p.expect("Stop typing into several sessions")
 }
 
 func TestLlamaOffline(t *testing.T) {
@@ -416,9 +451,9 @@ func TestLlamaOffline(t *testing.T) {
 	expect("available commands")
 	v.bar = "llama-cli"
 	b := u.barFor(v)
-	u.press(v, b.Buttons[0])
+	u.press(b.Buttons[0])
 	expect("No message to regenerate")
-	u.press(v, b.Buttons[2])
+	u.press(b.Buttons[2])
 	v.vt.SendText("fixture.txt\r")
 	expect("Loaded text from")
 	v.vt.SendText("Hello\r")

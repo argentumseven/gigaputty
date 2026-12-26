@@ -295,7 +295,7 @@ func (e *sessionEditor) main(f *form) {
 		f.row(kind, flex(1, 210, func(f *form) {
 			f.text("Address", &x.Host, opt{mono: true, hint: "Name or IP address", focus: e.first.ID == "" && x.Host == ""})
 		}), fix(86, func(f *form) {
-			num(f, "Port", &x.Port, opt{hint: firstIf(port > 0, digits(port), "")})
+			f.port("Port", &x.Port, opt{hint: firstIf(port > 0, digits(port), "")})
 		}))
 	}
 	f.row(flex(1, 200, func(f *form) {
@@ -608,7 +608,7 @@ func (e *sessionEditor) net(f *form) {
 	})}
 	if p.Kind != "" {
 		cells = append(cells, flex(1, 170, func(f *form) { f.text("Address", &p.Host, opt{mono: true}) }),
-			fix(76, func(f *form) { num(f, "Port", &p.Port, opt{hint: proxyPort(p.Kind)}) }),
+			fix(76, func(f *form) { f.port("Port", &p.Port, opt{hint: proxyPort(p.Kind)}) }),
 			flex(1, 110, func(f *form) { f.text("User", &p.Username, opt{mono: true}) }))
 	}
 	f.row(cells...)

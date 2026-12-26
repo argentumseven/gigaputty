@@ -126,6 +126,7 @@ type UI struct {
 	clipRead    func(string)
 	clipPending bool
 	clipWrite   string
+	reader      func(at image.Rectangle, s string) // for tests
 	saveAt      time.Time
 	saved       string
 	jobs        map[string]job

@@ -609,7 +609,7 @@ func (e *linkEditor) fill(f *form, w *automationWindow, i int) {
 		if at == nil {
 			at = options("", "Its address", "name", "Name")
 		}
-		cells = append(cells, fix(190, func(f *form) { f.pick("Address", &v.Address, at) }), fix(76, func(f *form) { num(f, "Port", &v.Port, opt{mono: true, hint: "Usual"}) }))
+		cells = append(cells, fix(190, func(f *form) { f.pick("Address", &v.Address, at) }), fix(76, func(f *form) { f.port("Port", &v.Port, opt{mono: true, hint: "Usual"}) }))
 	}
 	f.row(cells...)
 	cells = nil
