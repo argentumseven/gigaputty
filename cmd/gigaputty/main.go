@@ -100,11 +100,23 @@ func run(dir string) error {
 		if size.Maximized {
 			w.Option(app.Maximized.Option())
 		}
+		var view app.ViewEvent
+		var last desktop.Caption
+		syncCaption := func() {
+			theme := ui.Caption()
+			if view != nil && view.Valid() && theme != last {
+				w.Run(func() { applyCaption(view, theme) })
+				last = theme
+			}
+		}
 		var ops op.Ops
 		closing := false
 	window:
 		for {
 			switch e := w.Event().(type) {
+			case app.ViewEvent:
+				view, last = e, desktop.Caption{}
+				syncCaption()
 			case app.ConfigEvent:
 				size.Maximized = e.Config.Mode == app.Maximized
 			case app.FrameEvent:
@@ -115,6 +127,7 @@ func run(dir string) error {
 				}
 				ui.Layout(gtx)
 				e.Frame(gtx.Ops)
+				syncCaption()
 				if ui.Quitting() && !closing {
 					closing = true
 					w.Perform(system.ActionClose)

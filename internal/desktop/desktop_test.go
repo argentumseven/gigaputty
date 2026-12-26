@@ -234,15 +234,34 @@ func TestNativeVaultLock(t *testing.T) {
 	}
 }
 
+func TestCaptionFollowsWindowTheme(t *testing.T) {
+	u := window(t)
+	for _, name := range []string{"faceplate", "blueprint", "contrast"} {
+		for _, mode := range []string{"light", "dark"} {
+			u.look = name
+			u.state.Settings.Appearance = mode
+			u.terminalMode = firstIf(mode == "light", "dark", "light")
+			u.applyLook()
+			got := u.Caption()
+			if got.Dark != (mode == "dark") || got.Text != u.fg || got.Background != u.bar.top || got.Border != u.edge {
+				t.Errorf("%s %s: wrong caption %+v", name, mode, got)
+			}
+		}
+	}
+}
+
 func TestExistingCustomTheme(t *testing.T) {
 	u := window(t)
-	raw := json.RawMessage(`{"look":{"theme":"lab","term":"light","custom":[{"id":"lab","from":"graphite","colors":{"ink":["#3399cc","#222222"],"term":["#123456","#abcdee"],"a0":["#ff1100","#335522"]},"shape":{"r":4},"backdrop":"grid"}]}}`)
+	raw := json.RawMessage(`{"look":{"theme":"lab","term":"light","custom":[{"id":"lab","from":"graphite","colors":{"ink":["#3399cc","#222222"],"bar":["#173049","#deeada"],"term":["#123456","#abcdee"],"a0":["#ff1100","#335522"]},"shape":{"r":4},"backdrop":"grid"}]}}`)
 	if err := u.a.SetUIState("window", raw); err != nil {
 		t.Fatal(err)
 	}
 	view := New(func() {})
 	view.Attach(u.a)
 	defer view.Stop()
+	if got := view.Caption(); got.Text != rgb(0x3399cc) || got.Background != rgb(0x173049) || !got.Dark {
+		t.Fatalf("custom caption did not follow the window: %+v", got)
+	}
 	v := tab{ui: view}
 	bg, _, i := v.colors()
 	if view.fg != rgb(0x3399cc) || view.radius != 4 || view.texture != "grid" || i != 1 || bg != rgb(0xabcdee) || view.ansi[i][0] != rgb(0x335522) {

@@ -134,6 +134,17 @@ type palette struct {
 	radius                                                                                                             int
 }
 
+// Caption colors come from the same palette as the toolbar. An individual
+// session may have a different terminal theme.
+type Caption struct {
+	Background, Text, Border color.NRGBA
+	Dark                     bool
+}
+
+func (u *UI) Caption() Caption {
+	return Caption{u.bar.top, u.fg, u.edge, u.state.Settings.Appearance != "light"}
+}
+
 func (u *UI) applyLook() {
 	var own customTheme
 	baseID := u.look
