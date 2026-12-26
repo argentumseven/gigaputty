@@ -41,8 +41,11 @@ const (
 
 // Tab is one terminal.
 type Tab struct {
-	ID  string
-	app *App
+	temporary bool
+	private   bool
+	supplied  sync.Map
+	ID        string
+	app       *App
 
 	emitMu sync.Mutex
 
@@ -104,6 +107,8 @@ type Tab struct {
 
 // TabInfo describes a tab for the user interface.
 type TabInfo struct {
+	Private    bool                  `json:"private,omitempty"`
+	Temporary  bool                  `json:"temporary,omitempty"`
 	Generation int                   `json:"generation"`
 	Pending    *model.Session        `json:"pending,omitempty"`
 	Deleted    bool                  `json:"deleted,omitempty"`
@@ -129,7 +134,7 @@ type TabInfo struct {
 func (t *Tab) info() TabInfo {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	i := TabInfo{ID: t.ID, Generation: t.gen, Pending: t.pending, Deleted: t.deleted, Endpoint: endpoint(t.session), Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Hint: t.hint && t.state == "connecting", Error: t.err, Info: t.connInfo, Detected: t.detected, Bar: t.bar, Recording: t.recorder != nil, Ended: t.ended, Commands: t.keeps()}
+	i := TabInfo{ID: t.ID, Private: t.private, Temporary: t.temporary, Generation: t.gen, Pending: t.pending, Deleted: t.deleted, Endpoint: endpoint(t.session), Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Hint: t.hint && t.state == "connecting", Error: t.err, Info: t.connInfo, Detected: t.detected, Bar: t.bar, Recording: t.recorder != nil, Ended: t.ended, Commands: t.keeps()}
 	if t.log != nil {
 		i.Logging = t.log.Path
 	}
@@ -173,7 +178,32 @@ func (a *App) NewTab(id string, s *model.Session) (TabInfo, error) {
 	if s == nil {
 		return TabInfo{}, errors.New("no session given")
 	}
-	t := &Tab{ID: store.NewID(), app: a, session: *s, run: store.NewID(), state: "new", cols: 80, rows: 24}
+	return a.newTab(*s, nil, false)
+}
+
+// ConnectOnce keeps entered passwords scoped to one tab, including reconnects.
+func (a *App) ConnectOnce(s model.Session, p Passwords, privateTab bool) (TabInfo, error) {
+	if err := checkSession(&s); err != nil {
+		return TabInfo{}, err
+	}
+	s.ID, s.Source = "", ""
+	if p.Code != nil && *p.Code != "" {
+		if _, err := a.TryCode(*p.Code); err != nil {
+			return TabInfo{}, err
+		}
+	}
+	return a.newTab(s, &p, privateTab)
+}
+
+func (a *App) newTab(s model.Session, p *Passwords, private bool) (TabInfo, error) {
+	t := &Tab{ID: store.NewID(), app: a, session: s, temporary: p != nil, private: private, run: store.NewID(), state: "new", cols: 80, rows: 24}
+	if p != nil {
+		for k, v := range passwordChanges(&s, *p) {
+			if v != nil {
+				t.supplied.Store(k, *v)
+			}
+		}
+	}
 	t.outCond = sync.NewCond(&t.outMu)
 	t.stream.OnLine = t.onLine
 	t.configure()
@@ -346,6 +376,12 @@ func (t *Tab) options(ctx context.Context) *transport.Options {
 	t.mu.Unlock()
 	o := t.app.options(&s, &g, t.prompter(), &t.got)
 	o.Cols, o.Rows = cols, rows
+	if t.temporary {
+		o.Secrets = t.tabSecrets()
+		o.Named = func(*model.Session, string, bool) {}
+		o.Allowed = func(*model.Session, []string) {}
+		o.Prepare = func(context.Context, *transport.Options) error { return nil }
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s.Username = or(s.Username, t.user)
@@ -515,11 +551,11 @@ func (t *Tab) connect(tries, expected int) {
 	t.conn, t.connInfo, t.state, t.status, t.since, t.lastSent = conn, conn.Info(), "open", "", time.Now(), time.Now()
 	t.detected, t.bar, t.begun = "", "", ""
 	t.veil, t.held, t.late = seen, nil, ""
-	cols, rows, logging := t.cols, t.rows, or(t.session.Logging.Auto, t.settings.Logging.Auto) == "on" && t.log == nil
+	cols, rows, logging := t.cols, t.rows, !t.private && or(t.session.Logging.Auto, t.settings.Logging.Auto) == "on" && t.log == nil
 	steps, made := t.session.LoginSteps, t.session
 	t.mu.Unlock()
 	conn.Resize(cols, rows)
-	if t.app.store.Touch(&made) == nil {
+	if !t.temporary && t.app.store.Touch(&made) == nil {
 		t.app.changed("recent", nil)
 	}
 	if logging {
@@ -820,6 +856,8 @@ func (t *Tab) close() {
 	t.save()
 	t.mu.Lock()
 	t.kept.Close()
+	t.supplied.Clear()
+	t.got.Clear()
 	t.spots, t.begun = nil, ""
 	t.stream.Drop()
 	t.mu.Unlock()
@@ -1365,6 +1403,9 @@ func (t *Tab) logStart(c LogStart) LogStart {
 }
 
 func (t *Tab) startLog(c LogStart) (string, error) {
+	if t.private {
+		return "", errors.New("logging is disabled in a private tab")
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.log != nil {
@@ -1467,6 +1508,9 @@ func (p *prompter) Secret(ctx context.Context, q transport.SecretQuestion) (stri
 		Value string `json:"value"`
 		Save  bool   `json:"save"`
 	}
+	if t, err := p.a.tab(p.tab); err == nil && t.temporary {
+		q.CanSave = false
+	}
 	q.CanSave = q.CanSave && p.a.allowed("savedPasswords") == nil
 	err := p.a.ask(ctx, p.tab, "secret", q, &x)
 	return x.Value, x.Save, err
@@ -1479,6 +1523,9 @@ func (p *prompter) Challenge(ctx context.Context, q transport.ChallengeQuestion)
 
 func (p *prompter) Login(ctx context.Context, q transport.LoginQuestion) (x transport.LoginAnswer, err error) {
 	host, _, _ := net.SplitHostPort(q.Host)
+	if t, err := p.a.tab(p.tab); err == nil && t.temporary {
+		q.CanSave = false
+	}
 	q.Suggest = p.a.suggest(host)
 	err = p.a.ask(ctx, p.tab, "login", q, &x)
 	return x, err

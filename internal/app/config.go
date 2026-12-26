@@ -42,14 +42,8 @@ type Passwords struct {
 	Code   *string `json:"code,omitempty"` // secret for one-time codes
 }
 
-func (a *App) setSecret(key string, v *string) error {
-	switch {
-	case v == nil:
-		return nil
-	case *v == "":
-		return a.vault.Delete(key)
-	}
-	return a.keep(a.ctx, "", key, *v)
+func passwordChanges(s *model.Session, p Passwords) map[string]*string {
+	return map[string]*string{transport.PasswordKey(s): p.Login, transport.EnableKey(s): p.Enable, transport.ProxyKey(s): p.Proxy, transport.CodeKey(s): p.Code}
 }
 
 // SaveSession adds or replaces a session.
@@ -59,6 +53,8 @@ func (a *App) SaveSession(s model.Session, p Passwords) (model.Session, error) {
 	}
 	// The passwords come first. When they cannot be kept nothing is saved, and
 	// the user can try again.
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
 	loose := s
 	s.ID = or(s.ID, store.NewID())
 	if p.Code != nil && *p.Code != "" {
@@ -66,12 +62,18 @@ func (a *App) SaveSession(s model.Session, p Passwords) (model.Session, error) {
 			return s, err
 		}
 	}
-	for key, v := range map[string]*string{transport.PasswordKey(&s): p.Login, transport.EnableKey(&s): p.Enable, transport.ProxyKey(&s): p.Proxy, transport.CodeKey(&s): p.Code} {
-		if err := a.setSecret(key, v); err != nil {
-			return s, err
-		}
+	changes := passwordChanges(&s, p)
+	if s.CredentialID != "" {
+		// A shared login supersedes any password and OTP owned by the session.
+		changes["session:"+s.ID+":password"] = new(string)
+		changes["session:"+s.ID+":totp"] = new(string)
 	}
-	saved, err := a.store.SaveSessions(s)
+	var saved []model.Session
+	err := a.editSecrets(changes, nil, func() error {
+		var err error
+		saved, err = a.store.SaveSessions(s)
+		return err
+	})
 	if err != nil {
 		return s, err
 	}
@@ -94,12 +96,14 @@ func (a *App) adopt(loose, saved *model.Session) {
 	a.mu.Unlock()
 	for _, t := range tabs {
 		t.mu.Lock()
-		if t.session.ID == "" && store.Covers(loose, &t.session) {
+		if !t.temporary && t.session.ID == "" && store.Covers(loose, &t.session) {
 			t.session = *saved
 		}
 		t.mu.Unlock()
 	}
-	a.store.Adopt(loose, saved)
+	if err := a.store.Adopt(loose, saved); err != nil {
+		a.shell.Emit("notice", map[string]any{"text": "Session saved, but recent connections could not be updated: " + err.Error()})
+	}
 }
 
 // ForgetRecent takes connections off the list of those that were made last.
@@ -176,6 +180,8 @@ type SessionPatch struct {
 
 // EditSessions applies a patch to sessions.
 func (a *App) EditSessions(ids []string, p SessionPatch) error {
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
 	set := func(dst, v *string) {
 		if v != nil {
 			*dst = *v
@@ -186,23 +192,32 @@ func (a *App) EditSessions(ids []string, p SessionPatch) error {
 			return err
 		}
 	}
-	err := a.store.EditSessions(ids, func(s *model.Session) {
-		set(&s.Folder, p.Folder)
-		set(&s.Username, p.Username)
-		set(&s.CredentialID, p.CredentialID)
-		set(&s.ButtonBar, p.ButtonBar)
-		set(&s.Color, p.Color)
-		set(&s.SSH.Algorithms, p.Algorithms)
-		set(&s.Logging.Auto, p.AutoLog)
-		if p.Production != nil {
-			s.Production = *p.Production
+	changes := map[string]*string{}
+	if p.CredentialID != nil && *p.CredentialID != "" {
+		for _, id := range ids {
+			changes["session:"+id+":password"] = new(string)
+			changes["session:"+id+":totp"] = new(string)
 		}
-		if p.Criticality != nil {
-			s.Criticality = *p.Criticality
-		}
-		if p.Highlight != nil {
-			s.Highlight = *p.Highlight
-		}
+	}
+	err := a.editSecrets(changes, nil, func() error {
+		return a.store.EditSessions(ids, func(s *model.Session) {
+			set(&s.Folder, p.Folder)
+			set(&s.Username, p.Username)
+			set(&s.CredentialID, p.CredentialID)
+			set(&s.ButtonBar, p.ButtonBar)
+			set(&s.Color, p.Color)
+			set(&s.SSH.Algorithms, p.Algorithms)
+			set(&s.Logging.Auto, p.AutoLog)
+			if p.Production != nil {
+				s.Production = *p.Production
+			}
+			if p.Criticality != nil {
+				s.Criticality = *p.Criticality
+			}
+			if p.Highlight != nil {
+				s.Highlight = *p.Highlight
+			}
+		})
 	})
 	a.changed("sessions", err)
 	a.refresh()
@@ -211,44 +226,67 @@ func (a *App) EditSessions(ids []string, p SessionPatch) error {
 
 // DuplicateSession copies a session including its passwords.
 func (a *App) DuplicateSession(id string) (model.Session, error) {
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
 	s, err := a.session(id)
 	if err != nil {
 		return model.Session{}, err
 	}
 	old := *s
-	s.ID, s.Name = "", s.Name+" copy"
-	saved, err := a.store.SaveSessions(*s)
-	if err != nil {
-		return *s, err
-	}
+	s.ID, s.Source, s.Name = store.NewID(), "", s.Name+" copy"
+	copies := map[string]string{}
 	for _, key := range []func(*model.Session) string{transport.PasswordKey, transport.EnableKey, transport.ProxyKey, transport.CodeKey} {
-		if v, ok := a.vault.Get(key(&old)); ok && key(&old) != key(&saved[0]) {
-			a.vault.Set(key(&saved[0]), v)
+		if key(s) != key(&old) {
+			copies[key(s)] = key(&old)
 		}
 	}
-	return saved[0], a.changed("sessions", nil)
+	err = a.editSecrets(nil, copies, func() error { _, err := a.store.SaveSessions(*s); return err })
+	return *s, a.changed("sessions", err)
 }
 
-// DeleteSessions removes sessions with their passwords.
 func (a *App) DeleteSessions(ids []string) error {
-	if err := a.store.DeleteSessions(ids); err != nil {
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
+	return a.removeSessions(ids, func() error { return a.store.DeleteSessions(ids) })
+}
+
+func (a *App) removeSessions(ids []string, commit func() error, keys ...string) error {
+	for _, id := range ids {
+		if id == "" {
+			return errors.New("a session ID is required")
+		}
+		for _, k := range []string{"password", "enable", "proxy", "totp"} {
+			keys = append(keys, "session:"+id+":"+k)
+		}
+	}
+	if err := a.editSecrets(removeSecrets(keys...), nil, commit); err != nil {
 		return err
 	}
-	a.forget(ids)
-	return a.changed("sessions", nil)
-}
-
-func (a *App) forget(ids []string) {
-	for _, id := range ids {
-		for _, k := range []string{"password", "enable", "proxy", "totp"} {
-			if key := "session:" + id + ":" + k; a.vault.Has(key) {
-				a.vault.Delete(key)
-			}
+	a.memory.mu.Lock()
+	for _, t := range a.allTabs() {
+		t.mu.Lock()
+		if slices.Contains(ids, t.session.ID) {
+			t.deleted = true
+			t.pending = nil
+			t.purge()
+			t.got.Clear()
 		}
-		a.memory.mu.Lock()
-		a.memory.saved.Delete(id)
-		a.memory.mu.Unlock()
+		t.mu.Unlock()
 	}
+	var cleanup error
+	for _, id := range ids {
+		cleanup = errors.Join(cleanup, a.memory.saved.Delete(id))
+	}
+	a.memory.mu.Unlock()
+	if len(ids) > 0 {
+		cleanup = errors.Join(cleanup, a.store.ForgetIDs(ids))
+	}
+	a.refresh()
+	a.changed("sessions", nil)
+	if cleanup != nil {
+		return fmt.Errorf("removed sessions, but history cleanup failed: %w", cleanup)
+	}
+	return nil
 }
 
 func (a *App) AddFolder(path string) error { return a.changed("sessions", a.store.AddFolder(path)) }
@@ -258,6 +296,9 @@ func (a *App) RenameFolder(from, to string) error {
 
 // DeleteFolder removes a folder with everything in it.
 func (a *App) DeleteFolder(path string) error {
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
+	path = store.CleanFolder(path)
 	tree, err := a.store.Sessions()
 	if err != nil {
 		return err
@@ -268,28 +309,41 @@ func (a *App) DeleteFolder(path string) error {
 			ids = append(ids, s.ID)
 		}
 	}
-	if err := a.store.DeleteFolder(path); err != nil {
-		return err
-	}
-	a.forget(ids)
-	return a.changed("sessions", nil)
+	return a.removeSessions(ids, func() error { return a.store.DeleteFolder(path) })
 }
 
-// SaveCredential stores a login; password nil leaves the stored one.
 func (a *App) SaveCredential(c model.Credential, password *string) (model.Credential, error) {
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
 	c.ID = or(c.ID, store.NewID())
-	if err := a.setSecret("cred:"+c.ID+":password", password); err != nil {
-		return c, err
-	}
-	c, err := a.store.SaveCredential(c)
+	err := a.editSecrets(map[string]*string{"cred:" + c.ID + ":password": password}, nil, func() error { var err error; c, err = a.store.SaveCredential(c); return err })
 	return c, a.changed("credentials", err)
 }
 
 func (a *App) DeleteCredential(id string) error {
-	if a.vault.Has("cred:" + id + ":password") {
-		a.vault.Delete("cred:" + id + ":password")
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
+	tree, err := a.store.Sessions()
+	if err != nil {
+		return err
 	}
-	return a.changed("credentials", a.store.DeleteCredential(id))
+	for _, s := range tree.Sessions {
+		if s.CredentialID == id {
+			return errors.New("change the shared login on " + s.Name + " before deleting it")
+		}
+	}
+	cfg, err := a.store.Automation()
+	if err != nil {
+		return err
+	}
+	for _, c := range cfg.Connections {
+		for _, f := range c.Fills {
+			if f.CredentialID == id {
+				return errors.New("change the shared login on " + c.Name + " before deleting it")
+			}
+		}
+	}
+	return a.changed("credentials", a.editSecrets(removeSecrets("cred:"+id+":password", "cred:"+id+":totp"), nil, func() error { return a.store.DeleteCredential(id) }))
 }
 
 // SaveBar stores a button bar after checking its macros.
@@ -446,17 +500,14 @@ func (a *App) SavedSecrets() ([]SavedSecret, error) {
 
 // DeleteSecrets removes entries of the vault.
 func (a *App) DeleteSecrets(keys []string) error {
-	for _, k := range keys {
-		if err := a.vault.Delete(k); err != nil {
+	if err := a.editSecrets(removeSecrets(keys...), nil, func() error { return nil }); err != nil {
+		return err
+	}
+	if slices.Contains(keys, commandKey) {
+		a.memory.mu.Lock()
+		defer a.memory.mu.Unlock()
+		if err := a.dropSaved(); err != nil {
 			return err
-		}
-		if k == commandKey { // nobody can read them any more
-			a.memory.mu.Lock()
-			err := a.dropSaved()
-			a.memory.mu.Unlock()
-			if err != nil {
-				return err
-			}
 		}
 	}
 	return a.changed("vault", nil)

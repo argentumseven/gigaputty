@@ -385,11 +385,17 @@ func (s *Stream) Lines(from int) (first int, lines []Line, oldest int) {
 }
 
 // Drop forgets the finished lines. Places in the stream stay what they are.
-func (s *Stream) Drop() {
+func (s *Stream) Drop() { s.Purge(nil) }
+
+// Purge also clears an unfinished line unless it is a bare prompt.
+func (s *Stream) Purge(keep func(string) bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.base += len(s.lines)
 	s.lines, s.times = nil, nil
+	if keep != nil && !keep(string(s.line)) {
+		s.line, s.col, s.partial, s.params, s.st = nil, 0, nil, nil, sText
+	}
 }
 
 // Tail returns the last n lines including the current one.

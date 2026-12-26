@@ -7,7 +7,7 @@ import { protocolPorts, protocolsFor } from './commands';
 import { FontPick } from './FontPick';
 import { keeps } from './History';
 import { proxyKinds } from './Import';
-import { attempt, get, openSession, set, toast, useApp } from './state';
+import { attempt, get, place, set, toast, useApp } from './state';
 import { Btn, Field, Ic, IconBtn, Modal, Scale, Select, Switch, Text, type Icon } from './ui';
 
 export const charsets: [string, string][] = [['utf-8', 'UTF-8'], ['iso-8859-1', 'Latin 1'], ['windows-1252', 'Windows 1252'], ['cp437', 'DOS 437'], ['shift_jis', 'Shift JIS'], ['gbk', 'GBK'], ['koi8-r', 'KOI8-R']];
@@ -179,10 +179,10 @@ export function SessionDialog({ first }: { first: Session }) {
     set({ dialog: null, reveal: panels.side ? s.id : null });
     toast(there ? `${s.name} is saved.` : panels.side ? `${s.name} is created. Double-click it to connect.` : `${s.name} is created. Quick connect finds it.`);
   };
-  const once = () => {
+  const once = async (privateTab = false) => {
     if (missing) return setPage('main');
-    close();
-    void openSession(ready);
+    const tab = await attempt(api.ConnectOnce(ready, secrets, privateTab));
+    if (tab) { close(); place(tab); }
   };
   const g = cfg.settings.terminal;
   const pages: [Page, string, Icon, boolean][] = [['main', 'Connection', 'link', true], ['login', 'Sign-in', 'key', named], ['crypto', 'Encryption', 'shield', isSSH], ['net', 'Jump hosts, proxy', 'tunnel', net], ['terminal', 'Terminal', 'script', !files], ['look', 'Look and logs', 'eye', true], ['steps', 'After sign-in', 'chevr', !files]];
@@ -194,7 +194,8 @@ export function SessionDialog({ first }: { first: Session }) {
       foot={<>
         {first.id && !first.source && <Btn onClick={() => set({ popup: { kind: 'confirm', title: `Delete ${first.name}?`, text: 'Its saved password is removed too.', ok: 'Delete', danger: true, run: () => (close(), void attempt(api.DeleteSessions([first.id]))) } })}>Delete…</Btn>}
         <span className="warn" style={{ flex: 1 }}>{missing && page !== 'main' ? missing : ''}</span><Btn onClick={leave}>Cancel</Btn>
-        {!first.id && <Btn onClick={once}>Connect without saving</Btn>}
+        <Btn label="No workspace, recent connections, session logging, command history or password saves" onClick={() => void once(true)}>Connect privately</Btn>
+        {!first.id && <Btn onClick={() => void once()}>Connect without saving</Btn>}
         <Btn pri type="submit">{first.id ? 'Save' : 'Create'}</Btn>
       </>}>
       <div className="pages">

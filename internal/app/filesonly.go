@@ -136,18 +136,14 @@ func dialFTP(ctx context.Context, o *transport.Options) (*ftpSet, error) {
 	}
 	o.Prompter.Status("Connecting to " + o.Address())
 	for try := 0; ; try++ {
+		var savePass bool
 		if user != "anonymous" && !stored {
 			v, save, err := o.Prompter.Secret(ctx, transport.SecretQuestion{Title: or(o.Session.Name, o.Session.Host), Prompt: "Password for " + user, Retry: try > 0, CanSave: o.Session.ID != "" || o.Session.CredentialID != ""})
 			if err != nil {
 				d.Close()
 				return nil, err
 			}
-			pass = v
-			if save {
-				o.Secrets.Set(key, v)
-			} else {
-				o.Secrets.Remember(key, v)
-			}
+			pass, savePass = v, save
 		}
 		s.c, err = s.dial(context.WithoutCancel(ctx))
 		var code *textproto.Error
@@ -158,6 +154,17 @@ func dialFTP(ctx context.Context, o *transport.Options) (*ftpSet, error) {
 		if err != nil {
 			d.Close()
 			return nil, err
+		}
+		if !stored && user != "anonymous" {
+			if savePass {
+				if err := o.Secrets.Set(key, pass); err != nil {
+					s.c.Quit()
+					d.Close()
+					return nil, err
+				}
+			} else {
+				o.Secrets.Remember(key, pass)
+			}
 		}
 		s.info.Encrypted = cfg != nil
 		return s, nil

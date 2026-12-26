@@ -428,6 +428,7 @@ function silence(tab: string) {
   toast(`${t.session.name || t.session.host} has been silent for ${quietFor} s.`);
 }
 
+on('purged', (id) => { const term = all.get(id)?.term; term?.reset(); term?.clear(); });
 on('out', (o) => all.get(o.tab)?.write(o.n, o.data));
 
 // Every change of the state can matter to any terminal.

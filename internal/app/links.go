@@ -385,17 +385,10 @@ func (a *App) SaveConnection(c model.Connection, secret *string) (model.Connecti
 			return c, err
 		}
 	}
-	if secret != nil {
-		if *secret == "" {
-			if a.vault.Has(secretKey(c.ID)) {
-				a.vault.Delete(secretKey(c.ID))
-			}
-		} else if err := a.keep(a.ctx, "", secretKey(c.ID), *secret); err != nil {
-			return c, err
-		}
-	}
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
 	old, _ := a.connection(c.ID)
-	if err := a.store.SaveConnection(c); err != nil {
+	if err := a.editSecrets(map[string]*string{secretKey(c.ID): secret}, nil, func() error { return a.store.SaveConnection(c) }); err != nil {
 		return c, err
 	}
 	a.links.mu.Lock()
@@ -418,10 +411,19 @@ func (a *App) DeleteConnection(id string) error {
 	if err != nil {
 		return err
 	}
-	if a.vault.Has(secretKey(id)) {
-		a.vault.Delete(secretKey(id))
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
+	tree, err := a.store.Sessions()
+	if err != nil {
+		return err
 	}
-	if err := a.store.DeleteConnection(id); err != nil {
+	var ids []string
+	for _, s := range tree.Sessions {
+		if s.Source == id {
+			ids = append(ids, s.ID)
+		}
+	}
+	if err := a.removeSessions(ids, func() error { return a.store.DeleteConnection(id) }, secretKey(id)); err != nil {
 		return err
 	}
 	a.links.mu.Lock()

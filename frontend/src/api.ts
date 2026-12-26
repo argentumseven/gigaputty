@@ -112,7 +112,7 @@ export interface State { version: string; dir: string; settings: Settings; folde
 export interface Status { mode: string; bound?: boolean; locked: boolean; weak?: boolean; items: number; error?: string; }
 export interface Step { name: string; play?: string; module?: string; state: string; seconds?: number; hidden?: boolean; message?: string; diff?: string; sent?: string[]; output?: string; errors?: string; code?: number; rest?: string; items?: Step[]; }
 export interface StoreCertificate { id: string; subject: string; issuer: string; until: number; expired?: boolean; keyType: string; publicKey: string; card?: boolean; x509?: boolean; }
-export interface TabInfo { generation: number; pending?: Session; deleted?: boolean; endpoint: string; id: string; session: Session; terminal: TerminalOptions; state: string; status?: string; hint?: boolean; error?: string; info: Info; detected?: string; bar?: string; logging?: string; since?: number; files: boolean; recording?: boolean; ended?: boolean; commands: string; }
+export interface TabInfo { private?: boolean; temporary?: boolean; generation: number; pending?: Session; deleted?: boolean; endpoint: string; id: string; session: Session; terminal: TerminalOptions; state: string; status?: string; hint?: boolean; error?: string; info: Info; detected?: string; bar?: string; logging?: string; since?: number; files: boolean; recording?: boolean; ended?: boolean; commands: string; }
 export interface TelnetOptions { passive?: boolean; noTlsAuth?: boolean; breakIac?: boolean; }
 export interface Template { id: string; name: string; about?: string; playbook?: string; state?: string; text?: string; at?: string; url?: string; dryRun: boolean; limit: boolean; diff: boolean; always?: string; checks?: boolean; }
 export interface TemplateDetail { id: string; name: string; about?: string; playbook?: string; state?: string; text?: string; at?: string; url?: string; dryRun: boolean; limit: boolean; diff: boolean; always?: string; checks?: boolean;  questions: AutomationQuestion[] | null; hosts: Known[] | null; }
@@ -147,6 +147,7 @@ export const api = {
   ClearOutput: (tab: string) => call<void>('ClearOutput', [tab]),
   CloseTab: (tab: string) => call<void>('CloseTab', [tab]),
   Commands: (tab: string) => call<Commands>('Commands', [tab]),
+  ConnectOnce: (s: Session, p: Passwords, privateTab: boolean) => call<TabInfo>('ConnectOnce', [s, p, privateTab]),
   ConvertKey: (src: string, dst: string, passphrase: string, comment: string) => call<GeneratedKey | null>('ConvertKey', [src, dst, passphrase, comment]),
   DeleteBar: (id: string) => call<void>('DeleteBar', [id]),
   DeleteConnection: (id: string) => call<void>('DeleteConnection', [id]),

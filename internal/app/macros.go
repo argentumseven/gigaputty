@@ -157,7 +157,7 @@ func (e *macroEnv) Var(ctx context.Context, name string) (string, error) {
 		if name == "enable" {
 			key, title = transport.EnableKey(&s), "Enable password"
 		}
-		if v, ok := (secrets{t.app.vault, t.app, t.ID, &t.got}).Get(key); ok {
+		if v, ok := t.tabSecrets().Get(key); ok {
 			return v, nil
 		}
 		v, save, err := t.prompter().Secret(ctx, transport.SecretQuestion{Title: s.Name, Prompt: title, CanSave: s.ID != "" || s.CredentialID != ""})
@@ -165,9 +165,9 @@ func (e *macroEnv) Var(ctx context.Context, name string) (string, error) {
 			return "", err
 		}
 		if save {
-			err = t.app.keep(ctx, t.ID, key, v)
+			err = t.tabSecrets().Set(key, v)
 		} else {
-			t.app.vault.Remember(key, v)
+			t.tabSecrets().Remember(key, v)
 		}
 		return v, err
 	case "host":
@@ -559,6 +559,10 @@ func (a *App) Record(tab string, on bool) (string, error) {
 		return "", err
 	}
 	t.mu.Lock()
+	if t.private {
+		t.mu.Unlock()
+		return "", errors.New("recording is disabled in a private tab")
+	}
 	r := t.recorder
 	if t.recorder = nil; on {
 		t.recorder = &recorder{}

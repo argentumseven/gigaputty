@@ -27,6 +27,7 @@ export interface Events {
   tab: import('./api').TabInfo;
   opened: import('./api').TabInfo;
   closed: string;
+  purged: string;
   ask: Ask;
   answered: string;
   job: Job;

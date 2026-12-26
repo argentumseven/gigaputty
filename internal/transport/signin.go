@@ -365,7 +365,9 @@ func (a *authenticator) passphrase(file string) func(retry bool) (string, error)
 			return "", err // the key is left out, a password can still do
 		}
 		if save {
-			a.o.Secrets.Set(key, v)
+			if err := a.o.Secrets.Set(key, v); err != nil {
+				return "", err
+			}
 		} else {
 			a.o.Secrets.Remember(key, v)
 		}

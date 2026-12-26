@@ -49,7 +49,10 @@ func buildDialer(ctx context.Context, o *Options) (dialFunc, error) {
 			d = func(ctx context.Context, addr string) (net.Conn, error) {
 				c, err := through(ctx, addr)
 				if err == nil && save {
-					o.Secrets.Set(ProxyKey(via), pw)
+					if err := o.Secrets.Set(ProxyKey(via), pw); err != nil {
+						c.Close()
+						return nil, err
+					}
 				} else if err == nil {
 					o.Secrets.Remember(ProxyKey(via), pw)
 				}

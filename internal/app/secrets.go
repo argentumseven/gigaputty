@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -180,3 +181,78 @@ func (a *App) lockIfIdle(now int64) {
 	}
 	a.touch()
 }
+
+// editSecrets never infers absence from Has on a locked vault.
+func (a *App) editSecrets(values map[string]*string, copies map[string]string, commit func() error) error {
+	for k, v := range values {
+		if v == nil {
+			delete(values, k)
+		}
+	}
+	if len(values)+len(copies) == 0 {
+		return commit()
+	}
+	once := a.allowed("savedPasswords") != nil
+	for {
+		err := a.vault.Edit(values, copies, once, commit)
+		if !errors.Is(err, vault.ErrLocked) && !errors.Is(err, vault.ErrSetup) {
+			if err == nil && once {
+				for _, v := range values {
+					if *v != "" {
+						a.shell.Emit("notice", map[string]any{"text": "The password is only kept in memory until the vault locks or the program closes."})
+						break
+					}
+				}
+			}
+			return err
+		}
+		if err := a.openVaultFor(a.ctx, "", "Unlock the vault to update the associated credentials."); err != nil {
+			if errors.Is(err, errNotSaved) && a.vault.Status().Mode == vault.ModeNone {
+				once = true
+				continue
+			}
+			return err
+		}
+	}
+}
+
+func removeSecrets(keys ...string) map[string]*string {
+	m := map[string]*string{}
+	for _, k := range keys {
+		m[k] = new(string)
+	}
+	return m
+}
+
+// A one-off login cannot overwrite even a remembered credential shared by
+// another tab. Explicit values take precedence over a named shared login.
+type temporarySecrets struct {
+	t        *Tab
+	fallback secrets
+}
+
+func (t *Tab) tabSecrets() transport.Secrets {
+	s := secrets{t.app.vault, t.app, t.ID, &t.got}
+	if !t.temporary {
+		return s
+	}
+	return temporarySecrets{t, s}
+}
+func (s temporarySecrets) Get(k string) (string, bool) {
+	if v, ok := s.t.supplied.Load(k); ok {
+		return v.(string), v != ""
+	}
+	if strings.HasPrefix(k, "cred:") || strings.HasPrefix(k, "key:") {
+		return s.fallback.Get(k)
+	}
+	return "", false
+}
+func (s temporarySecrets) Set(k, v string) error { s.Remember(k, v); return nil }
+func (s temporarySecrets) Remember(k, v string) {
+	s.t.mu.Lock()
+	defer s.t.mu.Unlock()
+	if !s.t.closed {
+		s.t.supplied.Store(k, v)
+	}
+}
+func (s temporarySecrets) Delete(k string) error { s.Remember(k, ""); return nil }

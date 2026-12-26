@@ -191,6 +191,9 @@ function Tile({ l, w }: { l: L.Leaf; w: Workspace }) {
             <strong style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>{nameOf(t, l.active)}</strong>
           </span>
         )}
+        {t?.private && <strong title="No recent connections, workspace restore, saved credentials, logging or history">Private</strong>}
+        {t?.logging && <span title={t.logging}>Logging</span>}
+        {t?.recording && <strong className="bad">Recording</strong>}
         {t?.session.production && <Production />}
         {!!t?.session.criticality && <Criticality full n={t.session.criticality} onClick={() => askCriticality([t.session], t.session.name)} />}
         {t?.pending && <button type="button" className="todo" title={`Next connection: ${t.pending.name} · ${t.pending.host || t.pending.serial.device || t.pending.protocol}. Review settings`} onClick={() => set({dialog:{kind:'session',session:t.pending!}})}>Reconnect to apply</button>}

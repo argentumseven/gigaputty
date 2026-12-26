@@ -334,7 +334,7 @@ interface Memory { at: number; spaces: Pick<Workspace, 'name' | 'root' | 'focus'
 /** Keeps what is open, for the next start, if the user wants that. */
 function remember(s: AppState): Memory | null {
   if (!s.cfg.settings.restoreTabs) return null;
-  return { at: Math.max(0, s.spaces.findIndex((w) => w.id === s.space)), spaces: s.spaces.map(({ name, root, focus, full }) => ({ name, root, focus, full })), tabs: Object.fromEntries(Object.values(s.tabs).map((t) => [t.id, t.session.id || t.session])) };
+  return { at: Math.max(0, s.spaces.findIndex((w) => w.id === s.space)), spaces: s.spaces.map(({ name, root, focus, full }) => ({ name, root, focus, full })), tabs: Object.fromEntries(Object.values(s.tabs).filter((t) => !t.temporary && !t.private && !t.deleted).map((t) => [t.id, t.session.id || t.session])) };
 }
 async function restore(m: Memory) {
   if (!m.spaces?.length) return;

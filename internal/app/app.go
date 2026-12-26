@@ -58,6 +58,7 @@ type App struct {
 	rules    *keywords.Library
 	hosts    *transport.HostStore
 
+	configMu  sync.Mutex // serializes related configuration and credential mutations
 	refreshMu sync.Mutex
 	mu        sync.Mutex
 	tabs      map[string]*Tab

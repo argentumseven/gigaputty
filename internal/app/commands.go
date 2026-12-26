@@ -46,7 +46,7 @@ type memory struct {
 // keeps tells how long the commands of this tab are kept. The caller holds t.mu.
 func (t *Tab) keeps() string {
 	switch {
-	case t.app.allowed("commandHistory") != nil:
+	case t.private || t.deleted || t.app.allowed("commandHistory") != nil:
 		return keepOff
 	case t.term.Commands == keepSaved && (t.session.ID == "" || t.app.allowed("savedPasswords") != nil):
 		return keepSession // there is no place for it, or for its key
@@ -95,7 +95,9 @@ func (t *Tab) trim(oldest int) {
 func (t *Tab) purge() {
 	end := t.stream.Mark().Line
 	t.kept.Forget(end)
-	t.trim(end)
+	t.spots = nil
+	t.begun = ""
+	t.unsaved = ""
 }
 
 // save writes the commands of a device that are not on disk yet, when that is
@@ -190,6 +192,9 @@ func (a *App) SaveCommands(tab string) error {
 	t, err := a.tab(tab)
 	if err != nil {
 		return err
+	}
+	if t.private {
+		return errors.New("command history is disabled in a private tab")
 	}
 	if err := a.openVaultFor(a.ctx, tab, forCommands); err != nil {
 		return err
@@ -316,12 +321,22 @@ func (a *App) PurgeCommands(tab string, output bool) error {
 	a.memory.mu.Lock()
 	defer a.memory.mu.Unlock()
 	t.mu.Lock()
-	if output {
-		t.stream.Drop()
-	}
-	t.purge()
 	id := t.session.ID
 	t.mu.Unlock()
+	for _, other := range a.allTabs() {
+		other.mu.Lock()
+		match := other == t || id != "" && other.session.ID == id
+		if match {
+			if output {
+				other.stream.Purge(history.IsPrompt)
+			}
+			other.purge()
+		}
+		other.mu.Unlock()
+		if match && output {
+			a.shell.Emit("purged", other.ID)
+		}
+	}
 	if id != "" {
 		err = a.memory.saved.Delete(id)
 	}

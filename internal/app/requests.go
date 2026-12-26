@@ -36,23 +36,12 @@ func (a *App) SaveRequest(r model.Request, secret *string) (model.Request, error
 	if _, err := questions(&r); err != nil {
 		return r, err
 	}
-	if secret != nil {
-		if *secret == "" {
-			if a.vault.Has(requestKey(r.ID)) {
-				a.vault.Delete(requestKey(r.ID))
-			}
-		} else if err := a.keep(a.ctx, "", requestKey(r.ID), *secret); err != nil {
-			return r, err
-		}
-	}
-	return r, a.changed("automation", a.store.SaveRequest(r))
+	err := a.editSecrets(map[string]*string{requestKey(r.ID): secret}, nil, func() error { return a.store.SaveRequest(r) })
+	return r, a.changed("automation", err)
 }
 
 func (a *App) DeleteRequest(id string) error {
-	if a.vault.Has(requestKey(id)) {
-		a.vault.Delete(requestKey(id))
-	}
-	return a.changed("automation", a.store.DeleteRequest(id))
+	return a.changed("automation", a.editSecrets(removeSecrets(requestKey(id)), nil, func() error { return a.store.DeleteRequest(id) }))
 }
 
 // parts are the texts of a request that may contain tags.

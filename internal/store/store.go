@@ -133,6 +133,8 @@ type Tree struct {
 	Sessions []model.Session `json:"sessions"`
 }
 
+func CleanFolder(f string) string { return cleanFolder(f) }
+
 func cleanFolder(f string) string {
 	var parts []string
 	for _, p := range strings.Split(f, "/") {
@@ -544,5 +546,11 @@ func (s *Store) Adopt(from, to *model.Session) error {
 			out = append(out, x)
 		}
 		return out
+	})
+}
+
+func (s *Store) ForgetIDs(ids []string) error {
+	return s.editRecent(func(list []Recent) []Recent {
+		return slices.DeleteFunc(list, func(r Recent) bool { return slices.Contains(ids, r.ID) })
 	})
 }
