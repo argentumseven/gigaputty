@@ -216,7 +216,7 @@ func TestSFTPUnavailable(t *testing.T) {
 		t.Fatal("another SFTP sign-in suggested after a subsystem rejection")
 	}
 	p.click("Other ways…")
-	if !p.sees("Copy a file another way") || !p.sees("SCP") || !terminal.online() {
+	if !p.sees("Transfer files over the terminal") || !p.sees("SCP") || !terminal.online() {
 		t.Fatalf("missing SCP alternative: %s", p.all())
 	}
 }

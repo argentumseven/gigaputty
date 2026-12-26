@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"gioui.org/f32"
 	"gioui.org/io/input"
@@ -167,9 +168,16 @@ func (p *person) below(caption string) {
 }
 
 func (p *person) write(s string) {
-	at := p.router.EditorState().Selection.Range // what is selected is replaced
-	p.router.Queue(key.EditEvent{Range: key.Range{Start: min(at.Start, at.End), End: max(at.Start, at.End)}, Text: s})
+	p.types(s)
 	p.look()
+}
+
+// types sends letters as the window of the system does.
+func (p *person) types(s string) {
+	at := p.router.EditorState().Selection.Range // what is selected is replaced
+	from := min(at.Start, at.End)
+	to := from + utf8.RuneCountInString(s)
+	p.router.Queue(key.EditEvent{Range: key.Range{Start: from, End: max(at.Start, at.End)}, Text: s}, key.SelectionEvent{Start: to, End: to})
 }
 
 func (p *person) key(name key.Name, mods key.Modifiers) {

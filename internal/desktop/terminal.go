@@ -43,6 +43,7 @@ type tab struct {
 	marks                           []int // lines in which something was sent, counted from the first one ever
 	flash                           time.Time
 	find                            *find
+	sought                          string // what was searched last
 	hover                           bool
 	lastAt                          f32.Point // of the mouse
 	vt                              *screen

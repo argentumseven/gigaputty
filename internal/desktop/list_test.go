@@ -198,3 +198,59 @@ func TestUnlockOnDemand(t *testing.T) {
 	p.key(key.NameReturn, 0)
 	p.wait("an open vault", func() bool { return p.top() == nil && !p.state.Vault.Locked })
 }
+
+// The find bar opens as it was left.
+func TestFindAgain(t *testing.T) {
+	session, _ := simulatedSwitch(t, switchConfig{})
+	p := sit(t)
+	v := p.launch(session, false)
+	p.signIn(v)
+	p.a.Input(v.info.ID, "one two three\r")
+	p.wait("output", func() bool { return strings.Contains(v.all(), "one two three") })
+	p.command("find")
+	p.look()
+	p.click(".*")
+	p.write("t[wh].*e")
+	p.wait("a match", func() bool { return v.find.n > 0 })
+	p.key(key.NameEscape, 0)
+	if v.find != nil {
+		t.Fatal("still open")
+	}
+	p.command("find")
+	p.look()
+	p.wait("the same matches", func() bool { return v.find != nil && v.find.regex && v.find.n > 0 })
+	p.write("three")
+	p.wait("a new search", func() bool { return v.find.text == "three" })
+}
+
+// After signing in, the terminal has the keyboard, however fast the questions
+// come. Letters that are typed into the list go to the filter in their order.
+func TestKeyboardAfterSignIn(t *testing.T) {
+	session, _ := simulatedSwitch(t, switchConfig{})
+	p := sit(t)
+	session.Name = "delta"
+	if _, err := p.a.SaveSession(session, app.Passwords{}); err != nil {
+		t.Fatal(err)
+	}
+	p.changed()
+	p.wait("the session", func() bool { return p.sees("delta") })
+	p.double("delta")
+	p.wait("a tab", func() bool { return p.front() != nil && !p.front().blank })
+	v := p.front()
+	p.held, p.heldFor, p.heldAt = &p.tree.focus, v, p.UI.frame // as when both come in one frame
+	p.signIn(v)
+	p.look()
+	if !p.router.Source().Focused(v) {
+		t.Fatal("the terminal does not have the keyboard")
+	}
+	p.focus = &p.tree.focus
+	p.look()
+	for _, r := range "alpha" { // fast, one letter for each picture
+		p.types(string(r))
+		p.frame()
+	}
+	p.look()
+	if p.tree.find != "alpha" {
+		t.Fatalf("the filter is %q", p.tree.find)
+	}
+}

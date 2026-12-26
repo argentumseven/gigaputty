@@ -771,7 +771,7 @@ type find struct {
 
 func (t *tab) openFind() {
 	if t.find == nil {
-		t.find = &find{k: newKeep()}
+		t.find = &find{k: newKeep(), text: t.sought, regex: t.ui.findRegex, exact: t.ui.findExact, last: "\x00"}
 	}
 	if s := t.selection(); s != "" && !strings.Contains(s, "\n") && len(s) < 80 {
 		t.find.text = s
@@ -784,6 +784,9 @@ func (t *tab) openFind() {
 }
 
 func (t *tab) closeFind() {
+	if t.find != nil {
+		t.sought = t.find.text
+	}
 	t.find = nil
 	t.selected = false
 	t.ui.focusOn(t)
@@ -841,7 +844,10 @@ func (c canvas) finder(t *tab, w int) {
 	flag := func(name, tip string, on *bool) {
 		at -= 32
 		b := btn{name: name, tip: tip, pri: *on}
-		c.push(id+name, b, at, headHigh+14, 29, 26, func() { *on = !*on; s.last = "\x00" }, false)
+		c.push(id+name, b, at, headHigh+14, 29, 26, func() {
+			*on = !*on
+			s.last, c.findRegex, c.findExact = "\x00", s.regex, s.exact
+		}, false)
 	}
 	flag(".*", "Regular expression", &s.regex)
 	flag("Aa", "Match upper and lower case", &s.exact)

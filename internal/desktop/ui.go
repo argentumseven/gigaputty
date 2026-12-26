@@ -26,6 +26,7 @@ import (
 	"gioui.org/io/transfer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/widget"
 	"gioui.org/widget/material"
 
 	"github.com/argentumseven/gigaputty/internal/app"
@@ -52,30 +53,31 @@ type UI struct {
 	terminalMode   string
 
 	// controls
-	buttons   map[string]*hit
-	sizes     map[sizeOf]image.Point
-	frame     int
-	next      []func()
-	modal     []*dialog
-	focus     event.Tag
-	held      event.Tag // the list that had the keyboard before a menu or a window opened
-	heldFor   *tab      // what was in front then
-	heldAt    int       // the last frame with that list
-	pop       *popover
-	anchor    image.Rectangle // of what was clicked
-	mouse     image.Point
-	pointedAt time.Duration // the time stamp of the last event of the mouse
-	mods      key.Modifiers // of the last click
-	entered   int           // frame in which the mouse came over something
-	tipID     string
-	tipText   string
-	tipSince  time.Time
-	tipSeen   int
-	tipPlace  image.Rectangle
-	tipHold   image.Point // no tips until the mouse leaves this place
-	toasts    []note
-	carry     *carry
-	zoned     int // frame in which a place to drop something was shown
+	buttons              map[string]*hit
+	sizes                map[sizeOf]image.Point
+	frame                int
+	next                 []func()
+	modal                []*dialog
+	focus                event.Tag
+	held                 event.Tag // the list that had the keyboard before a menu or a window opened
+	heldFor              *tab      // what was in front then
+	heldAt               int       // the last frame with that list
+	pop                  *popover
+	anchor               image.Rectangle // of what was clicked
+	mouse                image.Point
+	findRegex, findExact bool          // how was searched last
+	pointedAt            time.Duration // the time stamp of the last event of the mouse
+	mods                 key.Modifiers // of the last click
+	entered              int           // frame in which the mouse came over something
+	tipID                string
+	tipText              string
+	tipSince             time.Time
+	tipSeen              int
+	tipPlace             image.Rectangle
+	tipHold              image.Point // no tips until the mouse leaves this place
+	toasts               []note
+	carry                *carry
+	zoned                int // frame in which a place to drop something was shown
 
 	// panels
 	hideBar, hideSide, squeezed bool
@@ -871,6 +873,12 @@ func (u *UI) Layout(gtx layout.Context) {
 	u.tryDraw(gtx, func() { u.drawAll(gtx) })
 	if u.focus != nil {
 		gtx.Execute(key.FocusCmd{Tag: u.focus})
+		if ed, ok := u.focus.(*widget.Editor); ok {
+			// Otherwise a letter that comes before the next picture is put at the
+			// start, whatever is selected.
+			start, end := ed.Selection()
+			gtx.Execute(key.SelectionCmd{Tag: ed, Range: key.Range{Start: start, End: end}})
+		}
 		u.focus = nil
 	}
 	todo := u.next

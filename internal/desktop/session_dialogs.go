@@ -285,7 +285,7 @@ func (u *UI) transfer(t *tab) {
 	id, valid := t.info.ID, u.guard(t)
 	send, way := "send", ways[0].id
 	from, to, dir, host, remote, blocks := "", "", u.lastDir, t.info.Session.Host, "", "xmodem"
-	d := u.show("Copy a file another way")
+	d := u.show("Transfer files over the terminal")
 	d.width = 600
 	through := func() bool { return strings.HasSuffix(way, "modem") }
 	d.body = func(f *form) {

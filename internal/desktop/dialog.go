@@ -111,7 +111,9 @@ func (u *UI) finish(d *dialog) {
 		if d.closed != nil {
 			d.closed()
 		}
-		if d.paint != nil { // the palette and quick connect belong to no list
+		// The palette and quick connect belong to no list, and after a question of
+		// a connection its terminal is what one goes on with.
+		if d.paint != nil || d.askID != "" {
 			u.refocus()
 		} else {
 			u.giveBack()
