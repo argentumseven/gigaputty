@@ -1,12 +1,14 @@
 package desktop
 
 import (
+	"cmp"
 	"embed"
 	"encoding/json"
 	"image"
 	"image/color"
 	"io/fs"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 
@@ -323,39 +325,157 @@ func (c canvas) bevel(x, y, w, h int, pri, hover bool) {
 	}
 }
 
+type fitted struct {
+	name string
+	size int
+}
+
+// icons are the paths in the sizes that were needed, fitted to the pixels:
+// those of straight lines, and those with curves and slopes.
+var icons = map[fitted][2][]float32{}
+
 func (c canvas) icon(name string, x, y, size int, col ink) {
-	v := paths[name]
-	if len(v) == 0 {
+	if len(paths[name]) == 0 {
 		return
 	}
-	scale := float32(c.p(size)) / 16
-	point := func() f32.Point {
-		p := f32.Pt(float32(c.p(x))+scale*v[0], float32(c.p(y))+scale*v[1])
-		v = v[2:]
-		return p
+	px := c.p(size)
+	scale := float32(px) / 16
+	line := max(1, float32(math.Floor(1.2*float64(scale)+.4)))
+	parts, ok := icons[fitted{name, px}]
+	if !ok {
+		parts = straight(fit(paths[name], scale, line))
+		icons[fitted{name, px}] = parts
 	}
-	var path clip.Path
-	path.Begin(c.gtx.Ops)
-	for len(v) > 0 {
-		cmd := v[0]
-		v = v[1:]
-		switch cmd {
-		case 0:
-			path.MoveTo(point())
-		case 1:
-			path.LineTo(point())
-		case 2:
-			path.CubeTo(point(), point(), point())
-		case 3:
-			path.Close()
+	at := f32.Pt(float32(c.p(x)), float32(c.p(y)))
+	for i, v := range parts {
+		if len(v) == 0 {
+			continue
+		}
+		point := func() f32.Point {
+			p := at.Add(f32.Pt(v[0], v[1]))
+			v = v[2:]
+			return p
+		}
+		var path clip.Path
+		path.Begin(c.gtx.Ops)
+		for len(v) > 0 {
+			cmd := v[0]
+			v = v[1:]
+			switch cmd {
+			case 0:
+				path.MoveTo(point())
+			case 1:
+				path.LineTo(point())
+			case 2:
+				path.CubeTo(point(), point(), point())
+			case 3:
+				path.Close()
+			}
+		}
+		spec := path.End()
+		if name == "moon" {
+			paint.FillShape(c.gtx.Ops, col, clip.Outline{Path: spec}.Op())
+		} else { // what covers its pixels only partly looks thinner
+			paint.FillShape(c.gtx.Ops, col, clip.Stroke{Path: spec, Width: line + .3*float32(i)}.Op())
 		}
 	}
-	spec := path.End()
-	if name == "moon" {
-		paint.FillShape(c.gtx.Ops, col, clip.Outline{Path: spec}.Op())
-	} else {
-		paint.FillShape(c.gtx.Ops, col, clip.Stroke{Path: spec, Width: 1.2 * scale}.Op())
+}
+
+// steps goes through the commands of a path: each has n points from i on.
+func steps(v []float32, each func(cmd float32, i, n int)) {
+	for i := 0; i < len(v); {
+		n := [...]int{1, 1, 3, 0}[int(v[i])]
+		each(v[i], i+1, n)
+		i += 1 + 2*n
 	}
 }
+
+// straight parts a path into its shapes with level and upright lines only,
+// and the others.
+func straight(v []float32) (out [2][]float32) {
+	begin, slope := 0, 0
+	var from, start [2]float32
+	steps(v, func(cmd float32, i, n int) {
+		to := start
+		if n > 0 {
+			to = [2]float32{v[i+2*n-2], v[i+2*n-1]}
+		}
+		if cmd == 0 {
+			out[slope] = append(out[slope], v[begin:i-1]...)
+			begin, slope, start = i-1, 0, to
+		} else if cmd == 2 || !near(from[0], to[0]) && !near(from[1], to[1]) {
+			slope = 1
+		}
+		from = to
+	})
+	out[slope] = append(out[slope], v[begin:]...)
+	return out
+}
+
+// fit scales a path and moves its horizontal and vertical lines onto whole
+// pixels, so that they are sharp. What lies between them goes along.
+func fit(v []float32, scale, line float32) []float32 {
+	out := slices.Clone(v)
+	var lines [2][]float32 // where upright and level lines are, before
+	var from, start [2]float32
+	steps(out, func(cmd float32, i, n int) {
+		for k := range 2 * n {
+			out[i+k] *= scale
+		}
+		to := start
+		if n > 0 {
+			to = [2]float32{out[i+2*n-2], out[i+2*n-1]}
+		}
+		if cmd == 0 {
+			start = to
+		} else if cmd != 2 {
+			for a := range 2 {
+				if near(from[a], to[a]) && !near(from[1-a], to[1-a]) {
+					lines[a] = append(lines[a], to[a])
+				}
+			}
+		}
+		from = to
+	})
+	snap := func(v float32) float32 {
+		if int(line)%2 == 0 {
+			return float32(math.Round(float64(v)))
+		}
+		return float32(math.Floor(float64(v)+.001)) + .5
+	}
+	for a := range lines {
+		slices.Sort(lines[a])
+		lines[a] = slices.CompactFunc(lines[a], near)
+	}
+	steps(out, func(_ float32, i, n int) {
+		for k := range 2 * n {
+			at := lines[k%2]
+			if len(at) == 0 {
+				continue
+			}
+			p := &out[i+k]
+			j, found := slices.BinarySearchFunc(at, *p, func(a, b float32) int {
+				if near(a, b) {
+					return 0
+				}
+				return cmp.Compare(a, b)
+			})
+			switch {
+			case found:
+				*p = snap(at[j])
+			case j == 0:
+				*p += snap(at[0]) - at[0]
+			case j == len(at):
+				*p += snap(at[j-1]) - at[j-1]
+			default:
+				a, b := at[j-1], at[j]
+				*p = snap(a) + (*p-a)/(b-a)*(snap(b)-snap(a))
+			}
+		}
+	})
+	return out
+}
+
+func near(a, b float32) bool { return a-b < .02 && b-a < .02 }
 
 func newShaper() *text.Shaper { loadArtwork(); return text.NewShaper(text.WithCollection(fonts)) }

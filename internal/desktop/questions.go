@@ -450,12 +450,12 @@ func (p *protect) draw(f *form) {
 	f.row(
 		flex(1, 180, func(f *form) {
 			before := p.pass
-			f.text("New passphrase", &p.pass, opt{secret: !p.made, mono: p.made})
+			f.text("New passphrase", &p.pass, opt{secret: !p.made, mono: p.made, focus: true})
 			p.made = p.made && p.pass == before
 		}),
 		fix(94, func(f *form) {
 			f.space(22)
-			f.buttons(btn{name: "Make one", fn: func() { p.pass, p.again, p.made = p.u.a.SuggestPassphrase(), "", true }})
+			f.press(btn{name: "Make one", fn: func() { p.pass, p.again, p.made = p.u.a.SuggestPassphrase(), "", true }}, f.x, f.next(31), f.w, 31)
 		}),
 	)
 	y := f.next(5)
