@@ -62,10 +62,27 @@ choose otherwise.
 
 ### Files
 
-![The files of this computer and of a server side by side](docs/images/files.png)
+#### From an open session
 
-SFTP, SCP, FTP, TFTP and transfers over the terminal. This computer can also be the
-server from which a device fetches its files.
+Press **Ctrl+F1** to open **Files** beside the terminal. **This computer** shows
+your local folders at the top. Under **Remote device**, choose a **Protocol**.
+For SFTP, click **Browse files** to use the current SSH connection.
+
+![Files beside a switch terminal, with local folders above the remote files and the protocol menu open](docs/images/files-session.png)
+
+#### From Quick connect
+
+Press **Alt+Q**, choose **SFTP, files only** and enter `ops@core-sw-01`.
+You can also type `sftp://ops@core-sw-01` directly. This opens a dedicated
+file tab without starting a shell. In a wide tab, select a remote file on
+the right and click **Download** to copy it into the local folder on the left.
+
+![A dedicated SFTP tab showing startup-config downloaded from the remote device into the local backups folder](docs/images/files.png)
+
+Choose **SCP, files only** to copy a single file by path. Quick connect
+also supports **FTP over TLS** and **FTP**.
+See [Files on a device](#files-on-a-device) for transfer options. To run
+a local file server, open **Servers**.
 
 ### Light and dark
 
