@@ -84,3 +84,22 @@ func BenchmarkFind(b *testing.B) {
 	}
 	b.ReportMetric(float64(b.Elapsed())/float64(b.N)/float64(time.Millisecond), "ms")
 }
+
+// With Enter the palette runs its first row, so nothing may be found by chance.
+func TestPaletteFindsWords(t *testing.T) {
+	kernels := found{name: "Kernels", note: "The one that runs, then those installed, latest first", sends: true}
+	tunnel := found{name: "Reach something behind this host…", note: "Terminal", words: otherWords["tunnels"]}
+	if n := kernels.rate("tunnel"); n != -1 {
+		t.Errorf("a button is found by scattered letters: %d", n)
+	}
+	if tunnel.rate("tunnel") <= 0 || tunnel.rate("port forw") <= 0 {
+		t.Error("the tunnels are not found")
+	}
+	if a, b := kernels.rate("runs"), tunnel.rate("reach"); a != 0 || b <= a {
+		t.Errorf("what is sent to a device is before other things: %d %d", a, b)
+	}
+	sw := found{name: "sw-01", note: "Campus/Core admin@10.0.0.1"}
+	if sw.rate("sw01") <= sw.rate("campus") || sw.rate("core sw") <= 0 || sw.rate("sw-02") != -1 {
+		t.Error("sessions are not found as expected")
+	}
+}

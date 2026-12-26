@@ -380,6 +380,7 @@ func (f *form) bind(p *string, multi bool, o opt) *bound {
 func (f *form) sync(b *bound, p *string) {
 	if t := b.ed.Text(); t != b.last {
 		b.last, *p = t, t
+		f.gtx.Execute(op.InvalidateCmd{}) // for what was drawn before it
 	}
 }
 

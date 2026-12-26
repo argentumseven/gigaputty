@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
@@ -342,32 +344,49 @@ type found struct {
 	icon, name, note, keys string
 	run                    func()
 	points                 int
+	words                  string // others that it can be found with, in small letters
+	sends                  bool   // something to a device
 }
 
-// points rates how well a text fits a query: letters in order at least,
-// earlier and at the start of a word is better.
-func points(text, query string) int {
-	t := strings.ToLower(text)
-	total := 0
+// points rates how well something fits a query, -1 when it does not. Every word
+// has to occur as it was typed: with Enter the first one is run, and that can
+// send something to a device.
+func (r *found) rate(query string) int {
+	name, note := strings.ToLower(r.name), strings.ToLower(r.note)
+	total, named := 0, true
 	for _, w := range strings.Fields(strings.ToLower(query)) {
-		if i := strings.Index(t, w); i >= 0 {
-			total += 100 - min(i, 40)
-			if i == 0 || !isWord(t[i-1]) {
-				total += 50
-			}
+		start := func(t string, i int) bool { return i == 0 || !isWord(t[i-1]) }
+		if i := strings.Index(name, w); i >= 0 {
+			total += firstInt(start(name, i), 300, 200) - min(i, 40)
 			continue
 		}
-		at := 0
-		for _, r := range w {
-			i := strings.IndexRune(t[at:], r)
-			if i < 0 {
-				return -1
-			}
-			at += i + len(string(r))
+		if bare := lettersOf(w); bare != "" && strings.Contains(lettersOf(name), bare) { // sw01 is sw-01
+			total += 150
+			continue
 		}
-		total += 5
+		named = false
+		switch i, k := strings.Index(note, w), strings.Index(r.words, w); {
+		case k >= 0 && start(r.words, k):
+			total += 100
+		case i >= 0:
+			total += firstInt(start(note, i), 40, 20)
+		default:
+			return -1
+		}
+	}
+	if r.sends && !named {
+		return 0
 	}
 	return total
+}
+
+func lettersOf(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x80 && (!isWord(byte(r)) || r == '_') {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 func isWord(b byte) bool {
@@ -382,17 +401,20 @@ func (u *UI) everything(scripts []found) []found {
 	}
 	for i := range commands {
 		if c := &commands[i]; c.id != "palette" && u.usable(c) {
-			out = append(out, found{icon: "chevr", name: c.name, note: c.group, keys: u.keysFor(c.id), run: func() { u.command(c.id) }})
+			out = append(out, found{icon: "chevr", name: c.name, note: c.group, words: otherWords[c.id], keys: u.keysFor(c.id), run: func() { u.command(c.id) }})
 		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(settingsWords)) {
+		out = append(out, found{icon: "gear", name: name, note: "Settings", words: settingsWords[name], run: func() { u.settings(name) }})
 	}
 	if t != nil {
 		if bar := u.barFor(t); bar != nil {
 			for _, b := range bar.Buttons {
-				out = append(out, found{icon: firstIf(b.Action == "insert", "edit", "script"), name: b.Label, note: first(u.buttonTip(b), "Button"), keys: b.Hotkey, run: func() { u.press(b) }})
+				out = append(out, found{icon: firstIf(b.Action == "insert", "edit", "script"), name: b.Label, note: first(u.buttonTip(b), "Button"), keys: b.Hotkey, sends: true, run: func() { u.press(b) }})
 			}
 		}
 		for _, s := range u.state.Snippets {
-			out = append(out, found{icon: "note", name: s.Name, note: "Snippet", run: func() { u.press(model.Button{Label: s.Name, Action: "send", Value: s.Body}) }})
+			out = append(out, found{icon: "note", name: s.Name, note: "Snippet", sends: true, run: func() { u.press(model.Button{Label: s.Name, Action: "send", Value: s.Body}) }})
 		}
 		out = append(out, scripts...)
 	}
@@ -432,7 +454,7 @@ func (u *UI) palette1() {
 			}
 			u.post(func() {
 				for _, s := range list.Files {
-					scripts = append(scripts, found{icon: "script", name: s.Name, note: first(s.About, "Script, "+s.Language), run: func() {
+					scripts = append(scripts, found{icon: "script", name: s.Name, note: first(s.About, "Script, "+s.Language), sends: true, run: func() {
 						u.task(func() error { return u.a.RunScriptAt(t.info.ID, t.info.Generation, s.Path, nil) })
 					}})
 				}
@@ -446,7 +468,7 @@ func (u *UI) palette1() {
 		rows = rows[:0]
 		q := strings.TrimSpace(query)
 		for _, r := range all {
-			r.points = max(points(r.name, q)*2, points(r.name+" "+r.note, q))
+			r.points = r.rate(q)
 			if r.points >= 0 {
 				rows = append(rows, r)
 			}
@@ -520,7 +542,11 @@ func (u *UI) palette1() {
 					})
 				}
 			}
-			query = b.ed.Text()
+			if query = b.ed.Text(); query != last {
+				last = query
+				look()
+				c.gtx.Execute(op.InvalidateCmd{}) // the height follows from it
+			}
 			ed := material.Editor(c.theme, b.ed, "Connect, run or find")
 			ed.TextSize, ed.Color, ed.HintColor, ed.SelectionColor = 16, c.fg, blend(c.panel, c.sub, .8), c.active
 			ed.Font.Typeface, ed.Font.Weight = c.uiFont, 500-400

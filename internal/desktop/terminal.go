@@ -386,7 +386,8 @@ func allowHighlight(style uv.Style, overANSI bool) bool {
 	return overANSI || (style.Fg == nil && style.Bg == nil && style.Underline == 0 && style.Attrs&(uv.AttrReverse|uv.AttrBold) == 0)
 }
 
-func (t *tab) pointers(gtx layout.Context, cw, ch int) {
+// pointers handles the mouse. corner is the place of the terminal in the window.
+func (t *tab) pointers(gtx layout.Context, corner image.Point, cw, ch int) {
 	u := t.ui
 	at := func(e pointer.Event) image.Point {
 		return image.Pt(max(0, min(t.cols-1, int(e.Position.X)/cw)), max(0, min(t.rows-1, int(e.Position.Y)/ch)))
@@ -401,6 +402,7 @@ func (t *tab) pointers(gtx layout.Context, cw, ch int) {
 		}
 		e := ev.(pointer.Event)
 		p := at(e)
+		u.mouse = corner.Add(image.Pt(int(gtx.Metric.PxToDp(int(e.Position.X))), int(gtx.Metric.PxToDp(int(e.Position.Y)))))
 		if e.Kind == pointer.Move || e.Kind == pointer.Leave {
 			u.activeNow()
 			// Links can be opened while Ctrl is held.
@@ -667,7 +669,7 @@ func (c canvas) terminal(t *tab) {
 		pointer.CursorText.Add(g.Ops)
 	}
 	t.keys(g)
-	t.pointers(g, cw, ch)
+	t.pointers(g, image.Pt(c.ox, c.oy), cw, ch)
 	bg, fg, mode := t.colors()
 	palette := &c.ansi[mode]
 	cursor := c.own.color("cur", mode, c.accent)

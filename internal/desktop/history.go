@@ -468,7 +468,7 @@ func (h *historyPane) none(f *form) {
 		f.note("The device has no commands in its list.")
 	}
 	if h.from == "earlier" && h.earlier != nil && h.earlier.Damaged > 0 {
-		f.warns(plural(h.earlier.Damaged, "part", "parts") + " of what was saved cannot be read. It was damaged, or sealed with a key that is gone.")
+		f.warns(capital(many(h.earlier.Damaged, "part", "parts")) + " of what was saved cannot be read. It was damaged, or sealed with a key that is gone.")
 	}
 }
 

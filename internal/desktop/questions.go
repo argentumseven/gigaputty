@@ -61,7 +61,7 @@ func (u *UI) ask(m map[string]any) {
 			d.ok("Trust and connect", func() error { return reply(transport.Always) })
 		}
 		d.body = func(f *form) {
-			if name != "" && name != v.Host {
+			if name != "" && !strings.HasPrefix(v.Host, name) {
 				f.plain("For " + name)
 			}
 			f.plain(text)

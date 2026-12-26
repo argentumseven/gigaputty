@@ -168,8 +168,7 @@ func (u *UI) tunnels(t *tab) {
 				f.label(f.x+18, y, right-f.x-24, 20, 13, f.fg, title, font.Medium)
 				f.small(f.x+18, y+19, right-f.x-24, 19, f.sub, how)
 				if s != nil && s.Connections > 0 {
-					f.gap = 4
-					f.note(plural(int(s.Connections), "connection", "connections") + " so far, " + digits(int(s.Open)) + " open now, " + size(s.BytesOut) + " sent, " + size(s.BytesIn) + " received")
+					f.small(f.x+18, f.next(17), f.w-18, 17, f.sub, capital(many(int(s.Connections), "connection", "connections"))+" so far, "+digits(int(s.Open))+" open now, "+size(s.BytesOut)+" sent, "+size(s.BytesIn)+" received")
 				}
 				if s != nil && s.LastError != "" {
 					f.gap = 4

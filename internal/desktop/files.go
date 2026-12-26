@@ -301,7 +301,7 @@ func (s *filesState) edit(name string) {
 				f.indents(b.ed, "\t")
 			}
 			f.area("", &text, max(200, min(560, f.room-60)))
-			note := plural(strings.Count(text, "\n")+1, "line", "lines")
+			note := many(strings.Count(text, "\n")+1, "line", "lines")
 			if windows {
 				note += ", with the line breaks of Windows, which it keeps"
 			}
@@ -719,11 +719,11 @@ func pace(done, all int64, took time.Duration) string {
 		left := time.Duration(float64(all-done)/per) * time.Second
 		switch {
 		case left > 90*time.Minute:
-			s += ", " + plural(int(left.Hours()+.5), "hour", "hours") + " left"
+			s += ", " + many(int(left.Hours()+.5), "hour", "hours") + " left"
 		case left > 90*time.Second:
-			s += ", " + plural(int(left.Minutes()+.5), "minute", "minutes") + " left"
+			s += ", " + many(int(left.Minutes()+.5), "minute", "minutes") + " left"
 		default:
-			s += ", " + plural(max(1, int(left.Seconds())), "second", "seconds") + " left"
+			s += ", " + many(max(1, int(left.Seconds())), "second", "seconds") + " left"
 		}
 	}
 	return s

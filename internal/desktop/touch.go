@@ -84,13 +84,17 @@ func (c canvas) touch(id string, x, y, w, h int, tip string, t touch) bool {
 			}
 			p := e.(pointer.Event)
 			at := image.Pt(c.ox+c.dp(p.Position.X), c.oy+c.dp(p.Position.Y))
-			if at != c.mouse {
+			moved := at != c.mouse
+			if moved {
 				c.activeNow()
 			}
 			c.mouse = at
 			switch p.Kind {
 			case pointer.Enter:
-				a.hover, c.entered = true, c.frame
+				a.hover = true
+				if moved { // and not the thing below the mouse
+					c.entered = c.frame
+				}
 			case pointer.Leave:
 				a.hover = false
 			case pointer.Cancel:
