@@ -504,3 +504,23 @@ func BenchmarkUnlock(b *testing.B) {
 }
 
 func addr(b []byte) int64 { return int64(uintptr(unsafe.Pointer(unsafe.SliceData(b)))) }
+
+type lockedRing struct{ *fakeRing }
+
+func (lockedRing) Delete(string, string) error { return os.ErrPermission }
+
+func TestSystemKeyCleanupError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vault.json")
+	v := Open(path, lockedRing{ring()})
+	must(t, v.Protect("", Protection{}))
+	if err := v.Reset(); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("discarded keyring error: %v", err)
+	}
+	must(t, os.WriteFile(path, []byte("broken"), 0600))
+	if err := v.Reset(); err == nil {
+		t.Fatal("overwrote damaged vault")
+	}
+	if b, _ := os.ReadFile(path); string(b) != "broken" {
+		t.Fatal(string(b))
+	}
+}

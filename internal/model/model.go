@@ -127,6 +127,7 @@ type PortForward struct {
 }
 
 type TelnetOptions struct {
+	LegacyTLS bool `json:"legacyTls,omitempty"` // telnet over TLS or FTPS, explicit legacy compatibility
 	Passive   bool `json:"passive,omitempty"`   // wait for the server to negotiate
 	NoTLSAuth bool `json:"noTlsAuth,omitempty"` // telnets: accept any certificate
 	BreakIAC  bool `json:"breakIac,omitempty"`

@@ -73,6 +73,8 @@ type Options struct {
 	Allowed func(s *model.Session, algorithms []string)
 	// StrongOnly refuses obsolete encryption, whatever the session says.
 	StrongOnly bool
+	// SSH1Policy applies equally to explicit and negotiated SSH-1.
+	SSH1Policy func() error
 	// ClearPassword is asked before a password goes over the network without
 	// encryption, which only some proxies need. It may be nil.
 	ClearPassword func() error

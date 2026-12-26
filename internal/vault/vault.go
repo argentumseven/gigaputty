@@ -582,31 +582,46 @@ func (v *Vault) swap(p Protection, weak bool, key []byte, entries func(f *file) 
 	})
 	if err != nil {
 		if after.ID != "" {
-			v.ring.Delete(service, "vault-"+after.ID)
+			err = errors.Join(err, v.removeKey(after.ID))
 		}
 		return err
 	}
 	// Only drop the previous secret once the new file is safely in place.
-	if before.ID != "" {
-		v.ring.Delete(service, "vault-"+before.ID)
-	}
 	v.setKey(bytes.Clone(key))
 	v.weak = weak
+	if before.ID != "" {
+		if err := v.removeKey(before.ID); err != nil {
+			return fmt.Errorf("vault protection changed, but the old key remains: %w", err)
+		}
+	}
 	return nil
+}
+
+func (v *Vault) removeKey(id string) error {
+	err := v.ring.Delete(service, "vault-"+id)
+	if err == nil || errors.Is(err, keyring.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return fmt.Errorf("remove GigaPuTTY entry vault-%s from the system credential store: %w", id, err)
 }
 
 // Reset deletes the vault with all stored passwords.
 func (v *Vault) Reset() error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	f, _ := v.load()
+	f, err := v.load()
+	if err != nil {
+		return fmt.Errorf("repair or move the damaged vault before resetting it: %w", err)
+	}
 	if err := os.Remove(v.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if f != nil && f.ID != "" {
-		v.ring.Delete(service, "vault-"+f.ID)
-	}
 	v.forget()
+	if f != nil && f.ID != "" {
+		if err := v.removeKey(f.ID); err != nil {
+			return fmt.Errorf("vault removed, but cleanup failed: %w", err)
+		}
+	}
 	return nil
 }
 

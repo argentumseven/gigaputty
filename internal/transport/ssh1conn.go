@@ -16,6 +16,14 @@ type ssh1Conn struct {
 }
 
 func openSSH1(ctx context.Context, o *Options) (Conn, error) {
+	if o.StrongOnly {
+		return nil, errors.New("SSH-1 is disabled by the encryption policy")
+	}
+	if o.SSH1Policy != nil {
+		if err := o.SSH1Policy(); err != nil {
+			return nil, err
+		}
+	}
 	// SSH-1 has to be allowed for a session, and sends the name at once.
 	auth := &authenticator{o: o, ctx: ctx}
 	if _, err := auth.user(); err != nil {

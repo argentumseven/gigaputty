@@ -47,7 +47,7 @@ func (d *Dialer) Close() {
 func TLSConfig(ctx context.Context, o *Options) *tls.Config {
 	var suites []uint16 // nil = the good ones
 	oldest := uint16(tls.VersionTLS12)
-	if !o.StrongOnly {
+	if !o.StrongOnly && o.Session.Telnet.LegacyTLS {
 		oldest = tls.VersionTLS10
 		for _, s := range append(tls.CipherSuites(), tls.InsecureCipherSuites()...) {
 			suites = append(suites, s.ID)
@@ -60,7 +60,7 @@ func TLSConfig(ctx context.Context, o *Options) *tls.Config {
 		CipherSuites:       suites,
 		ClientSessionCache: tls.NewLRUClientSessionCache(8),
 		VerifyConnection: func(cs tls.ConnectionState) error {
-			if o.Session.Telnet.NoTLSAuth {
+			if o.Session.Telnet.NoTLSAuth && !o.StrongOnly {
 				return nil
 			}
 			return o.Hosts.checkCertificate(ctx, o, cs)

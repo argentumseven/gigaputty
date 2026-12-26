@@ -580,11 +580,23 @@ func TestStrongOnly(t *testing.T) {
 
 func TestStrongOnlyTLS(t *testing.T) {
 	o, _ := options(t, model.Session{Protocol: "telnets", Host: "h"})
+	if c := TLSConfig(t.Context(), o); c.MinVersion < tls.VersionTLS12 || c.CipherSuites != nil {
+		t.Error("legacy TLS by default")
+	}
+	o.Session.Telnet.LegacyTLS = true
 	if c := TLSConfig(t.Context(), o); c.MinVersion != tls.VersionTLS10 {
 		t.Error("old equipment cannot be reached")
 	}
 	o.StrongOnly = true
 	if c := TLSConfig(t.Context(), o); c.MinVersion < tls.VersionTLS12 || c.CipherSuites != nil {
 		t.Error("old TLS is used")
+	}
+}
+
+func TestSSH1PolicyBeforeCredentials(t *testing.T) {
+	o, _ := options(t, model.Session{Protocol: "ssh1", Host: "h"})
+	o.SSH1Policy = func() error { return context.Canceled }
+	if _, err := Open(t.Context(), o); err != context.Canceled {
+		t.Fatal(err)
 	}
 }

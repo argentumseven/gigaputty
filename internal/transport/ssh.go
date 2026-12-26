@@ -98,6 +98,11 @@ func dialSSH(ctx context.Context, o *Options, dial dialFunc) (*SSHClient, error)
 		allow := func() {}
 		switch {
 		case errors.As(err, &ver):
+			if o.SSH1Policy != nil {
+				if deny := o.SSH1Policy(); deny != nil {
+					return nil, deny
+				}
+			}
 			if strict {
 				return nil, Failure{addr + " only speaks SSH-1, and this session is set to use strong encryption only.", err}
 			}

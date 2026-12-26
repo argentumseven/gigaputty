@@ -296,7 +296,9 @@ export function SessionDialog({ first }: { first: Session }) {
               {!files && <Field label="Send this, empty for a packet nobody sees" style={{ flex: '1 1 220px' }}><Text mono value={x.keepAlive.send ?? ''} onChange={(send) => up({ keepAlive: { ...x.keepAlive, send } })} /></Field>}
             </div>
             {x.protocol === 'telnet' && <Switch on={!!x.telnet.passive} onChange={(passive) => up({ telnet: { ...x.telnet, passive } })}>Wait until the server begins to negotiate</Switch>}
-            {['telnets', 'ftps'].includes(x.protocol) && <><Switch on={!!x.telnet.noTlsAuth} onChange={(noTlsAuth) => up({ telnet: { ...x.telnet, noTlsAuth } })}>Accept any certificate</Switch>{x.telnet.noTlsAuth && <span className="warn">Then nobody checks that this is the right server.</span>}</>}
+            {['telnets', 'ftps'].includes(x.protocol) && !policyOff.includes('oldEncryption') && <>
+              <Switch on={!!x.telnet.legacyTls} onChange={(legacyTls) => up({ telnet: { ...x.telnet, legacyTls } })}>Allow obsolete TLS versions and ciphers for old equipment</Switch>
+              <Switch on={!!x.telnet.noTlsAuth} onChange={(noTlsAuth) => up({ telnet: { ...x.telnet, noTlsAuth } })}>Accept any certificate</Switch>{x.telnet.noTlsAuth && <span className="warn">Then nobody checks that this is the right server.</span>}</>}
           </>}
 
           {now === 'terminal' && <>
