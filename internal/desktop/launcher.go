@@ -175,7 +175,7 @@ func (f *form) launch(l *launcher, where func() string) {
 				break
 			}
 			if k, ok := e.(key.Event); ok && k.State == key.Press && len(rows) > 0 {
-				c.typing()
+				f.typing()
 				if k.Name == key.NameDownArrow {
 					at = (at + 1) % len(rows)
 				} else {
