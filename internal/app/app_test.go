@@ -356,6 +356,47 @@ raise ValueError("on purpose")
 	}
 }
 
+func TestScriptFaults(t *testing.T) {
+	for src, want := range map[string]string{
+		"const a = 1;\nthrow new Error('stop here');": "line 2: Error: stop here",
+		"function f() {\n  return x.y;\n}\n\nf();":    "line 2: ReferenceError: x is not defined",
+		"print('a');\nconst b = ;\n":                  "line 2: Unexpected token ;",
+		"let a = 1;\nlet a = 2;":                      "line 2: Identifier 'a' has already been declared",
+		"if (true) {\n":                               "a bracket or a quote is not closed",
+		"throw 'text';":                               "line 1: text",
+	} {
+		a, w := open(t)
+		dir := t.TempDir()
+		s := &scriptAPI{a: a, t: &Tab{}, file: filepath.Join(dir, "a.js")}
+		err := s.javascript(t.Context(), src)
+		if err == nil || err.Error() != want || !strings.HasSuffix(strings.Join(w.prints, ""), "a.js, "+want) {
+			t.Errorf("%q: %v, printed %q", src, err, w.prints)
+		}
+	}
+}
+
+func TestPythonFaults(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	for src, want := range map[string]string{
+		"a = 1\nprint(1/0)":                          "line 2: ZeroDivisionError: division by zero",
+		"def f():\n  return x\n\nf()":                "line 2: NameError: name 'x' is not defined",
+		"a = 1\nb = = 2":                             "line 2: SyntaxError: invalid syntax",
+		"try:\n  1/0\nexcept Exception:\n  int('z')": "line 4: ValueError: invalid literal for int() with base 10: 'z'",
+		"import nothing_like_it":                     "line 1: ModuleNotFoundError: No module named 'nothing_like_it'",
+		"raise SystemExit('no such switch')":         "no such switch",
+	} {
+		a, w := open(t)
+		s := &scriptAPI{a: a, t: &Tab{}, file: filepath.Join(t.TempDir(), "a.py")}
+		os.WriteFile(s.file, []byte(src), 0o600)
+		err := s.python(t.Context())
+		if got := strings.Join(w.prints, "\n"); err == nil || err.Error() != want || strings.Contains(got, "<") && !strings.Contains(got, "<module>") || strings.Contains(got, "runpy") || strings.Contains(got, s.file) {
+			t.Errorf("%q: %v, printed %s", src, err, got)
+		}
+	}
+}
+
 func TestServer(t *testing.T) {
 	t.Parallel()
 	a, w := open(t)

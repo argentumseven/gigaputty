@@ -102,7 +102,7 @@ func (c canvas) label(x, y, w, h, size int, fg ink, s string, weight font.Weight
 		}
 	}
 	c.area(x, y, w, h, func(c canvas) {
-		a := material.Label(c.theme, unit.Sp(size), s)
+		a := material.Label(c.theme, unit.Sp(size), drawable(s))
 		a.Font.Typeface = c.uiFont
 		a.Font.Weight = weight
 		if weight == font.Normal {

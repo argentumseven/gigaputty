@@ -11,8 +11,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -463,12 +465,43 @@ func (s *scriptAPI) javascript(ctx context.Context, src string) error {
 	if errors.As(err, &in) {
 		return context.Canceled
 	}
+	if err == nil {
+		return nil
+	}
+	msg := scriptFault(err, filepath.Base(s.file), strings.Count(src, "\n")+1)
+	s.print(filepath.Base(s.file) + ", " + msg)
+	return errors.New(msg)
+}
+
+// scriptFault says what went wrong in a script and in which of its lines.
+func scriptFault(err error, file string, lines int) string {
+	line, msg := 0, err.Error()
 	var ex *goja.Exception
 	if errors.As(err, &ex) {
-		return errors.New(strings.TrimPrefix(ex.String(), "GoError: "))
+		if msg = "nothing"; ex.Value() != nil {
+			msg = ex.Value().String()
+		}
+		for _, f := range ex.Stack() {
+			if f.SrcName() == file {
+				line = f.Position().Line
+				break
+			}
+		}
 	}
-	return err
+	if m := syntaxAt.FindStringSubmatch(msg); m != nil {
+		line, _ = strconv.Atoi(m[2])
+		if msg = m[1]; line > lines { // in what is put around the script
+			return "a bracket or a quote is not closed"
+		}
+	}
+	msg = strings.TrimPrefix(msg, "GoError: ")
+	if line > 0 {
+		return fmt.Sprintf("line %d: %s", line, msg)
+	}
+	return msg
 }
+
+var syntaxAt = regexp.MustCompile(`^(?:SyntaxError: )+(.+) at .*:(\d+):\d+$`)
 
 func (a *App) pythonPath() (string, error) {
 	if p := a.settings().PythonPath; p != "" {
@@ -536,13 +569,29 @@ func (s *scriptAPI) python(ctx context.Context) error {
 	}
 	if err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			msg, short := pythonFault(msg, s.file)
 			s.print(msg)
-			lines := strings.Split(msg, "\n")
-			return errors.New(strings.TrimSpace(lines[len(lines)-1]))
+			return errors.New(short)
 		}
 	}
 	return err
 }
+
+// pythonFault leaves out the steps that are not the script's own and names the
+// line in one sentence.
+func pythonFault(msg, file string) (all, short string) {
+	name := filepath.Base(file)
+	msg = strings.ReplaceAll(strings.ReplaceAll(msg, "\r\n", "\n"), `"`+file+`"`, `"`+name+`"`)
+	msg = notOwnSteps.ReplaceAllString(msg, "")
+	short = strings.TrimSpace(msg[strings.LastIndexByte(msg, '\n')+1:])
+	at := regexp.MustCompile(`File "`+regexp.QuoteMeta(name)+`", line (\d+)`).FindAllStringSubmatch(msg, -1)
+	if len(at) > 0 {
+		short = "line " + at[len(at)-1][1] + ": " + short
+	}
+	return msg, short
+}
+
+var notOwnSteps = regexp.MustCompile(`(?m)^  File "<(?:frozen runpy|string)>".*\n(?:    .*\n)*`)
 
 type limited struct {
 	w io.Writer

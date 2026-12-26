@@ -32,8 +32,25 @@ type sizeOf struct {
 	bold  bool
 }
 
+// drawable replaces what has no letter in any font, such as a tab in the message
+// of a device.
+func drawable(s string) string {
+	if strings.IndexFunc(s, func(r rune) bool { return r < ' ' && r != '\n' || r == 0x7f }) < 0 {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if r == '\t' {
+			return ' '
+		}
+		if r < ' ' && r != '\n' || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 func (c canvas) labelOf(s string, size int, fg ink, face font.Typeface, bold bool) material.LabelStyle {
-	l := material.Label(c.theme, unit.Sp(size), s)
+	l := material.Label(c.theme, unit.Sp(size), drawable(s))
 	l.Color = fg
 	l.Font.Typeface, l.Font.Weight = c.uiFont, font.Medium
 	if face != "" {
