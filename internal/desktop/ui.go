@@ -87,6 +87,7 @@ type UI struct {
 	catching                    string // the shortcut that is being changed
 	caught                      bool
 	auto                        app.AutomationView
+	autoSeq                     int
 	hideAutomation, hideServers bool
 	sideWidth, paneWidth        int
 	pane                        string
@@ -533,6 +534,9 @@ func (u *UI) Emit(name string, data any) {
 			}
 			if data == "automation" || data == "sessions" {
 				u.loadAutomation()
+			}
+			if data == "activity" && u.automated != nil {
+				u.automated.log.renew()
 			}
 			if data == "commands" && u.typed != nil {
 				h := u.typed

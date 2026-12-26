@@ -102,7 +102,7 @@ func (w *automationWindow) connection(c canvas, v *app.ConnectionView, width, h 
 			list = append(list, btn{name: "Open in browser", fn: func() { u.OpenURL(v.URL) }})
 		}
 		if fields {
-			list = append(list, btn{name: "Delete…", fn: func() { w.remove(v) }}, btn{name: "Check connection", off: busy || e.changed(), fn: func() { w.check(e, v.ID) }})
+			list = append(list, btn{name: "Delete…", off: busy, fn: func() { w.remove(v) }}, btn{name: "Check connection", off: busy || e.changed(), fn: func() { w.check(e, v.ID) }})
 		}
 		if folders {
 			list = append(list, btn{name: "Refresh now", off: busy || e.changed() || len(v.Fills) == 0, fn: func() { w.refresh(e, v.ID, v.Name) }})
@@ -129,24 +129,41 @@ func (w *automationWindow) connection(c canvas, v *app.ConnectionView, width, h 
 }
 
 func (w *automationWindow) remove(v *app.ConnectionView) {
-	text := "Its token is removed too."
-	if v.Found > 0 {
-		text = "The " + plural(v.Found, "session", "sessions") + " in its folders " + firstIf(v.Found == 1, "goes", "go") + " with it."
+	u, id := w.u, v.ID
+	if w.conn != nil && w.conn.x.ID == id && w.conn.busy != "" || slices.ContainsFunc(u.runs, func(r *app.Run) bool { return r.Link == id && r.State == "running" }) {
+		u.say("Wait for this connection's current operation to finish first.", true)
+		return
 	}
-	id := v.ID
-	w.u.confirmDanger("Delete "+v.Name+"?", text, "Delete", func() {
-		w.u.task(func() error { return w.u.a.DeleteConnection(id) })
+	text := "This removes the connection and its saved credentials from GigaPuTTY."
+	if v.Found > 0 {
+		text += " It also removes " + plural(v.Found, "session", "sessions") + " imported by this connection."
+	}
+	if w.at == id && w.dirty() {
+		text += " Unsaved edits will be lost."
+	}
+	if works(v.Kind) {
+		text += " Project files and remote resources stay in place."
+	}
+	u.confirmDelete("Delete "+v.Name+"?", text, func() error { return u.a.DeleteConnection(id) }, func() {
+		u.refreshAutomation()
+		if b := w.works[id]; b != nil {
+			b.paper.stop()
+			delete(w.works, id)
+		}
+		u.runs = slices.DeleteFunc(u.runs, func(r *app.Run) bool { return r.Link == id })
+		if w.at != id {
+			return
+		}
 		w.conn = nil
-		w.at, w.page = "", "settings"
-		for _, x := range w.u.auto.Connections {
-			if x.ID != id {
-				w.at = x.ID
-				if works(x.Kind) {
-					w.page = "work"
-				}
-				break
+		next, page := "", "settings"
+		if len(u.auto.Connections) > 0 {
+			x := u.auto.Connections[0]
+			next = x.ID
+			if works(x.Kind) {
+				page = "work"
 			}
 		}
+		w.goTo(next, page)
 	})
 }
 
@@ -196,7 +213,7 @@ func (w *automationWindow) save(e *linkEditor, v *app.ConnectionView) {
 			u.problem(err)
 			return
 		}
-		u.auto = u.a.Automation()
+		u.refreshAutomation()
 		w.at = s.ID
 		w.conn = nil
 		x := w.link()

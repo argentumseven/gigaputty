@@ -1,9 +1,10 @@
 package desktop
 
 import (
-	"github.com/argentumseven/gigaputty/internal/serve"
 	"net"
 	"testing"
+
+	"github.com/argentumseven/gigaputty/internal/serve"
 )
 
 func TestStartHTTPS(t *testing.T) {

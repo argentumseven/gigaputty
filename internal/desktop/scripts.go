@@ -157,28 +157,18 @@ func (s *scriptsWindow) remove(x app.ScriptFile) {
 	if s.path == x.Path && s.dirty() {
 		msg += " Unsaved edits will also be lost."
 	}
-	s.u.confirmDanger("Delete "+x.Name+"?", msg, "Delete", func() {
-		s.busy = true
+	s.u.confirmDelete("Delete "+x.Name+"?", msg, func() error {
+		return s.u.a.DeleteScript(x.Path)
+	}, func() {
 		s.seq++ // ignore any outstanding read of this file
-		fetchOr(s.u, func() (app.ScriptList, error) {
-			if err := s.u.a.DeleteScript(x.Path); err != nil {
-				return app.ScriptList{}, err
+		s.list.Files = slices.DeleteFunc(s.list.Files, func(v app.ScriptFile) bool { return v.Path == x.Path })
+		if s.path == x.Path {
+			s.path, s.name, s.text, s.saved, s.was, s.args = "", "", "", "", "", ""
+			if len(s.list.Files) > 0 {
+				s.open(s.list.Files[0].Path)
 			}
-			return s.u.a.Scripts()
-		}, func(l app.ScriptList, err error) {
-			s.busy = false
-			if err != nil {
-				s.u.problem(err)
-				return
-			}
-			s.list = l
-			if s.path == x.Path {
-				s.path, s.name, s.text, s.saved, s.was, s.args = "", "", "", "", "", ""
-				if len(l.Files) > 0 {
-					s.open(l.Files[0].Path)
-				}
-			}
-		})
+		}
+		s.again(nil)
 	})
 }
 

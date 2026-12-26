@@ -243,6 +243,21 @@ func (u *UI) askText(title, label, value string, fn func(string)) *dialog {
 	return d
 }
 
+// confirmDelete keeps the confirmation open on failure. The editor and
+// selection only change after the operation succeeds.
+func (u *UI) confirmDelete(title, text string, remove func() error, done func()) {
+	d := u.show(title)
+	d.danger = true
+	d.body = func(f *form) { f.plain(text) }
+	d.ok("Delete", func() error {
+		u.work(d, remove, func() {
+			u.finish(d)
+			done()
+		})
+		return nil
+	})
+}
+
 // scrolled draws a form that scrolls when it needs more room. It returns the
 // height that the form has.
 func (c canvas) scrolled(k *keep, name string, x, y, w, h, pad int, body func(*form)) int {

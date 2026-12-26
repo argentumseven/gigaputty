@@ -113,12 +113,23 @@ func (w *automationWindow) keep(id string) *keep {
 
 func (u *UI) loadAutomation() {
 	if u.a != nil {
-		fetch(u, func() (app.AutomationView, error) { return u.a.Automation(), nil }, func(v app.AutomationView) { u.auto = v })
+		u.autoSeq++
+		seq := u.autoSeq
+		fetch(u, func() (app.AutomationView, error) { return u.a.Automation(), nil }, func(v app.AutomationView) {
+			if seq == u.autoSeq {
+				u.auto = v
+			}
+		})
 	}
 }
 
-func (u *UI) automation(id string) {
+func (u *UI) refreshAutomation() {
+	u.autoSeq++
 	u.auto = u.a.Automation()
+}
+
+func (u *UI) automation(id string) {
+	u.refreshAutomation()
 	w := &automationWindow{u: u, at: id, page: "settings", keeps: map[string]*keep{}, works: map[string]*workbench{}}
 	if w.at == "" && len(u.auto.Connections) > 0 {
 		w.at = u.auto.Connections[0].ID
@@ -250,19 +261,28 @@ func (w *automationWindow) nav(c canvas, width, h int) {
 	}
 	c.list(k.scroll("nav"), 1, 1, width-2, h-foot-2, 1, func(c canvas, _ int) int {
 		y := 6
-		item := func(id, name, text, state, icon string) {
+		item := func(id, name, text, state, icon string, link *app.ConnectionView) {
 			on := w.at == id
-			if c.hit(k.id+"n"+id, 6, y, width-16, 46, text, func() {
+			room := width - 16
+			hit := touch{click: func() {
 				if !on {
 					page := "settings"
-					for _, x := range u.auto.Connections {
-						if x.ID == id && works(x.Kind) {
-							page = "work"
-						}
+					if link != nil && works(link.Kind) {
+						page = "work"
 					}
 					w.goTo(id, page)
 				}
-			}) || on {
+			}}
+			if link != nil {
+				if on {
+					room -= 30
+				}
+				hit.menu = func() {
+					u.openMenu(entry{name: "Settings", icon: "gear", run: func() { w.goTo(id, "settings") }},
+						entry{name: "Delete connection…", icon: "trash", danger: true, run: func() { w.remove(link) }})
+				}
+			}
+			if c.touch(k.id+"n"+id, 6, y, room, 46, text, hit) || on {
 				c.box(6, y, width-16, 46, min(c.radius, 7), firstInk(on, c.active, c.hover))
 			}
 			if icon != "" {
@@ -270,16 +290,19 @@ func (w *automationWindow) nav(c canvas, width, h int) {
 			} else {
 				c.lamp(20, y+23, state)
 			}
-			c.label(35, y+5, width-56, 20, 13, c.fg, name, font.Medium)
-			c.small(35, y+23, width-56, 18, c.sub, text)
+			if link != nil && on {
+				c.tool(k.id+"del"+id, width-40, y+9, 28, "trash", "Delete connection…", false, func() { w.remove(link) })
+			}
+			c.label(35, y+5, room-40, 20, 13, c.fg, name, font.Medium)
+			c.small(35, y+23, room-40, 18, c.sub, text)
 			y += 49
 		}
 		for i := range u.auto.Connections {
 			x := &u.auto.Connections[i]
-			item(x.ID, x.Name, w.detail(x), stateOfLink(x), "")
+			item(x.ID, x.Name, w.detail(x), stateOfLink(x), "", x)
 		}
 		if w.at == "new" && w.conn != nil {
-			item("new", first(w.conn.x.Name, kindOf(w.conn.x.Kind).name), "Not saved yet", "", "")
+			item("new", first(w.conn.x.Name, kindOf(w.conn.x.Kind).name), "Not saved yet", "", "", nil)
 		}
 		f := c.form(k, 10, y+3, width-24)
 		f.buttons(btn{name: "Connection…", icon: "plus", fn: func() {
@@ -289,7 +312,7 @@ func (w *automationWindow) nav(c canvas, width, h int) {
 		c.box(10, y, width-24, 1, 0, c.border)
 		y += 10
 		n := len(u.auto.Requests)
-		item("requests", "Web requests", firstIf(n > 0, capital(many(n, "request", "requests"))+", also for buttons", "Any HTTP API as a button"), "", "link")
+		item("requests", "Web requests", firstIf(n > 0, capital(many(n, "request", "requests"))+", also for buttons", "Any HTTP API as a button"), "", "link", nil)
 		api := u.auto.API
 		text, state := "Local API, off", ""
 		if api.On {
@@ -298,8 +321,8 @@ func (w *automationWindow) nav(c canvas, width, h int) {
 				text, state = sentence(api.Problem), "changed"
 			}
 		}
-		item("api", "This app", text, state, "script")
-		item("log", "Activity log", "What was done, and when", "", "clock")
+		item("api", "This app", text, state, "script", nil)
+		item("log", "Activity log", "What was done, and when", "", "clock", nil)
 		return y + 4
 	})
 	if refresh {
@@ -566,7 +589,12 @@ func (f *form) quote(id, s string) {
 func (w *automationWindow) activity(c canvas, width, h int) {
 	u, k := w.u, w.keep("page")
 	w.log.load(u, "log", func() ([]app.Activity, error) { return u.a.ActivityLog(1000) })
-	top := w.head(c, width, "Activity log", "What was done with other tools, and what programs did here. Names, addresses and values are left out of it, as they could tell something secret.", false)
+	top := w.head(c, width, "Activity log", "Local activity from automation tools and the API.", false, btn{name: "Clear activity…", off: len(w.log.value) == 0, fn: func() {
+		u.confirmDelete("Clear the activity log?", "This deletes all local automation activity, including entries hidden by the filter. Remote job history is unchanged.", u.a.ClearActivity, func() {
+			w.find = ""
+			w.log.renew()
+		})
+	}})
 	var list []app.Activity
 	for _, a := range w.log.value {
 		if w.find == "" || strings.Contains(strings.ToLower(a.Source+" "+a.What+" "+a.Target+" "+a.Result), strings.ToLower(w.find)) {

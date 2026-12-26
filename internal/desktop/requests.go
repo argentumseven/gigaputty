@@ -86,7 +86,7 @@ func (w *automationWindow) requests(c canvas, width, h int) {
 				u.problem(err)
 				return
 			}
-			u.auto = u.a.Automation()
+			u.refreshAutomation()
 			r.x, r.was, r.fresh = clone(s), clone(s), false
 			r.secret = secretField{saved: y.Auth != "" && (secret != nil && *secret != "" || secret == nil && r.secret.saved)}
 			if then != nil {
@@ -113,13 +113,17 @@ func (w *automationWindow) requests(c canvas, width, h int) {
 	}
 	var list []btn
 	if x.ID != "" {
-		list = append(list, btn{name: "Delete…", fn: func() {
+		list = append(list, btn{name: "Delete…", off: r.busy, fn: func() {
 			gone := x.ID
-			u.confirmDanger("Delete "+x.Name+"?", "Buttons that use it stop working.", "Delete", func() {
-				u.task(func() error { return u.a.DeleteRequest(gone) })
-				w.req.paper.stop()
+			text := "This removes the saved request and its credentials. Buttons that use it will stop working."
+			if r.changed() {
+				text += " Unsaved edits will be lost."
+			}
+			u.confirmDelete("Delete "+r.was.Name+"?", text, func() error { return u.a.DeleteRequest(gone) }, func() {
+				delete(u.answers, gone)
+				r.paper.stop()
 				w.req = nil
-				u.auto.Requests = slices.DeleteFunc(u.auto.Requests, func(v app.RequestView) bool { return v.ID == gone })
+				u.refreshAutomation()
 			})
 		}})
 	}
