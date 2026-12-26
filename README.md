@@ -149,10 +149,12 @@ colors, the comparison of outputs and the replay of recorded sessions.
 
 ## Files on a device
 
-Open **Files** (Ctrl+F1) and choose a **Protocol**. Selecting a method sends
-nothing to the device. The terminal stays open while you work.
+Open **Files** (Ctrl+F1). **This computer** shows your local folders at the
+top. Choose a **Protocol** under **Remote device** below. In wide tabs the
+local folders are on the left and the remote device is on the right.
+Selecting a method sends nothing to the device. The terminal stays open.
 
-* **SFTP** browses folders over SSH. Choose **Open its files** to reuse the
+* **SFTP** browses folders over SSH. Choose **Browse files** to reuse the
   terminal connection or **Separate connection** to sign in again.
 * **SCP** copies one file by path, such as `flash:image.bin`. Choose **Upload**
   or **Download**. For a device that permits one SSH channel, use a separate

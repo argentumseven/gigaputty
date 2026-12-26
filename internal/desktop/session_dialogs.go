@@ -265,16 +265,16 @@ func (u *UI) waysOf(t *tab) (out []wayOf) {
 	if t.info.Session.Protocol == model.ProtoSCP {
 		out = append(out, wayOf{"scp", "SCP", "Copy one file by its full path on the device."})
 	} else if t.info.Session.Protocol == model.ProtoSSH && !limited {
-		out = append(out, wayOf{"scp", "SCP", "Inside the SSH connection that is there. SCP has to be switched on at the device."})
+		out = append(out, wayOf{"scp", "SCP", "Use this SSH session to copy a file by path. The device must support SCP."})
 	}
 	if !u.isOff("insecureProtocols") {
-		out = append(out, wayOf{"tftp", "TFTP", "To a TFTP server, such as the one of a boot loader. Nobody signs in, and nothing is encrypted."})
+		out = append(out, wayOf{"tftp", "TFTP", "Enter the remote TFTP server address. TFTP has no authentication or encryption."})
 	}
 	if !model.FilesOnly(t.info.Session.Protocol) {
 		out = append(out,
-			wayOf{"zmodem", "ZMODEM", "Through this terminal, also over a console cable. Fast, and it goes on after errors. The device has to know it."},
-			wayOf{"ymodem", "YMODEM", "Through this terminal. Many boot loaders know it."},
-			wayOf{"xmodem", "XMODEM", "Through this terminal, one file. The oldest way, for boot loaders and recovery."})
+			wayOf{"zmodem", "ZMODEM", "Transfer through the terminal or console cable. Both ends must support ZMODEM."},
+			wayOf{"ymodem", "YMODEM", "Transfer through the terminal with a YMODEM-compatible device or boot loader."},
+			wayOf{"xmodem", "XMODEM", "Transfer a single file through the terminal, often used for boot loader recovery."})
 	}
 	return out
 }

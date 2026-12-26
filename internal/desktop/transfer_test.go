@@ -3,6 +3,7 @@ package desktop
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"image"
 	"io"
 	"net"
 	"os"
@@ -145,24 +146,25 @@ func TestRestrictedFiles(t *testing.T) {
 	p.signIn(terminal)
 	p.wait("prompt", func() bool { return strings.Contains(terminal.all(), "lab-switch#") })
 	p.command("files")
-	p.expect("Open SFTP over this SSH session")
+	p.expect("Browse folders over your current SSH session")
 	if attempts.Load() != 1 {
 		t.Fatal("opening the files pane contacted the device")
 	}
-	p.click("Open its files")
-	p.expect("no second channel beside the terminal")
+	p.click("Browse files")
+	p.expect("allows only one SSH channel")
 	if attempts.Load() != 2 {
 		t.Fatal(attempts.Load())
 	}
 	// SCP would need another channel on the same restricted connection.
-	p.click("Other ways…")
+	p.command("transfer")
+	p.look()
 	p.below("Way")
 	if p.sees("SCP") || !p.sees("TFTP") {
 		t.Fatalf("offered another channel on the same restricted connection: %s", p.all())
 	}
 	p.key(key.NameEscape, 0)
 	p.click("Cancel")
-	p.click("Open a connection for files")
+	p.click("Separate connection")
 	p.wait("a tab for files", func() bool { return p.current() != terminal })
 	files := p.current()
 	if files.info.Session.Protocol != model.ProtoSFTP || !files.info.Private || !files.info.Temporary {
@@ -226,15 +228,16 @@ func TestSFTPUnavailable(t *testing.T) {
 	p.signIn(terminal)
 	p.command("files")
 	p.look()
-	p.click("Open its files")
+	p.click("Browse files")
 	p.expect("The device has no SFTP")
 	if attempts.Load() != 2 {
 		t.Fatal(attempts.Load())
 	}
-	if p.sees("Open a connection for files") {
+	if p.sees("Separate connection") {
 		t.Fatal("another SFTP sign-in suggested after a subsystem rejection")
 	}
-	p.click("Other ways…")
+	p.command("transfer")
+	p.look()
 	if !p.sees("Transfer files over the terminal") || !p.sees("SCP") || !terminal.online() {
 		t.Fatalf("missing SCP alternative: %s", p.all())
 	}
@@ -247,7 +250,7 @@ func TestSFTPSharedChannel(t *testing.T) {
 	p.signIn(terminal)
 	p.command("files")
 	p.look()
-	p.click("Open its files")
+	p.click("Browse files")
 	p.wait("the files", func() bool { return terminal.files.there.read })
 	// Closing the pane and opening it again reads over the same channel.
 	p.command("files")
@@ -269,13 +272,38 @@ func TestFilesAfterReconnect(t *testing.T) {
 	p.signIn(terminal)
 	p.command("files")
 	p.look()
-	p.click("Open its files")
+	p.click("Browse files")
 	p.wait("the files", func() bool { return terminal.files.there.read })
 	terminal.info.Generation++
 	p.look()
-	p.expect("Open SFTP over this SSH session")
+	p.expect("Browse folders over your current SSH session")
 	if attempts.Load() != 2 || terminal.files.there.read || len(p.tabs) != 1 {
 		t.Fatal("a new connection was asked for files by itself")
+	}
+}
+
+// The protocol and connection actions govern only the remote endpoint.
+func checkFileLayout(p *person, v *tab, wide bool, action string) {
+	p.t.Helper()
+	p.look()
+	s := v.files
+	if s == nil {
+		p.t.Fatal("missing files pane")
+	}
+	local, device := s.here.place, s.there.place
+	if wide && local.Max.X > device.Min.X || !wide && local.Max.Y > device.Min.Y {
+		p.t.Fatalf("misplaced local %v and remote %v sections", local, device)
+	}
+	for label, area := range map[string]image.Rectangle{
+		"This computer": local, "Remote device": device, "Protocol": device, action: device,
+	} {
+		w := p.find(label)
+		if w == nil || !w.at.In(area) || w.need > w.room {
+			p.t.Fatalf("%q must fit inside %v, got %+v", label, area, w)
+		}
+	}
+	if p.sees("Start…") || p.sees("Start TFTP") || p.sees("Servers on this computer") {
+		p.t.Fatal("local server controls in the file browser")
 	}
 }
 
@@ -293,6 +321,7 @@ func TestQuickConnectSCP(t *testing.T) {
 	v := p.current()
 	p.signIn(v)
 	p.expect("SCP copies one file")
+	checkFileLayout(p, v, true, "Download…")
 	if v.info.Session.Protocol != model.ProtoSCP || v.files.asked || attempts.Load() != 0 {
 		t.Fatal("SCP requested a shell, listing or subsystem")
 	}
@@ -309,7 +338,12 @@ func TestFileProtocols(t *testing.T) {
 	v := p.launch(session, true)
 	p.signIn(v)
 	p.command("files")
-	p.expect("Open its files")
+	p.expect("Browse files")
+	for _, size := range []image.Point{image.Pt(720, 540), image.Pt(1024, 650), image.Pt(1360, 860)} {
+		p.size = size
+		checkFileLayout(p, v, false, "Browse files")
+	}
+	here := v.files.here.place
 	p.click("SFTP")
 	for _, name := range []string{"SFTP", "SCP", "FTP", "FTP over TLS", "TFTP", "XMODEM", "YMODEM", "ZMODEM"} {
 		if !p.sees(name) {
@@ -317,6 +351,10 @@ func TestFileProtocols(t *testing.T) {
 		}
 	}
 	p.click("FTP over TLS")
+	checkFileLayout(p, v, false, "Connect over FTPS")
+	if v.files.here.place != here {
+		t.Fatal("choosing a remote method moved the local browser")
+	}
 	p.click("Connect over FTPS")
 	p.expect("Username")
 	p.click("Cancel")
@@ -330,8 +368,8 @@ func TestFileProtocols(t *testing.T) {
 	}
 	p.click("SCP")
 	p.click("SFTP")
-	p.click("Open its files")
-	p.expect("no second channel")
+	p.click("Browse files")
+	p.expect("allows only one SSH channel")
 	p.click("SFTP")
 	p.click("SCP")
 	p.click("Connect over SCP")
@@ -365,9 +403,10 @@ func TestFilePaneTFTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.command("files")
-	p.expect("Open its files")
+	p.expect("Browse files")
 	p.click("SFTP")
 	p.click("TFTP")
+	checkFileLayout(p, v, false, "Upload…")
 	p.click("Upload…")
 	p.fill("Address of the TFTP server", addr)
 	p.fill("File on this computer", src)

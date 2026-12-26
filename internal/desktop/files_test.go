@@ -17,7 +17,7 @@ func TestFileWork(t *testing.T) {
 	p.signIn(v)
 	p.command("files")
 	p.look()
-	p.click("Open its files")
+	p.click("Browse files")
 	p.wait("the files", func() bool { return v.files.there.read })
 	id := v.info.ID
 	src := filepath.Join(t.TempDir(), "notes.txt")

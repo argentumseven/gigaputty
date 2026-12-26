@@ -51,7 +51,6 @@ type filesState struct {
 	hidden      bool
 	ended       int
 	drag        *fileSide
-	foot        int
 }
 
 func (u *UI) filesPane(t *tab) *filesState {
@@ -523,7 +522,7 @@ func (s *filesState) alone() {
 
 func (c canvas) filesPane() {
 	t := c.current()
-	c.paneHead("Files", firstTitle(t))
+	c.paneHead("Files", "")
 	if t == nil {
 		f := c.form(newKeep(), 13, paneTop+13, c.width()-26)
 		f.note("Open a session to see its files.")
@@ -545,68 +544,44 @@ func (c canvas) filesOf(t *tab) {
 		}
 	}
 	w, h := c.width(), c.height()
-	const bar = 45
-	top := c.form(s.k, 11, 7, w-22)
-	c.text(11, 7, 64, 31, c.sub, "Protocol")
-	width := min(164, w-87)
-	separate := t.info.Session.Protocol == model.ProtoSSH && model.UsesSSH(s.protocol) && (s.single() || s.browsing())
-	if w < 425 && separate {
-		width = min(width, w-127)
-	}
-	top.dropdown("file-protocol", 75, 7, width, s.protocol, s.methods(), func(v string) { s.protocol = v })
-	if separate {
-		b := btn{name: "Separate connection", tip: "Open " + strings.ToUpper(s.protocol) + " in its own tab and keep the terminal open", off: t.info.State != "open", fn: s.alone}
-		if w < 425 {
-			b.name, b.icon = "", "link"
-		}
-		top.press(b, 85+width, 8, top.widthOf(b), 29)
-	}
-	c.box(0, bar-1, w, 1, 0, c.border)
-	bottom := h - s.foot
-	room := max(0, bottom-bar)
-	if wide := w >= 720; wide {
-		half := w / 2
-		c.area(0, bar, half, room, func(c canvas) { s.column(c, &s.here) })
-		c.box(half, bar, 1, room, 0, c.border)
-		c.area(half+1, bar, w-half-1, room, func(c canvas) { s.column(c, &s.there) })
-	} else {
-		half := room / 2
-		c.area(0, bar, w, half, func(c canvas) { s.column(c, &s.here) })
-		c.box(0, bar+half, w, 1, 0, c.border)
-		c.area(0, bar+half+1, w, room-half-1, func(c canvas) { s.column(c, &s.there) })
-	}
-	c.box(0, bottom, w, 1, 0, c.border)
-	f := c.form(s.k, 11, bottom+10, w-22)
-	s.actions(f)
+	// Protocol and sign-in belong to the remote side. Only a live pair
+	// of folder listings shares the selection and collision controls.
 	jobs := c.transfers()
-	end := f.y + 10
+	jobH := 0
 	if len(jobs) > 0 {
-		high := min(len(jobs)*41+10, max(60, h*26/100))
-		c.box(0, end, w, 1, 0, c.border)
-		c.list(s.k.scroll("jobs"), 0, end+1, w-2, high-1, len(jobs)+1, func(c canvas, i int) int {
+		jobH = min(len(jobs)*41+10, max(60, h*26/100))
+	}
+	room := h - jobH
+	const actionsH = 49
+	if s.browsing() && s.there.read && t.info.State == "open" {
+		room -= actionsH
+		c.box(0, room, w, 1, 0, c.border)
+		s.actions(c.form(s.k, 11, room+10, w-22))
+	}
+	if w >= 720 {
+		half := w / 2
+		c.area(0, 0, half, room, func(c canvas) { s.column(c, &s.here) })
+		c.box(half, 0, 1, room, 0, c.border)
+		c.area(half+1, 0, w-half-1, room, func(c canvas) { s.column(c, &s.there) })
+	} else {
+		// Keep the local list still when the remote method changes.
+		half := max(0, (h-jobH-actionsH)/2)
+		c.area(0, 0, w, half, func(c canvas) { s.column(c, &s.here) })
+		c.box(0, half, w, 1, 0, c.border)
+		c.area(0, half+1, w, room-half-1, func(c canvas) { s.column(c, &s.there) })
+	}
+	if jobH > 0 {
+		c.box(0, h-jobH, w, 1, 0, c.border)
+		c.list(s.k.scroll("jobs"), 0, h-jobH+1, w-2, jobH-1, len(jobs)+1, func(c canvas, i int) int {
 			if i == len(jobs) {
 				return 8
 			}
-			return c.transferRow(s.k, jobs[i], w-2)
+			return c.transferRow(s.k, jobs[i], w)
 		})
-		end += high
-	}
-	if n := end - bottom; n != s.foot {
-		s.foot = n
-		u.wake()
 	}
 }
 
 func (s *filesState) actions(f *form) {
-	if !s.browsing() {
-		if s.single() {
-			f.buttons(btn{name: "Upload…", icon: "up", pri: true, fn: func() { s.transfer("send") }},
-				btn{name: "Download…", icon: "down", pri: true, fn: func() { s.transfer("fetch") }})
-		} else if s.t.info.State == "open" {
-			f.button(btn{name: "Connect over " + strings.ToUpper(s.protocol), icon: "link", pri: true, fn: s.alone})
-		}
-		return
-	}
 	y := f.next(29)
 	x := f.x
 	why := func(from *fileSide) string {
@@ -623,50 +598,47 @@ func (s *filesState) actions(f *form) {
 	list := []btn{
 		{name: "Upload", icon: "up", pri: true, tip: "To " + s.t.title(), why: why(&s.here), fn: func() { s.copy(&s.here) }},
 		{name: "Download", icon: "down", pri: true, tip: "To this computer", why: why(&s.there), fn: func() { s.copy(&s.there) }},
-		{name: "Other ways…", tip: "Copy one file by name or over the terminal", off: len(s.ui.waysOf(s.t)) == 0, fn: func() { s.ui.transfer(s.t) }},
 	}
-	// The names make room when it is narrow, those of the two directions together.
-	for _, short := range [][]int{{2}, {0, 1}} {
-		if f.widthOf(list[0])+f.widthOf(list[1])+f.widthOf(list[2])+24+100 <= f.w {
-			break
-		}
-		for _, i := range short {
-			list[i].name, list[i].icon, list[i].tip = "", first(list[i].icon, "more"), list[i].name+"\n"+list[i].tip
+	if f.widthOf(list[0])+f.widthOf(list[1])+16+106 > f.w {
+		for i := range list {
+			list[i].name, list[i].tip = "", list[i].name+" · "+list[i].tip
 		}
 	}
-	for _, b := range list[:2] {
+	for _, b := range list {
 		w := f.widthOf(b)
 		f.press(b, x, y, w, 29)
 		x += w + 8
 	}
-	ow := f.widthOf(list[2])
-	f.press(list[2], f.x+f.w-ow, y, ow, 29)
-	f.dropdown("policy", x, y-1, min(190, f.x+f.w-ow-8-x), s.policy, options("rename", "Keep both", "overwrite", "Replace files", "skip", "Skip files"), func(v string) { s.policy = v })
+	f.dropdown("policy", x, y-1, min(190, f.x+f.w-x), s.policy, options("rename", "Keep both", "overwrite", "Replace files", "skip", "Skip files"), func(v string) { s.policy = v })
 }
 
 func (s *filesState) column(c canvas, x *fileSide) {
-	u, t := s.ui, s.t
+	u := s.ui
 	w, h := c.width(), c.height()
 	x.place = image.Rect(c.ox, c.oy, c.ox+w, c.oy+h)
-	f := c.form(s.k, 11, 9, w-22)
-	f.gap = 8
-	name := firstIf(s.mine(x), "This computer", t.title())
-	if !s.mine(x) && (!x.read || !s.browsing()) {
-		f.label(f.x, f.next(28), f.w, 28, 13, c.fg, name, font.Medium)
-		s.closed(f, x)
-		return
+	f := c.form(s.k, 11, 7, w-22)
+	f.gap = 7
+	head := f.next(31)
+	if s.mine(x) {
+		f.icon("computer", f.x, head+7, 16, c.accent)
+		f.label(f.x+22, head, f.w-22, 31, 14, c.fg, "This computer", font.Medium)
+	} else {
+		s.remoteHeader(f, head)
+		if !x.read || !s.browsing() {
+			y := f.y + f.gap
+			c.list(s.k.scroll("file-connect"), 0, y, w, h-y, 1, func(c canvas, _ int) int {
+				body := c.form(s.k, 11, 2, w-22)
+				s.closed(body, x)
+				return body.y + 10
+			})
+			return
+		}
 	}
 	y := f.next(29)
-	nw := min(f.textW(name)+4, f.w*2/5)
-	more, right := y, f.w-70
-	narrow := right-nw-41 < 80
-	if narrow { // the folder gets a line of its own, reading again is in the menu
-		nw, right = f.w-35, f.w
-	}
-	f.label(f.x, y, nw, 29, 13, c.fg, name, font.Medium)
-	at := f.x + nw + 6
+	at, right := f.x, f.w-70
+	narrow := right-35 < 90
 	if narrow {
-		y, at = f.next(29), f.x
+		right = f.w - 35
 	}
 	f.press(btn{icon: "chevu", tip: "The folder above", off: x.list.Parent == x.list.Path || !x.read, fn: func() { s.open(x, x.list.Parent) }}, at, y, 29, 29)
 	b := f.bind(&x.at, false, opt{mono: true})
@@ -675,7 +647,7 @@ func (s *filesState) column(c canvas, x *fileSide) {
 	if !narrow {
 		f.press(btn{icon: "again", tip: "Read it again", fn: func() { s.open(x, x.list.Path) }}, f.x+f.w-64, y, 29, 29)
 	}
-	f.press(btn{icon: "more", tip: "More", fn: func() { s.menu(x) }}, f.x+f.w-29, more, 29, 29)
+	f.press(btn{icon: "more", tip: "More", fn: func() { s.menu(x) }}, f.x+f.w-29, y, 29, 29)
 	if x.trouble != nil {
 		f.fails(sentence(x.trouble.Error()) + ".")
 	}
@@ -715,7 +687,7 @@ func (s *filesState) column(c canvas, x *fileSide) {
 		cols = append(cols, col{name: "Mode", w: 84, dim: true, mono: true, text: func(i int) string { return rows[i].Mode }})
 	}
 	y = f.y + f.gap
-	tb := table{height: h - y - 10, rowH: 28, fill: true, none: firstIf(x.busy, "Reading…", firstIf(len(x.list.Entries) > 0, "Only hidden files in here.", "Nothing in here.")),
+	tb := table{height: max(0, h-y-10), rowH: 28, fill: true, none: firstIf(x.busy, "Reading…", firstIf(len(x.list.Entries) > 0, "Only hidden files in here.", "Nothing in here.")),
 		sort: sorting{col: 0}, first: func(i int) bool { return rows[i].Dir },
 		tip: func(i int) string {
 			e := rows[i]
@@ -773,11 +745,35 @@ func (s *filesState) column(c canvas, x *fileSide) {
 	}
 }
 
-// closed is what is shown instead of the files of a server.
+// remoteHeader remains visible while the device connects, while browsing
+// a folder, and for protocols that transfer individual files by name.
+func (s *filesState) remoteHeader(f *form, y int) {
+	f.icon("server", f.x, y+7, 16, f.accent)
+	f.label(f.x+22, y, 102, 31, 14, f.fg, "Remote device", font.Medium)
+	host := first(s.t.info.Session.Host, s.t.title())
+	space := f.w - 128
+	width := min(146, f.w-65)
+	if space < 65+width+68 {
+		f.small(f.x+128, y+1, space, 31, f.sub, host)
+		y = f.next(31)
+		width = min(200, f.w-65)
+	} else {
+		f.small(f.x+128, y+1, space-65-width, 31, f.sub, host)
+	}
+	at := f.x + f.w - width
+	f.canvas.text(at-60, y, 58, 31, f.sub, "Protocol")
+	f.dropdown("file-protocol", at, y, width, s.protocol, s.methods(), func(v string) {
+		s.protocol = v
+		s.k.scroll("file-connect").top()
+	})
+}
+
+// closed shows the actions available without a remote folder listing.
 func (s *filesState) closed(f *form, x *fileSide) {
 	t := s.t
-	f.gap = 11
-	own := btn{name: "Open a connection for files", tip: "A second sign-in to the same address, only for files", fn: s.alone}
+	f.gap = 10
+	own := btn{name: "Separate connection", icon: "link", tip: "Sign in separately and keep this terminal open", fn: s.alone}
+	retry := btn{name: "Try again", fn: func() { s.visit("") }}
 	switch {
 	case t.info.State != "open":
 		f.note("Not connected.")
@@ -786,32 +782,43 @@ func (s *filesState) closed(f *form, x *fileSide) {
 			if s.protocol == model.ProtoSCP && errors.Is(x.trouble, app.ErrFileChannelLimit) {
 				f.note("This device needs a separate SSH connection for SCP. The terminal stays open.")
 			} else {
-				f.note("Open a separate file connection to this device in a new tab.")
+				f.note("Sign in to the device in a separate file tab. Your current connection stays open.")
 			}
+			f.button(btn{name: "Connect over " + strings.ToUpper(s.protocol), icon: "link", pri: true, fn: s.alone})
 			return
+		}
+		copyButtons := []btn{
+			{name: "Upload…", icon: "up", pri: true, fn: func() { s.transfer("send") }},
+			{name: "Download…", icon: "down", pri: true, fn: func() { s.transfer("fetch") }},
 		}
 		switch s.protocol {
 		case model.ProtoSCP:
-			f.note("SCP copies one file at a time by path. Select a local file or choose Upload. To download, enter the full path on the device.")
+			f.note("SCP copies one file at a time. Select a local file to upload or enter the device path to download.")
+			if t.info.Session.Protocol == model.ProtoSSH {
+				copyButtons = append(copyButtons, own)
+			}
 		case "tftp":
-			f.warns("TFTP copies one file by name without authentication or encryption.")
+			f.note("Upload or download one file by name using a remote TFTP server.")
+			f.warns("TFTP has no authentication or encryption.")
 		default:
-			f.note("Start the sender or receiver on the device, then choose Upload or Download.")
+			f.note("Start the sender or receiver on the device before transferring over the terminal.")
 		}
+		f.buttons(copyButtons...)
 	case x.busy:
 		f.note("Reading…")
 	case errors.Is(x.trouble, app.ErrFileChannelLimit):
-		f.warns("The device takes no second channel beside the terminal. Files can have a connection of their own, and this terminal stays as it is.")
-		f.buttons(own, btn{name: "Try again", fn: func() { s.visit("") }})
+		f.warns("The device allows only one SSH channel. Use a separate connection to keep this terminal open.")
+		own.pri = true
+		f.buttons(own, retry)
 	case errors.Is(x.trouble, app.ErrNoSFTP):
-		f.warns("The device has no SFTP, or it is switched off. Select SCP above to copy by path.")
-		f.button(btn{name: "Try again", fn: func() { s.visit("") }})
+		f.warns("The device has no SFTP service available. Select SCP to copy a file by path.")
+		f.button(retry)
 	case x.trouble != nil:
 		f.fails(sentence(x.trouble.Error()) + ".")
-		f.button(btn{name: "Try again", fn: func() { s.visit("") }})
+		f.button(retry)
 	default:
-		f.note("Open SFTP over this SSH session, or select another protocol above. No request is sent until you choose an action.")
-		f.button(btn{name: "Open its files", pri: true, fn: func() { s.visit("") }})
+		f.note("Browse folders over your current SSH session, or sign in separately if the device allows only one channel.")
+		f.buttons(btn{name: "Browse files", icon: "folder", pri: true, fn: func() { s.visit("") }}, own)
 	}
 }
 
