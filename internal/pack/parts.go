@@ -23,6 +23,7 @@ import (
 type part struct {
 	name, version, kind string
 	license             string // SPDX, as far as it is stated
+	sha256              string // pinned build input for the desktop runtime
 	sha512              string // of the package, in hex
 	dir                 string // where its license lies
 }
@@ -42,10 +43,13 @@ func parts(exe string) ([]part, error) {
 		if m.Replace != nil && (strings.HasPrefix(m.Replace.Path, "./") || filepath.IsAbs(m.Replace.Path)) {
 			dir = []byte(m.Replace.Path)
 		} else {
+			path := m.Path
 			if m.Replace != nil {
 				m = m.Replace
 			}
-			if dir, err = exec.Command("go", "list", "-m", "-f", "{{.Dir}}", m.Path+"@"+m.Version).Output(); err != nil {
+			// Ask about the module used by this build, without a version
+			// query to the network when the build cache is complete.
+			if dir, err = exec.Command("go", "list", "-m", "-f", "{{if .Replace}}{{.Replace.Dir}}{{else}}{{.Dir}}{{end}}", path).Output(); err != nil {
 				return nil, fmt.Errorf("%s: %w", m.Path, err)
 			}
 		}
@@ -147,8 +151,11 @@ func bill(path, exe, ver string, list []part) error {
 		if p.name == "go" {
 			name = "stdlib"
 		}
-		url := "pkg:" + p.kind + "/" + strings.Replace(name, "@", "%40", 1) + "@" + p.version
+		url := "pkg:" + p.kind + "/" + strings.Replace(name, "@", "%40", 1) + "@" + strings.ReplaceAll(p.version, ":", "%3A")
 		c := component{Type: "library", Ref: url, Name: name, Version: p.version, PURL: url}
+		if p.sha256 != "" {
+			c.Hashes = []hash{{"SHA-256", p.sha256}}
+		}
 		if p.sha512 != "" {
 			c.Hashes = []hash{{"SHA-512", p.sha512}}
 		}

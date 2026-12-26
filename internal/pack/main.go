@@ -38,9 +38,10 @@ func main() {
 	goos := flag.String("os", runtime.GOOS, "windows, linux or darwin")
 	arch := flag.String("arch", runtime.GOARCH, "amd64 or arm64")
 	ver := flag.String("version", "0.1.0", "version")
+	cache := flag.String("runtime-cache", "", "Windows fixed runtime NuGet directory (local files only)")
 	skip := flag.Bool("skip-ui", false, "keep the user interface that is built already")
 	flag.Parse()
-	if err := pack(*goos, *arch, strings.TrimPrefix(*ver, "v"), *skip); err != nil {
+	if err := pack(*goos, *arch, strings.TrimPrefix(*ver, "v"), *skip, *cache); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -52,7 +53,10 @@ func run(env []string, dir, name string, args ...string) error {
 	return c.Run()
 }
 
-func pack(goos, arch, ver string, skip bool) error {
+func pack(goos, arch, ver string, skip bool, cache string) error {
+	if !filepath.IsLocal(ver) || strings.ContainsAny(ver+arch+goos, `/\:`) || strings.TrimSpace(ver) == "" {
+		return fmt.Errorf("invalid package target")
+	}
 	if !skip {
 		npm := "npm"
 		if runtime.GOOS == "windows" {
@@ -66,13 +70,17 @@ func pack(goos, arch, ver string, skip bool) error {
 		}
 	}
 	out := filepath.Join("dist", fmt.Sprintf("gigaputty-%s-%s-%s", ver, goos, arch))
+	// People may have run the previous portable build right here.
+	if _, err := os.Lstat(filepath.Join(out, "gigaputty-data")); !os.IsNotExist(err) {
+		return fmt.Errorf("refusing to replace %s with an existing profile. Move the previous folder first", out)
+	}
 	if err := os.RemoveAll(out); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	ldflags := "-s -w -X " + pkg + "/internal/app.Version=" + ver
+	ldflags := "-s -w -X main.bundled=1 -X " + pkg + "/internal/app.Version=" + ver
 	tags, exe, cgo := "desktop,production", filepath.Join(out, "gigaputty"), "1"
 	switch goos {
 	case "windows":
@@ -127,6 +135,17 @@ func pack(goos, arch, ver string, skip bool) error {
 	if err != nil {
 		return err
 	}
+	var extraParts []part
+	switch goos {
+	case "windows":
+		extraParts, err = webview(out, arch, cache)
+	case "linux":
+		extraParts, err = linuxRuntime(out)
+	}
+	if err != nil {
+		return err
+	}
+	list = append(list, extraParts...)
 	if err := licenses(filepath.Join(out, "LICENSES.txt"), list); err != nil {
 		return err
 	}
@@ -255,10 +274,11 @@ func archive(dir string, asZip bool) (string, error) {
 	if asZip {
 		name = dir + ".zip"
 	}
-	f, err := os.Create(name)
+	f, err := os.CreateTemp(filepath.Dir(name), ".archive-*")
 	if err != nil {
 		return "", err
 	}
+	defer os.Remove(f.Name())
 	defer f.Close()
 	var add func(rel string, i os.FileInfo) (io.Writer, error)
 	var done []func() error
@@ -282,8 +302,14 @@ func archive(dir string, asZip bool) (string, error) {
 		}
 	}
 	err = filepath.Walk(dir, func(p string, i os.FileInfo, err error) error {
-		if err != nil || i.IsDir() {
+		if err != nil {
 			return err
+		}
+		if strings.EqualFold(i.Name(), "gigaputty-data") || (!i.IsDir() && !i.Mode().IsRegular()) {
+			return fmt.Errorf("refusing to package %s", p)
+		}
+		if i.IsDir() {
+			return nil
 		}
 		rel, err := filepath.Rel(filepath.Dir(dir), p)
 		if err != nil {
@@ -306,7 +332,16 @@ func archive(dir string, asZip bool) (string, error) {
 			err = e
 		}
 	}
-	return name, err
+	if err != nil {
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(f.Name(), name); err != nil {
+		return "", err
+	}
+	return name, nil
 }
 
 const plist = `<?xml version="1.0" encoding="UTF-8"?>
