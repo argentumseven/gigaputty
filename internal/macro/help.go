@@ -19,6 +19,11 @@ type HelpSection struct {
 // parse every example.
 func Help() []HelpSection {
 	return []HelpSection{
+		{"Before sending", []HelpEntry{
+			{"Console input", "Strict mode checks the full echo before Enter. Keep the command and Enter together. A hidden answer or a separate Enter can stop an unattended macro. Check the prompt before retrying.", "", ""},
+			{"Broadcast", "Check every destination. A failed macro can have run some steps. A retry repeats the whole macro on the selected device and reads its current values.", "", ""},
+			{"Secrets", "Saved button and snippet text is readable in the profile. Use credential placeholders. Only send them to a verified host. Private mode does not erase the remote device’s history.", "", ""},
+		}},
 		{"Keys", []HelpEntry{
 			{`\r`, "Enter. Without it the text is typed but not sent off.", `show version\r`, "Types show version and presses Enter"},
 			{`\n`, "New line (line feed). Most devices want \\r instead.", "", ""},

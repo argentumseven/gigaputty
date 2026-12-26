@@ -133,20 +133,20 @@ export function PasteDialog({ tab, text, destinations: snapshot, retry }: Extrac
   );
 }
 
-export interface Wrong { strict?: boolean; line: number; lines: number; sent: string; came: string }
+export interface Wrong { strict?: boolean; unsent?: boolean; line: number; lines: number; sent: string; came: string }
 /** A line that has not come back as it was sent. The device has not run it, because Enter was not sent. */
 export function WrongLine({ name, q, answer }: { name: string; q: Wrong; answer: (v: unknown) => void }) {
   const silent = !q.came;
   const [same, sent, came, end] = parting(q.sent, q.came);
   return (
     <Modal
-      width={660} title={silent ? `${name} does not answer` : `Line ${q.line} of ${q.lines} did not arrive whole`} onClose={() => answer('stop')} onSubmit={() => answer('stop')}
-      foot={<><Btn pri type="submit">Stop here</Btn><Btn onClick={() => answer('on')}>{q.strict ? 'Submit this line unverified' : silent ? 'Go on without checking' : 'Submit as shown'}</Btn><Btn onClick={() => answer('again')}>Erase it, send it again</Btn></>}
+      width={660} title={q.unsent ? 'Confirm unverified input on ' + name : silent ? `${name} does not answer` : `Line ${q.line} of ${q.lines} did not arrive whole`} onClose={() => answer('stop')} onSubmit={() => answer('stop')}
+      foot={<><Btn pri type="submit">Stop here</Btn><Btn onClick={() => answer('on')}>{q.strict ? 'Submit this line unverified' : silent ? 'Go on without checking' : 'Submit as shown'}</Btn>{!q.unsent && <Btn onClick={() => answer('again')}>Erase it, send it again</Btn>}</>}
     >
-      <span>{silent ? `Nothing has come back of line ${q.line} of ${q.lines}. It has not been sent off, and neither has anything after it.` : 'Enter was withheld. Check the prompt before continuing.'}</span>
-      <Field label="Sent"><div className="m sentence">{silent ? q.sent : <>{same}{sent && <mark>{sent}</mark>}{end}</>}</div></Field>
+      <span>{q.unsent ? "This prompt may hide input, or this line contains only Enter. Nothing on this line was sent. Check the device for earlier input before continuing." : silent ? `Nothing has come back of line ${q.line} of ${q.lines}. It has not been sent off, and neither has anything after it.` : 'Enter was withheld. Check the prompt before continuing.'}</span>
+      {!q.unsent && <Field label="Sent"><div className="m sentence">{silent ? q.sent : <>{same}{sent && <mark>{sent}</mark>}{end}</>}</div></Field>}
       {!silent && <Field label="Came back"><div className="m sentence">{same}<mark>{came || '\u00a0'}</mark>{end}</div></Field>}
-      <span className="g">Erasing presses Ctrl+U, which most devices know. The rest goes with fewer characters at a time.</span>
+      {!q.unsent && <span className="g">Retry sends Ctrl+U, then types more slowly. Check that Ctrl+U clears the line on this device.</span>}
     </Modal>
   );
 }

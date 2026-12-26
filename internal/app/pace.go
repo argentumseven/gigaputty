@@ -70,8 +70,8 @@ func (t *Tab) pace(text string) string {
 	t.mu.Unlock()
 	short := len(text) <= 2*mostOut && !strings.Contains(strings.TrimSuffix(text, "\r"), "\r")
 	switch {
-	case o.Pace == paceStrict:
-		return paceStrict
+	case o.Pace == paceStrict || o.Pace == paceEcho:
+		return o.Pace
 	case o.Pace == paceFixed, o.Pace == "" && (o.CharDelayMs > 0 || o.LineDelayMs > 0 || o.PromptPattern != ""):
 		return paceFixed
 	case o.Pace == paceFast, short, o.Pace == "" && !t.console():
@@ -151,6 +151,7 @@ func (t *Tab) tell(text string) {
 // prompt, because the end of it was not sent.
 type Wrong struct {
 	Strict bool   `json:"strict,omitempty"`
+	Unsent bool   `json:"unsent,omitempty"`
 	Line   int    `json:"line"`
 	Lines  int    `json:"lines"`
 	Sent   string `json:"sent"`
@@ -159,6 +160,9 @@ type Wrong struct {
 }
 
 func (w Wrong) Error() string {
+	if w.Unsent {
+		return fmt.Sprintf("line %d of %d requires confirmation before sending", w.Line, w.Lines)
+	}
 	if w.Came == "" {
 		return fmt.Sprintf("the device does not answer since line %d of %d, so the end of that line was not sent", w.Line, w.Lines)
 	}
@@ -307,7 +311,6 @@ func (s *sender) report(n int) string {
 		out = fmt.Sprintf("%d lines were sent. The other side does not show them, so nobody knows whether they arrived whole", n)
 	case s.unverified:
 		out = fmt.Sprintf("%d lines submitted. Delivery unverified", s.done)
-
 	}
 	if s.wrong == 1 {
 		out = fmt.Sprintf("%d lines were sent. One of them had not come back whole", n)
@@ -325,10 +328,14 @@ func (s *sender) report(n int) string {
 
 // line sends one line and waits until the device is through with it.
 func (s *sender) line(ctx context.Context, l string, enter, last bool) error {
+	// Enter on its own can submit text left by an earlier interrupted send.
+	if s.strict && enter && l == "" {
+		return Wrong{Unsent: true}
+	}
 	cur, _, _ := s.t.stream.Next()
 	if s.blind || asksSecret.MatchString(cur) && !history.IsPrompt(cur) {
 		if s.strict {
-			return Wrong{rest: l}
+			return Wrong{Unsent: true, rest: l}
 		} // never include a password in a diagnostic
 		s.unverified = true // the answer to such a question is not shown
 		if err := s.unseen(ctx, l); err != nil {
@@ -462,7 +469,7 @@ func (s *sender) whole(from textstream.Pos, l string) bool {
 	}
 	// Some shells strip indentation or redraw a full line with a prompt.
 	return strings.HasSuffix(text, l) || strings.TrimLeft(l, " ") != "" && strings.TrimLeft(text, " ") == strings.TrimLeft(l, " ") ||
-		strings.Contains(l, "\t") && strings.Join(strings.Fields(text), " ") == strings.Join(strings.Fields(l), " ")
+		strings.Contains(l, "\t") && strings.TrimSpace(l) != "" && strings.Join(strings.Fields(text), " ") == strings.Join(strings.Fields(l), " ")
 }
 
 // unseen sends what does not come back, as fast as a slow console can take it.

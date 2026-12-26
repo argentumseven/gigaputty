@@ -267,6 +267,7 @@ func TestPace(t *testing.T) {
 	}{
 		{model.Session{Protocol: "serial"}, many, paceEcho},
 		{model.Session{Protocol: "serial"}, "show clock\r", paceFast},
+		{model.Session{Protocol: "serial", Terminal: model.TerminalOptions{Pace: paceEcho}}, "show clock\r", paceEcho},
 		{model.Session{Protocol: "serial"}, strings.Repeat("x", 100), paceEcho},
 		{model.Session{Protocol: "telnet", Port: 23}, many, paceFast},
 		{model.Session{Protocol: "telnet", Port: 2003}, many, paceEcho},
@@ -347,13 +348,30 @@ func TestStrictPasteWithholdsEnter(t *testing.T) {
 	}
 }
 
+func TestStrictBareEnter(t *testing.T) {
+	a, w := open(t)
+	c := &console{}
+	id := connect(t, a, w, c.telnet(t))
+	w.wait("prompt", func() bool { return strings.HasSuffix(w.text(id), "sw-01#") })
+	if err := a.Input(id, "unfinished"); err != nil {
+		t.Fatal(err)
+	}
+	w.wait("partial input", func() bool { return strings.HasSuffix(w.text(id), "unfinished") })
+	if err := a.Paste(id, "\n", false, paceStrict); err != nil {
+		t.Fatal(err)
+	}
+	if j := w.finished("Paste"); j.State != "stopped" || len(c.lines()) != 0 || len(w.questions()) != 1 {
+		t.Fatalf("submitted pending input: %+v", j)
+	}
+}
+
 func TestCompleteEcho(t *testing.T) {
 	for _, strict := range []bool{false, true} {
 		tab := &Tab{cols: 20}
 		s := sender{t: tab, strict: strict}
 		tab.stream.Write([]byte("same suffix# "))
 		p := tab.stream.Cursor()
-		if s.whole(p, "suffix# ") {
+		if s.whole(p, "suffix# ") || s.whole(p, "\t") {
 			t.Fatal("trusted stale output")
 		}
 		tab.stream.Write([]byte("lost prefix 123456789012"))
