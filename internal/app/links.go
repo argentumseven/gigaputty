@@ -690,7 +690,18 @@ const maxLog = 2 << 20
 func (a *App) logFile() string { return filepath.Join(a.store.Dir, "activity.log") }
 
 func (a *App) note(e Activity) {
+	// Source names, rendered targets and errors can contain arbitrary secrets.
 	e.Time = time.Now()
+	e.Target = ""
+	if e.Source != "Local API" {
+		e.Source = "Automation"
+	}
+	if e.What != "Web request" && e.What != "Sessions refreshed" || e.Failed {
+		e.Result = ""
+	}
+	if e.Failed {
+		e.Result = "Failed"
+	}
 	b, err := json.Marshal(e)
 	if err != nil {
 		return
@@ -704,8 +715,11 @@ func (a *App) note(e Activity) {
 	if err != nil {
 		return
 	}
-	f.Write(append(b, '\n'))
-	f.Close()
+	_, err = f.Write(append(b, '\n'))
+	if err = errors.Join(err, f.Close()); err != nil {
+		a.shell.Emit("notice", map[string]any{"text": "Activity could not be saved: " + err.Error()})
+		return
+	}
 	a.shell.Emit("activity", e)
 }
 

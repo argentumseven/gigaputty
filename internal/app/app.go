@@ -17,6 +17,7 @@ import (
 
 	"github.com/pkg/sftp"
 
+	"github.com/argentumseven/gigaputty/internal/disk"
 	"github.com/argentumseven/gigaputty/internal/keywords"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/policy"
@@ -407,7 +408,7 @@ func (a *App) PickSave(title, name string) (string, error) { return a.shell.Save
 // SaveText writes a text to a file that the user has chosen. A new file is only
 // for its owner.
 func (a *App) SaveText(path, text string) error {
-	return os.WriteFile(path, []byte(text), 0o600)
+	return disk.Write(path, []byte(text))
 }
 
 // UIState and SetUIState keep window layout and similar values.
@@ -416,8 +417,20 @@ func (a *App) UIState(key string) (json.RawMessage, error) {
 	if len(v) == 0 {
 		v = json.RawMessage("null")
 	}
+	if err == nil && key == "open" {
+		return safeWorkspace(v)
+	}
 	return v, err
 }
-func (a *App) SetUIState(key string, v json.RawMessage) error { return a.store.SetUIState(key, v) }
+func (a *App) SetUIState(key string, v json.RawMessage) error {
+	if key == "open" {
+		clean, err := safeWorkspace(v)
+		if err != nil {
+			return err
+		}
+		v = clean
+	}
+	return a.store.SetUIState(key, v)
+}
 
 func itoa(n int) string { return strconv.Itoa(n) }

@@ -483,11 +483,22 @@ func Covers(s, x *model.Session) bool {
 	return Address(&c) == Address(x)
 }
 
+// AddressOnly is the allowlist for unsaved sessions, never an entire profile.
+func AddressOnly(x model.Session) model.Session {
+	return model.Session{Name: x.Host, Host: x.Host, Port: x.Port, Username: x.Username, Protocol: x.Protocol, Production: x.Production, Criticality: x.Criticality, Serial: x.Serial}
+}
+
 // Recent returns the connections that were made last, newest first.
 func (s *Store) Recent() []Recent {
 	raw, _ := s.UIState("recent")
 	var r []Recent
 	json.Unmarshal(raw, &r)
+	for i, x := range r {
+		if x.Session != nil {
+			clean := AddressOnly(*x.Session)
+			r[i].Session = &clean
+		}
+	}
 	return slices.DeleteFunc(r, func(x Recent) bool { return x.ID == "" && x.Session == nil })
 }
 
@@ -512,13 +523,12 @@ func (s *Store) editRecent(f func([]Recent) []Recent) error {
 
 // Touch records that a connection was made.
 func (s *Store) Touch(x *model.Session) error {
-	if x.ID == "" && x.Protocol == model.ProtoLocal {
+	if x.ID == "" && (x.Protocol == model.ProtoLocal || x.Proxy.Kind != "" || len(x.SSH.Jump) > 0) {
 		return nil
 	}
 	entry := Recent{ID: x.ID, At: time.Now()}
 	if x.ID == "" {
-		c := *x
-		c.LoginSteps = nil // may hold a password that was typed for once
+		c := AddressOnly(*x)
 		entry.Session = &c
 	}
 	return s.editRecent(func(r []Recent) []Recent {

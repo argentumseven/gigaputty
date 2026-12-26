@@ -239,20 +239,15 @@ func (a *App) Templates(id string) ([]automation.Template, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Playbooks do not know about their last run, but the log does.
-	log, _ := a.ActivityLog(2000)
-	c, _ := a.connection(id)
+	// Keep display details in memory, never reconstruct them from logged paths.
+	a.links.runsMu.Lock()
+	defer a.links.runsMu.Unlock()
 	for i := range list {
-		for _, e := range log {
-			if t := &list[i]; t.State == "" && c.URL == "" && e.Source == c.Name && (e.What == "Playbook run" || e.What == "Playbook dry run") && strings.HasPrefix(e.Target, t.ID+" on ") {
-				t.At, t.Text, t.State = e.Time, e.Result, "ok"
-				if e.Failed {
-					t.State = "failed"
-				} else if strings.HasPrefix(e.Result, "Changed") {
-					t.State = "changed"
-				} else if e.Result == "Stopped" {
-					t.State = "stopped"
-				}
+		t := &list[i]
+		for _, r := range a.links.runs {
+			if t.State == "" && r.link == id && r.key == t.ID {
+				t.At, t.Text, t.State = r.At, r.Text, r.State
+				break
 			}
 		}
 	}

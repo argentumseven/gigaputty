@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"github.com/argentumseven/gigaputty/internal/disk"
 	"maps"
 	"os"
 	"runtime"
@@ -950,9 +952,9 @@ func (a *App) ExportSessions(path string, ids []string) error {
 	if len(ids) > 0 {
 		list = slices.DeleteFunc(list, func(s model.Session) bool { return !slices.Contains(ids, s.ID) })
 	}
-	f, err := os.Create(path)
-	if err != nil {
+	var buf bytes.Buffer
+	if err := importer.Export(&buf, list); err != nil {
 		return err
 	}
-	return errors.Join(importer.Export(f, list), f.Close())
+	return disk.Write(path, buf.Bytes())
 }

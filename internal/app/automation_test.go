@@ -584,7 +584,7 @@ func TestLocalAPI(t *testing.T) {
 	call("POST", tab+"/send", map[string]any{"text": "read -s -p 'Password: ' x"})
 	w.wait("the question", func() bool { return strings.HasSuffix(w.text(tab[6:]), "Password: ") })
 	call("POST", tab+"/send", map[string]any{"text": "hunter2"})
-	if log, _ := a.ActivityLog(2); log[0].Result != "something hidden" || !strings.HasPrefix(log[1].Result, "read -s") {
+	if log, _ := a.ActivityLog(2); len(log) != 2 || log[0].Result != "" || log[1].Result != "" || strings.Contains(fmt.Sprint(log), "hunter2") {
 		t.Errorf("%+v", log)
 	}
 	if n, out := call("POST", "/tabs", map[string]any{"address": "local://x"}); n != 400 {

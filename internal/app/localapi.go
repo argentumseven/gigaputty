@@ -198,7 +198,7 @@ func (a *App) apiHandler(may model.LocalAPI, port int) http.Handler {
 			if what != "" {
 				if err != nil {
 					c.log.Failed = !errors.Is(err, errRefused)
-					c.log.Result = strings.TrimPrefix(c.log.Result+": "+err.Error(), ": ")
+					c.log.Result = "Failed"
 				}
 				a.note(c.log)
 			}
@@ -266,6 +266,9 @@ func (c *apiCall) tab() (*Tab, *model.Session, error) {
 	if err != nil {
 		return nil, nil, refuse(http.StatusNotFound, "there is no such tab")
 	}
+	if t.private {
+		return nil, nil, refuse(http.StatusNotFound, "there is no such tab")
+	}
 	s := t.info().Session
 	c.log.Target = or(s.Name, s.Host)
 	return t, &s, nil
@@ -328,7 +331,9 @@ func (c *apiCall) tabs() (any, error) {
 	c.a.mu.Unlock()
 	out := []map[string]any{}
 	for _, t := range list {
-		out = append(out, describe(t))
+		if !t.private {
+			out = append(out, describe(t))
+		}
 	}
 	return out, nil
 }
@@ -434,7 +439,7 @@ func (c *apiCall) send() (any, error) {
 	if t.info().State != "open" {
 		return nil, refuse(http.StatusConflict, "this session is not connected")
 	}
-	c.log.Result = t.typed(in.Text)
+
 	if err := c.allow(t.ID, s, "send this to "+c.log.Target, in.Text); err != nil {
 		return nil, err
 	}
@@ -446,26 +451,6 @@ func (c *apiCall) send() (any, error) {
 }
 
 var asksSecret = regexp.MustCompile(`(?i)(passwor[dt]|passphrase|passcode|secret|kennwort|contrase|\bpin|token|\bkey)[^:]{0,60}[:?>]?\s*$`)
-
-// typed is what the log says about text for a terminal: its beginning, but
-// not what answers a question for a password.
-func (t *Tab) typed(text string) string {
-	if asksSecret.MatchString(t.stream.Current()) {
-		return "something hidden"
-	}
-	return short(text)
-}
-
-func short(s string) string {
-	line, more, _ := strings.Cut(strings.TrimSpace(s), "\n")
-	if r := []rune(line); len(r) > 80 {
-		line, more = string(r[:80]), "x"
-	}
-	if more != "" {
-		line += "…"
-	}
-	return line
-}
 
 func (c *apiCall) run() (any, error) {
 	t, s, err := c.tab()
@@ -483,7 +468,7 @@ func (c *apiCall) run() (any, error) {
 	if t.info().State != "open" {
 		return nil, refuse(http.StatusConflict, "this session is not connected")
 	}
-	c.log.Result = t.typed(in.Command)
+
 	if err := c.allow(t.ID, s, "run this on "+c.log.Target, in.Command); err != nil {
 		return nil, err
 	}
@@ -520,7 +505,7 @@ func (c *apiCall) copy(up bool) (any, error) {
 	if up {
 		what = "upload files to "
 	}
-	c.log.Result = strings.Join(in.Files, ", ") + " to " + in.Folder
+
 	if err := c.allow(t.ID, s, what+c.log.Target, strings.Join(in.Files, "\n")+"\n→ "+in.Folder); err != nil {
 		return nil, err
 	}

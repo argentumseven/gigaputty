@@ -269,12 +269,12 @@ func (a *App) send(r *model.Request, tab string) (*automation.Answer, error) {
 		}
 	}
 	answer, err := automation.Send(a.ctx, a.links.http, req)
-	e := Activity{Source: r.Name, What: "Web request", Target: r.Method + " " + req.URL.Scheme + "://" + req.URL.Host + req.URL.Path + where}
+	e := Activity{What: "Web request"}
 	x := Answered{Request: r.ID, Name: r.Name, Answer: answer}
 	if err != nil {
 		e.Failed, e.Result, x.Error = true, err.Error(), err.Error()
 	} else {
-		e.Failed, e.Result = answer.Status >= 400, answer.Text
+		e.Failed, e.Result = answer.Status >= 400, itoa(answer.Status)+" "+http.StatusText(answer.Status)
 	}
 	a.note(e)
 	a.shell.Emit("answer", x)

@@ -268,8 +268,10 @@ export const targets = (tab: string) => (state.broadcast.includes(tab) ? state.b
 export function dropTab(tab: string) {
   set((s) => {
     const { [tab]: _, ...tabs } = s.tabs;
+    const { [tab]: _bar, ...barOf } = s.barOf;
+    const { [tab]: _alert, ...alert } = s.alert;
     return {
-      tabs,
+      tabs, barOf, alert, asks: s.asks.filter((a) => a.tab !== tab),
       find: s.find === tab ? null : s.find,
       broadcast: cut(s.broadcast, tab),
       quiet: s.quiet.filter((x) => x !== tab),
@@ -332,16 +334,23 @@ export const isOff = (what: string, s: AppState = get()) => !!s.cfg.policy.off?.
 
 interface Memory { at: number; spaces: Pick<Workspace, 'name' | 'root' | 'focus' | 'full'>[]; /** The saved session of a tab, or the session itself when it is not saved. */ tabs: Record<string, string | Session> }
 /** Keeps what is open, for the next start, if the user wants that. */
+export function workspaceSession(x: Session): Session | null {
+  if (x.protocol === 'local' || x.proxy?.kind || x.ssh?.jump?.length) return null;
+  const { protocol, host, port, username, production, criticality } = x;
+  return { ...blank(protocol), name: host || x.serial?.device || protocol, host, port, username, production, criticality, serial: protocol === 'serial' ? x.serial : {} };
+}
 function remember(s: AppState): Memory | null {
   if (!s.cfg.settings.restoreTabs) return null;
-  return { at: Math.max(0, s.spaces.findIndex((w) => w.id === s.space)), spaces: s.spaces.map(({ name, root, focus, full }) => ({ name, root, focus, full })), tabs: Object.fromEntries(Object.values(s.tabs).filter((t) => !t.temporary && !t.private && !t.deleted).map((t) => [t.id, t.session.id || t.session])) };
+  return { at: Math.max(0, s.spaces.findIndex((w) => w.id === s.space)), spaces: s.spaces.map(({ name, root, focus, full }) => ({ name, root, focus, full })), tabs: Object.fromEntries(Object.values(s.tabs).filter((t) => !t.temporary && !t.private && !t.deleted).map((t) => [t.id, t.session.id || workspaceSession(t.session)]).filter(([, value]) => value)) };
 }
 async function restore(m: Memory) {
   if (!m.spaces?.length) return;
   const ids: Record<string, string> = {};
   const tabs: Record<string, TabInfo> = {};
   for (const [old, what] of Object.entries(m.tabs ?? {})) {
-    const t = await (typeof what === 'string' ? api.NewTab(what, null) : api.NewTab('', what)).catch(() => null); // deleted meanwhile
+    const safe = typeof what === 'string' ? what : workspaceSession(what);
+    if (!safe) continue;
+    const t = await (typeof safe === 'string' ? api.NewTab(safe, null) : api.NewTab('', safe)).catch(() => null); // deleted meanwhile
     if (t) (ids[old] = t.id, tabs[t.id] = t);
   }
   const spaces = m.spaces.map((w, i): Workspace => {
@@ -417,7 +426,10 @@ export async function boot() {
     let was = JSON.stringify(open ?? null);
     subscribe(() => later('open', () => {
       const now = JSON.stringify(remember(state));
-      if (now !== was) void api.SetUIState('open', JSON.parse((was = now)));
+      if (now !== was) {
+        was = now;
+        void api.SetUIState('open', JSON.parse(now)).catch((e) => { if (was === now) was = ''; toast(e.message, true); });
+      }
     }));
     for (const p of cfg.problems ?? []) toast(p, true);
     matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => set({}));
