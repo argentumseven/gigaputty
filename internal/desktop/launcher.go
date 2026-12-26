@@ -391,18 +391,17 @@ func (r *found) rate(query string) int {
 	name, note := strings.ToLower(r.name), strings.ToLower(r.note)
 	// rate one word, and tell whether the name has it
 	one := func(w string) (int, bool) {
-		start := func(t string, i int) bool { return i == 0 || !isWord(t[i-1]) }
-		if i := strings.Index(name, w); i >= 0 {
-			return firstInt(start(name, i), 300, 200) - min(i, 40), true
+		if i, start := wordIn(name, w); i >= 0 {
+			return firstInt(start, 300, 200) - min(i, 40), true
 		}
 		if bare := lettersOf(w); bare != "" && strings.Contains(lettersOf(name), bare) { // sw01 is sw-01
 			return 150, true
 		}
-		switch i, k := strings.Index(note, w), strings.Index(r.words, w); {
-		case k >= 0 && start(r.words, k):
+		if _, start := wordIn(r.words, w); start {
 			return 100, false
-		case i >= 0:
-			return firstInt(start(note, i), 40, 20), false
+		}
+		if i, start := wordIn(note, w); i >= 0 {
+			return firstInt(start, 40, 20), false
 		}
 		return -1, false
 	}
@@ -426,6 +425,26 @@ func (r *found) rate(query string) int {
 		return 0
 	}
 	return total
+}
+
+// wordIn finds w in t, where a word begins with it if there is such a place:
+// ftp in "sftp ftp" is the second word.
+func wordIn(t, w string) (at int, start bool) {
+	at = -1
+	for from := 0; from <= len(t)-len(w); {
+		i := strings.Index(t[from:], w)
+		if i < 0 {
+			break
+		}
+		if i += from; i == 0 || !isWord(t[i-1]) {
+			return i, true
+		}
+		if at < 0 {
+			at = i
+		}
+		from = i + 1
+	}
+	return at, false
 }
 
 func lettersOf(s string) string {

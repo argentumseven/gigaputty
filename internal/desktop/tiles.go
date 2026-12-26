@@ -550,6 +550,9 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 func (t *tab) address() string {
 	s, i := t.info.Session, t.info.Info
 	proto := first(i.Protocol, s.Protocol)
+	if model.FilesOnly(s.Protocol) {
+		proto = s.Protocol // not the ssh under it
+	}
 	if s.Protocol == "local" {
 		return "local shell"
 	}

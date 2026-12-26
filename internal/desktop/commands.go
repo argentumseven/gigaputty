@@ -98,7 +98,9 @@ func init() {
 		command{id: "log-to", name: "Log to a file of your choice…", icon: "note", when: loggable, run: func(u *UI, t *tab) { u.logTo(t) }},
 		command{id: "record", name: "Record what I type as a button", icon: "edit", on: func(u *UI, t *tab) bool { return t != nil && t.info.Recording }, when: func(u *UI, t *tab) bool { return online(u, t) && !t.info.Private }, run: func(u *UI, t *tab) { u.record(t) }},
 		command{id: "record-stop", name: "Stop recording", when: func(u *UI, t *tab) bool { return t != nil && t.info.Recording }, run: func(u *UI, t *tab) { u.record(t) }},
-		command{id: "broadcast", name: "Type into all tiles", icon: "all", keys: "Alt+G", on: func(u *UI, _ *tab) bool { return len(u.cast) > 0 }, when: func(u *UI, t *tab) bool { return t != nil || len(u.cast) > 0 }, run: func(u *UI, _ *tab) { u.broadcast() }},
+		command{id: "broadcast", name: "Type into all tiles", icon: "all", keys: "Alt+G", on: func(u *UI, _ *tab) bool { return len(u.cast) > 0 }, when: func(u *UI, _ *tab) bool {
+			return len(u.cast) > 0 || slices.ContainsFunc(u.ws().root.all(), func(t *tab) bool { return !t.blank && t.online() })
+		}, run: func(u *UI, _ *tab) { u.broadcast() }},
 	)
 	for _, d := range []struct{ side, key, where string }{{sideLeft, "Left", "to the left"}, {sideRight, "Right", "to the right"}, {sideUp, "Up", "above"}, {sideDown, "Down", "below"}} {
 		add("Tiles", command{id: "focus-" + d.side, name: "Go to the tile " + d.where, keys: "Alt+" + d.key, when: several, run: func(u *UI, _ *tab) { u.beside(d.side, false) }})

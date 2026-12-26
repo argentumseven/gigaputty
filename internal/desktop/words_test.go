@@ -29,7 +29,7 @@ func TestPaletteWords(t *testing.T) {
 		"hotkey": "Shortcuts", "keyboard": "Shortcuts", "keymap": "Shortcuts",
 		"paste": "Paste", "clipboard": "Mouse and paste", "right click": "Mouse and paste",
 		"log": "Log to a file", "capture": "Log to a file", "xmodem": "Transfer files over the terminal", "sftp": "Files pane", "scp": "Files pane", "upload": "Files pane",
-		"tftp": "Servers on this computer", "syslog": "Servers on this computer",
+		"tftp": "Servers on this computer", "syslog": "Servers on this computer", "ftp": "Files pane", "http": "Servers on this computer", "ftp server": "Servers on this computer",
 		"macro": "Edit buttons and macros", "keyword": "Highlighting pane", "regex": "Highlighting pane", "syntax": "Highlighting pane",
 		"password": "Passwords", "vault": "Passwords", "credential": "Passwords", "master password": "Passwords",
 		"backup": "Save the configuration", "running-config": "Save the configuration", "diff": "Compare outputs",
@@ -58,6 +58,31 @@ func TestPaletteWords(t *testing.T) {
 		}
 		if !slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(n, want) }) {
 			t.Errorf("%-16s %-32s %q", word, want, names)
+		}
+	}
+}
+
+// Every word that is written down for the palette finds what it is written for.
+func TestPaletteWordsAreFound(t *testing.T) {
+	for id, words := range otherWords {
+		c := commandByID[id]
+		if c == nil {
+			t.Errorf("there is no command %s", id)
+			continue
+		}
+		f := found{name: c.name, words: words}
+		for _, w := range strings.Fields(words) {
+			if f.rate(w) < 100 {
+				t.Errorf("%s is not found by %q", c.name, w)
+			}
+		}
+	}
+	for page, words := range settingsWords {
+		f := found{name: page, words: words}
+		for _, w := range strings.Fields(words) {
+			if f.rate(w) < 100 {
+				t.Errorf("%s is not found by %q", page, w)
+			}
 		}
 	}
 }

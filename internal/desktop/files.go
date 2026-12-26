@@ -503,9 +503,14 @@ func (s *filesState) actions(f *form) {
 		{name: "Download", icon: "down", pri: true, tip: "To this computer", why: why(&s.there), fn: func() { s.copy(&s.there) }},
 		{name: "Other ways…", tip: "SCP, TFTP, or through the terminal", fn: func() { s.ui.transfer(s.t) }},
 	}
-	// The names make room when it is narrow, from the last to the first.
-	for i := 2; i >= 0 && f.widthOf(list[0])+f.widthOf(list[1])+f.widthOf(list[2])+24+100 > f.w; i-- {
-		list[i].name, list[i].icon, list[i].tip = "", first(list[i].icon, "more"), list[i].name+"\n"+list[i].tip
+	// The names make room when it is narrow, those of the two directions together.
+	for _, short := range [][]int{{2}, {0, 1}} {
+		if f.widthOf(list[0])+f.widthOf(list[1])+f.widthOf(list[2])+24+100 <= f.w {
+			break
+		}
+		for _, i := range short {
+			list[i].name, list[i].icon, list[i].tip = "", first(list[i].icon, "more"), list[i].name+"\n"+list[i].tip
+		}
 	}
 	for _, b := range list[:2] {
 		w := f.widthOf(b)
@@ -531,14 +536,24 @@ func (s *filesState) column(c canvas, x *fileSide) {
 	}
 	y := f.next(29)
 	nw := min(f.textW(name)+4, f.w*2/5)
+	more, right := y, f.w-70
+	narrow := right-nw-41 < 80
+	if narrow { // the folder gets a line of its own, reading again is in the menu
+		nw, right = f.w-35, f.w
+	}
 	f.label(f.x, y, nw, 29, 13, c.fg, name, font.Medium)
 	at := f.x + nw + 6
+	if narrow {
+		y, at = f.next(29), f.x
+	}
 	f.press(btn{icon: "chevu", tip: "The folder above", off: x.list.Parent == x.list.Path || !x.read, fn: func() { s.open(x, x.list.Parent) }}, at, y, 29, 29)
 	b := f.bind(&x.at, false, opt{mono: true})
-	f.field(b.ed, at+35, y, f.x+f.w-at-35-70, 29, opt{mono: true, submit: func() { s.open(x, strings.TrimSpace(x.at)) }})
+	f.field(b.ed, at+35, y, f.x+right-at-35, 29, opt{mono: true, submit: func() { s.open(x, strings.TrimSpace(x.at)) }})
 	f.sync(b, &x.at)
-	f.press(btn{icon: "again", tip: "Read it again", fn: func() { s.open(x, x.list.Path) }}, f.x+f.w-64, y, 29, 29)
-	f.press(btn{icon: "more", tip: "More", fn: func() { s.menu(x) }}, f.x+f.w-29, y, 29, 29)
+	if !narrow {
+		f.press(btn{icon: "again", tip: "Read it again", fn: func() { s.open(x, x.list.Path) }}, f.x+f.w-64, y, 29, 29)
+	}
+	f.press(btn{icon: "more", tip: "More", fn: func() { s.menu(x) }}, f.x+f.w-29, more, 29, 29)
 	if x.trouble != nil {
 		f.fails(sentence(x.trouble.Error()) + ".")
 	}
