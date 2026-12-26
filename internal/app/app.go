@@ -56,6 +56,7 @@ type App struct {
 	active   atomic.Int64 // when the user last did something, in seconds
 	locks    atomic.Int64 // how often the vault was locked
 	names    sync.Map     // last user name by server, "" for any
+	systems  sync.Map     // what the owner of a host key was recognized as
 	rules    *keywords.Library
 	hosts    *transport.HostStore
 

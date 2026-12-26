@@ -1,9 +1,11 @@
 package desktop
 
 import (
-	"image"
+	"fmt"
+	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -15,20 +17,21 @@ import (
 type rule struct {
 	keywords.Rule
 	pattern *rx.Regexp
-	fg, bg  ink
+	fg, bg  [2]ink // for dark and light terminals
+	slow    atomic.Bool
 }
 type span struct {
 	start, end int
 	rule       *rule
 }
 
-func (s span) apply(f *face) {
+func (s span) apply(f *face, mode int) {
 	r := s.rule
-	if r.fg.A != 0 {
-		f.fg = r.fg
+	if r.fg[mode].A != 0 {
+		f.fg = r.fg[mode]
 	}
-	if r.bg.A != 0 {
-		f.bg = r.bg
+	if r.bg[mode].A != 0 {
+		f.bg = r.bg[mode]
 	}
 	if strings.Contains(r.Style, "bold") {
 		f.bold = true
@@ -111,89 +114,158 @@ func (p paintedLine) retain(text string) []span {
 	return kept
 }
 
-// The UI owns the visible rows and the cache. Only the worker evaluates
-// patterns. An empty result is a completed match, distinct from a cache miss.
+// sheet is a list of compiled rules. All terminals that use the same rules
+// share one, and it serves dark and light terminals alike.
+type sheet struct {
+	rules []*rule
+	ready chan struct{} // closed once rules is complete
+}
+
+func (s *sheet) done() bool {
+	select {
+	case <-s.ready:
+		return true
+	default:
+		return false
+	}
+}
+
+// sheet returns the rules for the sets, and compiles them in the background if
+// no terminal has used them yet.
+func (u *UI) sheet(refs []keywords.Ref) *sheet {
+	key := fmt.Sprint(refs)
+	if s := u.sheets[key]; s != nil {
+		return s
+	}
+	s := &sheet{ready: make(chan struct{})}
+	if len(refs) == 0 {
+		close(s.ready)
+	} else {
+		go func() {
+			s.rules = u.compile(refs)
+			close(s.ready)
+			u.wake()
+		}()
+	}
+	if u.sheets == nil {
+		u.sheets = map[string]*sheet{}
+	}
+	u.sheets[key] = s
+	return s
+}
+
+func (u *UI) compile(refs []keywords.Ref) []*rule {
+	colors := map[string][2]ink{}
+	for _, p := range u.a.RuleSets().Palette {
+		colors[p.Name] = [2]ink{hex(p.Dark, ink{}), hex(p.Light, ink{})}
+	}
+	color := func(name string) [2]ink {
+		c := hex(name, ink{})
+		if c.A == 0 {
+			return colors[name]
+		}
+		return [2]ink{c, c}
+	}
+	list := u.a.Rules(refs)
+	out := make([]*rule, len(list))
+	parallel(len(list), 4, func(i int) {
+		r := list[i]
+		p := r.Pattern
+		if r.Literal {
+			p = rx.Quote(p)
+		}
+		if r.WordMode {
+			p = `(?<!\S)(?:` + p + `)(?!\S)`
+		}
+		type key struct {
+			pattern string
+			exact   bool
+		}
+		k := key{p, r.MatchCase}
+		re, ok := u.patterns.Load(k)
+		if !ok {
+			compiled, err := rx.Compile(p, r.MatchCase)
+			if err != nil {
+				return
+			}
+			re, _ = u.patterns.LoadOrStore(k, compiled)
+		}
+		out[i] = &rule{Rule: r, pattern: re.(*rx.Regexp), fg: color(r.Color), bg: color(r.Background)}
+	})
+	return slices.DeleteFunc(out, func(r *rule) bool { return r == nil })
+}
+
+// parallel runs fn for every number below n and returns when all are done.
+func parallel(n, workers int, fn func(int)) {
+	var next atomic.Int32
+	done := make(chan struct{})
+	workers = min(n, workers, max(1, runtime.GOMAXPROCS(0)-1))
+	for range workers {
+		go func() {
+			for i := int(next.Add(1)) - 1; i < n; i = int(next.Add(1)) - 1 {
+				fn(i)
+			}
+			done <- struct{}{}
+		}()
+	}
+	for range workers {
+		<-done
+	}
+}
+
+// scheme colors the lines of one terminal. A line is matched before it is
+// painted for the first time, so that text never changes its color later.
+// Only when the patterns take longer than a frame may last, the rest follows
+// in the background.
 type scheme struct {
 	tab          *tab
-	rules        []*rule
+	sheet        *sheet
 	cache        map[string][]span
 	order        []string
 	evict        int
 	rows         []paintedLine
 	cols, offset int
 	alternate    bool
-	waiting      []string
-	ready        <-chan map[string][]span
-	deadline     time.Time
-	busy         bool
+	late         *batch
 }
 
-func (t *tab) loadScheme() {
-	u := t.ui
-	s := &scheme{tab: t, cache: map[string][]span{}}
-	t.scheme = s
-	refs := t.refs()
-	if len(refs) == 0 {
-		return
-	}
-	palette := u.rules.Palette
-	light := strings.Contains(t.themeName(), "light")
-	s.busy = true
-	go func() {
-		colors := map[string]ink{}
-		for _, p := range palette {
-			v := p.Dark
-			if light {
-				v = p.Light
-			}
-			colors[p.Name] = hex(v, ink{})
-		}
-		var rules []*rule
-		for _, r := range u.a.Rules(refs) {
-			p := r.Pattern
-			if r.Literal {
-				p = rx.Quote(p)
-			}
-			if r.WordMode {
-				p = `(?<!\S)(?:` + p + `)(?!\S)`
-			}
-			re, err := rx.Compile(p, r.MatchCase)
-			if err != nil {
-				continue
-			}
-			rules = append(rules, &rule{r, re, hex(r.Color, colors[r.Color]), hex(r.Background, colors[r.Background])})
-		}
-		u.post(func() {
-			if t.scheme == s {
-				s.rules = rules
-				s.busy = false
-			}
-		})
-	}()
+func newScheme(t *tab, s *sheet) *scheme {
+	return &scheme{tab: t, sheet: s, cache: map[string][]span{}}
 }
 
-// Start matching the active echo while Gio lays out the window. A fast
-// result can paint the first frame. Slow rules stay on the worker.
-func (t *tab) prepareHighlight() {
-	s := t.scheme
-	if s == nil || s.busy || len(s.rules) == 0 || t.vt.ScrollOffset() != 0 || t.vt.IsAltScreen() || t.cols < 1 {
+// restyle looks up the rules of the terminal again. What is on the screen
+// keeps its colors until the other rules are ready.
+func (t *tab) restyle() { t.stale = true }
+
+// firstRules is how long the first text of a terminal waits for the rules.
+const firstRules = 60 * time.Millisecond
+
+func (t *tab) pickScheme() {
+	if t.stale || t.scheme == nil && t.coming == nil {
+		t.stale = false
+		t.coming = t.ui.sheet(t.refs())
+		if t.scheme != nil && t.scheme.sheet == t.coming {
+			t.coming = nil
+		}
+	}
+	if t.coming == nil {
 		return
 	}
-	y := t.vt.CursorPosition().Y
-	if y < 0 || y >= len(s.rows) {
-		return
+	if (t.scheme == nil || len(t.scheme.cache) == 0) && !t.firstText.IsZero() {
+		select {
+		case <-t.coming.ready:
+		case <-time.After(firstRules):
+		}
 	}
-	line := strings.TrimRight(t.vt.Text(image.Pt(0, y), image.Pt(t.cols-1, y)), " ")
-	if len(line) > 512 {
-		return
+	if t.coming.done() {
+		t.scheme = newScheme(t, t.coming)
+		t.coming = nil
 	}
-	s.lookup(y, line, true)
-	s.run(true)
 }
 
 func (s *scheme) begin(rows, cols, offset int, alternate bool) {
-	if s.ready != nil {
-		s.collectEcho()
+	if s.late != nil && s.late.done() {
+		s.collect()
 	}
 	// A screen row has no continuity across scrolling, reflow or a switch
 	// between a shell and a full-screen program. Exact matches remain usable.
@@ -203,9 +275,84 @@ func (s *scheme) begin(rows, cols, offset int, alternate bool) {
 	}
 }
 
-func (s *scheme) lookup(row int, line string, cursor bool) []span {
+// longestLine is the length up to which a line is colored, in bytes.
+const longestLine = 4096
+
+// frameShare is the part of a frame that matching may take.
+const frameShare = 8 * time.Millisecond
+
+// batch is a number of lines that are matched at the same time.
+type batch struct {
+	lines  []string
+	spans  [][]span
+	next   atomic.Int32
+	left   atomic.Int32
+	finish chan struct{}
+}
+
+func (b *batch) done() bool {
+	select {
+	case <-b.finish:
+		return true
+	default:
+		return false
+	}
+}
+
+// match colors the lines that are not known yet. The first one goes first.
+func (s *scheme) match(lines []string) {
+	if len(s.sheet.rules) == 0 || s.late != nil {
+		return
+	}
+	b := &batch{finish: make(chan struct{})}
+	for _, line := range lines {
+		if _, ok := s.cache[line]; !ok && line != "" && len(line) <= longestLine && !slices.Contains(b.lines, line) {
+			b.lines = append(b.lines, line)
+		}
+	}
+	n := len(b.lines)
+	if n == 0 {
+		return
+	}
+	b.spans = make([][]span, n)
+	b.left.Store(int32(n))
+	rules := s.sheet.rules
+	for range min(n, 4, max(1, runtime.GOMAXPROCS(0)-1)) {
+		go func() {
+			for i := int(b.next.Add(1)) - 1; i < n; i = int(b.next.Add(1)) - 1 {
+				b.spans[i] = highlight(rules, b.lines[i])
+				if b.left.Add(-1) == 0 {
+					close(b.finish)
+				}
+			}
+		}()
+	}
+	s.late = b
+	timer := time.NewTimer(frameShare)
+	defer timer.Stop()
+	select {
+	case <-b.finish:
+		s.collect()
+	case <-timer.C:
+		go func() {
+			<-b.finish
+			s.tab.ui.wake()
+		}()
+	}
+}
+
+func (s *scheme) collect() {
+	for i, line := range s.late.lines {
+		s.remember(line, s.late.spans[i])
+	}
+	s.late = nil
+}
+
+// spans returns the colors of a line. A line whose match is late keeps those
+// of the characters that were there before.
+func (s *scheme) spans(row int, line string, cursor bool) []span {
 	prev := &s.rows[row]
-	if len(s.rules) == 0 || line == "" || len(line) > 4096 {
+	if line == "" || len(line) > longestLine {
 		*prev = paintedLine{}
 		return nil
 	}
@@ -213,31 +360,20 @@ func (s *scheme) lookup(row int, line string, cursor bool) []span {
 		*prev = paintedLine{line, value}
 		return value
 	}
-	// Several echoes may be coalesced between frames. Pick up the result
-	// for the previously requested text even if it was never drawn exactly.
-	if value, ok := s.cache[prev.text]; ok {
-		prev.spans = value
-	}
-	var preview []span
+	var kept []span
 	if cursor || prev.text == line {
-		preview = prev.retain(line)
+		kept = prev.retain(line)
 	}
-	// Worker completion wakes the window. If it's still busy, the next
-	// frame will request the latest text instead of every intermediate edit.
-	if !s.busy && (len(s.waiting) < 256 || cursor) {
-		*prev = paintedLine{line, preview}
-		s.waiting = append(s.waiting, line)
-		if cursor {
-			last := len(s.waiting) - 1
-			s.waiting[0], s.waiting[last] = line, s.waiting[0]
-		}
-	}
-	return preview
+	*prev = paintedLine{line, kept}
+	return kept
 }
 
 const highlightCacheSize = 2000
 
 func (s *scheme) remember(line string, value []span) {
+	if _, ok := s.cache[line]; ok {
+		return
+	}
 	// Evict one old entry at a time. Clearing the whole cache while a
 	// console scrolls used to remove the colors from every visible row.
 	if len(s.order) < highlightCacheSize {
@@ -250,77 +386,14 @@ func (s *scheme) remember(line string, value []span) {
 	s.cache[line] = value
 }
 
-func (s *scheme) run(echo bool) {
-	if s.busy || len(s.waiting) == 0 {
-		return
-	}
-	batch := s.waiting
-	s.waiting = nil
-	s.busy = true
-	var ready chan map[string][]span
-	if echo {
-		ready = make(chan map[string][]span, 1)
-		s.ready = ready
-		s.deadline = time.Now().Add(3 * time.Millisecond)
-	}
-	// Launch in the same frame as the echo. Only the newest visible lines
-	// are reconsidered after the time budget, with the cursor line first.
-	go func() {
-		values := make(map[string][]span, len(batch))
-		start := time.Now()
-		for _, line := range batch {
-			if _, ok := values[line]; ok {
-				continue
-			}
-			values[line] = highlight(s.rules, line)
-			if time.Since(start) > 8*time.Millisecond {
-				break
-			}
-		}
-		if ready != nil {
-			ready <- values
-			return
-		}
-		s.tab.ui.post(func() { s.complete(values) })
-	}()
-}
-
-// Give an interactive echo up to three milliseconds in total, including
-// window layout. A slow pattern finishes asynchronously like any other row.
-func (s *scheme) collectEcho() {
-	ready := s.ready
-	s.ready = nil
-	if len(ready) != 0 {
-		s.complete(<-ready)
-		return
-	}
-	select {
-	case values := <-ready:
-		s.complete(values)
-	case <-time.After(time.Until(s.deadline)):
-		go func() {
-			values := <-ready
-			s.tab.ui.post(func() { s.complete(values) })
-		}()
-	}
-}
-
-func (s *scheme) complete(values map[string][]span) {
-	s.busy = false
-	if s.tab.scheme != s || s.tab.ui.tabs[s.tab.info.ID] != s.tab {
-		return
-	}
-	for line, spans := range values {
-		s.remember(line, spans)
-	}
-}
-
 func highlight(rules []*rule, s string) []span {
 	owner := make([]*rule, len(s))
 	var veto []*rule
 	layer := -1
+	var line rx.Line
+	line.Read(s)
 	for _, r := range rules {
-		if r.pattern == nil {
+		if r.slow.Load() || !r.pattern.May(&line) {
 			continue
 		}
 		if r.Layer != layer {
@@ -343,7 +416,7 @@ func highlight(rules []*rule, s string) []span {
 			}
 		})
 		if err != nil {
-			r.pattern = nil
+			r.slow.Store(true) // it ran into the time limit
 		}
 	}
 	var out []span

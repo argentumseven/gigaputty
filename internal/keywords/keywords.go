@@ -154,6 +154,7 @@ type Library struct {
 	cfg     string // customization file
 	mu      sync.Mutex
 	builtin map[string]*Set
+	detect  map[string]*regexp.Regexp // the compiled patterns of Detect
 }
 
 // NewLibrary opens the library stored below dir.
@@ -641,6 +642,17 @@ func (l *Library) Detect(version, output string) string {
 		}
 		return sets[i].ID < sets[j].ID
 	})
+	compile := func(pattern string) *regexp.Regexp {
+		re, ok := l.detect[pattern]
+		if !ok {
+			re, _ = regexp.Compile(pattern)
+			if l.detect == nil || len(l.detect) > 500 {
+				l.detect = map[string]*regexp.Regexp{}
+			}
+			l.detect[pattern] = re
+		}
+		return re
+	}
 	match := func(pattern, text string) bool {
 		if pattern == "" || text == "" {
 			return false
@@ -648,13 +660,13 @@ func (l *Library) Detect(version, output string) string {
 		// Go has no look-ahead; the few negative ones used here become a second test.
 		if i := strings.Index(pattern, "(?!.*"); i >= 0 {
 			end := strings.Index(pattern[i:], ")") + i
-			if ex, err := regexp.Compile("(?i)" + pattern[i+5:end]); err != nil || ex.MatchString(text) {
+			if ex := compile("(?i)" + pattern[i+5:end]); ex == nil || ex.MatchString(text) {
 				return false
 			}
 			pattern = pattern[:i] + pattern[end+1:]
 		}
-		re, err := regexp.Compile("(?im)" + pattern)
-		return err == nil && re.MatchString(text)
+		re := compile("(?im)" + pattern)
+		return re != nil && re.MatchString(text)
 	}
 	for _, s := range sets {
 		if match(s.DetectOutput, output) {

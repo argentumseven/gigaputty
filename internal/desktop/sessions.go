@@ -62,7 +62,7 @@ func (u *UI) folder(path string) {
 
 func (u *UI) importDialog() {
 	d := u.menu("Import sessions")
-	for _, src := range []struct{ key, name string }{{"csv", "CSV file"}, {"openssh", "OpenSSH configuration"}, {"ini", "SecureCRT configuration folder"}, {"xml", "SecureCRT XML"}, {"reg", "PuTTY registry export"}, {"putty", "PuTTY on this computer"}} {
+	for _, src := range []struct{ key, name string }{{"csv", "CSV file"}, {"openssh", "OpenSSH configuration"}, {"ini", "Folder with one .ini file per session"}, {"xml", "XML settings export"}, {"reg", "PuTTY registry export"}, {"putty", "PuTTY on this computer"}} {
 		d.item("upload", src.name, "", func() {
 			u.finish(d)
 			read := func(path string) {

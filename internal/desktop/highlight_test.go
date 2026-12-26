@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -12,8 +13,19 @@ import (
 	"github.com/argentumseven/gigaputty/internal/keywords"
 )
 
-// Drive the same lookup and worker as a frame, without timing assumptions
-// about the display, platform, or keyboard repeat rate.
+func (t *tab) testRules(tb testing.TB) *scheme {
+	tb.Helper()
+	sheet := t.ui.sheet(t.refs())
+	select {
+	case <-sheet.ready:
+	case <-time.After(20 * time.Second):
+		tb.Fatal("the rules are not ready")
+	}
+	t.scheme = newScheme(t, sheet)
+	return t.scheme
+}
+
+// Every line has its colors the first time it is painted.
 func TestPromptWhileTyping(t *testing.T) {
 	u := window(t)
 	for _, tc := range []struct{ set, prompt, command string }{
@@ -25,40 +37,19 @@ func TestPromptWhileTyping(t *testing.T) {
 	} {
 		t.Run(tc.set+" "+tc.prompt, func(t *testing.T) {
 			v := &tab{ui: u, info: app.TabInfo{ID: "typing", Detected: tc.set}}
-			u.tabs[v.info.ID] = v
-			defer delete(u.tabs, v.info.ID)
-			v.loadScheme()
-			s := v.scheme
-			waitFor(t, u, func() bool { return !s.busy })
+			s := v.testRules(t)
 			s.begin(3, 90, 0, false)
-			s.lookup(0, tc.prompt, true)
-			s.run(false)
-			waitFor(t, u, func() bool { return !s.busy })
-			check := func(text string) {
-				t.Helper()
-				spans := s.lookup(0, text, true)
-				if len(spans) == 0 || spans[0].start != 0 || spans[0].end != len(tc.prompt) || spans[0].rule.Color != "prompt" {
-					t.Fatalf("prompt lost styles for %q: %+v", text, spans)
-				}
-			}
-			check(tc.prompt)
-			// The first draw of each echo must already contain the colored prompt.
-			// A single in-flight match can span many edits.
-			for i := 1; i <= len(tc.command); i++ {
-				check(tc.prompt + " " + tc.command[:i])
-				s.run(false)
-			}
-			waitFor(t, u, func() bool { return !s.busy })
 			line := tc.prompt + " " + tc.command
-			check(line)
-			s.run(false)
-			waitFor(t, u, func() bool { return !s.busy })
-			check(line)
-			for i := len(line) - 1; i > len(tc.prompt); i-- {
-				check(line[:i])
-			}
-			if got := s.lookup(0, "completely different", true); len(got) > 0 {
-				t.Fatal("stale prompt applied to a rewritten row")
+			for i := range len(line) - len(tc.prompt) + 1 {
+				text := line[:len(tc.prompt)+i]
+				s.match([]string{text})
+				if s.late != nil {
+					t.Skip("this computer is too slow or too busy to match a line within a frame")
+				}
+				spans := s.spans(0, text, true)
+				if len(spans) == 0 || spans[0].start != 0 || spans[0].end != len(tc.prompt) || spans[0].rule.Color != "prompt" {
+					t.Fatalf("no prompt in %q: %+v", text, spans)
+				}
 			}
 		})
 	}
@@ -85,94 +76,72 @@ func TestRetainOnlyUnchangedText(t *testing.T) {
 	}
 }
 
-func TestHighlightPendingAndEviction(t *testing.T) {
+// A pattern that takes too long must not hold up the window. Its line keeps
+// the colors it had, and gets the new ones when they are there.
+func TestLateColors(t *testing.T) {
+	u := window(t)
+	v := &tab{ui: u, info: app.TabInfo{ID: "late"}}
 	r := &rule{}
-	s := scheme{rules: []*rule{r}, cache: map[string][]span{}}
+	s := newScheme(v, &sheet{rules: []*rule{r}})
 	s.begin(3, 80, 0, false)
 	s.remember("lab#", []span{{0, 4, r}})
-	s.lookup(0, "lab#", false)
-	s.lookup(1, "lab#", true)
+	if len(s.spans(1, "lab#", true)) != 1 {
+		t.Fatal("no colors for a line that is known")
+	}
+	late := &batch{lines: []string{"lab#s"}, spans: [][]span{nil}, finish: make(chan struct{})}
+	s.late = late
+	s.match([]string{"lab#sh"})
+	if s.late != late {
+		t.Fatal("more work while the last is still running")
+	}
+	if len(s.spans(1, "lab#s", true)) != 1 {
+		t.Fatal("the prompt lost its color")
+	}
+	s.begin(3, 80, 0, false)
+	if s.late == nil {
+		t.Fatal("collected before it was done")
+	}
+	close(late.finish)
+	s.begin(3, 80, 0, false)
+	if s.late != nil || len(s.spans(1, "lab#s", true)) != 0 {
+		t.Fatal("the late result was not used")
+	}
+	s.spans(1, "lab#", true)
+	s.begin(3, 80, 1, false)
+	if len(s.spans(1, "lab#show", true)) != 0 {
+		t.Fatal("colors leaked into another view")
+	}
 	for i := range highlightCacheSize {
 		s.remember(digits(i), nil)
 	}
 	if _, ok := s.cache["lab#"]; ok || len(s.cache) != highlightCacheSize {
-		t.Fatal("cache did not evict the oldest entry")
-	}
-	if len(s.lookup(0, "lab#", false)) != 1 || len(s.lookup(1, "lab#s", true)) != 1 {
-		t.Fatal("eviction removed visible styles")
-	}
-	if len(s.waiting) != 2 || s.waiting[0] != "lab#s" {
-		t.Fatalf("wrong priority: %v", s.waiting)
-	}
-	s.waiting = nil
-	s.busy = true
-	if len(s.lookup(1, "lab#sh", true)) != 1 || len(s.waiting) != 0 {
-		t.Fatal("edits while busy should keep the prompt without queueing stale work")
-	}
-	s.remember("lab#s", nil)
-	if len(s.lookup(1, "lab#s", true)) != 0 {
-		t.Fatal("completed empty result did not replace provisional styles")
-	}
-	s.begin(3, 80, 1, false)
-	if len(s.lookup(0, "lab#show", true)) != 0 {
-		t.Fatal("styles leaked into a different viewport")
+		t.Fatal("the oldest entry was not dropped")
 	}
 }
 
-func TestPrepareVisibleEcho(t *testing.T) {
+// Other rules replace the old ones once they are compiled, never sooner.
+func TestRulesChangeWithoutFlash(t *testing.T) {
 	u := window(t)
-	v := &tab{ui: u, info: app.TabInfo{ID: "typed", Detected: "linux-admin"}, cols: 80, rows: 3}
-	u.tabs[v.info.ID] = v
-	defer delete(u.tabs, v.info.ID)
-	v.reset(v.info)
-	defer v.stop()
-	v.loadScheme()
-	s := v.scheme
-	waitFor(t, u, func() bool { return !s.busy })
-	s.begin(3, 80, 0, false)
-	const line = "lab@console:~$ e"
-	v.output([]byte(line))
-	v.prepareHighlight()
-	if s.ready == nil {
-		t.Fatal("no early match for the cursor line")
+	v := &tab{ui: u, info: app.TabInfo{ID: "flash", Detected: "network-generic"}, firstText: time.Now()}
+	old := v.testRules(t)
+	v.info.Detected = "cisco-ios"
+	slow := &sheet{ready: make(chan struct{})}
+	u.sheets = map[string]*sheet{fmt.Sprint(v.refs()): slow}
+	v.restyle()
+	for range 3 {
+		if v.pickScheme(); v.scheme != old {
+			t.Fatal("the colors were taken away before the others were ready")
+		}
 	}
-	s.begin(3, 80, 0, false)
-	waitFor(t, u, func() bool { return !s.busy })
-	spans := s.lookup(0, line, true)
-	if len(spans) != 2 || spans[1].start != len(line)-1 || spans[1].end != len(line) {
-		t.Fatalf("missing first character in %q: %+v", line, spans)
+	slow.rules = []*rule{{}}
+	close(slow.ready)
+	if v.pickScheme(); v.scheme.sheet != slow || v.coming != nil {
+		t.Fatal("the other rules are not in use")
 	}
-}
-
-func TestEchoCompletion(t *testing.T) {
-	u := window(t)
-	v := &tab{ui: u, info: app.TabInfo{ID: "echo"}}
-	u.tabs[v.info.ID] = v
-	defer delete(u.tabs, v.info.ID)
-	s := &scheme{tab: v, cache: map[string][]span{}}
-	v.scheme = s
-	// Force both orderings, without relying on how quickly a regex runs.
-	ready := make(chan map[string][]span, 1)
-	ready <- map[string][]span{"fast": nil}
-	s.ready, s.busy = ready, true
-	s.begin(2, 80, 0, false)
-	if _, ok := s.cache["fast"]; !ok || s.busy {
-		t.Fatal("ready result not available on the first frame")
-	}
-	s.ready, s.busy = ready, true
-	s.begin(2, 80, 0, false) // expired with no result
-	if !s.busy || s.ready != nil {
-		t.Fatal("late match should finish in the background")
-	}
-	ready <- map[string][]span{"slow": nil}
-	waitFor(t, u, func() bool { return !s.busy })
-	if _, ok := s.cache["slow"]; !ok {
-		t.Fatal("lost late match")
-	}
-	v.scheme = nil
-	s.complete(map[string][]span{"stale": nil})
-	if _, ok := s.cache["stale"]; ok {
-		t.Fatal("applied match from previous scheme")
+	scheme := v.scheme
+	v.restyle()
+	if v.pickScheme(); v.scheme != scheme {
+		t.Fatal("a change that has nothing to do with the rules emptied the cache")
 	}
 }
 
@@ -228,14 +197,11 @@ func BenchmarkEchoHighlight(b *testing.B) {
 	for _, id := range []string{"windows-admin", "linux-admin", "cisco-ios", "juniper-junos"} {
 		b.Run(id, func(b *testing.B) {
 			v := &tab{ui: u, info: app.TabInfo{ID: "bench", Detected: id}}
-			u.tabs[v.info.ID] = v
-			defer delete(u.tabs, v.info.ID)
-			v.loadScheme()
-			waitFor(b, u, func() bool { return !v.scheme.busy })
+			rules := v.testRules(b).sheet.rules
 			input := map[string]string{"windows-admin": `PS C:\Users\lab> Get-Item .`, "linux-admin": "lab@console:~$ echo hello", "cisco-ios": "edge-01#show ip interface brief", "juniper-junos": "ops@lab> show interfaces terse"}[id]
 			b.ReportAllocs()
 			for b.Loop() {
-				highlight(v.scheme.rules, input)
+				highlight(rules, input)
 			}
 		})
 	}

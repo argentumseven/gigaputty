@@ -232,7 +232,7 @@ func (u *UI) appearance() {
 		u.pick("Terminal appearance", []string{"follow", "dark", "light"}, func(mode string) {
 			u.terminalMode = mode
 			for _, t := range u.tabs {
-				t.scheme = nil
+				t.restyle()
 			}
 			u.saveLook()
 			u.finish(d)

@@ -574,7 +574,8 @@ func (t *Tab) connect(tries, expected int) {
 		return
 	}
 	t.conn, t.connInfo, t.state, t.status, t.since, t.lastSent = conn, conn.Info(), "open", "", time.Now(), time.Now()
-	t.detected, t.bar, t.begun = "", "", ""
+	t.begun = ""
+	t.detected, t.bar = t.known()
 	t.veil, t.held, t.late = seen, nil, ""
 	cols, rows, logging := t.cols, t.rows, !t.private && or(t.session.Logging.Auto, t.settings.Logging.Auto) == "on" && t.log == nil
 	steps, made := t.session.LoginSteps, t.session
@@ -1249,57 +1250,95 @@ func (t *Tab) keepAlive(ctx context.Context, conn transport.Conn) {
 // says about itself counts more than the name of its SSH server: many devices
 // use the same one as Linux does.
 func (t *Tab) detect(ctx context.Context) {
+	t.mu.Lock()
+	version, key, private := t.connInfo.ServerVersion, t.connInfo.HostKeySHA256, t.private
+	local := t.session.Protocol == "local"
+	t.mu.Unlock()
+	if local {
+		return
+	}
 	set := func(id, bar string) {
 		t.mu.Lock()
 		if ctx.Err() != nil {
 			t.mu.Unlock()
 			return
 		}
+		if bar == "" && t.detected == id {
+			bar = t.bar // it said more before
+		}
 		changed := t.detected != id || t.bar != bar
 		t.detected, t.bar = id, bar
 		t.mu.Unlock()
+		if key != "" && !private {
+			t.app.systems.Store(key, system{id, bar})
+		}
 		if changed {
 			t.emit()
 		}
 	}
-	t.mu.Lock()
-	version, local := t.connInfo.ServerVersion, t.session.Protocol == "local"
-	command := strings.ToLower(t.session.Local.Command)
-	t.mu.Unlock()
-	if local {
-		if runtime.GOOS == "windows" && !strings.Contains(command, "wsl") && !strings.Contains(command, "bash") {
-			set("windows-admin", "")
-		} else {
-			set("linux-admin", localBar())
-		}
-		return
-	}
 	defer t.learn(ctx, version, set)
 	guess := t.app.rules.Detect(version, "")
-	for i := range 40 {
+	shell := guess == "linux-admin"
+	began, first := time.Now(), time.Time{}
+	for time.Since(began) < 20*time.Second {
+		line, _, more := t.stream.Next()
 		tail := t.stream.Tail(200)
-		id := t.app.rules.Detect("", tail)
-		if id != "" {
+		if first.IsZero() && strings.TrimSpace(tail) != "" {
+			first = time.Now()
+		}
+		said := func(d time.Duration) bool { return !first.IsZero() && time.Since(first) >= d }
+		if shell && notShell.MatchString(tail) {
+			shell, guess = false, "network-generic" // firewalls run the same server
+		}
+		if id := t.app.rules.Detect("", tail); id != "" {
 			bar := barOf(id, version, tail)
 			set(id, bar)
 			if id != "cisco-ios" || bar != "" {
 				return
 			}
-		} else if guess == "linux-admin" && i < 3 {
-			// The next lines may tell more.
-		} else if guess == "linux-admin" && notShell.MatchString(tail) {
-			set("network-generic", "") // firewalls run the same server
+		} else if shell && strings.TrimSpace(line) == "" && !said(300*time.Millisecond) {
+			// The lines before the first prompt may tell more.
 		} else if guess != "" {
 			set(guess, barOf(guess, version, tail))
-		} else if i == 5 && strings.TrimSpace(tail) != "" {
+		} else if said(700*time.Millisecond) || atPrompt.MatchString(line) {
 			set("network-generic", "")
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(500 * time.Millisecond):
+		case <-more:
+			// Look again soon at the start, and seldom at what comes later.
+			pause := 25 * time.Millisecond
+			if said(2 * time.Second) {
+				pause = 500 * time.Millisecond
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(pause):
+			}
+		case <-time.After(300 * time.Millisecond):
 		}
 	}
+}
+
+// system is what a host key belongs to. It is kept in memory only.
+type system struct{ rules, bar string }
+
+// known returns the system of a session that needs no output to tell, so that
+// its colors and buttons are there from the first line on. t.mu must be held.
+func (t *Tab) known() (rules, bar string) {
+	if t.session.Protocol == model.ProtoLocal {
+		command := strings.ToLower(t.session.Local.Command)
+		if runtime.GOOS == "windows" && !strings.Contains(command, "wsl") && !strings.Contains(command, "bash") {
+			return "windows-admin", ""
+		}
+		return "linux-admin", localBar()
+	}
+	if last, ok := t.app.systems.Load(t.connInfo.HostKeySHA256); ok && t.connInfo.HostKeySHA256 != "" {
+		return last.(system).rules, last.(system).bar
+	}
+	return "", ""
 }
 
 // learn looks at what a device answers when the user asks it for its version.
@@ -1364,6 +1403,8 @@ var (
 	askVersion = regexp.MustCompile(`(?m)^(.*[#>$%\])]) ?(?:(?:tmsh )?sh(?:ow?)?|dis\w*|get) (?:(?:/?sys|system) )?(?:ver\w*|info\w*|status)\b.*$`)
 	// Prompts that no shell of Linux has by itself, but firewalls do.
 	notShell = regexp.MustCompile(`(?m)^(?:[\w.-]+@[\w.-]+(?:\([\w-]+\))?>|[\w.-]+ (?:\([\w.-]+\) )?[#$]) ?\z`)
+
+	atPrompt = regexp.MustCompile(`[\w)\]] ?[>#$%:] ?$`) // a prompt, also one for a name
 
 	debian  = regexp.MustCompile(`\b(?:Ubuntu|Debian|Raspbian|Linux Mint)\b`)
 	redhat  = regexp.MustCompile(`\b(?:Red Hat Enterprise Linux|Rocky Linux|AlmaLinux|CentOS|Oracle Linux|Fedora)\b|enable --now cockpit\.socket`)

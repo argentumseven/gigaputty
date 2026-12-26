@@ -76,6 +76,9 @@ type UI struct {
 	saved                             string
 	jobs                              map[string]job
 	runs                              map[string]string
+	letters                           letters
+	sheets                            map[string]*sheet
+	patterns                          sync.Map // compiled patterns, shared by the sheets
 }
 type space struct {
 	previous string
@@ -144,6 +147,9 @@ func (u *UI) Attach(a *app.App) {
 		}
 	}
 	u.applyLook()
+	// The rules of a local shell and of an unknown system are used first.
+	u.sheet((&tab{ui: u}).refs())
+	u.sheet((&tab{ui: u, info: app.TabInfo{Detected: firstIf(runtime.GOOS == "windows", "windows-admin", "linux-admin")}}).refs())
 	for _, t := range u.state.Tabs {
 		u.add(t)
 	}
@@ -281,7 +287,7 @@ func (u *UI) Emit(name string, data any) {
 			before := t.info
 			t.info = info
 			if before.Detected != info.Detected || before.Session.ID != info.Session.ID {
-				t.scheme = nil
+				t.restyle()
 			}
 			if info.State == "closed" {
 				u.uncast(t)
@@ -323,8 +329,11 @@ func (u *UI) Emit(name string, data any) {
 			u.changed()
 			if data == "rules" || data == "settings" || data == "highlight" {
 				u.rules = u.a.RuleSets()
+				if data != "settings" {
+					u.sheets = nil
+				}
 				for _, t := range u.tabs {
-					t.scheme = nil
+					t.restyle()
 				}
 			}
 		case "job":
@@ -490,10 +499,6 @@ func (u *UI) Layout(gtx layout.Context) {
 	u.frame++
 	u.tip = ""
 	u.drain()
-	if t := u.current(); t != nil && t.awaitEcho && t.outputChanged {
-		t.awaitEcho, t.outputChanged = false, false
-		t.prepareHighlight()
-	}
 	u.clipboard(gtx)
 	u.shortcuts(gtx)
 	c := canvas{u, gtx}

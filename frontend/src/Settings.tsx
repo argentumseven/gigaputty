@@ -420,7 +420,7 @@ function Guide() {
     <span>Private tabs skip saving credentials, logs, command history, recent connections and restore. Selected shared logins and SSH keys can still use existing credentials. Scrollback is still visible. Host trust decisions, explicit exports, scripts, remote history, clipboard and OS records can outlive a tab. Use Settings → Storage for retention and cleanup.</span>
     <Head>Move between computers</Head>
     <span>Close GigaPuTTY and move the whole folder, including gigaputty-data. When changing platforms, take just the profile to a fresh copy for that platform. A passphrase-only vault travels with it. System keys, external files and installed tools may be tied to the old computer.</span>
-    <span>Use Import sessions for OpenSSH, SecureCRT or PuTTY. Review proxies, jump hosts, key paths and legacy algorithms before connecting. Encrypted sync offers manual preview and undo. It cannot recover a lost passphrase.</span>
+    <span>Use Import sessions for OpenSSH, PuTTY, .ini folders and XML exports. Review proxies, jump hosts, key paths and legacy algorithms before connecting. Encrypted sync offers manual preview and undo. It cannot recover a lost passphrase.</span>
     <Head>Tools and trust</Head>
     <span>Use Alt+X to search commands, workspaces, snippets and sessions. Review macros, sign-in steps and output triggers before enabling them. Run only trusted scripts. Scheduled inventory refreshes start paused. Enable them in Automation for this run. Local API access and file servers are separate choices. Your administrator can turn features off.</span>
   </>;

@@ -9,8 +9,8 @@ type Source = [id: string, name: string, text: string, pick: '' | 'file' | 'dir'
 const sources: Source[] = [
   ['putty', 'PuTTY', 'Sessions, host keys and colors that PuTTY stored on this computer.', ''],
   ['reg', 'PuTTY, exported', 'A .reg file from another computer.', 'file'],
-  ['ini', 'SecureCRT configuration folder', 'The settings folder with one .ini file per session. Takes sessions, jump hosts, tunnels, buttons, colors, highlighting sets and host keys.', 'dir'],
-  ['xml', 'SecureCRT exported settings', 'The XML settings export from SecureCRT.', 'file'],
+  ['ini', 'Folder of .ini files', 'A settings folder with one .ini file per session. Takes sessions, jump hosts, tunnels, buttons, colors, highlighting sets and host keys.', 'dir'],
+  ['xml', 'XML settings export', 'An .xml file with the settings of another terminal program.', 'file'],
   ['openssh', 'OpenSSH', 'The hosts in ~/.ssh/config.', ''],
   ['csv', 'Table', 'A .csv file with the columns name, host, port, username, folder and protocol.', 'file'],
 ];

@@ -1,13 +1,12 @@
 # Workflow review
 
-This comparison used public project documentation. The SecureCRT integration
-and the two WinGet descriptions are secondary sources. The review identifies
+This comparison used public project documentation. The two WinGet
+descriptions are secondary sources. The review identifies
 useful workflows. It does not establish vendor compatibility or feature parity.
 The other products were not installed or benchmarked.
 
 | Reference | Workflow reviewed | GigaPuTTY choice |
 | --- | --- | --- |
-| [SecureCRT community tools](https://github.com/jamiecaesar/securecrt-tools/blob/master/README.rst) | Session organization and collecting router configurations | Name SecureCRT in the migration picker. Review imported folders and steps, then reuse configuration capture and comparison |
 | [Tether](https://github.com/WhileEndless/Tether/blob/main/README.md) | Reattaching a remote shell through tmux | Opt in to a server-side tmux command. This requires tmux and uses a single named session. The UI does not mirror the remote pane tree |
 | [OpenCRT](https://github.com/kaphonui/OpenCRT/blob/main/README.md) | Search, select and connect from the keyboard | Direct addresses in quick connect, saved sessions in the palette and sidebar |
 | [MobaXterm in WinGet](https://github.com/microsoft/winget-pkgs/blob/master/manifests/m/Mobatek/MobaXterm/26.7.0.5580/Mobatek.MobaXterm.locale.en-US.yaml) | Tabbed administration with SSH tools and highlighting | Open file and rule dialogs from the terminal toolbar. Hide unused tool groups in Settings |
@@ -21,7 +20,7 @@ The other products were not installed or benchmarked.
 ## Two practical workflows
 
 **Network equipment.** Choose the network layout in Settings, import a small
-batch of PuTTY, SecureCRT or OpenSSH sessions, then check each destination
+batch of PuTTY, OpenSSH or CSV sessions, then check each destination
 and its production flag. Use **Duplicate session** to edit a separate
 profile. Review any shared login and sign-in steps before saving. Pick the
 appropriate vendor paging command and use the button bar that matches the

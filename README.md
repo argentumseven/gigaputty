@@ -236,9 +236,9 @@ Use a private working directory and appropriate Windows ACLs.
 
 ## Import and encrypted sync
 
-1. Open **Alt+X → Import sessions**. Choose the SecureCRT configuration
-   folder or exported XML, PuTTY on this computer or exported `.reg`, or
-   OpenSSH. For example, this entry in `~/.ssh/config` gives a named target.
+1. Open **Alt+X → Import sessions**. Choose a folder with one `.ini` file per
+   session, an XML settings export, PuTTY on this computer or its exported
+   `.reg`, or OpenSSH. For example, this entry in `~/.ssh/config` gives a named target.
 
    ```sshconfig
    Host lab-router

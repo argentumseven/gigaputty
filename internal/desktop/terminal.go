@@ -19,8 +19,6 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget/material"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
@@ -39,12 +37,19 @@ type tab struct {
 	from, to                        image.Point
 	scroll                          float32
 	lastClick, blinkStart           time.Time
-	awaitEcho, outputChanged        bool
 	lastPoint                       image.Point
 	bar                             string
 	page                            int
 	zoom                            int
 	scheme                          *scheme
+	coming                          *sheet // rules that replace those of scheme once they are ready
+	stale                           bool
+	painted                         rowCache
+	view                            []viewRow
+	lines                           []string
+	raw                             strings.Builder
+	firstText                       time.Time
+	shown, cursorSet                bool
 	search                          string
 	match                           int
 }
@@ -67,8 +72,8 @@ func (t *tab) stop() {
 func (t *tab) reset(info app.TabInfo) {
 	t.stop()
 	t.browsing = false
-	t.scheme = nil
-	t.awaitEcho, t.outputChanged = false, false
+	t.restyle()
+	t.firstText, t.shown, t.cursorSet = time.Time{}, false, false
 	t.blinkStart = time.Time{}
 	v := cvt.NewEmulator(max(2, t.cols), max(2, t.rows))
 	t.vt = v
@@ -85,6 +90,7 @@ func (t *tab) reset(info app.TabInfo) {
 	// Never give an untrusted remote terminal access to the OS clipboard.
 	v.SetCallbacks(cvt.Callbacks{
 		EnableMode: func(m ansi.Mode) { mode(m, true) }, DisableMode: func(m ansi.Mode) { mode(m, false) },
+		CursorStyle: func(cvt.CursorStyle, bool) { t.cursorSet = true },
 		Bell: func() {
 			if t.ui.state.Settings.BellStyle != "none" {
 				t.ui.toast("Bell · " + t.title())
@@ -148,7 +154,9 @@ func (t *tab) output(b []byte) {
 		b = []byte(strings.ReplaceAll(string(b), "\n", "\r\n"))
 	}
 	t.vt.Write(b)
-	t.outputChanged = true
+	if t.firstText.IsZero() {
+		t.firstText = time.Now()
+	}
 }
 
 func (t *tab) start() {
@@ -330,7 +338,6 @@ func (t *tab) keys(gtx layout.Context) {
 
 func (t *tab) typed() {
 	t.selected = false
-	t.awaitEcho, t.outputChanged = true, false
 	t.vt.SetScrollOffset(0)
 	t.blinkStart = time.Time{}
 }
@@ -480,19 +487,47 @@ func vtColor(col color.Color, other ink, palette *[16]ink) ink {
 	return v
 }
 
-type face struct {
-	fg, bg                     ink
-	bold, italic, line, strike bool
+// firstText is how long the first text of a connection may wait until it is
+// known what kind of system it comes from.
+const firstText = 250 * time.Millisecond
+
+// waits reports whether the text of a new connection stays out of sight for a
+// moment, so that it appears in its colors at once.
+func (t *tab) waits(now time.Time) (until time.Time, ok bool) {
+	if t.shown || t.firstText.IsZero() {
+		return time.Time{}, false
+	}
+	until = t.firstText.Add(firstText)
+	mode := first(t.info.Session.Highlight.Mode, t.ui.state.Settings.Highlight.Mode, "auto")
+	if t.info.Detected != "" || t.info.State != "open" || mode != "auto" || !now.Before(until) {
+		t.shown = true
+		return time.Time{}, false
+	}
+	return until, true
+}
+
+func (t *tab) grid(c canvas) grid {
+	size := max(8, min(42, t.info.Terminal.FontSize+float64(t.zoom)))
+	if t.info.Terminal.FontSize == 0 {
+		size = max(8, min(42, 14+float64(t.zoom)))
+	}
+	c.letters.use(c.theme.Shaper)
+	m := c.gtx.Metric
+	pixels := float32(size) * m.PxPerSp
+	if m.PxPerSp == 0 {
+		pixels = float32(size)
+	}
+	family := font.Typeface(first(t.info.Terminal.FontFamily, "JetBrains Mono"))
+	if family != "JetBrains Mono" {
+		family += ", JetBrains Mono"
+	}
+	return c.letters.grid(family, pixels, float32(max(t.info.Terminal.LineHeight, 1.1)), c.p(1))
 }
 
 func (c canvas) terminal(t *tab, index int) {
 	g := c.gtx
-	size := max(8, min(42, t.info.Terminal.FontSize+float64(t.zoom)))
-	if size == 8 && t.info.Terminal.FontSize == 0 {
-		size = 14
-	}
-	cw := max(4, g.Sp(unit.Sp(size*.6)))
-	ch := max(cw+2, g.Sp(unit.Sp(size*max(t.info.Terminal.LineHeight, 1.1)*1.19)))
+	size := t.grid(c)
+	cw, ch := size.w, size.h
 	cols, rows := max(2, g.Constraints.Max.X/cw), max(2, g.Constraints.Max.Y/ch)
 	t.fit(cols, rows)
 	t.vt.SetCellSize(cw, ch)
@@ -511,57 +546,37 @@ func (c canvas) terminal(t *tab, index int) {
 	}
 	sel = c.own.color("selb", mode, sel)
 	paint.Fill(g.Ops, bg)
-	if t.scheme == nil {
-		t.loadScheme()
+	if until, wait := t.waits(g.Now); wait {
+		g.Execute(op.InvalidateCmd{At: until})
+		return
 	}
 	v := t.vt
 	pos := v.CursorPosition()
-	t.scheme.begin(rows, cols, v.ScrollOffset(), v.IsAltScreen())
-	showCursor := c.current() == t && c.top() == nil && g.Focused(t) && t.online() && !v.CursorHidden() && v.ScrollOffset() == 0
-	if showCursor && t.info.Terminal.CursorBlink == "on" {
+	offset := v.ScrollOffset()
+	view := t.read(rows, cols)
+	t.color(view, rows, cols, pos.Y)
+	showCursor := t.online() && !v.CursorHidden() && offset == 0
+	focused := c.current() == t && c.top() == nil && g.Focused(t)
+	_, cast := c.cast[t.info.ID]
+	style, blink := t.cursorStyle()
+	if showCursor && focused && blink {
 		var next time.Time
 		showCursor, next = t.cursorPhase(g.Now)
 		g.Execute(op.InvalidateCmd{At: next})
 	}
+	block := showCursor && (focused || cast) && style == "block"
 	lo, hi := t.from, t.to
 	if lo.Y > hi.Y || lo.Y == hi.Y && lo.X > hi.X {
 		lo, hi = hi, lo
 	}
-	type glyph struct {
-		x, w    int
-		content string
-		style   uv.Style
-	}
-	line := make([]glyph, 0, cols)
-	for r := 0; r < rows; r++ {
-		row := r - v.ScrollOffset()
-		line = line[:0]
-		var raw strings.Builder
-		for x := 0; x < cols; x++ {
-			cell := t.cell(x, row)
-			if cell == nil {
-				raw.WriteByte(' ')
-				line = append(line, glyph{x, 1, " ", uv.Style{}})
-				continue
-			}
-			if cell.Width == 0 {
-				continue
-			}
-			s := first(cell.Content, " ")
-			line = append(line, glyph{x, cell.Width, s, cell.Style})
-			raw.WriteString(s)
-		}
-		spans := t.scheme.lookup(r, strings.TrimRight(raw.String(), " "), row == pos.Y && v.ScrollOffset() == 0)
-		start, end, idx, offset := 0, 0, 0, 0
-		var style face
-		var text strings.Builder
-		flush := func() {
-			if end > start {
-				c.run(start*cw, r*ch, (end-start)*cw, ch, cw, text.String(), style, bg, t.info.Terminal.FontFamily)
-			}
-			text.Reset()
-		}
-		for _, cell := range line {
+	t.painted.begin(size, bg, c.theme.Shaper)
+	cells := make([]cellPaint, 0, cols)
+	for r := range rows {
+		line := &view[r]
+		row := r - offset
+		cells = cells[:0]
+		idx, at, spans := 0, line.at, line.spans
+		for _, cell := range line.cells {
 			x, s := cell.x, cell.style
 			f := face{vtColor(s.Fg, fg, palette), vtColor(s.Bg, bg, palette), s.Attrs&uv.AttrBold != 0, s.Attrs&uv.AttrItalic != 0, s.Underline != 0, s.Attrs&uv.AttrStrikethrough != 0}
 			if s.Attrs&uv.AttrFaint != 0 {
@@ -570,52 +585,166 @@ func (c canvas) terminal(t *tab, index int) {
 			if s.Attrs&uv.AttrReverse != 0 {
 				f.fg, f.bg = f.bg, f.fg
 			}
-			for idx < len(spans) && offset >= spans[idx].end {
+			for idx < len(spans) && at >= spans[idx].end {
 				idx++
 			}
-			if idx < len(spans) && spans[idx].start <= offset && allowHighlight(s, c.state.Settings.OverANSI) {
-				spans[idx].apply(&f)
+			if idx < len(spans) && spans[idx].start <= at && allowHighlight(s, c.state.Settings.OverANSI) {
+				spans[idx].apply(&f, mode)
 			}
-			offset += len(cell.content)
-			if t.selected && (row > lo.Y || row == lo.Y && x >= lo.X) && (row < hi.Y || row == hi.Y && x <= hi.X) {
+			at += len(cell.text)
+			if t.selected && (row > lo.Y || row == lo.Y && x+cell.w > lo.X) && (row < hi.Y || row == hi.Y && x <= hi.X) {
 				f.bg, f.fg = sel, selectedText
 			}
-			if showCursor && x == pos.X && row == pos.Y && t.info.Terminal.CursorStyle == "block" {
+			if block && pos.X >= x && pos.X < x+cell.w && row == pos.Y {
 				f.bg, f.fg = cursor, cursorText
 			}
 			if s.Attrs&uv.AttrConceal != 0 {
 				f.fg = f.bg
 			}
-			isolate := cell.w != 1 || len(cell.content) > 1
-			if x != end || style != f || isolate {
-				flush()
-				start = x
-				style = f
-			}
-			text.WriteString(cell.content)
-			end = x + cell.w
-			if isolate {
-				flush()
-				start = end
-			}
+			cells = append(cells, cellPaint{x, cell.w, cell.text, f})
 		}
-		flush()
+		at2 := op.Offset(image.Pt(0, r*ch)).Push(g.Ops)
+		t.painted.row(&c.letters, cells).Add(g.Ops)
+		at2.Pop()
 	}
-	t.scheme.run(false)
-	if showCursor && t.info.Terminal.CursorStyle != "block" {
+	t.painted.end()
+	if showCursor && !block {
 		x, y := pos.X*cw, pos.Y*ch
-		rect := image.Rect(x, y, x+max(2, c.p(1)), y+ch)
-		if t.info.Terminal.CursorStyle == "underline" {
-			rect = image.Rect(x, y+ch-2, x+cw, y+ch)
+		thin := max(1, c.p(1))
+		fill := func(r image.Rectangle) { paint.FillShape(g.Ops, cursor, clip.Rect(r).Op()) }
+		switch {
+		case !focused && !cast:
+			// A hollow box shows where another terminal has its cursor.
+			fill(image.Rect(x, y, x+cw, y+thin))
+			fill(image.Rect(x, y+ch-thin, x+cw, y+ch))
+			fill(image.Rect(x, y, x+thin, y+ch))
+			fill(image.Rect(x+cw-thin, y, x+cw, y+ch))
+		case style == "underline":
+			fill(image.Rect(x, y+ch-2*thin, x+cw, y+ch))
+		default:
+			fill(image.Rect(x, y, x+max(2, 2*thin), y+ch))
 		}
-		paint.FillShape(g.Ops, cursor, clip.Rect(rect).Op())
 	}
-	if n := v.ScrollOffset(); n > 0 {
+	if n := offset; n > 0 {
 		length := v.ScrollbackLen() + rows
 		h := max(15, rows*rows*ch/length)
 		y := (rows*ch - h) * (v.ScrollbackLen() - n) / max(v.ScrollbackLen(), 1)
 		x := g.Constraints.Max.X
-		paint.FillShape(g.Ops, c.muted, clip.Rect(image.Rect(x-4, y, x, y+h)).Op())
+		paint.FillShape(g.Ops, c.muted, clip.Rect(image.Rect(x-c.p(4), y, x, y+h)).Op())
+	}
+}
+
+// cursorStyle is the one a program asked for, such as an editor, or that of the
+// settings.
+func (t *tab) cursorStyle() (style string, blink bool) {
+	if t.cursorSet {
+		s, blink := t.vt.CursorStyle()
+		return [...]string{cvt.CursorBlock: "block", cvt.CursorUnderline: "underline", cvt.CursorBar: "bar"}[s], blink
+	}
+	return first(t.info.Terminal.CursorStyle, "block"), t.info.Terminal.CursorBlink == "on"
+}
+
+type viewCell struct {
+	x, w  int
+	text  string
+	style uv.Style
+}
+
+// viewRow is a row of the screen. text is the whole line it belongs to, which
+// may go over several rows, and at the place of the row in it.
+type viewRow struct {
+	cells []viewCell
+	text  string
+	at    int
+	spans []span
+}
+
+func (t *tab) readRow(row, cols int, dst []viewCell) ([]viewCell, string) {
+	t.raw.Reset()
+	for x := 0; x < cols; x++ {
+		cell := t.cell(x, row)
+		if cell == nil {
+			t.raw.WriteByte(' ')
+			dst = append(dst, viewCell{x, 1, " ", uv.Style{}})
+			continue
+		}
+		if cell.Width == 0 {
+			continue
+		}
+		s := first(cell.Content, " ")
+		dst = append(dst, viewCell{x, cell.Width, s, cell.Style})
+		t.raw.WriteString(s)
+	}
+	return dst, t.raw.String()
+}
+
+// continues reports whether a row goes on in the next one.
+func (t *tab) continues(row, cols int) bool {
+	if row < -t.vt.ScrollbackLen() {
+		return false
+	}
+	c := t.cell(cols-1, row)
+	if c == nil || c.Width != 0 && strings.TrimSpace(c.Content) == "" {
+		return false
+	}
+	return !strings.Contains(t.vt.Text(image.Pt(cols-1, row), image.Pt(0, row+1)), "\n")
+}
+
+// read collects what is in view, with the lines that go over several rows.
+func (t *tab) read(rows, cols int) []viewRow {
+	if len(t.view) != rows {
+		t.view = make([]viewRow, rows)
+	}
+	offset := t.vt.ScrollOffset()
+	view := t.view
+	for r := range view {
+		view[r].cells, view[r].text = t.readRow(r-offset, cols, view[r].cells[:0])
+		view[r].at, view[r].spans = 0, nil
+	}
+	for r := 0; r < rows; {
+		// The line may begin above the view.
+		before := ""
+		for up := -1; r == 0 && up > -8 && t.continues(up-offset, cols); up-- {
+			_, s := t.readRow(up-offset, cols, nil)
+			before = s + before
+		}
+		end := r + 1
+		for end < rows && t.continues(end-1-offset, cols) {
+			end++
+		}
+		text := before
+		for i := r; i < end; i++ {
+			view[i].at = len(text)
+			text += view[i].text
+		}
+		text = strings.TrimRight(text, " ")
+		for i := r; i < end; i++ {
+			view[i].text = text
+		}
+		r = end
+	}
+	return view
+}
+
+// color finds the colors of everything in view.
+func (t *tab) color(view []viewRow, rows, cols, cursor int) {
+	t.pickScheme()
+	s := t.scheme
+	if s == nil {
+		return
+	}
+	offset := t.vt.ScrollOffset()
+	s.begin(rows, cols, offset, t.vt.IsAltScreen())
+	t.lines = t.lines[:0]
+	if offset == 0 && cursor >= 0 && cursor < rows {
+		t.lines = append(t.lines, view[cursor].text)
+	}
+	for i := range view {
+		t.lines = append(t.lines, view[i].text)
+	}
+	s.match(t.lines)
+	for i := range view {
+		view[i].spans = s.spans(i, view[i].text, i == cursor && offset == 0)
 	}
 }
 
@@ -638,36 +767,4 @@ func terminalTheme(theme string) (bg, fg ink) {
 		return rgb(0x002b36), rgb(0x93a1a1)
 	}
 	return rgb(0x0b0d0f), rgb(0xe6e8ea)
-}
-
-func (c canvas) run(x, y, w, h, cw int, s string, f face, bg ink, family string) {
-	g := c.gtx
-	rect := image.Rect(x, y, x+w, y+h)
-	if f.bg != bg {
-		paint.FillShape(g.Ops, f.bg, clip.Rect(rect).Op())
-	}
-	if f.line {
-		paint.FillShape(g.Ops, f.fg, clip.Rect(image.Rect(x, y+h-2, x+w, y+h-1)).Op())
-	}
-	if f.strike {
-		paint.FillShape(g.Ops, f.fg, clip.Rect(image.Rect(x, y+h/2, x+w, y+h/2+1)).Op())
-	}
-	s = strings.TrimRight(s, " ")
-	if s == "" || f.fg == f.bg {
-		return
-	}
-	defer op.Offset(rect.Min).Push(g.Ops).Pop()
-	defer clip.Rect{Max: rect.Size()}.Push(g.Ops).Pop()
-	g.Constraints = layout.Exact(image.Pt(w+cw*2, h))
-	l := material.Label(c.theme, unit.Sp(float32(cw)/(.6*g.Metric.PxPerSp)), s)
-	l.Font = font.Font{Typeface: font.Typeface(first(family, "JetBrains Mono"))}
-	if f.bold {
-		l.Font.Weight = font.Bold
-	}
-	if f.italic {
-		l.Font.Style = font.Italic
-	}
-	l.Color = f.fg
-	l.MaxLines = 1
-	middle(g, l.Layout)
 }

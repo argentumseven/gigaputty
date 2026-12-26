@@ -321,7 +321,7 @@ func (u *UI) command(id string) {
 			t.vt.WriteString("\x1b[2J\x1b[H")
 			t.vt.ClearScrollback()
 			t.selected = false
-			t.scheme = nil
+			t.restyle()
 		case "broadcast":
 			u.broadcast(t)
 		case "record":

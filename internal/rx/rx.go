@@ -14,8 +14,9 @@ import (
 
 // Regexp is a compiled pattern.
 type Regexp struct {
-	std *regexp.Regexp
-	bt  *regexp2.Regexp
+	std  *regexp.Regexp
+	bt   *regexp2.Regexp
+	need []need
 }
 
 // Compile parses a pattern. Matching ignores case unless matchCase is set.
@@ -26,7 +27,7 @@ func Compile(pattern string, matchCase bool) (*Regexp, error) {
 	}
 	std, err := regexp.Compile(flags + pattern)
 	if err == nil {
-		return &Regexp{std: std}, nil
+		return &Regexp{std: std, need: needs(pattern, matchCase)}, nil
 	}
 	opt := regexp2.RegexOptions(regexp2.Multiline)
 	if !matchCase {
@@ -37,7 +38,7 @@ func Compile(pattern string, matchCase bool) (*Regexp, error) {
 		return nil, err
 	}
 	bt.MatchTimeout = 200 * time.Millisecond
-	return &Regexp{bt: bt}, nil
+	return &Regexp{bt: bt, need: needs(pattern, matchCase)}, nil
 }
 
 // Find returns the groups of the first match and the byte offset after it, or
