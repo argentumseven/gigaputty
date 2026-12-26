@@ -1,10 +1,13 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"strconv"
 	"testing"
 
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/transport"
 )
 
 func TestLiveInventoryIdentity(t *testing.T) {
@@ -73,5 +76,38 @@ func TestRefreshManyTabs(t *testing.T) {
 		if got := tab.info(); got.Pending == nil || got.Pending.Name != "new" || got.Session.Name != "r" {
 			t.Fatal(got)
 		}
+	}
+}
+
+type breakCounter struct {
+	transport.Conn
+	count int
+}
+
+func (c *breakCounter) SendBreak() error { c.count++; return nil }
+
+func TestSignalAndScriptGeneration(t *testing.T) {
+	a, _ := open(t)
+	c := &breakCounter{}
+	old, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	tab := &Tab{ID: "signal", app: a, state: "open", life: t.Context(), gen: 2, conn: c}
+	a.mu.Lock()
+	a.tabs[tab.ID] = tab
+	a.mu.Unlock()
+	defer func() { a.mu.Lock(); delete(a.tabs, tab.ID); a.mu.Unlock() }()
+	stale := bindAttempt(t.Context(), tab, old)
+	if !errors.Is(tab.runMacro(stale, "{{break}}", nil), errNotConnected) {
+		t.Fatal("break crossed connections from macro")
+	}
+	api := &scriptAPI{a: a, t: tab}
+	if _, err := api.call(stale, "term.break", nil); !errors.Is(err, errNotConnected) {
+		t.Fatalf("script signal: %v", err)
+	}
+	if a.SendBreakAt(tab.ID, 1) == nil || !errors.Is(a.RunScriptAt(tab.ID, 1, "missing.js", nil), errNotConnected) || c.count != 0 {
+		t.Fatal("stale UI operation reached new connection")
+	}
+	if err := a.SendBreakAt(tab.ID, 2); err != nil || c.count != 1 {
+		t.Fatal(c.count, err)
 	}
 }

@@ -73,7 +73,7 @@ func (e *macroEnv) Send(ctx context.Context, data string) error {
 	return err
 }
 
-func (e *macroEnv) Break() error { return e.t.sendBreak() }
+func (e *macroEnv) Break(ctx context.Context) error { return e.t.sendBreak(ctx, 0) }
 
 // skipEcho moves past the line that repeats the command, if it is the given one
 // or, with later set, one after that.
@@ -335,9 +335,9 @@ func (a *App) RunMacroAt(tabs []MacroTarget, name, text, selection string) error
 			continue
 		}
 		t.mu.Lock()
-		gen, life := t.gen, t.life
+		gen, life, open := t.gen, t.life, !t.closed && t.state == "open"
 		t.mu.Unlock()
-		if life == nil || life.Err() != nil || dest.Generation != 0 && dest.Generation != gen || len(dest.Operation) > 80 {
+		if !open || life == nil || life.Err() != nil || dest.Generation != 0 && dest.Generation != gen || len(dest.Operation) > 80 {
 			return errNotConnected
 		}
 		lives[t] = context.WithValue(bindAttempt(life, t, life), pasteOperation{}, dest.Operation)
@@ -501,7 +501,7 @@ func (t *Tab) onLine(line string) {
 					}
 				}
 				if tr.Action == "script" {
-					return a.runScript(life, t.ID, tr.Value, nil)
+					return a.runScript(life, t.ID, 0, tr.Value, nil)
 				}
 				return t.runMacro(ctx, tr.Value, nil)
 			})

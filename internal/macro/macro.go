@@ -108,7 +108,7 @@ var ErrTimeout = errors.New("no matching output in time")
 // Env runs the effects of a macro.
 type Env interface {
 	Send(ctx context.Context, data string) error
-	Break() error
+	Break(ctx context.Context) error
 	// Wait returns the groups of the first match after the previous one. It
 	// starts looking at the output that followed the last Send.
 	Wait(ctx context.Context, re *rx.Regexp, timeout time.Duration) ([]string, error)
@@ -558,7 +558,7 @@ func (r *runner) run(ctx context.Context, steps []*step) error {
 			if err := r.flush(ctx); err != nil {
 				return err
 			}
-			if err := r.env.Break(); err != nil {
+			if err := r.env.Break(ctx); err != nil {
 				return err
 			}
 		case kSleep:

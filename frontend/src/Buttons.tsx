@@ -71,7 +71,7 @@ export async function press(b: Button) {
   if (b.action !== 'script' && t && b.target !== 'all' && !gets(t)) return toast(`${t.session.name} is not connected.`);
   const reviewed = destinations(tabs);
   const run = () => {
-    if (b.action === 'script') void attempt(api.RunScript(t!.id, b.value, []));
+    if (b.action === 'script') void attempt(api.RunScriptAt(t!.id, t!.generation, b.value, []));
     else macroTo(reviewed, b.label, b.value, t ? (termOf(t.id)?.term.getSelection() ?? '') : '');
     if (t) termOf(t.id)?.term.focus();
   };

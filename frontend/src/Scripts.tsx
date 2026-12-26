@@ -73,7 +73,7 @@ export function Scripts({ first }: { first?: string }) {
   };
   const run = async () => {
     const p = dirty || !path ? await save() : path;
-    if (p && t) void attempt(api.RunScript(t.id, p, args.match(/"[^"]*"|\S+/g)?.map((a) => a.replace(/^"|"$/g, '')) ?? []));
+    if (p && t) void attempt(api.RunScriptAt(t.id, t.generation, p, args.match(/"[^"]*"|\S+/g)?.map((a) => a.replace(/^"|"$/g, '')) ?? []));
   };
   const insert = (what: string) => {
     const a = area.current;

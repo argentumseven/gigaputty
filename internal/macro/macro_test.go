@@ -24,8 +24,8 @@ func (e *env) Send(_ context.Context, s string) error {
 	}
 	return nil
 }
-func (e *env) Output() string { return e.screen }
-func (e *env) Break() error   { e.log = append(e.log, "break"); return nil }
+func (e *env) Output() string              { return e.screen }
+func (e *env) Break(context.Context) error { e.log = append(e.log, "break"); return nil }
 func (e *env) Wait(_ context.Context, re *rx.Regexp, d time.Duration) ([]string, error) {
 	if re.Match("never") {
 		return nil, ErrTimeout

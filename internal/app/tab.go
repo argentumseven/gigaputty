@@ -984,7 +984,7 @@ func (a *App) InputAt(tab string, generation int, data string) error {
 	if life == nil {
 		return errNotConnected
 	}
-	return t.writeContext(life, data)
+	return t.writeContext(bindAttempt(life, t, life), data)
 }
 
 // InputAll types into several tabs at once.
@@ -1154,17 +1154,31 @@ func (a *App) PasteAt(tab string, generation int, text string, bracketed bool, p
 
 // SendBreak signals a break.
 func (a *App) SendBreak(tab string) error {
+	return a.SendBreakAt(tab, 0)
+}
+
+// SendBreakAt sends the signal only to the reviewed connection.
+func (a *App) SendBreakAt(tab string, generation int) error {
 	t, err := a.tab(tab)
 	if err != nil {
 		return err
 	}
-	return t.sendBreak()
+	return t.sendBreak(a.ctx, generation)
 }
 
-func (t *Tab) sendBreak() error {
+func (t *Tab) sendBreak(ctx context.Context, generation int) error {
 	t.mu.Lock()
+	expected, _ := ctx.Value(attemptKey{t}).(context.Context)
 	conn := t.conn
+	valid := !t.closed && t.state == "open" && t.life != nil && t.life.Err() == nil &&
+		(expected == nil || expected == t.life) && (generation == 0 || generation == t.gen)
 	t.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !valid {
+		return errNotConnected
+	}
 	if b, ok := conn.(transport.Breaker); ok {
 		return b.SendBreak()
 	}

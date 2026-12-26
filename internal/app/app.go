@@ -316,7 +316,7 @@ func (a *App) start(ctx context.Context, tab, kind, name string, fn func(ctx con
 			if life != nil {
 				ctx = bindAttempt(ctx, t, life)
 				detach = context.AfterFunc(life, cancel)
-				if life.Err() != nil {
+				if ctx.Value(attemptKey{t}) != life || life.Err() != nil {
 					cancel()
 				}
 			}

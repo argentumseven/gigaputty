@@ -101,7 +101,7 @@ export function ServersPane() {
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                       <span className="g" style={{ flex: 1 }}>{c.title}</span>
                       <Btn style={{ height: 23, padding: '0 8px' }} onClick={() => void copy(c.text).then(() => toast('Copied'))}>Copy</Btn>
-                      <Btn style={{ height: 23, padding: '0 8px' }} disabled={tab?.state !== 'open'} label={`Type it into ${tab?.session.name ?? 'the session'}`} onClick={() => (void attempt(api.Input(tab!.id, c.text)), termOf(tab!.id)?.term.focus())}>Type it</Btn>
+                      <Btn style={{ height: 23, padding: '0 8px' }} disabled={tab?.state !== 'open'} label={`Type it into ${tab?.session.name ?? 'the session'}`} onClick={() => (void attempt(api.InputAt(tab!.id, tab!.generation, c.text)), termOf(tab!.id)?.term.focus())}>Type it</Btn>
                     </div>
                     <code className="m" style={{ fontSize: 12, overflowWrap: 'anywhere' }}>{c.text}</code>
                   </div>

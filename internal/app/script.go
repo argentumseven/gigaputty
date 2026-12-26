@@ -163,7 +163,7 @@ func (s *scriptAPI) call(ctx context.Context, name string, raw []json.RawMessage
 	case "term.line":
 		return s.t.stream.Current(), nil
 	case "term.break":
-		return nil, s.t.sendBreak()
+		return nil, s.t.sendBreak(ctx, 0)
 	case "session.info":
 		i := s.t.info()
 		return map[string]any{"name": i.Session.Name, "host": i.Session.Host, "port": i.Session.Port, "protocol": i.Session.Protocol, "username": i.Session.Username,
@@ -391,10 +391,15 @@ func (a *App) SaveScript(path, text string) (string, error) {
 // RunScript starts a script in a tab. A relative path is looked up in the
 // script folder.
 func (a *App) RunScript(tab, path string, args []string) error {
-	return a.runScript(a.ctx, tab, path, args)
+	return a.RunScriptAt(tab, 0, path, args)
 }
 
-func (a *App) runScript(ctx context.Context, tab, path string, args []string) error {
+// RunScriptAt checks the intended connection before opening the script.
+func (a *App) RunScriptAt(tab string, generation int, path string, args []string) error {
+	return a.runScript(a.ctx, tab, generation, path, args)
+}
+
+func (a *App) runScript(ctx context.Context, tab string, generation int, path string, args []string) error {
 	t, err := a.tab(tab)
 	if err != nil {
 		return err
@@ -403,9 +408,9 @@ func (a *App) runScript(ctx context.Context, tab, path string, args []string) er
 		return err
 	}
 	t.mu.Lock()
-	life := t.life
+	life, gen, open := t.life, t.gen, !t.closed && t.state == "open"
 	t.mu.Unlock()
-	if life == nil || life.Err() != nil || ctx.Err() != nil {
+	if !open || generation != 0 && generation != gen || life == nil || life.Err() != nil || ctx.Err() != nil {
 		return errNotConnected
 	}
 	ctx = bindAttempt(ctx, t, life)
