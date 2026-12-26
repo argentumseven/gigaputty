@@ -166,7 +166,8 @@ func (p *person) below(caption string) {
 }
 
 func (p *person) write(s string) {
-	p.router.Queue(key.EditEvent{Range: key.Range{Start: -1, End: -1}, Text: s})
+	at := p.router.EditorState().Selection.Range // what is selected is replaced
+	p.router.Queue(key.EditEvent{Range: key.Range{Start: min(at.Start, at.End), End: max(at.Start, at.End)}, Text: s})
 	p.look()
 }
 

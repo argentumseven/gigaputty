@@ -22,11 +22,11 @@ var serverKinds = []struct {
 	kind, name, about string
 	port              int
 }{
-	{serve.TFTP, "TFTP", "What most switches and routers speak. No password.", 69},
-	{serve.FTP, "FTP", "Faster for large images.", 21},
+	{serve.TFTP, "TFTP", "For most switches and routers. Not encrypted.", 69},
+	{serve.FTP, "FTP", "Faster for large images. Not encrypted.", 21},
 	{serve.SCP, "SCP and SFTP", "Encrypted. No shell, only files.", 22},
-	{serve.HTTP, "HTTP", "For curl, browsers and newer systems.", 8080},
-	{serve.Syslog, "Syslog", "Shows log messages that devices send here.", 514},
+	{serve.HTTP, "HTTP", "For curl, browsers and newer systems. Not encrypted.", 8080},
+	{serve.Syslog, "Syslog", "Shows logs that devices send. Not encrypted.", 514},
 }
 
 type serversPane struct {
@@ -218,6 +218,9 @@ func (s *serversPane) options(f *form, kind string) {
 		f.row(flex(1, 120, func(f *form) {
 			f.text(firstIf(kind == serve.SCP, "User", "User, empty for anyone"), &o.User, start)
 		}), flex(1, 120, func(f *form) { f.text("Password", &o.Password, start) }))
+		if kind != serve.SCP && o.User != "" {
+			f.warns("Files and password can be read on their way. Do not use a password that you need elsewhere. SCP and SFTP are encrypted.")
+		}
 	}
 	if kind != serve.Syslog {
 		f.toggle("Accept files from devices", &o.Write)
@@ -241,7 +244,7 @@ func serverName(kind string) string {
 }
 
 func (s *serversPane) details(f *form, u *UI, t *tab, r *app.ServerStatus) {
-	if r.Dir != "" {
+	if r.Dir != "" && r.Kind != serve.Syslog {
 		f.codeIn(f.sub, filepath.Clean(r.Dir))
 	}
 	if r.User != "" {
@@ -327,8 +330,9 @@ func eventText(e serve.Event) string {
 	if e.Size > 0 {
 		l = append(l, size(e.Size))
 	}
+	text := strings.Join(l, " ")
 	if e.Error != "" {
-		l = append(l, e.Error)
+		text = strings.TrimPrefix(text+", "+e.Error, ", ")
 	}
-	return strings.Join(l, " ")
+	return text
 }

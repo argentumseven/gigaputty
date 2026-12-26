@@ -43,7 +43,7 @@ type Listing struct {
 func listing(p, parent string, infos []os.FileInfo) Listing {
 	l := Listing{Path: p, Parent: parent, Entries: []Entry{}}
 	for _, i := range infos {
-		l.Entries = append(l.Entries, Entry{Name: i.Name(), Dir: i.IsDir(), Link: i.Mode()&os.ModeSymlink != 0, Size: i.Size(), Time: i.ModTime().UnixMilli(), Mode: i.Mode().String()})
+		l.Entries = append(l.Entries, Entry{Name: i.Name(), Dir: i.IsDir(), Link: i.Mode()&os.ModeSymlink != 0, Size: i.Size(), Time: i.ModTime().UnixMilli(), Mode: modeText(i.Mode())})
 	}
 	slices.SortFunc(l.Entries, func(a, b Entry) int {
 		if a.Dir != b.Dir {
@@ -267,6 +267,33 @@ func (a *App) ChmodRemote(tab, p, octal string) error {
 		return errors.New("permissions are three or four digits from 0 to 7")
 	}
 	return f.chmod(p, os.FileMode(m&0o777)|os.FileMode(m&0o1000)<<11|os.FileMode(m&0o6000)<<12)
+}
+
+// modeText writes permissions as ls does, for example -rwsr-xr-x.
+func modeText(m os.FileMode) string {
+	b := []byte(m.Perm().String())
+	for _, k := range []struct {
+		bit  os.FileMode
+		sign byte
+	}{{os.ModeDir, 'd'}, {os.ModeSymlink, 'l'}, {os.ModeNamedPipe, 'p'}, {os.ModeSocket, 's'}, {os.ModeDevice, 'b'}, {os.ModeCharDevice, 'c'}} {
+		if m&k.bit != 0 {
+			b[0] = k.sign
+		}
+	}
+	for _, k := range []struct {
+		bit os.FileMode
+		at  int
+		on  string // without and with the right to run
+	}{{os.ModeSetuid, 3, "Ss"}, {os.ModeSetgid, 6, "Ss"}, {os.ModeSticky, 9, "Tt"}} {
+		if m&k.bit != 0 {
+			sign := k.on[0]
+			if b[k.at] == 'x' {
+				sign = k.on[1]
+			}
+			b[k.at] = sign
+		}
+	}
+	return string(b)
 }
 
 // DeleteRemote deletes files and folders with everything in them.

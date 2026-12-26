@@ -13,7 +13,7 @@ const windows = /^Win/.test(navigator.platform);
 
 const kinds: [string, string, string, number][] = [
   ['tftp', 'TFTP', 'What most switches and routers speak. No password.', 69],
-  ['ftp', 'FTP', 'Faster for large images.', 21],
+  ['ftp', 'FTP', 'Faster for large images. Not encrypted.', 21],
   ['scp', 'SCP and SFTP', 'Encrypted. No shell, only files.', 22],
   ['http', 'HTTP', 'For curl, browsers and newer systems.', 8080],
   ['syslog', 'Syslog', 'Shows log messages that devices send here.', 514],

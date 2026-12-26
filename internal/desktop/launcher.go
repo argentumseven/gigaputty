@@ -213,10 +213,47 @@ func (f *form) launch(l *launcher, where func() string) {
 		}
 		f.gap = 0
 		f.space(firstInt(len(words) == 0, 8, 12))
+		// Name, folder and address stand below each other.
+		type line struct{ name, folder, address string }
+		lines := make([]line, len(rows))
+		room, nameW, folderW, addressW := f.w-24, 0, 0, 0
+		for i, r := range rows {
+			if r.addr {
+				continue
+			}
+			x := line{first(r.s.Name, r.s.Host), r.s.Folder, summary(r.s)}
+			if r.s.ID == "" {
+				x = line{called(r.s), "", "not saved"}
+			}
+			lines[i] = x
+			nameW = max(nameW, f.textW(x.name)+3)
+			w, _ := f.measure(x.folder, 12, false, 0)
+			folderW = max(folderW, min(w+3, 140))
+			w, _ = f.measure(x.address, 12, false, 0)
+			addressW = max(addressW, w+3)
+			if r.s.Criticality > 0 {
+				room = min(room, f.w-24-52)
+			}
+		}
+		const gap = 18
+		if folderW > 0 && min(nameW, room/3)+folderW+min(addressW, 90)+2*gap > room {
+			folderW = 0
+		}
+		nameW = min(nameW, max(room/3, room-addressW-gap-firstInt(folderW > 0, folderW+gap, 0)))
+		at1 := nameW + gap
+		at2 := at1 + firstInt(folderW > 0, folderW+gap, 0)
+		if room-at2 < min(addressW, 70) { // the place says little when it is cut
+			nameW, folderW, at2 = room, 0, room
+		}
 		for i, r := range rows {
 			y := f.next(30)
 			id := f.id("row")
-			if f.hit(id, f.x-6, y, f.w+12, 30, "", func() { open(r.s) }) && i != at {
+			x := lines[i]
+			tip := ""
+			if f.textW(x.name) > nameW {
+				tip = x.name
+			}
+			if f.hit(id, f.x-6, y, f.w+12, 30, tip, func() { open(r.s) }) && i != at {
 				f.canvas.box(f.x-6, y, f.w+12, 30, min(f.radius, 6), f.hover)
 			}
 			if i == at {
@@ -227,25 +264,13 @@ func (f *form) launch(l *launcher, where func() string) {
 				f.canvas.text(f.x+24, y, f.w-24, 30, f.fg, "Connect to "+strings.TrimSpace(l.text)+" with "+protocolName(r.s.Protocol))
 				continue
 			}
-			name, note := first(r.s.Name, r.s.Host), "not saved"
-			if r.s.ID == "" {
-				name = called(r.s)
-			} else {
-				note = strings.TrimSpace(r.s.Folder + "   " + summary(r.s))
-			}
 			f.led(f.x+8, y+15, u.openTab(r.s))
-			right := f.x + f.w
 			if r.s.Criticality > 0 {
-				right -= f.level(right, y, 30, r.s.Criticality) + 12
+				f.level(f.x+f.w, y, 30, r.s.Criticality)
 			}
-			room := right - f.x - 24
-			nw := min(f.textW(name)+3, room*2/3)
-			if rest := room - 12 - nw; rest >= 70 || rest >= f.textW(note) {
-				f.small(f.x+36+nw, y, rest, 30, f.sub, note)
-			} else {
-				nw = room // the place says little when it is cut
-			}
-			f.canvas.text(f.x+24, y, nw, 30, f.fg, name)
+			f.canvas.text(f.x+24, y, nameW, 30, f.fg, x.name)
+			f.small(f.x+24+at1, y, folderW, 30, f.sub, x.folder)
+			f.small(f.x+24+at2, y, room-at2, 30, f.sub, x.address)
 		}
 		f.gap = 14
 	} else if !serial && len(words) > 0 {

@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"path"
 	"slices"
@@ -259,6 +260,9 @@ func fileMode(text string) int {
 		if c != '-' && c != 'S' && c != 'T' {
 			n |= 1 << (8 - i)
 		}
+		if strings.ContainsRune("sStT", c) {
+			n |= 0o1000 << (2 - i/3)
+		}
 	}
 	return n
 }
@@ -267,7 +271,7 @@ func (s *filesState) permissions(e app.Entry) {
 	u := s.ui
 	at := s.join(&s.there, e.Name)
 	mode := fileMode(e.Mode)
-	text := strconv.FormatInt(int64(mode), 8)
+	text := fmt.Sprintf("%03o", mode)
 	d := u.show("Permissions of " + e.Name)
 	d.width = 440
 	d.body = func(f *form) {
@@ -287,12 +291,24 @@ func (s *filesState) permissions(e app.Entry) {
 				bit := 1 << (8 - r*3 - i)
 				f.check(f.id("bit"), f.x+first+i*step+7, y+5, mode&bit != 0, func() {
 					mode ^= bit
-					text = strconv.FormatInt(int64(mode), 8)
+					text = fmt.Sprintf("%03o", mode)
 				})
 			}
 		}
 		f.gap = 14
 		f.row(fix(120, func(f *form) { f.text("As a number", &text, opt{mono: true, focus: true}) }))
+		var more []string
+		for _, k := range []struct {
+			bit          int
+			file, folder string
+		}{{0o4000, "runs as its owner", ""}, {0o2000, "runs as its group", "new files get its group"}, {0o1000, "", "only owners delete in it"}} {
+			if s := firstIf(e.Dir, k.folder, k.file); mode&k.bit != 0 && s != "" {
+				more = append(more, s)
+			}
+		}
+		if len(more) > 0 {
+			f.note("The first digit: " + strings.Join(more, ", ") + ".")
+		}
 	}
 	d.ok("Set them", func() error {
 		n, err := strconv.ParseInt(strings.TrimSpace(text), 8, 32)

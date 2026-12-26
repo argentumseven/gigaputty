@@ -146,3 +146,18 @@ func TestDeviceCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestModeText(t *testing.T) {
+	for m, want := range map[os.FileMode]string{
+		0o644:                                     "-rw-r--r--",
+		os.ModeDir | os.ModeSticky | 0o777:        "drwxrwxrwt",
+		os.ModeSetuid | 0o755:                     "-rwsr-xr-x",
+		os.ModeSetgid | os.ModeDir | 0o760:        "drwxrwS---",
+		os.ModeSymlink | 0o777:                    "lrwxrwxrwx",
+		os.ModeDevice | os.ModeCharDevice | 0o620: "crw--w----",
+	} {
+		if got := modeText(m); got != want {
+			t.Errorf("%s, not %s", got, want)
+		}
+	}
+}
