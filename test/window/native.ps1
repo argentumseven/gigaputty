@@ -30,6 +30,12 @@ using System.Runtime.InteropServices;
 public static class GigaPuTTYWindow {
     [DllImport("user32.dll", EntryPoint="GetClassLongPtrW")]
     public static extern IntPtr GetClassLongPtr(IntPtr hwnd, int index);
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hwnd, int how);
+    [DllImport("user32.dll")]
+    public static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll", EntryPoint="PostMessageW")]
+    public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
 }
 '@
 $keyboard = New-Object -ComObject WScript.Shell
@@ -58,6 +64,26 @@ try {
     $children = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.Id)"
     if (-not ($children.Name -match '^(cmd|powershell|pwsh|bash|wsl)\.exe$')) { throw 'A local shell did not start' }
     if ($children.Name -match 'webview|chrome') { throw 'Unexpected browser child process' }
+    # With a shell open, the same window asks. Esc keeps it, and the shell too.
+    $window = $process.MainWindowHandle
+    $keyboard.SendKeys('%{F4}')
+    Start-Sleep -Seconds 2
+    $process.Refresh()
+    if ($process.HasExited) { throw 'It closed with a shell open' }
+    if ($process.MainWindowHandle -ne $window) { throw 'The window went away to ask' }
+    # The same from the taskbar while it is minimized: it comes back to ask.
+    $keyboard.SendKeys('{ESC}')
+    [GigaPuTTYWindow]::ShowWindow($window, 6) | Out-Null
+    Start-Sleep -Seconds 1
+    if (-not [GigaPuTTYWindow]::IsIconic($window)) { throw 'The window was not minimized' }
+    [GigaPuTTYWindow]::PostMessage($window, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    Start-Sleep -Seconds 2
+    $process.Refresh()
+    if ($process.HasExited) { throw 'It closed with a shell open while minimized' }
+    if ([GigaPuTTYWindow]::IsIconic($window)) { throw 'Nobody can see the question' }
+    if (-not $keyboard.AppActivate($process.Id)) { throw 'Window failed to activate again' }
+    $keyboard.SendKeys('{ESC}')
+    Start-Sleep -Seconds 1
     $keyboard.SendKeys('exit{ENTER}')
     Start-Sleep -Seconds 3
     $keyboard.SendKeys('%{F4}')

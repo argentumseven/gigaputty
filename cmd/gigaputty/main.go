@@ -125,6 +125,14 @@ func run(dir string) error {
 				syncCaption()
 			case app.ConfigEvent:
 				size.Maximized = e.Config.Mode == app.Maximized
+			case *app.ClosingEvent:
+				// The window stays while it asks. It can be closed from the bar of
+				// the system while it is minimized, and nobody would see the question.
+				if !closing && !ui.CanClose() {
+					e.Abort()
+					ui.AskQuit()
+					w.Perform(system.ActionRaise)
+				}
 			case app.FrameEvent:
 				gtx := app.NewContext(&ops, e)
 				if !size.Maximized && e.Size.X > 0 && e.Size.Y > 0 {
@@ -146,8 +154,8 @@ func run(dir string) error {
 				break window
 			}
 		}
-		// The platform close button destroys the native surface. Retain the
-		// live sessions while confirming, even on window managers without a veto.
+		// A window that is taken away without being asked does not end what is
+		// open. Another one takes its place, with the question.
 		if closing || ui.CanClose() {
 			backend.SaveWindowFrame(a, size)
 			return nil

@@ -54,6 +54,15 @@ PY
   xdotool type --delay 30 "echo $1 > '$tmp/marker'"
   xdotool key Return
   timeout 10 sh -c 'until grep -qx "$1" marker 2>/dev/null; do sleep .1; done' sh "$1"
+  # With a shell open, the same window asks. Esc keeps it, and the shell too.
+  xdotool key --clearmodifiers alt+F4
+  sleep 1
+  test "$(xdotool search --onlyvisible --name '^GigaPuTTY$')" = "$wid"
+  xdotool key Escape
+  sleep 1
+  xdotool type --delay 30 "echo still $1 > '$tmp/marker'"
+  xdotool key Return
+  timeout 10 sh -c 'until grep -qx "still $1" marker 2>/dev/null; do sleep .1; done' sh "$1"
   xdotool type --delay 30 'exit'
   xdotool key Return
   sleep 1
