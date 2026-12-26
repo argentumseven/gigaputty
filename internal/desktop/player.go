@@ -51,7 +51,7 @@ func (u *UI) play(path string) {
 		d.body = p.draw
 		p.t.keysTo = d
 		d.keys = func(c canvas) {
-			keysOnly(c, d, func(e key.Event) {
+			keysOf(c, d, func(e key.Event) {
 				switch e.Name {
 				case "C":
 					if e.Modifiers.Contain(key.ModShortcut) && p.t.selected {

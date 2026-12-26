@@ -185,6 +185,25 @@ func (p *person) key(name key.Name, mods key.Modifiers) {
 	p.look()
 }
 
+// tab presses Tab. The window moves the keyboard when nothing takes the key.
+func (p *person) tab() {
+	p.router.Queue(input.SystemEvent{Event: key.Event{Name: key.NameTab, State: key.Press}})
+	if _, taken := p.router.WakeupTime(); !taken {
+		p.router.MoveFocus(key.FocusForward)
+	}
+	p.look()
+}
+
+// focused is the label-free name of the part that has the keyboard.
+func (p *person) focused() string {
+	for id, b := range p.buttons {
+		if b.focus && b.frame == p.UI.frame && p.router.Source().Focused(b) {
+			return id
+		}
+	}
+	return ""
+}
+
 // fill replaces what is in the field under a caption.
 func (p *person) fill(caption, value string) {
 	p.t.Helper()

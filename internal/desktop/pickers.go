@@ -360,10 +360,16 @@ func firstInk(ok bool, a, b ink) ink {
 	return b
 }
 
-// keysOnly reads key presses for something that has the keyboard.
+// keysOnly reads key presses for something that has the keyboard, also Tab.
 func keysOnly(c canvas, tag event.Tag, fn func(key.Event)) {
+	keysOf(c, tag, fn, key.Filter{Focus: tag, Name: key.NameTab, Optional: mods})
+}
+
+// keysOf leaves Tab, unless a filter asks for it: it goes to the next control.
+func keysOf(c canvas, tag event.Tag, fn func(key.Event), more ...event.Filter) {
+	filters := append(more, key.FocusFilter{Target: tag}, key.Filter{Focus: tag, Optional: mods})
 	for {
-		e, ok := c.gtx.Event(key.FocusFilter{Target: tag}, key.Filter{Focus: tag, Name: key.NameTab, Optional: mods}, key.Filter{Focus: tag, Optional: mods})
+		e, ok := c.gtx.Event(filters...)
 		if !ok {
 			return
 		}

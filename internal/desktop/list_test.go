@@ -262,6 +262,47 @@ func TestKeyboardAfterSignIn(t *testing.T) {
 	}
 }
 
+// Windows without a field can be used from the keyboard too.
+func TestTabToButtons(t *testing.T) {
+	p := sit(t)
+	done := 0
+	order := func(want ...string) {
+		t.Helper()
+		p.look()
+		for i, w := range want {
+			for p.tab(); p.focused() == ""; p.tab() {
+			}
+			if at := p.focused(); !strings.Contains(at, ":"+w+".") {
+				t.Fatalf("%d. Tab leads to %s, not to %s", i+1, at, w)
+			}
+		}
+	}
+	p.confirm("Delete it?", "It cannot be undone.", "Delete", func() { done++ })
+	order("Cancel", "Delete")
+	p.key(key.NameReturn, 0)
+	if p.look(); done != 1 || p.top() != nil {
+		t.Fatal("Enter does not press the button")
+	}
+	// Tab and Enter that were meant for a terminal do not agree to anything.
+	for _, safe := range []bool{false, true} {
+		d := p.show("First connection")
+		d.askID, d.no, d.safe = "x", "Do not connect", safe
+		d.foot = []btn{{name: "Just this once", fn: func() { done++ }}}
+		d.body = func(f *form) { f.plain("Compare the fingerprint.") }
+		d.ok("Trust and connect", func() error { done++; return nil })
+		p.look()
+		p.key(key.NameReturn, 0)
+		if p.top() != d {
+			t.Fatal("Enter answers a question that came by itself")
+		}
+		order("Do not connect")
+		p.key(key.NameReturn, 0)
+		if p.look(); done != 1 || p.top() != nil {
+			t.Fatal("Tab and Enter agree to a question")
+		}
+	}
+}
+
 // Signs that are next to each other stay as they are in code.
 func TestNoLigatures(t *testing.T) {
 	loadArtwork()

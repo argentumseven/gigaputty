@@ -281,7 +281,7 @@ func (c canvas) dialog(d *dialog) {
 		// Enter is the answer when no field has the keyboard. Questions that come
 		// by themselves are left out: a key that was meant for a terminal must not
 		// answer them.
-		keysOnly(c, d, func(e key.Event) {
+		keysOf(c, d, func(e key.Event) {
 			if (e.Name == key.NameReturn || e.Name == key.NameEnter) && d.askID == "" {
 				c.later(func() {
 					switch {
@@ -436,12 +436,24 @@ func (c canvas) footer1(d *dialog, x, y, w int) {
 		c.hit(d.k.id+".says", x, y, room, 30, more, nil)
 		c.small(x, y, room, 30, c.sub, text)
 	}
-	at = x + w
-	for i := len(list) - 1; i >= 0; i-- {
-		bw := max(f.widthOf(list[i]), 66)
-		at -= bw
-		f.press(list[i], at, y, bw, 30)
-		at -= 8
+	at = x + w + 8
+	places := make([]int, len(list))
+	for i, b := range slices.Backward(list) {
+		at -= max(f.widthOf(b), 66) + 8
+		places[i] = at
+	}
+	draw := func(i int) { f.press(list[i], places[i], y, max(f.widthOf(list[i]), 66), 30) }
+	// Tab goes in this order. The harmless button is first: whoever types Tab and
+	// Enter in a terminal when a question comes must not agree to it.
+	first := 0
+	if d.safe {
+		first = len(list) - 1
+	}
+	draw(first)
+	for i := range list {
+		if i != first {
+			draw(i)
+		}
 	}
 }
 
