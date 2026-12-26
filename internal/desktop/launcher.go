@@ -381,31 +381,46 @@ type found struct {
 	sends                  bool   // something to a device
 }
 
-// points rates how well something fits a query, -1 when it does not. Every word
-// has to occur as it was typed: with Enter the first one is run, and that can
-// send something to a device.
+// fillers may be in a question without being in the answer.
+var fillers = strings.Fields("a an and change do for from how i in is my of on or the to with")
+
+// rate tells how well something fits a query, -1 when it does not. What sends
+// something to a device has to have every word as it was typed: with Enter the
+// first one is run.
 func (r *found) rate(query string) int {
 	name, note := strings.ToLower(r.name), strings.ToLower(r.note)
-	total, named := 0, true
-	for _, w := range strings.Fields(strings.ToLower(query)) {
+	// rate one word, and tell whether the name has it
+	one := func(w string) (int, bool) {
 		start := func(t string, i int) bool { return i == 0 || !isWord(t[i-1]) }
 		if i := strings.Index(name, w); i >= 0 {
-			total += firstInt(start(name, i), 300, 200) - min(i, 40)
-			continue
+			return firstInt(start(name, i), 300, 200) - min(i, 40), true
 		}
 		if bare := lettersOf(w); bare != "" && strings.Contains(lettersOf(name), bare) { // sw01 is sw-01
-			total += 150
-			continue
+			return 150, true
 		}
-		named = false
 		switch i, k := strings.Index(note, w), strings.Index(r.words, w); {
 		case k >= 0 && start(r.words, k):
-			total += 100
+			return 100, false
 		case i >= 0:
-			total += firstInt(start(note, i), 40, 20)
-		default:
+			return firstInt(start(note, i), 40, 20), false
+		}
+		return -1, false
+	}
+	total, named := 0, true
+	words := strings.Fields(strings.ToLower(query))
+	for _, w := range words {
+		points, in := one(w)
+		if points < 0 && !r.sends && len(words) > 1 && slices.Contains(fillers, w) {
+			continue
+		}
+		if points < 0 && !r.sends && len(w) > 3 && strings.HasSuffix(w, "s") { // vaults is vault
+			points, in = one(strings.TrimSuffix(w, "s"))
+		}
+		if points < 0 {
 			return -1
 		}
+		total += points
+		named = named && in
 	}
 	if r.sends && !named {
 		return 0

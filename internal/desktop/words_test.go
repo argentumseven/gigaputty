@@ -37,6 +37,7 @@ func TestPaletteWords(t *testing.T) {
 		"split": "Split to the right", "pane": "Split to the right", "maximize": "Fill the workspace", "full screen": "Fill the workspace", "fullscreen": "Fill the workspace",
 		"new tab": "New tab in this tile", "serial": "Quick connect", "com port": "Quick connect", "console": "Quick connect", "telnet": "Quick connect", "ssh": "Quick connect",
 		"powershell": "New local shell", "cmd": "New local shell", "bash": "New local shell", "import": "Import sessions", "putty": "Import sessions",
+		"passwords and vault": "Passwords", "vaults": "Passwords", "script libraries": "Python and its libraries", "pip packages": "Python and its libraries", "how do i change the font size": "Terminal", "fonts": "Terminal", "certificates": "Certificates",
 		"python": "Scripts", "javascript": "Scripts", "ansible": "Automation", "terraform": "Automation", "awx": "Automation",
 		"shell history": "Command history", "history": "Command history", "help": "Connection and privacy guide", "manual": "Connection and privacy guide",
 		"exit": "Close GigaPuTTY", "quit": "Close GigaPuTTY", "close": "Close the tab", "preferences": "Settings", "options": "Settings",

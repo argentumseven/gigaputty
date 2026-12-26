@@ -136,6 +136,7 @@ func init() {
 		command{id: "tunnels", name: "Reach something behind this host…", icon: "tunnel", when: func(u *UI, t *tab) bool { return online(u, t) && t.info.Session.Protocol == "ssh" }, run: func(u *UI, t *tab) { u.tunnels(t) }},
 		command{id: "servers", name: "Servers on this computer", icon: "server", on: showing("servers"), when: tool("servers"), run: toggle("servers")},
 		command{id: "scripts", name: "Scripts…", icon: "script", when: tool("scripts"), run: func(u *UI, _ *tab) { u.scripts("") }},
+		command{id: "libraries", name: "Python and its libraries…", icon: "script", when: tool("scripts"), run: func(u *UI, _ *tab) { u.libraries() }},
 		command{id: "automation", name: "Automation…", icon: "link", when: tool("automation"), run: func(u *UI, _ *tab) { u.automation("") }},
 		command{id: "play", name: "Play a recorded session…", run: func(u *UI, _ *tab) {
 			u.picker("Play a recorded session", "", false, false, false, func(p []string) {
@@ -171,7 +172,7 @@ var otherWords = map[string]string{
 	"open": "private quick connect address serial telnet console com port ssh rlogin", "broadcast": "send to all sessions multi exec cluster synchronize broadcast several multiple devices chat group", "break": "rommon password recovery ctrl+break", "log": "capture record session log", "log-start": "capture record", "find": "search grep",
 	"config": "backup running-config save", "compare": "diff", "record": "macro", "buttons": "macro toolbar", "rules": "keyword regex colors syntax", "highlighting": "keyword regex colors syntax",
 	"appearance": "theme color palette skin", "mode": "dark light theme", "import": "putty openssh csv registry xml ini", "export": "csv backup", "exchange": "import export move", "clear": "cls clear screen scrollback",
-	"history": "commands typed shell history", "quiet": "notify silence done alert", "play": "replay recording asciinema", "settings": "preferences options about version", "guide": "help manual documentation", "scripts": "python javascript", "automation": "ansible terraform netbox aws proxmox api awx vault",
+	"history": "commands typed shell history", "quiet": "notify silence done alert", "play": "replay recording asciinema", "settings": "preferences options about version", "guide": "help manual documentation", "scripts": "python javascript js", "libraries": "script scripts library packages modules pip wheel whl install python version", "automation": "ansible terraform netbox aws proxmox api awx vault",
 	"bigger": "zoom in font size", "smaller": "zoom out font size", "fill": "maximize zoom restore full screen fullscreen", "sidebar": "hosts tree", "split-right": "vertical tile pane", "split-below": "horizontal tile pane", "purge": "delete history forget", "vault-lock": "passwords",
 	"duplicate": "duplicate clone copy session tab", "connect": "reconnect retry", "local-shell": "powershell cmd bash zsh terminal wsl prompt", "connection": "cipher kex algorithms encryption host key tls version info", "quit": "exit quit", "disconnect": "hang up logout end",
 	"paste": "clipboard insert", "new-session": "add device host", "new-space": "window", "keep": "snapshot compare", "copy-all": "export screen", "bar": "toolbar macros", "layout": "panes toolbar window", "reset": "garbled fix",
@@ -180,7 +181,7 @@ var otherWords = map[string]string{
 // settingsWords are the pages of the settings, with what else they are found by.
 var settingsWords = map[string]string{
 	"Terminal": "font size cursor bell scrollback lines encoding charset backspace utf-8 colors size emulation", "Layout and tools": "panes toolbar hide preset restore tabs start window font motion", "Mouse and paste": "right click copy select middle clipboard", "Connections": "timeout keepalive ciphers algorithms legacy protocol ssh idle proxy jump host kex cipher",
-	"Shortcuts": "keyboard keys hotkeys keymap", "Logs": "logging folder timestamps", "Storage": "disk clean space retention", "Passwords": "vault credential passphrase keyring master password saved", "Logins": "credentials user accounts", "SSH keys": "private public key generate ed25519 rsa agent ssh-keygen yubikey fido security key",
+	"Shortcuts": "keyboard keys hotkeys keymap", "Logs": "logging folder timestamps", "Storage": "disk clean space retention", "Passwords": "unlock lock protect vault credential passphrase keyring master password saved", "Logins": "credentials user accounts", "SSH keys": "private public key generate ed25519 rsa agent ssh-keygen yubikey fido security key",
 	"Known hosts": "host keys fingerprints", "Certificates": "x.509 ca authority smart card piv cac", "Triggers": "automatic alert expect wait", "Snippets": "text templates",
 }
 
