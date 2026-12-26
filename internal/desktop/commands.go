@@ -159,7 +159,7 @@ func init() {
 		command{id: "guide", name: "Connection and privacy guide…", icon: "help", run: func(u *UI, _ *tab) { u.settings("Quick guide") }},
 		command{id: "settings", name: "Settings…", icon: "gear", keys: "Ctrl+,", run: func(u *UI, _ *tab) { u.settings("") }},
 		command{id: "vault-lock", name: "Lock the vault", icon: "lock", when: func(u *UI, _ *tab) bool { return u.state.Vault.Mode == "passphrase" && !u.state.Vault.Locked }, run: func(u *UI, _ *tab) { u.problem(u.a.VaultLock()) }},
-		command{id: "quit", name: "Close GigaPuTTY", icon: "x", run: func(u *UI, _ *tab) { u.AskQuit() }},
+		command{id: "quit", name: "Close GigaPuTTY", icon: "x", keys: "Alt+F4", run: func(u *UI, _ *tab) { u.AskQuit() }},
 	)
 	for i := range commands {
 		commandByID[commands[i].id] = &commands[i]
@@ -239,6 +239,9 @@ func (u *UI) item(id string, name ...string) entry {
 // On a Mac, Option types characters, so Command takes the place of Alt.
 // Command+Q quits there and stays free.
 func here(k string) string {
+	if runtime.GOOS == "darwin" && k == "Alt+F4" {
+		return ""
+	}
 	if runtime.GOOS == "darwin" && strings.HasPrefix(k, "Alt+") && k != "Alt+Q" {
 		return "Cmd+" + k[4:]
 	}

@@ -198,7 +198,7 @@ func TestLayoutPreferences(t *testing.T) {
 	if err := u.a.SetUIState("window", initial); err != nil {
 		t.Fatal(err)
 	}
-	view := New(func() {})
+	view := New(func() {}, testCache())
 	view.Attach(u.a)
 	defer view.Stop()
 	if view.preset != "admin" || !view.hideBar || view.showTool("servers") || !view.collapsed["Rack A"] || view.look != "graphite" {
@@ -283,7 +283,7 @@ func TestExistingCustomTheme(t *testing.T) {
 	if err := u.a.SetUIState("window", raw); err != nil {
 		t.Fatal(err)
 	}
-	view := New(func() {})
+	view := New(func() {}, testCache())
 	view.Attach(u.a)
 	defer view.Stop()
 	if got := view.Caption(); got.Text != rgb(0x3399cc) || got.Background != rgb(0x173049) || !got.Dark {

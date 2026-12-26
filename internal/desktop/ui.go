@@ -173,11 +173,12 @@ type job struct {
 	Submitted                                       int
 }
 
-func New(wake func()) *UI {
+// New makes a window. What it can make again at any time is kept in cache.
+func New(wake func(), cache string) *UI {
 	t := material.NewTheme()
 	u := &UI{theme: t, wake: wake, done: make(chan struct{}), buttons: map[string]*hit{}, look: "faceplate", sideWidth: 214, paneWidth: 300, barLines: 1, collapsed: map[string]bool{},
 		tabs: map[string]*tab{}, spaces: []*space{{name: "Workspace 1"}}, jobs: map[string]job{}, jobSince: map[string]time.Time{}, answers: map[string]app.Answered{}, panes: map[string]*paneState{}, sizes: map[sizeOf]image.Point{}, barPage: map[string]int{}, barDrag: -1}
-	u.loadFonts()
+	u.loadFonts(cache)
 	u.start = newLauncher()
 	u.tree.k = newKeep()
 	return u
@@ -303,7 +304,7 @@ func (u *UI) ends() []string {
 	if runs > 0 {
 		out = append(out, plural(runs, "A run on this computer is not finished and is", "runs on this computer are not finished and are")+" cut off.")
 	}
-	if n := len(u.a.Servers().Running); n > 0 {
+	if n := app.ServerCount(u.a); n > 0 {
 		out = append(out, plural(n, "One server on this computer is running and ends", "servers on this computer are running and end")+" too.")
 	}
 	if n := app.OpenCount(u.a); n > 0 {

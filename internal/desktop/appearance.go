@@ -11,7 +11,6 @@ import (
 	"log"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -516,16 +515,13 @@ func near(a, b float32) bool { return a-b < .02 && b-a < .02 }
 
 // loadFonts gives the window its fonts. Looking through the installed ones
 // takes a while the first time, when there are many. The window does not wait
-// for that, and they are used as soon as they are known.
-func (u *UI) loadFonts() {
+// for that, and they are used as soon as they are known. dir keeps the list of
+// them.
+func (u *UI) loadFonts(dir string) {
 	loadArtwork()
 	all := make(chan *text.Shaper, 1)
 	go func() {
-		dir, err := os.UserCacheDir()
-		if err == nil {
-			dir = filepath.Join(dir, "gigaputty")
-			err = os.MkdirAll(dir, 0o700)
-		}
+		err := os.MkdirAll(dir, 0o700)
 		// This fills the index that every shaper uses from then on. It is never
 		// read from a folder that others can write to.
 		if err == nil {

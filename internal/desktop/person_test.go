@@ -2,6 +2,8 @@ package desktop
 
 import (
 	"image"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +35,7 @@ type person struct {
 
 func window(t testing.TB) *UI {
 	t.Helper()
-	u := New(func() {})
+	u := New(func() {}, testCache())
 	a, err := app.New(u, app.Options{Dir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -183,6 +185,12 @@ func (p *person) types(s string) {
 func (p *person) key(name key.Name, mods key.Modifiers) {
 	p.router.Queue(key.Event{Name: name, Modifiers: mods, State: key.Press}, key.Event{Name: name, Modifiers: mods, State: key.Release})
 	p.look()
+}
+
+// testCache is the same for all tests, because looking for fonts takes a while.
+func testCache() string {
+	dir, _ := os.UserCacheDir()
+	return filepath.Join(dir, "gigaputty-test")
 }
 
 // tab presses Tab. The window moves the keyboard when nothing takes the key.

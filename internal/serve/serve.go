@@ -361,6 +361,7 @@ type Address struct {
 // Addresses lists the addresses devices could reach this computer at. The one
 // that the system would use for a way out of its own networks comes first.
 func Addresses() []Address {
+	usual, ways := wayOut(), map[Address]bool{}
 	var out []Address
 	adapters, _ := net.Interfaces()
 	for _, i := range adapters {
@@ -370,34 +371,23 @@ func Addresses() []Address {
 		list, _ := i.Addrs()
 		for _, a := range list {
 			if n, ok := a.(*net.IPNet); ok && !n.IP.IsLoopback() && !n.IP.IsLinkLocalUnicast() {
-				out = append(out, Address{n.IP.String(), i.Name})
+				a := Address{n.IP.String(), i.Name}
+				ways[a] = i.Index == usual
+				out = append(out, a)
 			}
 		}
 	}
-	usual := wayOut()
 	rank := func(a Address) int {
 		switch {
-		case a.IP == usual:
+		case strings.Contains(a.IP, ":"):
+			return 2
+		case ways[a]:
 			return 0
-		case !strings.Contains(a.IP, ":"):
-			return 1
 		}
-		return 2
+		return 1
 	}
 	slices.SortStableFunc(out, func(a, b Address) int {
 		return cmp.Or(rank(a)-rank(b), strings.Compare(a.Name, b.Name), strings.Compare(a.IP, b.IP))
 	})
 	return out
-}
-
-// wayOut asks the routing table of the system. For UDP this sends nothing, and
-// the address is one that is reserved for documentation.
-func wayOut() string {
-	c, err := net.Dial("udp4", "198.51.100.1:9")
-	if err != nil {
-		return "" // no way out, as on a network of its own
-	}
-	defer c.Close()
-	host, _, _ := net.SplitHostPort(c.LocalAddr().String())
-	return host
 }

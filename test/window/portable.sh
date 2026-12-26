@@ -57,7 +57,7 @@ PY
   xdotool type --delay 30 'exit'
   xdotool key Return
   sleep 1
-  xdotool key --clearmodifiers ctrl+shift+q
+  xdotool key --clearmodifiers alt+F4
   timeout 15 tail --pid="$pid" -f /dev/null
   wait "$pid"
   pid=
@@ -67,9 +67,9 @@ PY
   fi
   test ! -e "$profile/webview"
   test ! -e "$tmp/gigaputty-data"
-  test ! -e "$HOME/.config/GigaPuTTY"
-  test ! -e "$HOME/.local/share/gigaputty"
-  test ! -e "$HOME/.cache/gigaputty"
+  # Nothing is left outside of the folder. The history belongs to the shell.
+  left=$(find "$HOME" -type f ! -name .bash_history)
+  if [ -n "$left" ]; then echo "Files in the home folder: $left" >&2; exit 1; fi
 }
 
 start hidden

@@ -185,7 +185,7 @@ func TestReducedMotionAndRestore(t *testing.T) {
 	if v.dim != 0 {
 		t.Fatal("unexpected dismiss animation")
 	}
-	restored := New(func() {})
+	restored := New(func() {}, testCache())
 	restored.Attach(v.a)
 	defer restored.Stop()
 	if !restored.reduceMotion {

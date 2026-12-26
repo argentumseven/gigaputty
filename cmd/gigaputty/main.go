@@ -82,13 +82,14 @@ func run(dir string) error {
 		return fmt.Errorf("cannot open profile %s exclusively. Close its other window first. %w", dir, err)
 	}
 	defer release()
-	backend.ViewFolder(dir) // honor pending cleanup of legacy caches
+	cache := backend.CacheFolder(dir)
+	driverCache(cache)
 	var current atomic.Pointer[app.Window]
 	ui := desktop.New(func() {
 		if w := current.Load(); w != nil {
 			w.Invalidate()
 		}
-	})
+	}, cache)
 	a, err := backend.New(ui, backend.Options{Dir: dir})
 	if err != nil {
 		return err

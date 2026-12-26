@@ -15,10 +15,10 @@ terminal emulator. The themes, icons, fonts, quick guide and rules are local.
 No browser or web runtime is required. Keep the folder together when moving it.
 
 Restored tabs wait for **Connect** or Enter. Opening Automation leaves saved
-connections idle. Choose **Preview live inventory** or **Refresh now** to
-contact an inventory. Configured intervals start paused each time. Turn on
-**Resume inventory schedules** in Automation to resume them until exit. Hiding
-the tool leaves an enabled schedule running.
+connections idle. Choose **Refresh now** to contact an inventory. Configured
+intervals start paused each time. Turn on **Run scheduled refreshes until exit**
+in Automation to resume them. Hiding the tool leaves an enabled schedule
+running.
 
 Local shells and serial consoles work without Internet access. SSH and other
 network connections still need a route to the target. Scripts, tools you run,
@@ -36,8 +36,11 @@ limits.
   tab stays private and may ask for credentials again.
 - **Alt+T** starts a local shell. **Ctrl+1** splits right and **Ctrl+2**
   splits below. **Alt+Z** switches between one terminal and all tiles.
-  Use **Ctrl+Shift+C** to copy and **Ctrl+Shift+V** to paste. **Alt+E**
-  searches output. **Alt+B** selects a button bar for the current tab.
+  Use **Alt+C** to copy and **Alt+V** to paste. Ctrl+Shift+C and Ctrl+Shift+V
+  work too. **Alt+E** searches output. The menu at the left of the button bar
+  selects a bar for the current tab. **Alt+F4** closes the program.
+- **Tab** goes through the fields and buttons of a window, and Space or Enter
+  uses them. Every shortcut can be changed under **Settings → Shortcuts**.
 - Under **Settings → Layout and tools**, choose Network equipment, Server
   administration or All tools. Hiding automation and servers changes the
   interface. Stop running services before hiding their controls.
@@ -52,7 +55,7 @@ limits.
   installed, enable the reattach option to run `tmux new -A -s main` instead
   of the normal shell. Detach with the server's tmux prefix and `d`.
   Remote processes persist according to the server's configuration.
-- Use **Save configuration** from the palette to capture a device's
+- Use **Save the configuration** from the palette to capture a device's
   response. For example, capture `show running-config` from a privileged
   Cisco prompt. Compare with the previous capture using the same commands.
   Protect these files as carefully as credentials.
@@ -63,35 +66,35 @@ layouts, connection reuse and the public references used for this review.
 Drag a dialog by its title bar. In **New session**, **Settings** and other
 large editors, drag the lower-right corner to resize or double-click the
 title bar to maximize and restore. **Esc** dismisses the top dialog.
-**Theme → Reduce motion** turns off transitions.
+**Less movement** under **Settings → Layout and tools** turns off transitions.
 
 Window colors and terminal light or dark preferences are independent.
 On Windows 11 the native title bar follows the toolbar colors. Compatible
 Windows 10 builds and X11 window managers can follow the light or dark
 preference. Wayland decorations depend on the compositor.
 
-The preset tile layouts, theme selector and configuration capture are available.
-Free-form tile dragging, the custom terminal theme editor, terminal
-recording replay, advanced output comparison and some bulk editing tools
-from the earlier interface are unavailable in this build.
+Drag the header of a tile to move it: to an edge of another tile to split
+there, or to its middle to stack them as tabs. The layouts in the toolbar
+arrange all tiles at once. The palette also has the editor for themes and
+colors, the comparison of outputs and the replay of recorded sessions.
 
 ## Files on an SSH device
 
-**Files and transfers** (Ctrl+F1) shows the available methods before making
-a request. **Browse over SFTP** uses the terminal's SSH connection. If a
-device refuses a second channel, choose **Open separate SFTP tab**.
-This starts a temporary connection to the same host and port. You may need
-to sign in again. The original terminal stays open.
+The **Files pane** (Ctrl+F1) asks the device for nothing until you choose
+**Open its files**. That uses the terminal's SSH connection. If a device
+refuses a second channel, choose **Open a connection for files**. This starts
+a temporary connection to the same host and port. You may need to sign in
+again. The original terminal stays open.
 
 If the device declines the SFTP subsystem, a new login may not help. Try
-SCP if the device supports it and accepts another channel, or use
-**File servers on this computer** to initiate the transfer from the device.
+SCP under **Other ways** if the device supports it and accepts another channel,
+or use **Servers on this computer** to initiate the transfer from the device.
 TFTP is unencrypted and unauthenticated. Use it only on a trusted network.
 
 ## Self-hosted AI controls
 
 Open a local shell or SSH to a host you manage. Press **Alt+X** and search for
-a button bar by name, or use **Alt+B**. Pick the
+a button bar by name, or use the menu at the left of the bar. Pick the
 program at the prompt. For example, a Hermes model running in `ollama run`
 takes the **Ollama chat** buttons. **Hermes Agent** has its own commands.
 
@@ -147,8 +150,8 @@ versions. See `LICENSES.txt` for their licenses.
 ## Where things are kept
 
 By default the first launch creates `gigaputty-data` next to the program.
-One window at a time can use a profile. **Settings → Storage and tools**
-shows the active folder. An explicit `-dir` takes precedence
+One window at a time can use a profile. **Settings**
+shows the active folder at the bottom. An explicit `-dir` takes precedence
 over `GIGAPUTTY_HOME`, which overrides the default. A write failure stops
 startup. New default logs and configuration captures are tracked relative
 to the profile so they still open after a move.
@@ -171,8 +174,8 @@ on macOS. Protect the whole profile like a backup.
 Passwords are only saved when you say so, in `vault.json`. It is encrypted with
 a passphrase, with a key in the credential store of the system, or with both.
 
-**Settings → Storage and tools → Profile and privacy** shows cleanup options.
-These limits apply to the corresponding app data.
+**Settings → Storage** shows what is kept, how large it is, and empties it.
+To remove every trace, close the program and delete the profile.
 
 | What | Limit |
 | --- | --- |
@@ -182,7 +185,7 @@ These limits apply to the corresponding app data.
 | Reports of crashes | up to five legacy reports. Raw panic dumps are no longer copied into new reports |
 | Recently opened | the last 30 sessions, and 30 addresses that are not saved, without passwords |
 | Known hosts, authorities, passwords, sessions | until removed. A session owns its own secrets. A shared login can have several users |
-| Legacy browser cache | earlier profiles can contain a cache. The native renderer creates no browser profile |
+| Cache of the window | the list of installed fonts and, on Linux, what the graphics driver prepares. Made again when it is needed. The browser cache of earlier versions is removed at the start |
 | Commands of devices | in memory until close, or encrypted on disk until purged when enabled |
 | Command history of a device | not kept: it is asked from the device, and gone when the pane closes |
 
@@ -280,7 +283,7 @@ bulk imports.
 
 **Ctrl+F5** searches command history. Detected commands can include the
 user, privilege level and configuration context. Select one to insert it at
-the prompt for review. **Ask the device for history** shows a command to
+the prompt for review. **Ask the device** shows a command to
 review and send through the current connection. No separate connection is
 opened. Retention depends on the session and application settings.
 
@@ -293,8 +296,8 @@ opened. Retention depends on the session and application settings.
   none.
 - **Not at all.** The app skips collecting command history for that tab.
 
-**Clear command history** clears application history for the same saved session across this
-window's tabs. You can also clear the visible output. It cannot erase copies
+The trash button of the pane purges the commands of a session, and **Settings →
+Terminal → Purge all** those of every session. You can also clear the visible output. It cannot erase copies
 made by scripts, external programs, other computers or the device itself.
 Scrollback is readable in process memory. Hibernation, crash dumps, swap and
 backups can retain sensitive data. Encrypt the disk and restrict profile access.
@@ -320,11 +323,12 @@ Choose the paste mode in settings, the session or the paste preview.
 | Fixed delay | Pace input by configured delays, using a default line delay when none is set. Delivery is unverified. |
 | All at once | Send in chunks without echo verification. Use only where the receiver can keep up. |
 
-**Alt+G** selects broadcast destinations. Production devices start unchecked.
+**Alt+G** types into several sessions at once and asks which. Sessions that are
+marked as production start unchecked.
 Review the destinations before sending a paste. A reconnect removes the
 target. Escape stops broadcasting when the terminal has focus.
-Raw keystrokes have no device acceptance report. Use **Transfers and
-activity** to inspect jobs. Retrying an uncertain line can send `Ctrl+U`,
+Raw keystrokes have no device acceptance report. The status bar shows a
+transfer or macro that is running, and stops it. Retrying an uncertain line can send `Ctrl+U`,
 which has different meanings on different devices.
 
 Echo confirms only what came back. Submission means Enter was written.
@@ -357,7 +361,7 @@ redirection of that remote desktop has to be on. On Linux and macOS a card works
 through a key agent that holds it, for example after `ssh-add -s` with the
 library of the card.
 
-**A server to you.** Open **Known hosts → X.509 authorities** to review trusted authorities.
+**A server to you.** Open **Settings → Certificates** to review trusted authorities.
 A server passes without a question when the chain to such an authority, the
 names, dates and purpose meet the configured checks. Supply authorities in
 PEM, DER or P7B and keep local revocation lists current. Revocation checks
@@ -371,7 +375,7 @@ standard for Ed25519 certificates in SSH.
 ## Security keys
 
 Keys on a FIDO2 or U2F security key, such as a YubiKey, work without a key
-agent. Use **Password vault → Generate SSH key**. Files made by
+agent. Make one under **Settings → SSH keys**. Files made by
 `ssh-keygen -t ed25519-sk` or `-t ecdsa-sk` work as they are. The private key
 stays in the device. A file only names it.
 

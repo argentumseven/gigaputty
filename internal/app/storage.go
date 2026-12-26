@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"time"
 
@@ -85,10 +84,9 @@ func (a *App) Kept() ([]Kept, error) {
 	if p := filepath.Join(dir, "shared"); countFiles(p) > 0 {
 		add("shared", p, countFiles(p), sizeOf(p))
 	}
-	if p := filepath.Join(dir, viewFolder); runtime.GOOS == "windows" || runtime.GOOS == "linux" {
-		add("window", p, countFiles(p), sizeOf(p))
-		out[len(out)-1].Next = isFile(p + ".clear")
-	}
+	cache := filepath.Join(dir, cacheFolder)
+	add("window", cache, countFiles(cache), sizeOf(cache))
+	out[len(out)-1].Next = isFile(cache + ".clear")
 	return out, nil
 }
 
@@ -110,19 +108,23 @@ func (a *App) ClearKept(id string) error {
 	case "commands":
 		return a.PurgeAllCommands()
 	case "window":
-		// The web view has its files open for as long as the program runs.
-		return os.WriteFile(filepath.Join(a.store.Dir, viewFolder+".clear"), nil, 0o600)
+		// The window has files open there for as long as the program runs.
+		return os.WriteFile(filepath.Join(a.store.Dir, cacheFolder+".clear"), nil, 0o600)
 	}
 	return errors.New("this cannot be emptied here")
 }
 
-// viewFolder holds the Windows and Linux web views’ cache and data.
-const viewFolder = "webview"
+// cacheFolder holds what the window can always make again: the list of the
+// installed fonts and, on Linux, what the graphics driver prepares.
+const cacheFolder = "cache"
 
-// ViewFolder returns that folder, and empties it first if the user has asked
-// for that. It must be called before the window is there.
-func ViewFolder(dir string) string {
-	p := filepath.Join(dir, viewFolder)
+// CacheFolder returns that folder, and empties it first if the user has asked
+// for that. It must be called before the window is there. Earlier versions had
+// a web view with a folder of its own, which nothing needs any more.
+func CacheFolder(dir string) string {
+	os.RemoveAll(filepath.Join(dir, "webview"))
+	os.Remove(filepath.Join(dir, "webview.clear"))
+	p := filepath.Join(dir, cacheFolder)
 	if isFile(p + ".clear") {
 		if err := os.RemoveAll(p); err == nil {
 			os.Remove(p + ".clear")

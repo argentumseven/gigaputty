@@ -32,6 +32,19 @@ func SaveWindowFrame(a *App, f Frame) {
 	a.SetUIState("frame", raw)
 }
 
+// ServerCount returns how many servers run on this computer.
+func ServerCount(a *App) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n := 0
+	for _, s := range a.servers {
+		if s != nil {
+			n++
+		}
+	}
+	return n
+}
+
 // OpenCount returns how many tabs are connected.
 func OpenCount(a *App) int {
 	a.mu.Lock()

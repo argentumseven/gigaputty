@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -130,8 +131,13 @@ func TestQuit(t *testing.T) {
 
 	session, _ := simulatedSwitch(t, switchConfig{})
 	p.signIn(p.launch(session, false))
-	p.AskQuit()
-	p.AskQuit() // a second click on the button of the window
+	if runtime.GOOS == "darwin" {
+		p.AskQuit()
+	} else {
+		p.key(key.NameF4, key.ModAlt) // for the program, not for the device
+	}
+	p.expect("One connection is still open")
+	p.AskQuit() // a click on the button of the window
 	p.expect("One connection is still open")
 	if len(p.modal) != 1 {
 		t.Fatal("asks twice")

@@ -233,8 +233,8 @@ func TestAddresses(t *testing.T) {
 			t.Error(a)
 		}
 	}
-	if usual := wayOut(); usual != "" && (len(list) == 0 || list[0].IP != usual) {
-		t.Error(usual, "is not the first of", list)
+	if usual, err := net.InterfaceByIndex(wayOut()); err == nil && (len(list) == 0 || list[0].Name != usual.Name) {
+		t.Error(usual.Name, "is not the first of", list)
 	}
 }
 

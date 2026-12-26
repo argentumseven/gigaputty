@@ -112,8 +112,9 @@ from another working directory without `LD_LIBRARY_PATH`. It checks the
 loader's EGL, keyboard and Wayland library paths, toggles the sidebar
 with Alt+S, uses Alt+T to open a real shell and verifies a file written by
 the shell. It moves the entire folder and repeats the test, checking that
-the sidebar preference survived the move. It checks selected legacy home
-paths for writes and rejects a newly created browser profile.
+the sidebar preference survived the move. It closes the program with Alt+F4
+and checks that no file was written to the home folder, except for the
+history of the shell.
 
 The [Windows window test](../test/window/native.ps1) checks the processor
 architecture and software inventories of both binaries. It starts the x64

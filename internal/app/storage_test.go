@@ -49,22 +49,26 @@ func TestKept(t *testing.T) {
 	}
 }
 
-func TestViewFolder(t *testing.T) {
+func TestCacheFolder(t *testing.T) {
 	a, _ := open(t)
 	dir := a.store.Dir
-	p := filepath.Join(dir, "webview", "x")
+	p, old := filepath.Join(dir, "cache", "x"), filepath.Join(dir, "webview", "x")
 	os.MkdirAll(p, 0o700)
-	if ViewFolder(dir) != filepath.Dir(p) || !isFolder(p) {
+	os.MkdirAll(old, 0o700)
+	if CacheFolder(dir) != filepath.Dir(p) || !isFolder(p) {
 		t.Fatal("it was emptied without being asked")
+	}
+	if isFolder(filepath.Dir(old)) {
+		t.Fatal("the folder of earlier versions is left")
 	}
 	if err := a.ClearKept("window"); err != nil {
 		t.Fatal(err)
 	}
-	if ViewFolder(dir); isFolder(p) || isFile(filepath.Join(dir, "webview.clear")) {
+	if CacheFolder(dir); isFolder(p) || isFile(filepath.Join(dir, "cache.clear")) {
 		t.Fatal("it was not emptied")
 	}
 	os.MkdirAll(p, 0o700)
-	if ViewFolder(dir); !isFolder(p) {
+	if CacheFolder(dir); !isFolder(p) {
 		t.Fatal("it was emptied twice")
 	}
 }

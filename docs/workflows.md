@@ -21,8 +21,7 @@ The other products were not installed or benchmarked.
 
 **Network equipment.** Choose the network layout in Settings, import a small
 batch of PuTTY, OpenSSH or CSV sessions, then check each destination
-and its production flag. Use **Duplicate session** to edit a separate
-profile. Review any shared login and sign-in steps before saving. Pick the
+and its production flag. Duplicate a session to edit a separate copy. Review any shared login and sign-in steps before saving. Pick the
 appropriate vendor paging command and use the button bar that matches the
 device. Capture a baseline with a read-only command. Run the same capture
 after a change to compare results. Configuration output can contain secrets.
