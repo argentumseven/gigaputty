@@ -177,6 +177,13 @@ func TestTypingCursorAndModifiers(t *testing.T) {
 	if on, _ := v.cursorPhase(now.Add(blinkInterval)); on {
 		t.Fatal("cursor did not resume blinking after typing stopped")
 	}
+	if on, next := v.cursorPhase(now.Add(blinkFor + blinkInterval)); !on || !next.IsZero() {
+		t.Fatal("cursor still blinks long after the last key")
+	}
+	v.typed()
+	if on, next := v.cursorPhase(now.Add(blinkFor + blinkInterval)); !on || next.IsZero() {
+		t.Fatal("cursor does not blink after a key")
+	}
 }
 
 func TestHighlightRespectsANSI(t *testing.T) {

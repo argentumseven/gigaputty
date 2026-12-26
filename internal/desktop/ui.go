@@ -164,9 +164,9 @@ type job struct {
 
 func New(wake func()) *UI {
 	t := material.NewTheme()
-	t.Shaper = newShaper()
 	u := &UI{theme: t, wake: wake, done: make(chan struct{}), buttons: map[string]*hit{}, look: "faceplate", sideWidth: 214, paneWidth: 300, barLines: 1, collapsed: map[string]bool{},
 		tabs: map[string]*tab{}, spaces: []*space{{name: "Workspace 1"}}, jobs: map[string]job{}, jobSince: map[string]time.Time{}, answers: map[string]app.Answered{}, panes: map[string]*paneState{}, sizes: map[sizeOf]image.Point{}, barPage: map[string]int{}, barDrag: -1}
+	u.loadFonts()
 	u.start = newLauncher()
 	u.tree.k = newKeep()
 	return u

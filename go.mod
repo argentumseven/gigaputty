@@ -15,6 +15,7 @@ require (
 	github.com/dlclark/regexp2/v2 v2.16.1
 	github.com/dop251/goja v0.0.0-20261224144934-61795315d335
 	github.com/fclairamb/ftpserverlib v0.35.1
+	github.com/go-text/typesetting v0.3.5
 	github.com/jlaffaye/ftp v0.2.4
 	github.com/pin/tftp/v3 v3.2.0
 	github.com/pkg/sftp v1.13.13
@@ -41,7 +42,6 @@ require (
 	github.com/danieljoos/wincred v1.2.3 // indirect
 	github.com/dlclark/regexp2 v1.11.0 // indirect
 	github.com/go-sourcemap/sourcemap v2.1.3+incompatible // indirect
-	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/pprof v0.0.0-20230207041349-798e818bf904 // indirect

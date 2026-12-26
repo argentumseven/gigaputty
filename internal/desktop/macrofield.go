@@ -326,9 +326,9 @@ func (f *form) macro(m *macroField, value string, least int, change func(string)
 			c.text(macroPad+2, macroPad, room, macroLine-3, blend(c.base, c.sub, .75), "Type a command, or insert something from below")
 		}
 		if focus {
-			const blink = 550 * time.Millisecond
+			const blink = blinkInterval
 			phase := c.gtx.Now.Sub(m.since)
-			if c.state.Settings.Terminal.CursorBlink != "off" {
+			if c.state.Settings.Terminal.CursorBlink != "off" && phase < blinkFor {
 				c.wakeAt(c.gtx.Now.Add(blink - phase%blink))
 			} else {
 				phase = 0

@@ -370,7 +370,13 @@ func (t *tab) typed() {
 	t.blinkStart = time.Time{}
 }
 
-const blinkInterval = 550 * time.Millisecond
+// The cursor blinks for a while after a key and then stays on. A window that
+// nobody types into has nothing to draw then, which counts where there is no
+// graphics chip, as on a remote desktop.
+const (
+	blinkInterval = 550 * time.Millisecond
+	blinkFor      = 20 * blinkInterval
+)
 
 // Start a full visible period on focus or input, regardless of the wall
 // clock phase. A continuous run of keystrokes keeps the cursor visible.
@@ -379,6 +385,9 @@ func (t *tab) cursorPhase(now time.Time) (visible bool, next time.Time) {
 		t.blinkStart = now
 	}
 	elapsed := now.Sub(t.blinkStart)
+	if elapsed >= blinkFor {
+		return true, time.Time{}
+	}
 	return elapsed/blinkInterval%2 == 0, now.Add(blinkInterval - elapsed%blinkInterval)
 }
 
@@ -696,7 +705,9 @@ func (c canvas) terminal(t *tab) {
 	if showCursor && focused && blink {
 		var next time.Time
 		showCursor, next = t.cursorPhase(g.Now)
-		g.Execute(op.InvalidateCmd{At: next})
+		if !next.IsZero() {
+			g.Execute(op.InvalidateCmd{At: next})
+		}
 	}
 	block := showCursor && (focused || cast || t.played) && style == "block"
 	lo, hi := t.from, t.to

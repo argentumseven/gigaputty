@@ -6,11 +6,16 @@ import (
 	"encoding/json"
 	"image"
 	"image/color"
+	"io"
 	"io/fs"
+	"log"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -19,6 +24,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/text"
+	"github.com/go-text/typesetting/fontscan"
 )
 
 // The original line icons (16-unit coordinates), theme stops and typefaces
@@ -479,4 +485,41 @@ func fit(v []float32, scale, line float32) []float32 {
 
 func near(a, b float32) bool { return a-b < .02 && b-a < .02 }
 
-func newShaper() *text.Shaper { loadArtwork(); return text.NewShaper(text.WithCollection(fonts)) }
+// loadFonts gives the window its fonts. Looking through the installed ones
+// takes a while the first time, when there are many. The window does not wait
+// for that, and they are used as soon as they are known.
+func (u *UI) loadFonts() {
+	loadArtwork()
+	all := make(chan *text.Shaper, 1)
+	go func() {
+		dir, err := os.UserCacheDir()
+		if err == nil {
+			dir = filepath.Join(dir, "gigaputty")
+			err = os.MkdirAll(dir, 0o700)
+		}
+		// This fills the index that every shaper uses from then on. It is never
+		// read from a folder that others can write to.
+		if err == nil {
+			_, err = fontscan.SystemFonts(log.New(io.Discard, "", 0), dir)
+		}
+		if err != nil {
+			all <- nil
+			return
+		}
+		all <- text.NewShaper(text.WithCollection(fonts))
+	}()
+	select {
+	case s := <-all:
+		if s != nil {
+			u.theme.Shaper = s
+			return
+		}
+	case <-time.After(80 * time.Millisecond):
+		go func() {
+			if s := <-all; s != nil {
+				u.post(func() { u.theme.Shaper = s; clear(u.sizes); u.wake() })
+			}
+		}()
+	}
+	u.theme.Shaper = text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts))
+}
