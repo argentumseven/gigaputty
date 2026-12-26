@@ -60,9 +60,17 @@ limits.
 The [workflow notes](docs/workflows.md) describe the equipment and server
 layouts, connection reuse and the public references used for this review.
 
-The native window uses dialogs for several secondary tools. The preset
-tile layouts, theme selector and configuration capture are available.
-Existing custom colors and terminal light or dark preferences carry over.
+Drag a dialog by its title bar. In **New session**, **Settings** and other
+large editors, drag the lower-right corner to resize or double-click the
+title bar to maximize and restore. **Esc** dismisses the top dialog.
+**Theme → Reduce motion** turns off transitions.
+
+Window colors and terminal light or dark preferences are independent.
+On Windows 11 the native title bar follows the toolbar colors. Compatible
+Windows 10 builds and X11 window managers can follow the light or dark
+preference. Wayland decorations depend on the compositor.
+
+The preset tile layouts, theme selector and configuration capture are available.
 Free-form tile dragging, the custom terminal theme editor, terminal
 recording replay, advanced output comparison and some bulk editing tools
 from the earlier interface are unavailable in this build.

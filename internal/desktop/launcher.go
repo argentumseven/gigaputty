@@ -96,18 +96,12 @@ func (c canvas) launcher() {
 	}
 }
 
-func (c canvas) shade() {
-	c.box(0, 0, c.width(), c.height(), 0, ink{A: 84})
-}
-
 func (c canvas) quickDialog(d *dialog) {
-	c.shade()
 	if c.focus == d {
 		c.focus = &c.quick
 	}
 	w := min(660, c.width()-34)
-	x, y := (c.width()-w)/2, min(77, c.height()/10)
-	c.plate(x, y, w, 269, c.side, false)
+	x, y, w, _ := c.windowFrame(d, w, 269)
 	c.area(x, y, w, 217, func(c canvas) { c.launcher() })
 	c.box(x, y+217, w, 1, 0, c.border)
 	c.text(x+22, y+218, 50, 51, c.sub, "Opens")
@@ -130,9 +124,8 @@ func (c canvas) quickDialog(d *dialog) {
 }
 
 func (c canvas) commandDialog(d *dialog) {
-	c.shade()
 	w := min(660, c.width()-34)
-	x, y := (c.width()-w)/2, min(77, c.height()/10)
+	top := min(77, c.height()/10)
 	q := strings.TrimSpace(d.query.Text())
 	if q != d.previous {
 		d.previous = q
@@ -145,8 +138,8 @@ func (c canvas) commandDialog(d *dialog) {
 			fields = append(fields, v)
 		}
 	}
-	height := min(min(602, c.height()-y-32), max(92, 59+len(fields)*32))
-	c.plate(x, y, w, height, c.side, false)
+	height := min(min(602, c.height()-top-32), max(92, 59+len(fields)*32))
+	x, y, w, height := c.windowFrame(d, w, height)
 	c.icon("search", x+14, y+15, 16, c.fg)
 	c.area(x+40, y+6, w-75, 35, func(c canvas) {
 		for {

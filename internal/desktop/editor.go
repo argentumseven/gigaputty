@@ -5,8 +5,6 @@ import (
 	"strconv"
 	"strings"
 
-	"gioui.org/font"
-
 	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/model"
 )
@@ -24,24 +22,22 @@ func (d *dialog) addPage(name, icon string) *dialog {
 }
 
 func (c canvas) book(d *dialog) {
-	c.shade()
 	if c.focus == d {
 		c.focus = d.firstFocus()
 	}
 	w, h := min(c.width()-36, 900), min(c.height()-34, 676)
-	x, y := (c.width()-w)/2, (c.height()-h)/2
-	c.plate(x, y, w, h, c.side, false)
-	c.label(x+18, y+13, w-52, 32, 16, c.fg, d.title, font.SemiBold)
+	x, y, w, h := c.windowFrame(d, w, h)
 	nav := 158
 	if w < 780 {
 		nav = 138
 	}
+	selected := c.pageOffset(d)
+	c.box(x+18, y+55+selected, nav, 31, c.radius, c.active)
+	c.box(x+18, y+62+selected, 3, 17, 1, c.accent)
 	for i, p := range d.pages {
 		top := y + 55 + 32*i
 		over := c.hit(tag(d, i), x+18, top, nav, 31, p.name, func() { d.page = i; c.refocus() })
-		if i == d.page {
-			c.box(x+18, top, nav, 31, c.radius, c.active)
-		} else if over {
+		if i != d.page && over {
 			c.box(x+18, top, nav, 31, c.radius, c.hover)
 		}
 		c.icon(p.icon, x+26, top+8, 15, c.fg)
@@ -50,12 +46,20 @@ func (c canvas) book(d *dialog) {
 	foot := 61
 	if d.problem != "" {
 		foot += 34
-		c.text(x+18, y+h-foot, w-38, 32, c.bad, d.problem)
+		c.text(x+nav+38, y+h-foot, w-nav-62, 32, c.bad, d.problem)
 	}
 	c.area(x+nav+38, y+55, w-nav-62, h-foot-55, func(c canvas) {
 		p := d.pages[d.page]
 		if p.draw != nil {
-			p.draw(c)
+			const minHeight = 382
+			if c.height() >= minHeight {
+				p.draw(c)
+			} else {
+				c.list(&p.body.list, 0, 0, c.width(), c.height(), 1, func(r canvas, _ int) int {
+					r.area(0, 0, r.width()-8, minHeight, p.draw)
+					return minHeight
+				})
+			}
 		} else {
 			c.fieldList(p.body, p.body.fields, 0, 0, c.width()+22, c.height(), func() { c.submit(d) })
 		}
@@ -167,9 +171,7 @@ func (u *UI) session(existing model.Session) {
 			c.dot(9+dx, y+16, 7, rgb(0xffffff))
 			c.text(42, y, w-43, 32, c.fg, firstIf(i == 0, "Production · mark it and ask before buttons and pastes", "Connect again by itself when the connection breaks"))
 		}
-		if c.height() > 311 {
-			entry(notes, 0, 281, w, min(66, c.height()-308))
-		}
+		entry(notes, 0, 281, w, c.height()-312)
 	}
 	login := d.addPage("Sign-in", "key")
 	user := login.edit("Username", s.Username, "")

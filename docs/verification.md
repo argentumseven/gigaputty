@@ -25,6 +25,23 @@ The command references are the [Hermes Agent registry](https://github.com/NousRe
 [llama.cpp CLI](https://github.com/ggml-org/llama.cpp/blob/b13717/tools/cli/cli-context.cpp)
 and [LM Studio CLI guide](https://github.com/lmstudio-ai/lms/blob/main/README.md).
 
+## Terminal and dialog checks
+
+The native renderer tests type and erase commands at Bash, PowerShell,
+cmd, IOS and Junos prompts. They check that the prompt keeps its color
+while matching is pending, that ANSI attributes survive, and that a
+modifier key alone leaves the selection and scroll position intact.
+The dialog tests send pointer events through Gio at two display scales
+and check window bounds, nested pickers, draft preservation and reduced
+motion.
+
+For a visual check, type a command slowly and then hold Backspace in a
+local shell. Watch the prompt, the newest character and the cursor.
+Repeat on a remote connection with delayed echo. Switch **Light** and
+**Dark**, then change themes and verify the native title bar on Windows.
+Move and resize **New session**, open **Protocol**, and press **Esc**.
+Check that the draft and position are unchanged.
+
 ## Repeat the checks
 
 Use the Go toolchain in `go.mod` and Linux packages in

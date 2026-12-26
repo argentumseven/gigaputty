@@ -30,15 +30,18 @@ import (
 )
 
 type UI struct {
-	a     *app.App
-	state app.State
-	rules app.RuleSets
-	wake  func()
-	mu    sync.Mutex
-	queue []func()
-	done  chan struct{}
-	theme *material.Theme
-	dots  dotTexture
+	a            *app.App
+	state        app.State
+	rules        app.RuleSets
+	wake         func()
+	mu           sync.Mutex
+	queue        []func()
+	done         chan struct{}
+	theme        *material.Theme
+	dots         dotTexture
+	reduceMotion bool
+	dim          uint8
+	fade         time.Time
 	palette
 	buttons                           map[string]*hit
 	custom                            []customTheme
@@ -117,6 +120,7 @@ func (u *UI) Attach(a *app.App) {
 			}
 			Look struct {
 				Theme, Font, Term string
+				ReduceMotion      bool
 				Custom            []customTheme
 			}
 		}
@@ -133,6 +137,7 @@ func (u *UI) Attach(a *app.App) {
 				u.sideWidth = v.Panels.SideWidth
 			}
 			u.look = first(v.Look.Theme, "faceplate")
+			u.reduceMotion = v.Look.ReduceMotion
 			u.fontName = v.Look.Font
 			u.custom = v.Look.Custom
 			u.terminalMode = first(v.Look.Term, "follow")
@@ -492,10 +497,12 @@ func (u *UI) Layout(gtx layout.Context) {
 	u.clipboard(gtx)
 	u.shortcuts(gtx)
 	c := canvas{u, gtx}
-	c.draw()
-	if d := u.top(); d != nil {
-		c.dialog(d)
+	background := c
+	if u.top() != nil {
+		background.gtx = gtx.Disabled()
 	}
+	background.draw()
+	c.overlays()
 	if u.focus != nil {
 		gtx.Execute(key.FocusCmd{Tag: u.focus})
 		u.focus = nil
@@ -819,6 +826,7 @@ func (u *UI) saveLook() {
 		v["look"] = look
 	}
 	look["theme"] = u.look
+	look["reduceMotion"] = u.reduceMotion
 	look["font"] = u.fontName
 	look["term"] = first(u.terminalMode, "follow")
 	b, _ := json.Marshal(v)

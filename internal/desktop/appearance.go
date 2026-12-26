@@ -223,6 +223,11 @@ func (u *UI) appearance() {
 	for _, saved := range u.custom {
 		d.item(firstIf(saved.ID == u.look, "ok", "palette"), saved.Name, "Custom", func() { u.look = saved.ID; u.applyLook(); u.saveLook(); u.finish(d) })
 	}
+	d.item(firstIf(u.reduceMotion, "ok", ""), "Reduce motion", firstIf(u.reduceMotion, "On", "Off"), func() {
+		u.reduceMotion = !u.reduceMotion
+		u.saveLook()
+		u.finish(d)
+	})
 	d.item("script", "Terminal appearance", first(u.terminalMode, "follow"), func() {
 		u.pick("Terminal appearance", []string{"follow", "dark", "light"}, func(mode string) {
 			u.terminalMode = mode

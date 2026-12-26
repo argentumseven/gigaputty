@@ -7,7 +7,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -46,6 +45,7 @@ func (f *field) set(s string) {
 }
 
 type dialog struct {
+	win                                      dialogWindow
 	pages                                    []*page
 	page                                     int
 	connect                                  func(bool)
@@ -269,7 +269,6 @@ func (c canvas) dialog(d *dialog) {
 		c.focus = d.firstFocus()
 	}
 	ww, wh := c.width(), c.height()
-	c.box(0, 0, ww, wh, 0, ink{R: 2, G: 6, B: 12, A: 163})
 	width := min(552, ww-40)
 	if d.wide {
 		width = min(780, ww-40)
@@ -286,6 +285,8 @@ func (c canvas) dialog(d *dialog) {
 	}
 	size := 0
 	for _, f := range d.fields {
+		// Keep the search box stationary as the result count changes.
+		size += f.height(width)
 		if needle != "" {
 			text := strings.ToLower(f.label + " " + f.detail)
 			if f.kind == "section" || !matches(text, needle) {
@@ -293,7 +294,6 @@ func (c canvas) dialog(d *dialog) {
 			}
 		}
 		fields = append(fields, f)
-		size += f.height(width)
 	}
 	foot := 64
 	header := 64
@@ -304,10 +304,7 @@ func (c canvas) dialog(d *dialog) {
 		foot += 48
 	}
 	height := min(wh-28, header+foot+max(60, size)+6)
-	x, y := (ww-width)/2, (wh-height)/2
-	c.plate(x, y, width, height, c.side, false)
-	c.label(x+24, y+6, width-90, 52, 19, c.fg, d.title, font.Bold)
-	c.tool(tag(d, "x"), x+width-51, y+13, 34, "close", "Close · Esc", false, c.cancel)
+	x, y, width, height := c.windowFrame(d, width, height)
 	submit := func() { c.submit(d) }
 	if d.query != nil {
 		submit = func() {

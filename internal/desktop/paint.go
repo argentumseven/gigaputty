@@ -145,13 +145,28 @@ func (c canvas) hit(id string, x, y, w, h int, tip string, fn func()) bool {
 	return a.hover
 }
 
+func (c canvas) pressed(id string) bool {
+	b := c.buttons[id]
+	return b != nil && b.frame == c.frame && b.hover && b.pressed && c.gtx.Enabled()
+}
+
 func (c canvas) button(id string, x, y, w, h int, icon, label, tip string, pri bool, fn func()) {
 	fg := c.fg
 	if pri {
 		fg = c.onAccent
 	}
 	over := c.hit(id, x, y, w, h, tip, fn)
-	c.bevel(x, y, w, h, pri, over)
+	if c.pressed(id) {
+		y++
+		h--
+		face := c.buttonFace
+		if pri {
+			face = c.primary
+		}
+		c.gradient(x, y, w, h, c.radius, surface{face.bottom, face.top})
+	} else {
+		c.bevel(x, y, w, h, pri, over)
+	}
 	if fn == nil {
 		fg = blend(c.panel, fg, .47)
 		c.box(x, y, w, h, min(h/2, c.radius), ink{R: c.panel.R, G: c.panel.G, B: c.panel.B, A: 153})
@@ -183,7 +198,7 @@ func (c canvas) button(id string, x, y, w, h int, icon, label, tip string, pri b
 func (c canvas) tool(id string, x, y, sz int, name, tip string, on bool, fn func()) {
 	fg := c.fg
 	over := c.hit(id, x, y, sz, sz, tip, fn)
-	if on {
+	if on || c.pressed(id) {
 		fg = c.accent
 		c.box(x, y, sz, sz, 7, c.active)
 	} else if over {
