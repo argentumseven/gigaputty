@@ -10,13 +10,14 @@ developers, and not endorsed by them.
 
 Unpack the complete archive on a writable local drive. **First launch works
 offline.** There is no installer, sign-in, automatic update client or telemetry.
-The UI, fonts, help and rules are local. Windows and Linux archives carry the
-window runtime too. Keep the folder together when moving it.
+The desktop draws the window and terminal natively with Gio and a Go
+terminal emulator. The themes, icons, fonts, quick guide and rules are local.
+No browser or web runtime is required. Keep the folder together when moving it.
 
 Restored tabs wait for **Connect** or Enter. Opening Automation leaves saved
 connections idle. Choose **Preview live inventory** or **Refresh now** to
 contact an inventory. Configured intervals start paused each time. Turn on
-**Run scheduled refreshes until exit** in Automation to resume them. Hiding
+**Resume inventory schedules** in Automation to resume them until exit. Hiding
 the tool leaves an enabled schedule running.
 
 Local shells and serial consoles work without Internet access. SSH and other
@@ -28,17 +29,21 @@ limits.
 ## Working in a terminal
 
 - Press **Alt+Q** to focus quick connect. Enter `ops@switch:2222` or
-  `ssh://ops@[2001:db8::1]:22`. Use the arrows and Enter to open a result.
-  Enter passwords only at a credential prompt.
+  `ssh://ops@[2001:db8::1]:22`. Press Enter to connect. Enter passwords
+  only at a credential prompt.
 - **Alt+X** searches the palette for commands, button bars, sessions, snippets and
   workspaces. **Alt+A** opens another connection. A duplicate of a private
   tab stays private and may ask for credentials again.
+- **Alt+T** starts a local shell. **Ctrl+1** splits right and **Ctrl+2**
+  splits below. **Alt+Z** switches between one terminal and all tiles.
+  Use **Ctrl+Shift+C** to copy and **Ctrl+Shift+V** to paste. **Alt+E**
+  searches output. **Alt+B** selects a button bar for the current tab.
 - Under **Settings → Layout and tools**, choose Network equipment, Server
   administration or All tools. Hiding automation and servers changes the
   interface. Stop running services before hiding their controls.
 - Check the destination and production indicator before sending. A peer
   address is shown when the transport reports one. For the full details in
-  a narrow tile, select the address or use **Alt+X → Connection details**.
+  a narrow tile, use **Alt+X → Connection details**.
   Through a jump host, proxy or tunnel the peer may be an intermediate address.
   Editing a saved destination leaves a live tab on its original connection.
   A pending change needs a manual reconnect. Check its details first.
@@ -47,7 +52,7 @@ limits.
   installed, enable the reattach option to run `tmux new -A -s main` instead
   of the normal shell. Detach with the server's tmux prefix and `d`.
   Remote processes persist according to the server's configuration.
-- Use **Save the configuration** from the palette to capture a device's
+- Use **Save configuration** from the palette to capture a device's
   response. For example, capture `show running-config` from a privileged
   Cisco prompt. Compare with the previous capture using the same commands.
   Protect these files as carefully as credentials.
@@ -55,10 +60,17 @@ limits.
 The [workflow notes](docs/workflows.md) describe the equipment and server
 layouts, connection reuse and the public references used for this review.
 
+The native window uses dialogs for several secondary tools. The preset
+tile layouts, theme selector and configuration capture are available.
+Existing custom colors and terminal light or dark preferences carry over.
+Free-form tile dragging, the custom terminal theme editor, terminal
+recording replay, advanced output comparison and some bulk editing tools
+from the earlier interface are unavailable in this build.
+
 ## Self-hosted AI controls
 
 Open a local shell or SSH to a host you manage. Press **Alt+X** and search for
-a button bar by name, or use the bar menu under **Self-hosted AI**. Pick the
+a button bar by name, or use **Alt+B**. Pick the
 program at the prompt. For example, a Hermes model running in `ollama run`
 takes the **Ollama chat** buttons. **Hermes Agent** has its own commands.
 
@@ -92,19 +104,14 @@ run programs. Avoid shared drives, read-only media and protected application
 directories.
 
 - **Windows x64 and ARM64.** On Windows 10 or 11 with a graphical desktop,
-  run `GigaPuTTY.exe`. Keep `webview2` beside it. The fixed Microsoft
-  WebView2 runtime works without Evergreen. Use a local NTFS drive. On
-  Windows 10 the app grants the renderer read and execute access to the
-  runtime folder using Microsoft's [documented permissions](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution#details-about-the-fixed-version-runtime-distribution-mode).
-- **Linux x86-64.** Extract the tar archive with executable permissions
-  intact and run `./gigaputty`. The `lib` folder includes GTK 3, WebKitGTK
-  4.1 and its helper processes. Use a recent glibc desktop such as Ubuntu
-  24.04 or Debian 13 with a display, graphics drivers, D-Bus, `/proc` and
-  support for the WebKit sandbox (including `bwrap` where required).
-  Minimal servers, musl systems and older glibc versions are outside this
-  target.
+  run `GigaPuTTY.exe`. It uses Windows graphics and input services directly.
+- **Linux x86-64.** Keep executable permissions intact and run `./gigaputty`.
+  Keep the supplied `lib` directory beside the executable. Use a recent
+  glibc desktop such as Ubuntu 24.04 or Debian 13, with X11 or Wayland and
+  working EGL graphics drivers. Minimal servers, musl systems and older
+  glibc versions are outside this target.
 - **macOS Apple silicon.** Open `GigaPuTTY.app` in a writable folder.
-  It uses macOS WebKit. Keep the profile next to the app bundle.
+  Keep the profile next to the app bundle.
 
 Python scripts, external automation tools and AI command lines require
 their own programs, libraries and models. Bring these separately if you
@@ -119,7 +126,8 @@ versions. See `LICENSES.txt` for their licenses.
 ## Where things are kept
 
 By default the first launch creates `gigaputty-data` next to the program.
-**Settings** shows the active folder. An explicit `-dir` takes precedence
+One window at a time can use a profile. **Settings → Storage and tools**
+shows the active folder. An explicit `-dir` takes precedence
 over `GIGAPUTTY_HOME`, which overrides the default. A write failure stops
 startup. New default logs and configuration captures are tracked relative
 to the profile so they still open after a move.
@@ -142,7 +150,7 @@ on macOS. Protect the whole profile like a backup.
 Passwords are only saved when you say so, in `vault.json`. It is encrypted with
 a passphrase, with a key in the credential store of the system, or with both.
 
-**Settings → Storage** shows app-managed storage and cleanup options.
+**Settings → Storage and tools → Profile and privacy** shows cleanup options.
 These limits apply to the corresponding app data.
 
 | What | Limit |
@@ -153,8 +161,7 @@ These limits apply to the corresponding app data.
 | Reports of crashes | up to five legacy reports. Raw panic dumps are no longer copied into new reports |
 | Recently opened | the last 30 sessions, and 30 addresses that are not saved, without passwords |
 | Known hosts, authorities, passwords, sessions | until removed. A session owns its own secrets. A shared login can have several users |
-| Web view data on Windows and Linux | clear the cache at the next start from Storage |
-| Outputs kept to compare them | in memory only, the last 20, until the program ends |
+| Legacy browser cache | earlier profiles can contain a cache. The native renderer creates no browser profile |
 | Commands of devices | in memory until close, or encrypted on disk until purged when enabled |
 | Command history of a device | not kept: it is asked from the device, and gone when the pane closes |
 
@@ -222,14 +229,12 @@ Use a private working directory and appropriate Windows ACLs.
 2. Inspect the preview and warnings. Recheck host fingerprints, paths,
    forwarded ports, jump hosts, production flags and login steps. Supply
    credentials separately. CSV is plain text. Export omits notes by default.
-   Select the separate export-with-notes command only after reviewing notes.
    Open untrusted CSV as text to avoid spreadsheet formula evaluation.
 3. For an offline exchange, use **Settings → Encrypted sync → Export**.
    Enter and repeat a strong file passphrase, choose a local or shared
    `.gpsync` file, review and write it. Existing snapshots require the same
    passphrase. On the other computer, select Import, review and apply.
-   For large lists use Search, Previous and Next to inspect changes and
-   conflicts. Search only filters the view. Apply includes all changes.
+   Inspect the full list of changes and conflicts before applying.
    No account, file watcher or hosted service is involved.
 
 Snapshots use Argon2id and authenticated XChaCha20-Poly1305 via the existing
@@ -244,7 +249,7 @@ Use only trusted snapshots.
 Import adds definitions and keeps existing IDs when they conflict. It can
 update display preferences. There is no automatic deletion or two-way merge.
 An intervening file change can require a fresh preview. Undo is available
-while you stay on the review page, for up to ten minutes from preview. A new
+in the confirmation dialog, for up to ten minutes from preview. A new
 preview, vault lock or exit also ends that opportunity. Rollback checks the
 affected files and refuses to overwrite newer changes. Individual file replacements are atomic. A machine failure
 between files can require restoring a backup. Keep a separate backup before
@@ -252,19 +257,11 @@ bulk imports.
 
 ## Command history
 
-`Ctrl+F5` opens a pane that searches the commands of a session. Detected commands
-can include the user, privilege level and configuration context, such as
-`interface Gi1/0/3`, so a search for `shut 1/0/3` finds that shutdown. One click
-goes to its output. Selecting a command places it at the prompt for review.
-
-*This session* has the commands that were typed since the session was opened. They
-are remembered for devices that keep no history or have it turned off, on SSH,
-telnet and serial lines alike. Linux and Windows have a longer list of their own,
-so for a shell only those are here whose output is still in the window. *On the
-device* types a command such as `show history` into the session when you press
-the button, never by itself. It opens no other connection.
-
-How long they are kept is chosen in the settings, for one session or for all:
+**Ctrl+F5** searches command history. Detected commands can include the
+user, privilege level and configuration context. Select one to insert it at
+the prompt for review. **Ask the device for history** shows a command to
+review and send through the current connection. No separate connection is
+opened. Retention depends on the session and application settings.
 
 - **Until the session is closed.** This is the default. They are encrypted in
   memory (XChaCha20-Poly1305) with a key for each session. The app skips saving
@@ -275,21 +272,20 @@ How long they are kept is chosen in the settings, for one session or for all:
   none.
 - **Not at all.** The app skips collecting command history for that tab.
 
-*Purge* clears application history for the same saved session across this
+**Clear command history** clears application history for the same saved session across this
 window's tabs. You can also clear the visible output. It cannot erase copies
 made by scripts, external programs, other computers or the device itself.
 Scrollback is readable in process memory. Hibernation, crash dumps, swap and
 backups can retain sensitive data. Encrypt the disk and restrict profile access.
 
-Device history normally appears in its own pane. If the request fails to
-finish, the terminal may show the partial reply. Copying text puts it on the
-system clipboard.
+The terminal may show a partial reply if a history request fails.
+Copying text puts it on the system clipboard.
 
 ## Consoles
 
 Select the correct adapter, speed, parity, stop bits and data bits. Port
-selectors refresh while visible and show product, USB ID and serial number
-when available. Recheck the adapter after reconnecting. An OS may reuse a
+selectors list product, USB ID and serial number when available.
+Reopen the serial console list to rescan. Recheck the adapter after reconnecting. An OS may reuse a
 device name. Hardware RTS/CTS uses the native driver and takes control of RTS.
 XON/XOFF and no flow control remain available. A driver can report successful
 configuration even on a cable without handshake wires.
@@ -304,13 +300,10 @@ Choose the paste mode in settings, the session or the paste preview.
 | All at once | Send in chunks without echo verification. Use only where the receiver can keep up. |
 
 **Alt+G** selects broadcast destinations. Production devices start unchecked.
-Each broadcast paste has a review. Check the endpoint before retrying.
-A reconnect removes the target. A retry can repeat earlier lines or a whole
-macro, so check device state first. Ordinary tabs retain retry text in memory
-for up to five minutes in the results panel. Private tabs omit retry text.
-Dismiss results and close open reviews to clear them. Raw keystrokes have
-no device acceptance report. Stop a job from its progress indicator. During checked paste,
-`Ctrl+C` stops the sender. Retrying an uncertain line first sends `Ctrl+U`,
+Review the destinations before sending a paste. A reconnect removes the
+target. Escape stops broadcasting when the terminal has focus.
+Raw keystrokes have no device acceptance report. Use **Transfers and
+activity** to inspect jobs. Retrying an uncertain line can send `Ctrl+U`,
 which has different meanings on different devices.
 
 Echo confirms only what came back. Submission means Enter was written.
@@ -343,7 +336,7 @@ redirection of that remote desktop has to be on. On Linux and macOS a card works
 through a key agent that holds it, for example after `ssh-add -s` with the
 library of the card.
 
-**A server to you.** Settings, *Certificates* has the authorities that you trust.
+**A server to you.** Open **Known hosts → X.509 authorities** to review trusted authorities.
 A server passes without a question when the chain to such an authority, the
 names, dates and purpose meet the configured checks. Supply authorities in
 PEM, DER or P7B and keep local revocation lists current. Revocation checks
@@ -357,7 +350,7 @@ standard for Ed25519 certificates in SSH.
 ## Security keys
 
 Keys on a FIDO2 or U2F security key, such as a YubiKey, work without a key
-agent. Settings, *SSH keys* makes one, and files made by
+agent. Use **Password vault → Generate SSH key**. Files made by
 `ssh-keygen -t ed25519-sk` or `-t ecdsa-sk` work as they are. The private key
 stays in the device. A file only names it.
 
@@ -411,39 +404,28 @@ be writable by nobody else:
 
 ## Build
 
-Use the Go and Node versions in `go.mod` and the [build workflow](.github/workflows/build.yml).
-Windows supports cross-compilation. Use native Linux and macOS builders.
+Use the Go toolchain in `go.mod`. The desktop builds from Go and the
+checked-in fonts and artwork. On Linux install the X11, Wayland, xkbcommon,
+EGL and GLES development packages listed in the
+[build workflow](.github/workflows/build.yml). Windows builds support
+cross-compilation. Run Linux and macOS packaging on their respective systems.
 
 ```sh
+go build -tags novulkan ./cmd/gigaputty
 go run ./internal/pack -os windows -arch amd64
 go run ./internal/pack -os windows -arch arm64
 go run ./internal/pack -os linux -arch amd64
+go run ./internal/pack -os darwin -arch arm64
 ```
 
 The packager writes archives, checksums and unpacked copies under `dist`.
-Move a used copy out of `dist` before rebuilding. The packager refuses to
-overwrite a profile. Rebuild and redistribute complete folders to update
-the bundled runtimes. They do not update themselves.
-
-First builds need Go modules, npm packages and the target's build inputs.
-For Windows, the packager downloads checksum-pinned `WebView2.Runtime`
-NuGet packages into `dist/.runtime-cache`. These are third-party repackages
-of Microsoft's fixed runtime. The [packager](internal/pack/webview.go)
-records their IDs, version and SHA-256 pins. Windows CI verifies Microsoft
-signatures on the extracted executables and DLLs. Review the [WebView2
-distribution terms](https://developer.microsoft.com/microsoft-edge/webview2/)
-before redistribution. For Linux use the Debian or Ubuntu development
-packages and build tools listed in the workflow. The [staging script](build/linux-runtime.py)
-copies library dependencies and notices, rebases the paths of WebKit's
-private helpers and records the package versions.
-
-To rebuild without downloads, first populate the Go module cache and
-`frontend/node_modules`, build `frontend/dist` and cache the fixed runtime
-packages for the target. For example, on a POSIX shell run
-
-```sh
-GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64 -skip-ui -runtime-cache dist/.runtime-cache
-```
-
-With `-runtime-cache`, a missing or incorrect package fails the build.
+It refuses to overwrite a profile. Move a used copy out before rebuilding.
+Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
+and the corresponding notices. For an offline rebuild, populate the Go
+module cache and install the platform build tools first. For example, run
+`GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.
 These build inputs are unnecessary on the computer running the archive.
+
+The earlier web interface remains a development and compatibility fixture
+for `cmd/devserver`. Its Node tooling, browser tests and web assets are
+separate from the native executable and portable archives.

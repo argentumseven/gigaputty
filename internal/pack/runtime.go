@@ -7,7 +7,7 @@ import (
 )
 
 // The Linux staging helper also writes an inventory of the actual Debian
-// packages used, so the web engine and libraries appear in the main SBOM.
+// packages used, so native libraries appear in the main SBOM.
 func linuxRuntime(out string) ([]part, error) {
 	if err := run(nil, "", "python3", "build/linux-runtime.py", out); err != nil {
 		return nil, err

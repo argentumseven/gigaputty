@@ -2,23 +2,23 @@
 
 The results below describe local development checks. A cross-compile checks
 types, platform APIs and linking for the named packages. It cannot exercise
-the OS, WebView, serial driver or physical cable. The maintainer reports hands-on testing with Cisco and
+the OS, display driver, serial driver or physical cable. The maintainer reports hands-on testing with Cisco and
 Juniper equipment. Model numbers, firmware, connection types and individual
 results were not recorded here. The automated checks below used simulations
 for those devices.
 
 | Platform or workflow | Evidence | Still to verify |
 | --- | --- | --- |
-| Linux amd64 | Native GTK 3 and WebKitGTK 4.1 archive opened before and after a move under Xvfb on Debian 13, local Bash PTYs, loopback OpenSSH, Go tests with race detection, Chromium with the development bridge, GNOME Keyring 48 in an isolated D-Bus session | Other distributions and desktop sessions, hardware graphics, file pickers, USB media and desktop login integration |
-| Windows | Cross-packaged x64 and ARM64 archives with pinned WebView2. CI checks both runtime signatures and runs the x64 UI | Windows CI results, native ARM64 launch, Windows 10 NTFS permissions, Credential Manager, ConPTY, DPI and USB devices |
-| macOS | Cross-compiled amd64 and arm64 app and transport tests with cgo off. CI includes native shell and build jobs | Native WebKit, Keychain, IOKit enumeration and driver behavior on Apple hardware. Without cgo only port names are available |
+| Linux amd64 | Packaged Gio window opened before and after a move under Xvfb on Debian 13. Local Bash PTYs, loopback OpenSSH, Go tests with race detection, side-by-side window captures. Earlier checks covered GNOME Keyring 48 in an isolated D-Bus session | Other distributions, Wayland desktops, hardware graphics, USB media and desktop login integration |
+| Windows | Cross-packaged x64 and ARM64 archives with the native renderer. The CI workflow checks both binaries and runs the x64 window | Hosted CI results, native ARM64 launch, Credential Manager, ConPTY, DPI and USB devices |
+| macOS | Native shell tests and Apple silicon packaging are configured in CI | Building and running this GUI on a Mac, Keychain, IOKit enumeration and driver behavior on Apple hardware |
 | Serial consoles | Linux pseudo-terminal with real termios RTS/CTS flag readback. Windows DCB and Darwin termios paths compiled | Physical CTS pause and resume, RTS, DTR, break, XON/XOFF, adapter removal and reattachment on each OS |
 | Switches, routers and terminal servers | Simulated slow consoles, line loss, delayed or absent echo, wrapping, prompts, paging and rejection. Imported profiles and login commands use fixtures | Real IOS, Junos, VRP, other CLIs and boot loaders. Verify prompts, line editing and pacing per device |
 | SSH, certificates and security keys | Loopback SSH, test certificates, software security key, PuTTYgen 0.83 key file interoperability | Physical FIDO2 and PIV keys, external X.509 SSH daemon, PuTTY peer and privileged telnet daemon tests |
-| Self-hosted CLI controls | Chromium, the development bridge and a real Bash PTY verified button input, partial commands and broadcast blocking. Linux llama-cli b13717 loaded a synthetic GGUF and handled file input, regeneration, clear and exit through the UI | Real Hermes Agent, Ollama and LM Studio installations, other llama.cpp versions, audio and vision models, terminal redraw during generation and model quality |
+| Self-hosted CLI controls | Native terminal tests with a real PTY verified button input, partial commands and broadcast blocking. Linux llama-cli b13717 loaded a synthetic GGUF and handled file input and regeneration via the native button handlers | Real Hermes Agent, Ollama and LM Studio installations, other llama.cpp versions, audio and vision models, terminal redraw during generation and model quality |
 | Automation | Terraform 1.12.2 using local built-in resources, Ansible Core 2.18.20 with two local inventory aliases, simulated runners and HTTP responses | Real controllers, provider accounts, remote filesystem permissions and cleanup after network loss |
 | Files and storage | Temporary profiles, test credential stores, locked vault, rollback, stale writes, damaged files, sync preview, conflict and undo | OS store failures on user machines, shared drive semantics, full disk and real power loss between files |
-| Scale | Synthetic 4,000-row refresh with 200 tab objects and 3,000-row inventory edits. Mixed sizes and concurrent xterm parsers | Interactive latency on target machines, sustained input from real equipment and hundreds of live network peers |
+| Scale | Synthetic 4,000-row refresh with 200 tab objects and 3,000-row inventory edits. Native layout tests cover all eight themes, small windows and fractional scaling. The older xterm tests exercise the development fixture | Interactive latency on target machines, sustained input from real equipment and hundreds of live network peers |
 
 The command references are the [Hermes Agent registry](https://github.com/NousResearch/hermes-agent/blob/main/hermes_cli/commands.py),
 [Ollama interactive commands](https://github.com/ollama/ollama/blob/main/cmd/interactive.go),
@@ -27,35 +27,42 @@ and [LM Studio CLI guide](https://github.com/lmstudio-ai/lms/blob/main/README.md
 
 ## Repeat the checks
 
-Use the Go and Node versions in the repository and the Linux packages in
+Use the Go toolchain in `go.mod` and Linux packages in
 [the build workflow](../.github/workflows/build.yml). Start in the project
-root. These checks use the working tree and temporary profiles. They need
-a functional local PTY, OpenSSH, a Chromium executable, strace and the
-software FIDO test dependencies. Set `CHROME` if needed.
+root. Tests need a functional local PTY, OpenSSH and the software FIDO test
+dependencies. They use temporary profiles.
 
 ```sh
-(cd frontend && npm ci --no-audit --no-fund && npm ls --all &&
- npm run build -- --emptyOutDir false && npm test)
 go run ./internal/gen
 git diff --exit-code -- frontend/src/api.ts
 test -z "$(gofmt -l assets.go cmd internal)"
 go mod verify
 sh test/upstream.sh
-go vet -tags webkit2_41 ./...
-GP_FIDO=1 go test -count=1 -timeout 20m -tags webkit2_41 ./...
-GP_FIDO=1 go test -race -p 2 -parallel 2 -count=1 -timeout 20m -tags webkit2_41 ./...
+go vet -tags novulkan ./...
+GP_FIDO=1 go test -count=1 -timeout 20m -tags novulkan ./...
+GP_FIDO=1 go test -race -p 2 -parallel 2 -count=1 -timeout 20m -tags novulkan ./...
 go test -run '^$' -fuzz '^FuzzMigration$' -fuzztime 15s ./internal/importer
 build=$(mktemp -d)
-go build -tags desktop,production,webkit2_41 -o "$build/gigaputty" ./cmd/gigaputty
+go build -tags novulkan -o "$build/gigaputty" ./cmd/gigaputty
+```
+
+The legacy development fixture has a separate compatibility suite.
+It needs Node 22, Chromium, a local PTY and strace. Set `CHROME` if needed.
+Only the development server embeds these assets.
+
+```sh
+(cd frontend && npm ci --no-audit --no-fund && npm ls --all &&
+ npm run build -- --emptyOutDir false && npm test)
+build=$(mktemp -d)
 npm ci --prefix test/window --ignore-scripts --no-audit --no-fund
 go build -o "$build/devserver" ./cmd/devserver
 node test/window/linux.mjs "$build/devserver"
 ```
 
-The Linux window test uses a local read loop for CLI buttons by default.
+The native button tests use a local read loop by default.
 To include the real llama.cpp check, set `GP_LLAMA_CLI` and `GP_LLAMA_GGUF`
 to absolute paths for a compatible executable and a small local text model
-before running the Node command. The test uses CPU inference in offline mode,
+before running `go test -tags novulkan -count=1 ./internal/desktop`. The test uses CPU inference in offline mode,
 a temporary file and a one-token generation limit. It expects the b13717
 English CLI messages. The development run used a tiny, single-layer model
 with zero weights to test the controls.
@@ -75,9 +82,9 @@ the test separate from a user's login keyring.
 
 ## Testing portable archives
 
-Build with [the packager](../internal/pack/main.go) and keep each runtime with its
-executable. The [Linux window check](../test/window/portable.sh) uses Xvfb,
-D-Bus, xauth and xdotool. From a Linux build machine run
+Build with [the packager](../internal/pack/main.go) and keep the complete archive
+together. The [Linux window check](../test/window/portable.sh) uses Xvfb,
+D-Bus, strace, xauth and xdotool. From a Linux build machine run
 
 ```sh
 xvfb-run -a dbus-run-session -- sh test/window/portable.sh dist/*-linux-amd64.tar.gz
@@ -85,17 +92,17 @@ xvfb-run -a dbus-run-session -- sh test/window/portable.sh dist/*-linux-amd64.ta
 
 The check unpacks into a temporary path with spaces and brackets and starts
 from another working directory without `LD_LIBRARY_PATH`. It checks the
-loader's GTK, JavaScriptCore and WebKit paths, saves a sidebar change with
-Alt+S, moves the folder and verifies that the next Alt+S reverses the same
-setting. It checks selected legacy home paths for writes. This does not
-establish compatibility with all desktop graphics, sandbox or driver setups.
+loader's EGL, keyboard and Wayland library paths, toggles the sidebar
+with Alt+S, uses Alt+T to open a real shell and verifies a file written by
+the shell. It moves the entire folder and repeats the test, checking that
+the sidebar preference survived the move. It checks selected legacy home
+paths for writes and rejects a newly created browser profile.
 
-The Windows packager checks hashes, paths and the PE architecture of the
-fixed runtime. The [Windows signature check](../test/window/verify-runtime.ps1)
-uses Authenticode on both builds. The [Windows window test](../test/window/run.mjs)
-checks that the shipped x64 program uses its own runtime and a sibling
-profile with outbound firewall rules in place. Only the separate test
-executable allows browser automation.
+The [Windows window test](../test/window/native.ps1) checks the processor
+architecture and software inventories of both binaries. It starts the x64
+program with a disposable profile, sends the sidebar and local shell
+shortcuts, verifies the shell process and checks for a clean exit.
+[The sampler](../test/window/measure.ps1) checks cold starts and sockets.
 
 For a cold-start check on target hardware, disconnect networking, use a
 fresh account without development packages, verify the checksum and extract
@@ -106,7 +113,11 @@ for Connect, schedules start paused and only the expected profile changes.
 
 ## What the offline checks see
 
-- [Linux](../test/window/linux.mjs) traces the server and its descendants
+- [Native Linux](../test/window/portable.sh) traces connect and send calls
+  with strace across the application and its children. The Debian 13
+  archive test observed no IPv4 or IPv6 destinations during either launch,
+  local shell use or shutdown.
+- [The development fixture](../test/window/linux.mjs) traces the server and its descendants
   from startup with strace. It checks IPv4 and IPv6 socket addresses on
   connection and send calls, including UDP, port 53 on loopback and the
   systemd resolver socket. It separately checks page requests and WebSockets
@@ -121,15 +132,10 @@ for Connect, schedules start paused and only the expected profile changes.
   system DNS cache alone. Short-lived connections and DNS through OS services
   can escape sampling.
 - The development bridge check excludes Chromium's own background services.
-  In a separate Debian 13 run, strace followed the native archive check and
-  its children through both launches, a sidebar change and relocation.
-  It observed no IPv4 or IPv6 socket creation or resolver calls in those
-  steps. To repeat, insert `strace -f -qq -e trace=socket,connect,sendto,sendmsg,sendmmsg -o /path/to/trace`
-  after `dbus-run-session --` in the Linux command above and inspect the trace.
   There is no equivalent macOS network trace here. These tests only cover
-  the observed processes, actions and time window.
-  Connecting a saved profile, enabling scheduled inventory refresh, using a
-  remote directory or running a command can intentionally generate traffic.
+  the observed processes, actions and time window. Connecting a saved
+  profile, enabling scheduled inventory refresh, using a remote directory
+  or running a command can intentionally generate traffic.
 
 ## Hardware checklist
 
@@ -163,10 +169,9 @@ test, to succeed. Earlier downloadable artifacts are inputs to validation.
 Require the aggregate check in branch protection to enforce it when merging.
 Repository settings and hosted runner results are external to this checkout.
 
-`sh test/upstream.sh` compares the recorded bases of [xssh](../internal/xssh/FORK.md)
-and [webview2](../internal/webview2/FORK.md) with go.mod and checks their
-licenses exist. CI uses `--updates` to check newer upstream module tags and
-emit notices. A maintainer still needs to review diffs and advisories. The
+`sh test/upstream.sh` checks the recorded base of [xssh](../internal/xssh/FORK.md)
+against `go.mod` and checks its license. CI uses `--updates` to check
+newer upstream module tags and emit notices. A maintainer still needs to review diffs and advisories. The
 application never runs this command.
 
 See also the [workflow comparison](workflows.md) and [user guide](../README.md).

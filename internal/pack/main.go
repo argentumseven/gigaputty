@@ -38,10 +38,8 @@ func main() {
 	goos := flag.String("os", runtime.GOOS, "windows, linux or darwin")
 	arch := flag.String("arch", runtime.GOARCH, "amd64 or arm64")
 	ver := flag.String("version", "0.1.0", "version")
-	cache := flag.String("runtime-cache", "", "Windows fixed runtime NuGet directory (local files only)")
-	skip := flag.Bool("skip-ui", false, "keep the user interface that is built already")
 	flag.Parse()
-	if err := pack(*goos, *arch, strings.TrimPrefix(*ver, "v"), *skip, *cache); err != nil {
+	if err := pack(*goos, *arch, strings.TrimPrefix(*ver, "v")); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -53,21 +51,9 @@ func run(env []string, dir, name string, args ...string) error {
 	return c.Run()
 }
 
-func pack(goos, arch, ver string, skip bool, cache string) error {
+func pack(goos, arch, ver string) error {
 	if !filepath.IsLocal(ver) || strings.ContainsAny(ver+arch+goos, `/\:`) || strings.TrimSpace(ver) == "" {
 		return fmt.Errorf("invalid package target")
-	}
-	if !skip {
-		npm := "npm"
-		if runtime.GOOS == "windows" {
-			npm = "npm.cmd"
-		}
-		if err := run(nil, "frontend", npm, "ci", "--no-audit", "--no-fund"); err != nil {
-			return err
-		}
-		if err := run(nil, "frontend", npm, "run", "build"); err != nil {
-			return err
-		}
 	}
 	out := filepath.Join("dist", fmt.Sprintf("gigaputty-%s-%s-%s", ver, goos, arch))
 	// People may have run the previous portable build right here.
@@ -80,20 +66,17 @@ func pack(goos, arch, ver string, skip bool, cache string) error {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	ldflags := "-s -w -X main.bundled=1 -X " + pkg + "/internal/app.Version=" + ver
-	tags, exe, cgo := "desktop,production", filepath.Join(out, "gigaputty"), "1"
+	ldflags := "-s -w -X " + pkg + "/internal/app.Version=" + ver
+	tags, exe, cgo := "novulkan", filepath.Join(out, "gigaputty"), "1"
 	switch goos {
 	case "windows":
 		exe, cgo = filepath.Join(out, "GigaPuTTY.exe"), "0"
 		ldflags += " -H windowsgui"
-		tags += ",wv2runtime.error" // a missing web view is reported, not downloaded
 		syso := filepath.Join("cmd", "gigaputty", "rsrc_windows_"+arch+".syso")
 		defer os.Remove(syso)
 		if err := resources(syso, arch, ver); err != nil {
 			return err
 		}
-	case "linux":
-		tags += ",webkit2_41"
 	case "darwin":
 		app := filepath.Join(out, "GigaPuTTY.app", "Contents")
 		for _, d := range []string{"MacOS", "Resources"} {
@@ -110,9 +93,6 @@ func pack(goos, arch, ver string, skip bool, cache string) error {
 		}
 	}
 	env := []string{"GOOS=" + goos, "GOARCH=" + arch, "CGO_ENABLED=" + cgo}
-	if goos == "darwin" {
-		env = append(env, "CGO_LDFLAGS=-framework UniformTypeIdentifiers")
-	}
 	if err := run(env, "", "go", "build", "-trimpath", "-tags", tags, "-ldflags", ldflags, "-o", exe, "./cmd/gigaputty"); err != nil {
 		return err
 	}
@@ -135,17 +115,13 @@ func pack(goos, arch, ver string, skip bool, cache string) error {
 	if err != nil {
 		return err
 	}
-	var extraParts []part
-	switch goos {
-	case "windows":
-		extraParts, err = webview(out, arch, cache)
-	case "linux":
-		extraParts, err = linuxRuntime(out)
+	if goos == "linux" {
+		extra, err := linuxRuntime(out)
+		if err != nil {
+			return err
+		}
+		list = append(list, extra...)
 	}
-	if err != nil {
-		return err
-	}
-	list = append(list, extraParts...)
 	if err := licenses(filepath.Join(out, "LICENSES.txt"), list); err != nil {
 		return err
 	}

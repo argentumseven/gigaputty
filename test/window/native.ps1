@@ -1,0 +1,53 @@
+# Windows CI exercises the actual packaged executable with no debugging port.
+param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$ArmExe)
+$ErrorActionPreference = 'Stop'
+
+function Assert-NativeBinary([string]$Path, [int]$Machine) {
+    $dir = Split-Path -Parent $Path
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $offset = [BitConverter]::ToInt32($bytes, 0x3c)
+    if ([BitConverter]::ToUInt16($bytes, $offset + 4) -ne $Machine) {
+        throw "Unexpected processor type for $Path"
+    }
+    if (Test-Path (Join-Path $dir 'webview2')) { throw "Unexpected WebView2 directory in $dir" }
+    $inventory = Get-Content -Raw (Join-Path $dir 'sbom.cdx.json') | ConvertFrom-Json
+    if ($inventory.components.name -notcontains 'gioui.org' -or
+        $inventory.components.name -match 'wailsapp|webview2|@xterm') {
+        throw "Unexpected renderer dependencies in $dir"
+    }
+}
+Assert-NativeBinary $Exe 0x8664
+Assert-NativeBinary $ArmExe 0xaa64
+
+$testProfile = Join-Path ([IO.Path]::GetTempPath()) ('gp-native-' + [Guid]::NewGuid())
+New-Item -ItemType Directory $testProfile | Out-Null
+$state = Join-Path $testProfile 'state.json'
+$keyboard = New-Object -ComObject WScript.Shell
+$process = Start-Process -FilePath $Exe -ArgumentList '-dir', ('"' + $testProfile + '"') -PassThru
+try {
+    for ($i = 0; $i -lt 150; $i++) {
+        $process.Refresh()
+        if ($process.HasExited) { throw "Startup failed with $($process.ExitCode)" }
+        if ($process.MainWindowHandle -ne 0 -and $keyboard.AppActivate($process.Id)) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    if ($i -ge 150) { throw 'Window failed to activate' }
+    Start-Sleep -Seconds 2
+    $keyboard.SendKeys('%s')
+    for ($i = 0; $i -lt 100; $i++) {
+        if ((Test-Path $state) -and ((Get-Content -Raw $state | ConvertFrom-Json).window.panels.side -eq $false)) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if ($i -ge 100) { throw 'The native keyboard shortcut did not reach the profile' }
+    $keyboard.SendKeys('%t')
+    Start-Sleep -Seconds 4
+    $children = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.Id)"
+    if (-not ($children.Name -match '^(cmd|powershell|pwsh|bash|wsl)\.exe$')) { throw 'A local shell did not start' }
+    if ($children.Name -match 'webview|chrome') { throw 'Unexpected browser child process' }
+    $keyboard.SendKeys('exit{ENTER}')
+    Start-Sleep -Seconds 3
+    $keyboard.SendKeys('^+q')
+    if (-not $process.WaitForExit(15000) -or $process.ExitCode -ne 0) { throw 'Failed to exit cleanly' }
+} finally {
+    if (-not $process.HasExited) { $process.Kill($true) }
+}

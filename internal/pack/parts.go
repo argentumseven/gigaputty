@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"debug/buildinfo"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -23,8 +22,6 @@ import (
 type part struct {
 	name, version, kind string
 	license             string // SPDX, as far as it is stated
-	sha256              string // pinned build input for the desktop runtime
-	sha512              string // of the package, in hex
 	dir                 string // where its license lies
 }
 
@@ -55,30 +52,18 @@ func parts(exe string) ([]part, error) {
 		}
 		out = append(out, part{name: m.Path, version: m.Version, kind: "golang", dir: strings.TrimSpace(string(dir))})
 	}
-	b, err := os.ReadFile("frontend/package-lock.json")
+	// Only the font subsets embedded by internal/desktop ship with the UI.
+	dir := "internal/desktop/fonts"
+	b, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
 		return nil, err
 	}
-	var lock struct {
-		Packages map[string]struct {
-			Version, License, Integrity      string
-			Dev, Optional, DevOptional, Peer bool
-		}
-	}
-	if err := json.Unmarshal(b, &lock); err != nil {
+	var fonts map[string]struct{ Version, License string }
+	if err := json.Unmarshal(b, &fonts); err != nil {
 		return nil, err
 	}
-	for p, v := range lock.Packages {
-		if p == "" || v.Dev || v.Optional || v.DevOptional || v.Peer {
-			continue
-		}
-		x := part{name: p[strings.LastIndex(p, "node_modules/")+len("node_modules/"):], version: v.Version, kind: "npm", license: v.License, dir: filepath.Join("frontend", filepath.FromSlash(p))}
-		if h, ok := strings.CutPrefix(v.Integrity, "sha512-"); ok {
-			if raw, err := base64.StdEncoding.DecodeString(h); err == nil {
-				x.sha512 = hex.EncodeToString(raw)
-			}
-		}
-		out = append(out, x)
+	for name, f := range fonts {
+		out = append(out, part{name: "@fontsource/" + name, version: f.Version, kind: "npm", license: f.License, dir: filepath.Join(dir, name)})
 	}
 	slices.SortFunc(out, func(a, b part) int { return cmp.Or(cmp.Compare(a.kind, b.kind), cmp.Compare(a.name, b.name)) })
 	return out, nil
@@ -153,12 +138,6 @@ func bill(path, exe, ver string, list []part) error {
 		}
 		url := "pkg:" + p.kind + "/" + strings.Replace(name, "@", "%40", 1) + "@" + strings.ReplaceAll(p.version, ":", "%3A")
 		c := component{Type: "library", Ref: url, Name: name, Version: p.version, PURL: url}
-		if p.sha256 != "" {
-			c.Hashes = []hash{{"SHA-256", p.sha256}}
-		}
-		if p.sha512 != "" {
-			c.Hashes = []hash{{"SHA-512", p.sha512}}
-		}
 		if p.license != "" {
 			c.Licenses = []any{map[string]any{"license": map[string]string{"id": p.license}}}
 			if strings.HasPrefix(p.license, "UFL") {

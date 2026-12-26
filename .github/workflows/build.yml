@@ -15,7 +15,7 @@ jobs:
         with: { go-version-file: go.mod }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
-      - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev lrzsz libfido2-1 strace
+      - run: sudo apt-get update && sudo apt-get install -y libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxfixes-dev libwayland-dev libegl-dev libgles-dev lrzsz libfido2-1 strace
       - run: npm ci --no-audit --no-fund && npm ls --all && npm run build -- --emptyOutDir false && npx vitest run
         working-directory: frontend
       - name: The generated interface is current
@@ -23,16 +23,16 @@ jobs:
       - run: test -z "$(gofmt -l assets.go cmd internal)"
       - run: go mod verify
       - run: sh test/upstream.sh --updates
-      - run: go vet -tags webkit2_41 ./...
-      - run: go test -tags webkit2_41 ./...
+      - run: go vet -tags novulkan ./...
+      - run: go test -tags novulkan ./...
         env: { GP_FIDO: 1 }
-      - name: Exercise the browser, PTY and offline defaults
+      - name: Check the development bridge and legacy profile compatibility
         run: |
           npm ci --prefix test/window --ignore-scripts --no-audit --no-fund
           go build -o "$RUNNER_TEMP/devserver" ./cmd/devserver
           node test/window/linux.mjs "$RUNNER_TEMP/devserver"
       - run: go test -run '^$' -fuzz '^FuzzMigration$' -fuzztime 15s ./internal/importer
-      - run: go test -race -p 2 -parallel 2 -timeout 20m -tags webkit2_41 ./...
+      - run: go test -race -p 2 -parallel 2 -timeout 20m -tags novulkan ./...
         env: { GP_FIDO: 1 }
   # Locked memory and the credential store differ on Windows.
   vault:
@@ -82,14 +82,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: { go-version-file: go.mod }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
       - if: matrix.os == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libgtk-3-common \
-            libgles2 libegl1 libgl1 libglx0 libglvnd0 libglib2.0-bin gsettings-desktop-schemas \
-            patchelf xdg-dbus-proxy libfido2-1 xvfb xauth xdotool dbus-x11
+          sudo apt-get install -y libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxfixes-dev libwayland-dev libegl-dev libgles-dev \
+            libgles2 libegl1 libgl1 libglx0 libglvnd0 libgl1-mesa-dri \
+            patchelf libfido2-1 xvfb xauth xdotool dbus-x11 strace
       - run: go run ./internal/pack -os ${{ matrix.os }} -arch ${{ matrix.arch }} -version ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0' }}
       - if: matrix.os == 'linux'
         name: Launch and move the portable archive
@@ -102,12 +100,6 @@ jobs:
             dist/*.tar.gz
             dist/*.sha256
           if-no-files-found: error
-      # Only for the test of the window: a program whose web view can be driven.
-      - if: matrix.os == 'windows' && matrix.arch == 'amd64'
-        run: sh test/window/open.sh
-      - if: matrix.os == 'windows' && matrix.arch == 'amd64'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with: { name: only-for-the-test, path: dist/gigaputty-0.0.1-windows-amd64/GigaPuTTY.exe, if-no-files-found: error }
   # Require this aggregate check for the complete build, including the native UI.
   validation:
     if: always()
@@ -126,8 +118,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: { go-version-file: go.mod }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
       - run: go run ./internal/pack -os darwin -arch arm64 -version ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0' }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -144,30 +134,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with: { node-version: 22 }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { name: gigaputty-windows-amd64, path: program }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { name: gigaputty-windows-arm64, path: program-arm64 }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { name: only-for-the-test, path: drivable }
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-        working-directory: test/window
       - shell: pwsh
         run: |
           Expand-Archive (Get-ChildItem program -Recurse -Filter *.zip)[0].FullName program/x
           Expand-Archive (Get-ChildItem program-arm64 -Recurse -Filter *.zip)[0].FullName program-arm64/x
           $exe = (Get-ChildItem program/x -Recurse -Filter GigaPuTTY.exe)[0]
-          ./test/window/verify-runtime.ps1 $exe.FullName x64
-          ./test/window/verify-runtime.ps1 (Get-ChildItem program-arm64/x -Recurse -Filter GigaPuTTY.exe)[0].FullName arm64
+          $arm = (Get-ChildItem program-arm64/x -Recurse -Filter GigaPuTTY.exe)[0]
+          ./test/window/native.ps1 $exe.FullName $arm.FullName
           ./test/window/measure.ps1 $exe.FullName -Quiet
-      - shell: pwsh
-        run: |
-          $exe = (Get-ChildItem program/x -Recurse -Filter GigaPuTTY.exe)[0]
-          $test = Join-Path $exe.DirectoryName 'GigaPuTTY-test.exe'
-          Copy-Item drivable/GigaPuTTY.exe $test
-          node test/window/run.mjs $exe.FullName $test pictures
-      - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with: { name: pictures-windows, path: pictures }

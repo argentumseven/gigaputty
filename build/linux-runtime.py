@@ -1,4 +1,4 @@
-"""Stage GTK 3 and WebKitGTK for Debian/Ubuntu desktop builds. Build time only."""
+"""Stage native window, input, and security key libraries for Debian/Ubuntu desktop builds. Build time only."""
 import json
 import os
 from pathlib import Path
@@ -27,7 +27,7 @@ def include(src, dst):
     dst.chmod(0o755 if src.stat().st_mode & 0o111 else 0o644)
 
 
-# RPATH is relative to each executable, including the WebKit subprocesses.
+# The executable looks up its libraries next to itself, including dlopen.
 # No launcher, FUSE mount, system library installation or LD_LIBRARY_PATH
 # exported to the user's shell is needed.
 def rpath(binary, path):
@@ -44,21 +44,8 @@ def dependencies(binary):
 
 
 def stage():
-    base = Path(output("pkg-config", "--variable=libdir", "webkit2gtk-4.1").strip())
-    wk = base / "webkit2gtk-4.1"
-    helpers = list(wk.glob("WebKit*Process"))
-    for name in ("WebKitWebProcess", "WebKitNetworkProcess"):
-        if wk / name not in helpers:
-            raise RuntimeError(f"Missing {wk / name}")
-    for p in helpers:
-        include(p, lib / "wk" / p.name)
-        rpath(lib / "wk" / p.name, "$ORIGIN/..")
-    proxy = Path(shutil.which("xdg-dbus-proxy") or "/usr/bin/xdg-dbus-proxy")
-    include(proxy, lib / "xdg")
-    rpath(lib / "xdg", "$ORIGIN")
-    injected = wk / "injected-bundle/libwebkit2gtkinjectedbundle.so"
-    include(injected, lib / "wk/injected-bundle" / injected.name)
-
+    arch = output("dpkg-architecture", "-qDEB_HOST_MULTIARCH").strip()
+    base = sdk / "usr/lib" / arch
     # The GL dispatchers and libfido2 are opened with dlopen, so ldd alone
     # misses them. The kernel, glibc and display drivers come from the OS.
     libraries = {}
@@ -66,7 +53,7 @@ def stage():
                  "libGLdispatch.so.0", "libfido2.so.1"):
         candidates = [base / name, host / base.relative_to(sdk) / name]
         libraries[name] = next(p for p in candidates if p.is_file())
-    for binary in [exe, *helpers, injected, proxy, *libraries.values()]:
+    for binary in [exe, *libraries.values()]:
         for name, path in dependencies(binary):
             if re.fullmatch(r"lib(c|m|pthread|rt|dl|resolv|util|anl|mvec)\.so\.\d+", name):
                 continue
@@ -75,30 +62,6 @@ def stage():
     for name, src in libraries.items():
         include(src, lib / name)
     rpath(exe, "$ORIGIN/lib")
-
-    # Distribution builds ignore WEBKIT_EXEC_PATH. Rebase only these exact
-    # NUL-terminated path constants in our private copy. The app selects its
-    # own directory before starting GTK. Do not disable the WebKit sandbox.
-    engine = lib / "libwebkit2gtk-4.1.so.0"
-    data = engine.read_bytes()
-    old = "/" + str(wk.relative_to(sdk))
-    injection = "/injected-bundle"
-    if os.fsencode(old + injection) + b"/\0" in data:
-        injection += "/"
-    for source, target in [(old, "wk"), (old + injection, "wk" + injection),
-                           ("/usr/bin/xdg-dbus-proxy", "xdg")]:
-        a = os.fsencode(source) + b"\0"
-        b = os.fsencode("/proc/self/cwd/lib/" + target) + b"\0"
-        if len(b) > len(a) or a not in data:
-            raise RuntimeError(f"Review WebKit paths for this build: {source}")
-        data = data.replace(a, b.ljust(len(a), b"\0"))
-    engine.write_bytes(data)
-
-    schemas = lib / "schemas"
-    for pattern in ("org.gtk.Settings.*.xml", "org.gnome.desktop.*.xml", "org.gnome.system.*.xml"):
-        for src in Path("/usr/share/glib-2.0/schemas").glob(pattern):
-            include(src, schemas / src.name)
-    subprocess.run(["glib-compile-schemas", "--strict", schemas], check=True)
 
 
 def notices():

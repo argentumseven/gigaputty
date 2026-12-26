@@ -21,15 +21,18 @@ start() {
   profile="$folder/gigaputty-data"
   test -f "$folder/lib/libfido2.so.1"
   env -u LD_LIBRARY_PATH ldd "$folder/gigaputty" > libraries
-  for lib in libgtk-3 libwebkit2gtk-4.1 libjavascriptcoregtk-4.1; do
+  for lib in libEGL libxkbcommon-x11 libwayland-client; do
     grep -F "=> $folder/lib/$lib.so" libraries
   done
-  env -u LD_LIBRARY_PATH setsid "$folder/gigaputty" >> window.log 2>&1 &
+  if grep -Eiq 'not found|webkit|javascriptcore|gtk-' libraries; then cat libraries; exit 1; fi
+  test ! -e "$folder/lib/wk"
+  export SHELL=/bin/bash LIBGL_ALWAYS_SOFTWARE=1
+  env -u LD_LIBRARY_PATH setsid strace -D -f -qq -e trace=connect,sendto,sendmsg,sendmmsg -o "$tmp/network" "$folder/gigaputty" >> window.log 2>&1 &
   pid=$!
   wid=$(timeout 30 xdotool search --sync --onlyvisible --name '^GigaPuTTY$' | head -1)
   test -n "$wid"
   xdotool windowfocus --sync "$wid"
-  # Drive a real UI preference through WebKit, Go and the profile store.
+  # Drive a real native window and check the saved preference after moving it.
   sleep 3
   xdotool key --clearmodifiers alt+s
   python3 - "$profile/state.json" "$1" <<'PY'
@@ -46,14 +49,23 @@ for _ in range(100):
 else:
     raise SystemExit(f"Sidebar did not become {sys.argv[2]} in {path}")
 PY
-  kill -INT "$pid"
+  xdotool key --clearmodifiers alt+t
+  sleep 2
+  xdotool type --delay 30 "echo $1 > '$tmp/marker'"
+  xdotool key Return
+  timeout 10 sh -c 'until grep -qx "$1" marker 2>/dev/null; do sleep .1; done' sh "$1"
+  xdotool type --delay 30 'exit'
+  xdotool key Return
+  sleep 1
+  xdotool key --clearmodifiers ctrl+shift+q
   timeout 15 tail --pid="$pid" -f /dev/null
   wait "$pid"
-  # The renderer can still be flushing its graphics cache after GTK exits.
-  # Wait for the entire test session before moving or removing the profile.
-  session=$pid
   pid=
-  timeout 15 sh -c 'while ps -s "$1" -o stat= | grep -q "^[^Z]"; do sleep .1; done' sh "$session"
+  if grep -E 'sa_family=AF_INET6?' network; then
+    echo "Unexpected IP traffic on offline startup or while using the local shell" >&2
+    exit 1
+  fi
+  test ! -e "$profile/webview"
   test ! -e "$tmp/gigaputty-data"
   test ! -e "$HOME/.config/GigaPuTTY"
   test ! -e "$HOME/.local/share/gigaputty"

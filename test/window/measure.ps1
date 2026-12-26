@@ -1,5 +1,4 @@
-# Starts the program that people get and writes down what it costs, and whom its
-# web view talks to: measure.ps1 <GigaPuTTY.exe> [-Quiet]
+# Measure two cold launches of the packaged native window and sample sockets.
 # -Quiet fails for observed non-loopback TCP connections in the process family.
 param([string]$Exe, [int]$Seconds = 60, [switch]$Quiet)
 $ErrorActionPreference = 'Stop'
@@ -40,8 +39,8 @@ while ((Get-Date) -lt $end) {
   Get-NetUDPEndpoint -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess } | ForEach-Object { $udp["$($_.OwningProcess):$($_.LocalPort)"] = 1 }
   Start-Sleep -Milliseconds 150
 }
-"connections of the program and its web view: $($seen.Count)"
-"UDP bindings of the program and its web view (bindings alone do not establish outbound activity): $($udp.Count)"
+"connections of the program: $($seen.Count)"
+"UDP bindings of the program (bindings alone do not establish outbound activity): $($udp.Count)"
 
 $ids = Get-Family $p
 $a = Get-Processor $ids; Start-Sleep 20; $b = Get-Processor $ids
@@ -53,9 +52,7 @@ $all = Get-Process -Id $ids -ErrorAction SilentlyContinue | Measure-Object Priva
 $p.CloseMainWindow() | Out-Null
 if (-not $p.WaitForExit(15000)) { $p.Kill() }
 Start-Sleep 3
-$files = Get-ChildItem (Join-Path $dir 'webview') -Recurse -File -Force -ErrorAction SilentlyContinue
-"folder of the web view: $([math]::Round(($files | Measure-Object Length -Sum).Sum / 1MB, 1)) MB in $($files.Count) files"
-$files | Group-Object { ($_.FullName.Substring($dir.Length + 9) -split '\\' | Select-Object -First 3) -join '\' } | ForEach-Object { [pscustomobject]@{ Name = $_.Name; KB = [math]::Round(($_.Group | Measure-Object Length -Sum).Sum / 1KB) } } | Sort-Object KB -Descending | Select-Object -First 14 | ForEach-Object { '  {0,8:n0} KB  {1}' -f $_.KB, $_.Name }
+if (Test-Path (Join-Path $dir 'webview')) { throw 'Unexpected browser profile' }
 $p = Start-Window
 "next start: window after $started ms"
 Start-Sleep 5

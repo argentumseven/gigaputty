@@ -1,7 +1,7 @@
 #!/bin/sh
 # CI maintenance only. Never run by the application or a packaged binary.
 set -eu
-for entry in 'golang.org/x/crypto internal/xssh' 'github.com/wailsapp/go-webview2 internal/webview2'
+for entry in 'golang.org/x/crypto internal/xssh'
 do
   module=${entry% *}
   fork=${entry#* }
