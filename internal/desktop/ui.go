@@ -22,6 +22,7 @@ import (
 	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/io/transfer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -51,29 +52,30 @@ type UI struct {
 	terminalMode   string
 
 	// controls
-	buttons  map[string]*hit
-	sizes    map[sizeOf]image.Point
-	frame    int
-	next     []func()
-	modal    []*dialog
-	focus    event.Tag
-	held     event.Tag // the list that had the keyboard before a menu or a window opened
-	heldFor  *tab      // what was in front then
-	heldAt   int       // the last frame with that list
-	pop      *popover
-	anchor   image.Rectangle // of what was clicked
-	mouse    image.Point
-	mods     key.Modifiers // of the last click
-	entered  int           // frame in which the mouse came over something
-	tipID    string
-	tipText  string
-	tipSince time.Time
-	tipSeen  int
-	tipPlace image.Rectangle
-	tipHold  image.Point // no tips until the mouse leaves this place
-	toasts   []note
-	carry    *carry
-	zoned    int // frame in which a place to drop something was shown
+	buttons   map[string]*hit
+	sizes     map[sizeOf]image.Point
+	frame     int
+	next      []func()
+	modal     []*dialog
+	focus     event.Tag
+	held      event.Tag // the list that had the keyboard before a menu or a window opened
+	heldFor   *tab      // what was in front then
+	heldAt    int       // the last frame with that list
+	pop       *popover
+	anchor    image.Rectangle // of what was clicked
+	mouse     image.Point
+	pointedAt time.Duration // the time stamp of the last event of the mouse
+	mods      key.Modifiers // of the last click
+	entered   int           // frame in which the mouse came over something
+	tipID     string
+	tipText   string
+	tipSince  time.Time
+	tipSeen   int
+	tipPlace  image.Rectangle
+	tipHold   image.Point // no tips until the mouse leaves this place
+	toasts    []note
+	carry     *carry
+	zoned     int // frame in which a place to drop something was shown
 
 	// panels
 	hideBar, hideSide, squeezed bool
@@ -437,6 +439,17 @@ func (u *UI) changed() {
 func (u *UI) typing() {
 	u.tipHold = u.mouse
 	u.activeNow()
+}
+
+// pointed tells whether an event comes from the mouse itself. The toolkit sends
+// some of its own: when a control is new, or when one moves under a still mouse.
+// They must neither keep the vault open nor count as a movement.
+func (u *UI) pointed(e pointer.Event) bool {
+	if e.Kind == pointer.Cancel || e.Time == u.pointedAt {
+		return false
+	}
+	u.pointedAt = e.Time
+	return true
 }
 
 func (u *UI) activeNow() {

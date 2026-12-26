@@ -83,9 +83,12 @@ func (c canvas) touch(id string, x, y, w, h int, tip string, t touch) bool {
 				break
 			}
 			p := e.(pointer.Event)
-			at := image.Pt(c.ox+c.dp(p.Position.X), c.oy+c.dp(p.Position.Y))
+			at := c.mouse
+			if p.Kind != pointer.Cancel { // which has no position
+				at = image.Pt(c.ox+c.dp(p.Position.X), c.oy+c.dp(p.Position.Y))
+			}
 			moved := at != c.mouse
-			if moved {
+			if c.pointed(p) {
 				c.activeNow()
 			}
 			c.mouse = at

@@ -1,12 +1,16 @@
 package desktop
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 
 	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
 // The session list, worked with the mouse's menus and with the keyboard alone.
@@ -129,4 +133,68 @@ func TestQuit(t *testing.T) {
 	if !p.quitting {
 		t.Fatal("stays")
 	}
+}
+
+// Only the user keeps the vault open: not output, drawing or what runs by itself.
+func TestVaultActivity(t *testing.T) {
+	session, _ := simulatedSwitch(t, switchConfig{})
+	p := sit(t)
+	v := p.launch(session, false)
+	p.signIn(v)
+	long := time.Now().Add(-time.Hour)
+	p.lastActive = long
+	p.a.Input(v.info.ID, "echo of the device\r")
+	p.wait("output", func() bool { return strings.Contains(v.all(), "echo of the device") })
+	p.toast("something happened")
+	p.later(func() { p.info("Something", "opened by itself") })
+	p.look()
+	p.scheduleSave()
+	p.finish(p.top())
+	p.refocus()
+	p.look()
+	if p.lastActive != long {
+		t.Error("the program keeps the vault open by itself")
+	}
+	p.press(700, 400, pointer.ButtonPrimary, 0)
+	if p.lastActive == long {
+		t.Error("a click does not count")
+	}
+	p.lastActive = long
+	p.write("a")
+	if p.lastActive == long {
+		t.Error("typing does not count")
+	}
+	p.quickConnect()
+	p.look()
+	p.lastActive = long
+	p.write("b")
+	if p.lastActive == long {
+		t.Error("typing into a field does not count")
+	}
+}
+
+// What the vault is asked for: a wrong passphrase, then the right one.
+func TestUnlockOnDemand(t *testing.T) {
+	p := sit(t)
+	if err := p.a.VaultProtect("", vault.Protection{Passphrase: "only for this test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.a.VaultLock(); err != nil {
+		t.Fatal(err)
+	}
+	p.wait("the lock", func() bool { return p.sees("Vault locked") && p.state.Vault.Locked })
+	p.unlock()
+	p.look()
+	p.expect("Unlock the vault")
+	p.click("Unlock")
+	p.expect("Enter the passphrase first.")
+	p.below("Passphrase")
+	p.write("wrong")
+	p.key(key.NameReturn, 0)
+	p.expect("This is not the passphrase")
+	p.below("Passphrase")
+	p.key("A", key.ModShortcut)
+	p.write("only for this test")
+	p.key(key.NameReturn, 0)
+	p.wait("an open vault", func() bool { return p.top() == nil && !p.state.Vault.Locked })
 }

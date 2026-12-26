@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"charm.land/cvt"
+	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
@@ -43,6 +44,7 @@ type tab struct {
 	flash                           time.Time
 	find                            *find
 	hover                           bool
+	lastAt                          f32.Point // of the mouse
 	vt                              *screen
 	cols, rows                      int
 	started, unread, bracket, mouse bool
@@ -410,15 +412,20 @@ func (t *tab) pointers(gtx layout.Context, corner image.Point, cw, ch int) {
 			continue
 		}
 		e := ev.(pointer.Event)
+		if u.pointed(e) {
+			u.activeNow()
+		}
+		if e.Kind == pointer.Cancel {
+			e.Position = t.lastAt
+		}
+		t.lastAt = e.Position
 		p := at(e)
 		u.mouse = corner.Add(image.Pt(int(gtx.Metric.PxToDp(int(e.Position.X))), int(gtx.Metric.PxToDp(int(e.Position.Y)))))
 		if e.Kind == pointer.Move || e.Kind == pointer.Leave {
-			u.activeNow()
 			// Links can be opened while Ctrl is held.
 			t.hover = e.Kind == pointer.Move && e.Modifiers.Contain(key.ModShortcut) && t.linkAt(image.Pt(p.X, p.Y-t.vt.ScrollOffset())) != ""
 			continue
 		}
-		u.activeNow()
 		if e.Kind == pointer.Press && t.played {
 			var to event.Tag = t
 			if t.keysTo != nil {
