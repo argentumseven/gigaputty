@@ -763,6 +763,7 @@ func (a *App) ScpDownload(tab, remote, local string) error {
 				return n, err
 			}), size)
 			if err := errors.Join(err, f.Close()); err != nil {
+				os.Remove(f.Name()) // ours, and incomplete
 				return err
 			}
 			w.Write([]byte{0})

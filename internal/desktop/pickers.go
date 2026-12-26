@@ -299,7 +299,7 @@ func (u *UI) picker(title, initial string, dirs, many, save bool, accept func([]
 		}
 		f.toggle("Show hidden files", &hidden)
 	}
-	d.ok(firstIf(save, "Save", firstIf(dirs, "Choose this folder", "Open")), func() error {
+	d.ok(firstIf(save, "Save", firstIf(dirs, "Choose this folder", firstIf(strings.HasPrefix(title, "Send "), "Send", "Open"))), func() error {
 		at := strings.TrimSpace(dir)
 		var list []string
 		switch {

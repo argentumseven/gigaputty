@@ -24,6 +24,17 @@ const (
 var (
 	errBlock = errors.New("damaged block")
 	errEOT   = errors.New("end of file")
+	errLeft  = errors.New("the receiver ended before the file was complete")
+)
+
+// replyTime is how long a receiver may take for a block.
+var replyTime = 15 * time.Second
+
+// What sendAcked sends.
+const (
+	aBlock     = iota
+	endOfFile  // every block is confirmed
+	endOfBatch // every file is confirmed
 )
 
 func crc16(crc uint16, data ...byte) uint16 {
@@ -158,6 +169,21 @@ func (p *Port) receiveBlocks(ctx context.Context, w io.Writer, name string, size
 	}
 }
 
+// stopped tells the other side when somebody stopped the transfer here.
+// Otherwise it goes on waiting, and takes what is typed next.
+func (p *Port) stopped(ctx context.Context) {
+	if ctx.Err() == nil {
+		return
+	}
+	// The other side drops what comes before it has dealt with the block
+	// that is under way.
+	ctx = context.WithoutCancel(ctx)
+	if _, err := p.readByte(ctx, time.Second); err == nil {
+		p.purge(ctx, 50*time.Millisecond)
+	}
+	p.Cancel()
+}
+
 func pickDuration(c bool, a, b time.Duration) time.Duration {
 	if c {
 		return a
@@ -167,11 +193,13 @@ func pickDuration(c bool, a, b time.Duration) time.Duration {
 
 // ReceiveX receives a single file with XMODEM (checksum, CRC or 1K).
 func ReceiveX(ctx context.Context, p *Port, w io.Writer, name string) error {
+	defer p.stopped(ctx)
 	return p.receiveBlocks(ctx, w, name, -1)
 }
 
 // ReceiveY receives files with YMODEM batch.
 func ReceiveY(ctx context.Context, p *Port, sink Sink) error {
+	defer p.stopped(ctx)
 	for {
 		var head []byte
 		for tries := 0; head == nil; tries++ {
@@ -209,11 +237,7 @@ func ReceiveY(ctx context.Context, p *Port, sink Sink) error {
 			}
 			return err
 		}
-		err = p.receiveBlocks(ctx, w, name, size)
-		if cerr := w.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
+		if err := closeFile(w, p.receiveBlocks(ctx, w, name, size)); err != nil {
 			return err
 		}
 	}
@@ -255,8 +279,11 @@ func (p *Port) waitStart(ctx context.Context) (crc bool, err error) {
 		}
 		switch c {
 		case 'C':
-			return true, nil
+			if alone, err := p.alone(ctx, 'C'); alone || err != nil {
+				return true, err
+			}
 		case nak:
+			p.sent = time.Now()
 			return false, nil
 		case can:
 			if cans++; cans >= 2 {
@@ -266,7 +293,26 @@ func (p *Port) waitStart(ctx context.Context) (crc bool, err error) {
 	}
 }
 
-func (p *Port) sendBlock(ctx context.Context, num byte, data []byte, crc bool) error {
+// alone tells the sign of a receiver from a letter in a message or a prompt,
+// which others follow at once. What is sent on such a letter would reach a
+// command line.
+func (p *Port) alone(ctx context.Context, sign byte) (bool, error) {
+	for range 2 {
+		c, err := p.readByte(ctx, 100*time.Millisecond)
+		switch {
+		case errors.Is(err, errTimeout):
+			return true, nil
+		case err != nil:
+			return false, err
+		case c != sign:
+			p.buf = append([]byte{c}, p.buf...)
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func (p *Port) sendBlock(ctx context.Context, num byte, data []byte, crc bool, what int) error {
 	b := []byte{soh, num, ^num}
 	if len(data) > 128 {
 		b[0] = stx
@@ -282,18 +328,44 @@ func (p *Port) sendBlock(ctx context.Context, num byte, data []byte, crc bool) e
 		}
 		b = append(b, sum)
 	}
-	return p.sendAcked(ctx, b)
+	return p.sendAcked(ctx, b, what)
 }
 
-func (p *Port) sendAcked(ctx context.Context, b []byte) error {
+// sendAcked sends b until the receiver confirms it.
+//
+// Bytes that are no answer are text. When text comes and no answer, the
+// receiver has ended, and a shell or the command line of a device reads what
+// is sent. It gets nothing more, and its text goes back to the terminal. Some
+// receivers end that way without confirming the end.
+func (p *Port) sendAcked(ctx context.Context, b []byte, what int) error {
 	for range 12 {
+		// Many receivers drop what has arrived right after they answer. When
+		// that answer took no time, the next block would be there too early,
+		// and they would wait for it for seconds.
+		if time.Since(p.sent) < 5*time.Millisecond {
+			time.Sleep(2 * time.Millisecond)
+		}
 		if err := p.write(b...); err != nil {
 			return err
 		}
+		p.sent = time.Now()
+		var text []byte
+		wait := replyTime
 	reply:
 		for cans := 0; ; {
-			c, err := p.readByte(ctx, 15*time.Second)
+			c, err := p.readByte(ctx, wait)
 			if errors.Is(err, errTimeout) {
+				// One odd byte can be a damaged answer, and C asks to begin.
+				if len(text) > 1 && len(bytes.Trim(text, "C")) > 0 {
+					p.buf = text
+					if what == aBlock {
+						return errLeft
+					}
+					return nil
+				}
+				if what == endOfBatch {
+					return nil
+				}
 				break
 			}
 			if err != nil {
@@ -311,6 +383,9 @@ func (p *Port) sendAcked(ctx context.Context, b []byte) error {
 				continue
 			}
 			cans = 0
+			if text = append(text, c); what != aBlock {
+				wait = min(replyTime, time.Second/2)
+			}
 		}
 	}
 	p.Cancel()
@@ -335,7 +410,7 @@ func (p *Port) sendBlocks(ctx context.Context, f File, r io.Reader, crc, large b
 			for i := n; i < len(b); i++ {
 				b[i] = sub
 			}
-			if err := p.sendBlock(ctx, num, b, crc); err != nil {
+			if err := p.sendBlock(ctx, num, b, crc, aBlock); err != nil {
 				return err
 			}
 			num++
@@ -351,11 +426,12 @@ func (p *Port) sendBlocks(ctx context.Context, f File, r io.Reader, crc, large b
 		}
 	}
 	p.report(f.Name, f.Size, done, true)
-	return p.sendAcked(ctx, []byte{eot})
+	return p.sendAcked(ctx, []byte{eot}, endOfFile)
 }
 
 // SendX sends a single file with XMODEM.
 func SendX(ctx context.Context, p *Port, f File, large bool) error {
+	defer p.stopped(ctx)
 	r, err := f.Open()
 	if err != nil {
 		return err
@@ -370,6 +446,7 @@ func SendX(ctx context.Context, p *Port, f File, large bool) error {
 
 // SendY sends files with YMODEM batch.
 func SendY(ctx context.Context, p *Port, files []File) error {
+	defer p.stopped(ctx)
 	for _, f := range files {
 		if err := p.sendY(ctx, f); err != nil {
 			return err
@@ -378,7 +455,7 @@ func SendY(ctx context.Context, p *Port, files []File) error {
 	if _, err := p.waitStart(ctx); err != nil {
 		return err
 	}
-	return p.sendBlock(ctx, 0, make([]byte, 128), true)
+	return p.sendBlock(ctx, 0, make([]byte, 128), true, endOfBatch)
 }
 
 func (p *Port) sendY(ctx context.Context, f File) error {
@@ -397,7 +474,7 @@ func (p *Port) sendY(ctx context.Context, f File) error {
 		head = make([]byte, 1024)
 	}
 	copy(head, info)
-	if err := p.sendBlock(ctx, 0, head, true); err != nil {
+	if err := p.sendBlock(ctx, 0, head, true, aBlock); err != nil {
 		return err
 	}
 	crc, err := p.waitStart(ctx)

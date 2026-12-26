@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -17,22 +17,48 @@ import (
 func utf16Of(s string) []uint16 { return utf16.Encode([]rune(s)) }
 
 // dirSink stores received files in a directory without overwriting anything.
-type dirSink struct{ dir string }
-
-type datedFile struct {
-	*os.File
-	mod time.Time
+type dirSink struct {
+	dir   string
+	names []string // as they are stored
 }
 
-func (f datedFile) Close() error {
+// result says what was stored, and under which name.
+func (d *dirSink) result() string { return about("Received", d.names) + " in " + d.dir }
+
+func about(did string, names []string) string {
+	if len(names) == 1 {
+		return did + " " + names[0]
+	}
+	return did + " " + strconv.Itoa(len(names)) + " files"
+}
+
+func sent(files []xfer.File) string {
+	names := make([]string, len(files))
+	for i, f := range files {
+		names[i] = f.Name
+	}
+	return about("Sent", names)
+}
+
+type receivedFile struct {
+	*os.File
+	mod    time.Time
+	broken bool
+}
+
+func (f *receivedFile) Broken() { f.broken = true }
+
+func (f *receivedFile) Close() error {
 	err := f.File.Close()
-	if !f.mod.IsZero() {
+	if f.broken { // it must not look like a whole one
+		os.Remove(f.Name())
+	} else if !f.mod.IsZero() {
 		os.Chtimes(f.Name(), f.mod, f.mod)
 	}
 	return err
 }
 
-func (d dirSink) Create(name string, _ int64, mod time.Time) (io.WriteCloser, error) {
+func (d *dirSink) Create(name string, _ int64, mod time.Time) (io.WriteCloser, error) {
 	// The name comes from the other side: only its last element counts.
 	name = filepath.Base(strings.ReplaceAll(name, `\`, "/"))
 	if name == "." || name == ".." || name == "/" || strings.ContainsAny(name, "\x00:") {
@@ -42,7 +68,8 @@ func (d dirSink) Create(name string, _ int64, mod time.Time) (io.WriteCloser, er
 	if err != nil {
 		return nil, err
 	}
-	return datedFile{f, mod}, nil
+	d.names = append(d.names, filepath.Base(f.Name()))
+	return &receivedFile{File: f, mod: mod}, nil
 }
 
 // createNew creates path, or "name (2).ext" when it exists.
@@ -80,7 +107,7 @@ func isDir(p string) bool {
 
 // transfer runs a protocol on the terminal connection. rest is input that was
 // already read.
-func (t *Tab) transfer(ctx context.Context, name string, rest []byte, fn func(ctx context.Context, p *xfer.Port) error) error {
+func (t *Tab) transfer(ctx context.Context, name string, rest []byte, fn func(ctx context.Context, p *xfer.Port) (string, error)) error {
 	t.mu.Lock()
 	if t.conn == nil {
 		t.mu.Unlock()
@@ -100,8 +127,14 @@ func (t *Tab) transfer(ctx context.Context, name string, rest []byte, fn func(ct
 	t.app.start(ctx, t.ID, "transfer", name, func(ctx context.Context, j *job) error {
 		p.Progress = func(x xfer.Progress) { t.app.progress(j, x.Name, x.Done, x.Size) }
 		err := ctx.Err()
+		result := ""
 		if err == nil {
-			err = fn(ctx, p)
+			result, err = fn(ctx, p)
+		}
+		if err == nil {
+			t.app.mu.Lock()
+			j.Result = result
+			t.app.mu.Unlock()
 		}
 		t.mu.Lock()
 		t.port = nil
@@ -117,32 +150,38 @@ func (t *Tab) transfer(ctx context.Context, name string, rest []byte, fn func(ct
 
 // zmodem reacts to a transfer started on the server.
 func (t *Tab) zmodem(ctx context.Context, mode string, rest []byte) {
-	fn := func(ctx context.Context, p *xfer.Port) error {
+	fn := func(ctx context.Context, p *xfer.Port) (string, error) {
 		if mode == "receive" {
 			var dir string
 			err := t.app.ask(ctx, t.ID, "receive", map[string]any{"dir": downloads()}, &dir)
 			if err != nil {
 				p.Cancel()
-				return err
+				return "", err
 			}
-			return xfer.ReceiveZ(ctx, p, dirSink{dir})
+			return receive(ctx, p, dir, xfer.ReceiveZ)
 		}
 		var paths []string
 		err := t.app.ask(ctx, t.ID, "send", nil, &paths)
 		if err != nil {
 			p.Cancel()
-			return err
+			return "", err
 		}
 		files, err := localFiles(paths)
 		if err != nil {
 			p.Cancel()
-			return err
+			return "", err
 		}
-		return xfer.SendZ(ctx, p, files)
+		return sent(files), xfer.SendZ(ctx, p, files)
 	}
 	if err := t.transfer(ctx, "ZMODEM", rest, fn); err != nil {
 		t.app.shell.Emit("notice", map[string]any{"tab": t.ID, "text": err.Error()})
 	}
+}
+
+func receive(ctx context.Context, p *xfer.Port, dir string, fn func(context.Context, *xfer.Port, xfer.Sink) error) (string, error) {
+	d := &dirSink{dir: dir}
+	err := fn(ctx, p, d)
+	return d.result(), err
 }
 
 func localFiles(paths []string) (files []xfer.File, err error) {
@@ -170,19 +209,19 @@ func (a *App) SendFiles(tab, protocol string, paths []string) error {
 	if err != nil {
 		return err
 	}
-	var fn func(ctx context.Context, p *xfer.Port) error
+	var fn func(ctx context.Context, p *xfer.Port) (string, error)
 	switch protocol {
 	case "xmodem", "xmodem-1k":
 		if len(files) > 1 {
 			return errors.New("XMODEM sends one file at a time")
 		}
-		fn = func(ctx context.Context, p *xfer.Port) error {
-			return xfer.SendX(ctx, p, files[0], protocol == "xmodem-1k")
+		fn = func(ctx context.Context, p *xfer.Port) (string, error) {
+			return sent(files), xfer.SendX(ctx, p, files[0], protocol == "xmodem-1k")
 		}
 	case "ymodem":
-		fn = func(ctx context.Context, p *xfer.Port) error { return xfer.SendY(ctx, p, files) }
+		fn = func(ctx context.Context, p *xfer.Port) (string, error) { return sent(files), xfer.SendY(ctx, p, files) }
 	case "zmodem":
-		fn = func(ctx context.Context, p *xfer.Port) error { return xfer.SendZ(ctx, p, files) }
+		fn = func(ctx context.Context, p *xfer.Port) (string, error) { return sent(files), xfer.SendZ(ctx, p, files) }
 	default:
 		return errors.New("unknown protocol " + protocol)
 	}
@@ -196,25 +235,25 @@ func (a *App) ReceiveFiles(tab, protocol, dest string) error {
 	if err != nil {
 		return err
 	}
-	var fn func(ctx context.Context, p *xfer.Port) error
+	var fn func(ctx context.Context, p *xfer.Port) (string, error)
 	switch protocol {
 	case "xmodem":
-		fn = func(ctx context.Context, p *xfer.Port) error {
+		fn = func(ctx context.Context, p *xfer.Port) (string, error) {
 			f, err := createNew(dest)
 			if err != nil {
 				p.Cancel()
-				return err
+				return "", err
 			}
-			if err := xfer.ReceiveX(ctx, p, f, filepath.Base(dest)); err != nil {
-				f.Close()
-				return err
+			err = errors.Join(xfer.ReceiveX(ctx, p, f, filepath.Base(dest)), f.Close())
+			if err != nil {
+				os.Remove(f.Name()) // ours, and incomplete
 			}
-			return f.Close()
+			return "Received " + f.Name(), err
 		}
 	case "ymodem":
-		fn = func(ctx context.Context, p *xfer.Port) error { return xfer.ReceiveY(ctx, p, dirSink{dest}) }
+		fn = func(ctx context.Context, p *xfer.Port) (string, error) { return receive(ctx, p, dest, xfer.ReceiveY) }
 	case "zmodem":
-		fn = func(ctx context.Context, p *xfer.Port) error { return xfer.ReceiveZ(ctx, p, dirSink{dest}) }
+		fn = func(ctx context.Context, p *xfer.Port) (string, error) { return receive(ctx, p, dest, xfer.ReceiveZ) }
 	default:
 		return errors.New("unknown protocol " + protocol)
 	}

@@ -294,6 +294,7 @@ type job struct {
 	State     string    `json:"state"` // running, done, failed, stopped
 	Error     string    `json:"error,omitempty"`
 	Name2     string    `json:"file,omitempty"`
+	Result    string    `json:"result,omitempty"` // what has been done, as a sentence
 	Done      int64     `json:"done,omitempty"`
 	Size      int64     `json:"size,omitempty"`
 	Start     time.Time `json:"start"`

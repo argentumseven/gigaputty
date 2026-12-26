@@ -501,7 +501,7 @@ export async function boot() {
       if (j.state !== 'running' && j.kind === 'transfer') set((s) => ({ history: [j, ...s.history].slice(0, 50) }));
       if (j.state === 'failed' && j.kind !== 'config') // its dialog says so
         toast(`${j.name}: ${j.error}`, true);
-      if (j.state === 'done' && j.kind === 'transfer') toast(`${j.name}: done`);
+      if (j.state === 'done' && j.kind === 'transfer') toast(j.result || `${j.name}: done`);
     });
     set((s) => ({ ready: true, cfg, rules, look: { ...s.look, ...w.look }, panels: { ...s.panels, ...w.panels, locked: true } }));
     refresh('automation');

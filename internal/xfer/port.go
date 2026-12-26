@@ -49,8 +49,19 @@ func LocalFile(p string) (File, error) {
 
 // Sink receives files.
 type Sink interface {
-	// Create opens the destination; size is -1 when unknown.
+	// Create opens the destination; size is -1 when unknown. When it has a
+	// method Broken, that is called before Close if the file is incomplete.
 	Create(name string, size int64, mod time.Time) (io.WriteCloser, error)
+}
+
+func closeFile(w io.WriteCloser, err error) error {
+	if b, ok := w.(interface{ Broken() }); ok && err != nil {
+		b.Broken()
+	}
+	if cerr := w.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // Port connects a protocol to a terminal connection. Output of the connection
@@ -63,7 +74,8 @@ type Port struct {
 	done chan struct{}
 	once sync.Once
 	buf  []byte
-	last time.Time
+	last time.Time // when progress was reported
+	sent time.Time // when a block was written
 }
 
 // NewPort creates a port that writes to w.

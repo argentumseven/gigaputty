@@ -166,10 +166,10 @@ type note struct {
 }
 
 type job struct {
-	ID, Tab, Kind, Name, File, State, Error string
-	Operation, Delivery                     string
-	Done, Size                              int64
-	Submitted                               int
+	ID, Tab, Kind, Name, File, State, Error, Result string
+	Operation, Delivery                             string
+	Done, Size                                      int64
+	Submitted                                       int
 }
 
 func New(wake func()) *UI {
@@ -575,7 +575,7 @@ func (u *UI) Emit(name string, data any) {
 			if j.State == "failed" && j.Kind != "config" && !shown { // its dialog or the list of results says so
 				u.say(j.Name+": "+j.Error, true)
 			} else if j.State == "done" && j.Kind == "transfer" {
-				u.toast(j.Name + ": done")
+				u.toast(first(j.Result, j.Name+": done"))
 			}
 		case "trigger":
 			var e struct{ Tab, Action, Line, Text string }

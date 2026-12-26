@@ -441,11 +441,7 @@ func ReceiveZ(ctx context.Context, p *Port, sink Sink) (err error) {
 			if err != nil {
 				return err
 			}
-			err = z.receive(w, name, size)
-			if cerr := w.Close(); err == nil {
-				err = cerr
-			}
-			if err != nil {
+			if err := closeFile(w, z.receive(w, name, size)); err != nil {
 				return err
 			}
 			err = z.sendHex(zRINIT, ready)

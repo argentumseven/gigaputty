@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -228,6 +229,63 @@ func TestSelfAndCancel(t *testing.T) {
 		t.Errorf("rest %q", rest)
 	}
 }
+
+// Some receivers end without confirming the end, or in the middle. A command
+// line reads then what is sent.
+func TestReceiverLeft(t *testing.T) {
+	defer func(d time.Duration) { replyTime = d }(replyTime)
+	replyTime = 300 * time.Millisecond
+	f := filepath.Join(t.TempDir(), "f")
+	os.WriteFile(f, sample(3000), 0o600)
+	lf, _ := LocalFile(f)
+	send := map[string]func(context.Context, *Port) error{
+		"x": func(ctx context.Context, p *Port) error { return SendX(ctx, p, lf, true) },
+		"y": func(ctx context.Context, p *Port) error { return SendY(ctx, p, []File{lf}) },
+	}
+	const prompt = "\r\nCore-01# "
+	for _, x := range []struct {
+		name, how string
+		answers   []string // one for each thing that is sent
+		err       error
+	}{
+		{"file", "x", []string{"\x06", "\x06", "\x06", prompt}, nil},
+		{"batch", "y", []string{"\x06C", "\x06", "\x06", "\x06", "\x06C", prompt}, nil},
+		{"quiet batch", "y", []string{"\x06C", "\x06", "\x06", "\x06", "\x06C", ""}, nil},
+		{"middle", "x", []string{"\x06", "%Error writing flash:" + prompt}, errLeft},
+		{"messages between", "x", []string{"\rBytes: 1024 \x06", "\rBytes: 2048 \x06", "\rBytes: 3000 \x06", "\rDone. \x06" + prompt}, nil},
+		{"damaged answer", "x", []string{"S", "\x06", "\x06", "\x06", "\x06" + prompt}, nil},
+	} {
+		p := NewPort(nil)
+		sent := 0
+		p.w = writer(func(b []byte) {
+			if sent++; sent <= len(x.answers) {
+				p.Feed([]byte(x.answers[sent-1]))
+			}
+		})
+		p.Feed([]byte("Core-01# copy xmodem: flash:\r\nCCNP lab. Begin the Copy now...\r\nC"))
+		err := send[x.how](t.Context(), p)
+		if rest := string(p.Finish()); !errors.Is(err, x.err) || sent != len(x.answers) || !strings.HasSuffix(rest, prompt) && x.name != "quiet batch" {
+			t.Errorf("%s: %v, sent %d times, left %q", x.name, err, sent, rest)
+		}
+	}
+	// Nothing goes to a prompt but the sign to stop, for a receiver that is
+	// only starting.
+	p := NewPort(writer(func(b []byte) {
+		if len(bytes.Trim(b, "\x18\b")) > 0 {
+			t.Errorf("sent %q", b)
+		}
+	}))
+	p.Feed([]byte("Copyright (C) 2026 C\r\nCore-01#"))
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second/2)
+	defer cancel()
+	if err := send["y"](ctx, p); !errors.Is(err, context.DeadlineExceeded) {
+		t.Error(err)
+	}
+}
+
+type writer func([]byte)
+
+func (w writer) Write(b []byte) (int, error) { w(b); return len(b), nil }
 
 func TestDetector(t *testing.T) {
 	for in, want := range map[string]string{
