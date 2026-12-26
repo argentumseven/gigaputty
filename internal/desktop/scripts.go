@@ -217,7 +217,7 @@ func (s *scriptsWindow) draw(f *form, d *dialog) {
 		}
 	}
 	d.foot = []btn{
-		{name: "Save", off: !s.dirty(), tip: "Ctrl+S", fn: func() { s.save(nil) }},
+		{name: "Save", off: !s.dirty(), tip: shortcut("Ctrl+S"), fn: func() { s.save(nil) }},
 		{name: "Run on " + firstTitle(u.current()), icon: "chevr", pri: true, why: s.why(), fn: s.run},
 	}
 	h := f.rest(260)

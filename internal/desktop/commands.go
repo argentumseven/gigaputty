@@ -244,6 +244,14 @@ func here(k string) string {
 	return k
 }
 
+// shortcut writes keys with Ctrl as this system has them.
+func shortcut(k string) string {
+	if runtime.GOOS == "darwin" {
+		return strings.Replace(k, "Ctrl+", "Cmd+", 1)
+	}
+	return k
+}
+
 func (u *UI) keysFor(id string) string {
 	if k, ok := u.state.Settings.Keymap[id]; ok {
 		return k

@@ -196,14 +196,7 @@ func (t *Tab) careful(ctx context.Context, text string, strict bool) error {
 	parent := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	t.mu.Lock()
-	t.sending = cancel
-	t.mu.Unlock()
-	defer func() {
-		t.mu.Lock()
-		t.sending = nil
-		t.mu.Unlock()
-	}()
+	defer t.hold(cancel)()
 	p, _ := ctx.Value(pasting{}).(*pasting)
 	line, _, _ := t.stream.Next()
 	s := &sender{t: t, strict: strict, most: mostOut, waits: map[string]bool{strings.TrimSpace(line): true}}

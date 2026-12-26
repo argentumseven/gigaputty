@@ -33,7 +33,8 @@ type dialog struct {
 	left   []btn                      // at the left edge
 	says   func() (text, more string) // at the left of the buttons
 	no     string
-	safe   bool // not to accept is the better answer
+	safe   bool   // not to accept is the better answer
+	click  string // says why Enter alone does not accept
 	cancel func()
 	// leave can keep the window open, because of changes that are not saved.
 	leave   func() bool
@@ -276,9 +277,12 @@ func (c canvas) dialog(d *dialog) {
 		keysOnly(c, d, func(e key.Event) {
 			if (e.Name == key.NameReturn || e.Name == key.NameEnter) && d.askID == "" {
 				c.later(func() {
-					if d.safe {
+					switch {
+					case d.safe:
 						c.cancel()
-					} else {
+					case d.click != "" && !e.Modifiers.Contain(key.ModShortcut):
+						d.problem = d.click
+					default:
 						c.submit(d)
 					}
 				})
@@ -372,7 +376,7 @@ func (c canvas) footerButtons(d *dialog) []btn {
 		list = append(list, b)
 	}
 	if d.accept != "" {
-		b := btn{name: d.accept, pri: !d.safe, fn: func() { c.submit(d) }}
+		b := btn{name: d.accept, pri: !d.safe, tip: firstIf(d.k.lines, shortcut("Ctrl+Enter"), ""), fn: func() { c.submit(d) }}
 		if d.danger && !d.safe {
 			b.alarm = true
 		}

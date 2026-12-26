@@ -429,3 +429,30 @@ func TestBroadcastMacroGeneration(t *testing.T) {
 		t.Error("sent a partial batch")
 	}
 }
+
+// Fixed pauses: keys stay out of the text, Ctrl+C stops it, and the count is right.
+func TestFixedPaste(t *testing.T) {
+	t.Parallel()
+	a, w := open(t)
+	c := &console{baud: 115200, room: 4000}
+	id := connect(t, a, w, c.telnet(t))
+	w.wait("the prompt", func() bool { return strings.Contains(w.text(id), "sw-01#") })
+	text := configuration(20)
+	a.Paste(id, strings.Join(text, "\n")+"\n", false, paceFixed)
+	w.wait("some lines and their count", func() bool {
+		return slices.ContainsFunc(w.jobs, func(j job) bool {
+			return j.Name == "Paste" && j.State == "running" && j.Done > 3 && j.Size == int64(len(text))
+		})
+	})
+	a.Input(id, "x")
+	w.wait("the word about keys", func() bool { return w.said("keys do not get through") })
+	a.Input(id, "\x03")
+	j := w.finished("Paste")
+	got := c.lines()
+	if j.State != "stopped" || j.Submitted != len(got) || len(got) >= len(text) || !slices.Equal(got, text[:len(got)]) {
+		t.Errorf("%s, %d submitted, %q", j.State, j.Submitted, got)
+	}
+	w.wait("the word about stopping", func() bool { return w.said(fmt.Sprintf("Stopped after %d of %d lines", len(got), len(text))) })
+	a.Input(id, "show clock\r")
+	w.wait("keys afterwards", func() bool { l := c.lines(); return l[len(l)-1] == "show clock" })
+}

@@ -1074,6 +1074,53 @@ func (t *Tab) send(ctx context.Context, text string) error {
 		}
 		return nil
 	}
+	p, _ := ctx.Value(pasting{}).(*pasting)
+	n := strings.Count(strings.TrimSuffix(text, "\r"), "\r") + 1
+	parent := ctx
+	if o.PromptPattern == "" { // otherwise a question may come that has to be answered
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		defer t.hold(cancel)()
+	}
+	err := t.slowly(ctx, text, o, pause, func(done int) {
+		if p != nil {
+			if !strings.HasPrefix(text, "\x1b[200~") {
+				t.app.mu.Lock()
+				p.j.Submitted = done
+				t.app.mu.Unlock()
+			}
+			t.app.progress(p.j, "", int64(done), int64(n))
+		}
+	})
+	if err != nil && ctx.Err() != nil && parent.Err() == nil {
+		err = transport.ErrCanceled
+		if p != nil {
+			t.app.mu.Lock()
+			done := p.j.Submitted
+			t.app.mu.Unlock()
+			t.tell(fmt.Sprintf("Stopped after %d of %d lines", done, n))
+		}
+	}
+	return err
+}
+
+// hold keeps keys away while a text goes out, and lets Ctrl+C stop that. The
+// function that it returns ends this.
+func (t *Tab) hold(cancel func()) func() {
+	t.mu.Lock()
+	t.sending = cancel
+	t.mu.Unlock()
+	return func() {
+		t.mu.Lock()
+		t.sending = nil
+		t.mu.Unlock()
+	}
+}
+
+// slowly writes with fixed pauses, and tells how many lines are through.
+func (t *Tab) slowly(ctx context.Context, text string, o model.TerminalOptions, pause func(ms, sent int) error, through func(int)) error {
+	through(0)
 	lines := strings.SplitAfter(text, "\r")
 	for i, l := range lines {
 		if l == "" {
@@ -1091,6 +1138,9 @@ func (t *Tab) send(ctx context.Context, text string) error {
 			}
 		} else if err := t.writeContext(ctx, l); err != nil {
 			return err
+		}
+		if strings.HasSuffix(l, "\r") {
+			through(i + 1)
 		}
 		if i == len(lines)-1 || !strings.HasSuffix(l, "\r") {
 			break

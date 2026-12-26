@@ -155,6 +155,7 @@ type keep struct {
 	bad     map[string]string // what is wrong with the fields that are shown
 	auto    any               // the field that gets the keyboard first
 	started bool
+	lines   bool // there is a field of several lines, where Enter breaks the line
 }
 
 type bound struct {
@@ -361,6 +362,7 @@ type opt struct {
 	done                func(string) // left with another value
 	height              int
 	read                bool
+	wait                bool // does not get the keyboard by itself
 	width               int
 }
 
@@ -378,7 +380,7 @@ func (f *form) bind(p *string, multi bool, o opt) *bound {
 		if o.focus {
 			f.UI.focus = b.ed
 		}
-		if (f.k.auto == nil || o.focus) && !o.read {
+		if (f.k.auto == nil || o.focus) && !o.read && !o.wait {
 			f.k.auto = b.ed
 			if !multi && !o.secret && *p != "" {
 				b.ed.SetCaret(b.ed.Len(), 0) // typing replaces what is proposed
@@ -436,6 +438,18 @@ func (f *form) area(label string, p *string, height int, more ...opt) {
 	}
 	o.mono = true
 	b := f.bind(p, true, o)
+	if d := f.top(); d != nil && d.k == f.k && !o.read {
+		f.k.lines = true
+		for {
+			ev, ok := f.gtx.Event(key.Filter{Focus: b.ed, Name: key.NameReturn, Required: key.ModShortcut}, key.Filter{Focus: b.ed, Name: key.NameEnter, Required: key.ModShortcut})
+			if !ok {
+				break
+			}
+			if k, ok := ev.(key.Event); ok && k.State == key.Press {
+				f.later(func() { f.submit(d) })
+			}
+		}
+	}
 	y := f.named(label, height)
 	f.field(b.ed, f.x, y, f.w, height, o)
 	f.sync(b, p)

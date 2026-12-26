@@ -359,11 +359,11 @@ func (d *delivery) status() string {
 	} else if j.State == "done" {
 		s = "Done"
 	}
-	if j.Delivery != "" {
-		s += " · " + j.Delivery
-	}
 	if j.Submitted > 0 {
-		s += fmt.Sprintf(" · %d submitted", j.Submitted)
+		s += ", " + plural(j.Submitted, "one line", "lines") + " sent"
+	}
+	if j.Delivery != "" {
+		s += ", " + j.Delivery
 	}
 	return s
 }
@@ -609,7 +609,7 @@ func (u *UI) pasteDialog(tabs []*tab, raw, retry string) {
 		if review {
 			f.toggle(firstIf(retry != "", "I checked which lines already ran, and what is left to send below", "Send this to the production devices above"), &approved)
 		}
-		f.area("", &text, min(330, max(120, f.room-430)), opt{focus: true})
+		f.area("", &text, min(330, max(120, f.room-430)), opt{wait: true})
 		if n := longLines(text); n > 0 {
 			f.warns(firstIf(n == 1, "One line of the certificate or key is", digits(n)+" lines of the certificate or key are") + " longer than usual. Many devices cut long lines.")
 			f.button(btn{name: "Break it into lines of 64", fn: func() { text = breakUp(text) }})
@@ -648,6 +648,7 @@ func (u *UI) pasteDialog(tabs []*tab, raw, retry string) {
 		d.accept = "Paste " + plural(n, "the line", "lines")
 	}
 	d.danger = production
+	d.click = firstIf(production, "This is production. "+shortcut("Ctrl+Enter")+" or the button pastes it.", "")
 	d.ready = func() string {
 		switch {
 		case !u.unchanged(ids):

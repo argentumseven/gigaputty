@@ -3,6 +3,7 @@ package desktop
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gioui.org/io/key"
@@ -77,4 +78,38 @@ func TestPermissions(t *testing.T) {
 			t.Errorf("%s: %o, not %o", text, got, want)
 		}
 	}
+}
+
+// Enter pastes what is shown as it is. In the text it breaks the line, and for
+// production it takes more than Enter alone.
+func TestPasteKeys(t *testing.T) {
+	session, _ := simulatedSwitch(t, switchConfig{})
+	p := sit(t)
+	v := p.launch(session, false)
+	p.signIn(v)
+	received := func() string { return v.all() }
+	p.pasteText(v, "show clock\nshow version\n")
+	p.expect("Paste 2 lines")
+	p.key(key.NameReturn, 0)
+	p.wait("the first paste", func() bool { return p.top() == nil && strings.Contains(received(), "show version") })
+
+	p.pasteText(v, "show users\nshow vlan\n")
+	p.look()
+	p.click("show users\nshow vlan")
+	p.key(key.NameReturn, 0)
+	p.write("show vrf")
+	p.expect("Paste 3 lines")
+	p.key(key.NameReturn, key.ModShortcut)
+	p.wait("the second paste", func() bool { return p.top() == nil && strings.Contains(received(), "vrf") })
+
+	v.info.Session.Production = true
+	p.pasteText(v, "show ip route\nshow arp\n")
+	p.look()
+	p.key(key.NameReturn, 0)
+	p.expect("This is production.")
+	if strings.Contains(received(), "show ip route") {
+		t.Fatal("Enter alone went to production")
+	}
+	p.key(key.NameReturn, key.ModShortcut)
+	p.wait("the third paste", func() bool { return p.top() == nil && strings.Contains(received(), "show arp") })
 }
