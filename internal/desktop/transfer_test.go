@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -149,6 +151,41 @@ func TestRestrictedFiles(t *testing.T) {
 	waitFor(t, u, func() bool { return u.top() != nil })
 	if !strings.Contains(u.top().title, "/") || attempts.Load() != 3 {
 		t.Fatalf("expected listing, got %q, attempts=%d", u.top().title, attempts.Load())
+	}
+	// Round-trip a file through the separate tab. A successful listing
+	// alone would miss attempts to open a third session for data.
+	src := filepath.Join(t.TempDir(), "probe.txt")
+	content := "transfer test\n"
+	if err := os.WriteFile(src, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	copied := func(name string) {
+		t.Helper()
+		waitFor(t, u, func() bool {
+			for _, job := range u.jobs {
+				if job.Tab != files.info.ID || job.Name != name {
+					continue
+				}
+				if job.State == "failed" {
+					t.Fatalf("%s failed: %s", name, job.Error)
+				}
+				return job.State == "done"
+			}
+			return false
+		})
+	}
+	if err := u.a.Upload(files.info.ID, []string{src}, "/", "rename"); err != nil {
+		t.Fatal(err)
+	}
+	copied("Upload probe.txt")
+	dest := t.TempDir()
+	if err := u.a.Download(files.info.ID, []string{"/probe.txt"}, dest, "rename"); err != nil {
+		t.Fatal(err)
+	}
+	copied("Download probe.txt")
+	got, err := os.ReadFile(filepath.Join(dest, "probe.txt"))
+	if err != nil || string(got) != content || attempts.Load() != 3 {
+		t.Fatalf("transfer on restricted switch: %q, %v, %d channel requests", got, err, attempts.Load())
 	}
 	u.cancel()
 	u.selectTab(0)
