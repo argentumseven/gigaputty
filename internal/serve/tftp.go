@@ -89,7 +89,7 @@ func (s *Server) syslog(addr string) error {
 				return r
 			}, string(bytes.ToValidUTF8(buf[:n], []byte("?"))))
 			sev, text := severity(text)
-			s.log(Event{Time: time.Now().UnixMilli(), Kind: Syslog, Peer: host, Action: "message", Name: text, Size: int64(sev)})
+			s.log(Event{Time: time.Now().UnixMilli(), Kind: Syslog, Peer: host, Action: "message", Name: text, Level: sev})
 			if s.root == nil {
 				continue
 			}

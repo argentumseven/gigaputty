@@ -9,6 +9,7 @@ import { attempt, focused, set, toast, useApp } from './state';
 import { termOf } from './term';
 import { Btn, Field, IconBtn, Led, Off, Select, Switch, Text } from './ui';
 
+const levels = ['emergency', 'alert', 'critical', 'error', 'warning', 'notice', 'info', 'debug'];
 const windows = /^Win/.test(navigator.platform);
 
 const kinds: [string, string, string, number][] = [
@@ -113,7 +114,7 @@ export function ServersPane() {
         {running.length > 0 && (
           <div style={{ display: 'flex', gap: 9 }}>
             {running.some((r) => !r.host) && <Field label="Address devices should use" style={{ flex: 1 }}><Select value={host} options={[['', 'The one of the session'], ...addresses]} onChange={setHost} /></Field>}
-            <Field label="File for the commands" style={{ flex: 1 }}><Text mono placeholder="image.bin" value={file} onChange={setFile} /></Field>
+            {running.some((r) => r.kind !== 'syslog') && <Field label="File for the commands" style={{ flex: 1 }}><Text mono placeholder="image.bin" value={file} onChange={setFile} /></Field>}
           </div>
         )}
         {!!v?.log?.length && (
@@ -123,7 +124,7 @@ export function ServersPane() {
               <div key={i} className="m" style={{ fontSize: 11.5, overflowWrap: 'anywhere' }}>
                 <span className="g">{new Date(e.time).toLocaleTimeString(undefined, { hour12: false })} </span>
                 <span className="address">{e.peer} </span>
-                <span className={e.error ? 'bad' : ''}>{[e.kind === 'syslog' ? '' : `${e.kind} ${e.action}`, e.name, e.size ? size(e.size) : '', e.error].filter(Boolean).join(' ')}</span>
+                <span className={e.error ? 'bad' : ''}>{[e.kind === 'syslog' && e.action === 'message' ? levels[(e.level ?? 0) & 7] : `${e.kind} ${e.action}`, e.name, e.size ? size(e.size) : '', e.error].filter(Boolean).join(' ')}</span>
               </div>
             ))}
           </section>

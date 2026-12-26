@@ -39,7 +39,7 @@ type ServerView struct {
 func (a *App) Servers() ServerView {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	v := ServerView{Running: []ServerStatus{}, Log: append([]serve.Event{}, a.serverLog...), Addresses: append([]serve.Address{}, serve.Addresses()...), Dir: filepath.Join(a.store.Dir, "shared")}
+	v := ServerView{Running: []ServerStatus{}, Log: append([]serve.Event{}, a.serverLog[max(0, len(a.serverLog)-maxServerLog):]...), Addresses: append([]serve.Address{}, serve.Addresses()...), Dir: filepath.Join(a.store.Dir, "shared")}
 	for _, k := range []string{serve.TFTP, serve.FTP, serve.SCP, serve.HTTP, serve.Syslog} {
 		if s := a.servers[k]; s != nil {
 			st := ServerStatus{Options: s.Options, Listening: s.Listening}
@@ -85,7 +85,7 @@ func (a *App) StartServer(o serve.Options) error {
 	log := func(e serve.Event) {
 		a.mu.Lock()
 		a.serverLog = append(a.serverLog, e)
-		if n := len(a.serverLog); n > maxServerLog {
+		if n := len(a.serverLog); n >= 2*maxServerLog { // seldom, as there can be many
 			a.serverLog = append([]serve.Event(nil), a.serverLog[n-maxServerLog:]...)
 		}
 		a.mu.Unlock()

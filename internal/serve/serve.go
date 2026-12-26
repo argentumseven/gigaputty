@@ -61,7 +61,18 @@ type Event struct {
 	Action string `json:"action"` // sent, received, denied, message, started, stopped
 	Name   string `json:"name,omitempty"`
 	Size   int64  `json:"size,omitempty"`
+	Level  int    `json:"level,omitempty"` // of a syslog message, 0 is an emergency and 7 debug
 	Error  string `json:"error,omitempty"`
+}
+
+var levels = [8]string{"emergency", "alert", "critical", "error", "warning", "notice", "info", "debug"}
+
+// Severity names the level of a syslog message. Other events have none.
+func (e Event) Severity() string {
+	if e.Kind != Syslog || e.Action != "message" {
+		return ""
+	}
+	return levels[e.Level&7]
 }
 
 // Server is a running server.

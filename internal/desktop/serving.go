@@ -285,10 +285,14 @@ func (s *serversPane) foot(f *form) {
 			}
 			cells = append(cells, flex(1, 150, func(f *form) { f.pick("Address devices should use", &s.host, list) }))
 		}
-		cells = append(cells, flex(1, 150, func(f *form) {
-			f.text("File for the commands above", &s.file, opt{mono: true, hint: "image.bin"})
-		}))
-		f.row(cells...)
+		if slices.ContainsFunc(s.view.Running, func(r app.ServerStatus) bool { return r.Kind != serve.Syslog }) {
+			cells = append(cells, flex(1, 150, func(f *form) {
+				f.text("File for the commands above", &s.file, opt{mono: true, hint: "image.bin"})
+			}))
+		}
+		if len(cells) > 0 {
+			f.row(cells...)
+		}
 	}
 	if len(s.view.Log) == 0 {
 		return
@@ -307,10 +311,23 @@ func (s *serversPane) foot(f *form) {
 	for i := n - 1; i >= max(0, n-200); i-- {
 		e := s.view.Log[i]
 		at := time.UnixMilli(e.Time).Format(time.TimeOnly)
-		const tw = 62
+		const tw = 66
 		y := f.next(0)
 		f.mono(f.x, y, tw, 17, f.sub, at)
 		text := eventText(e)
+		if level := e.Severity(); level != "" {
+			fg := f.sub
+			switch {
+			case e.Level <= 3:
+				fg = f.bad
+			case e.Level == 4:
+				fg = f.warn
+			}
+			f.mono(f.x+tw, y, 76, 17, fg, level)
+			f.mono(f.x+tw+76, y, f.w-tw-76, 17, f.sub, e.Peer)
+			f.y = y + 17 + f.para(f.x+tw, y+17, f.w-tw, 12, f.fg, e.Name, true)
+			continue
+		}
 		if e.Peer != "" {
 			text = e.Peer + "  " + text
 		}
@@ -321,7 +338,9 @@ func (s *serversPane) foot(f *form) {
 // eventText says what a server did.
 func eventText(e serve.Event) string {
 	var l []string
-	if e.Kind != serve.Syslog {
+	if level := e.Severity(); level != "" {
+		l = append(l, level)
+	} else {
 		l = append(l, strings.ToUpper(e.Kind), e.Action)
 	}
 	if e.Name != "" {

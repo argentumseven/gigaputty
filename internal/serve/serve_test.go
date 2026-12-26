@@ -25,7 +25,7 @@ func (r *rec) String() string {
 	defer r.mu.Unlock()
 	var b strings.Builder
 	for _, e := range r.list {
-		fmt.Fprintf(&b, "%s %s %d %s\n", e.Action, e.Name, e.Size, e.Error)
+		fmt.Fprintf(&b, "%s %s %d %s\n", e.Action, e.Name, e.Size, e.Error+e.Severity())
 	}
 	return b.String()
 }
@@ -218,7 +218,7 @@ func TestSyslog(t *testing.T) {
 	}
 	fmt.Fprint(c, "<187>45: %LINK-3-UPDOWN: Interface Gi1/0/14\x1b[31m, changed state to down")
 	time.Sleep(200 * time.Millisecond)
-	if l := log.String(); !strings.Contains(l, "message 45: %LINK-3-UPDOWN: Interface Gi1/0/14[31m, changed state to down 3") {
+	if l := log.String(); !strings.Contains(l, "message 45: %LINK-3-UPDOWN: Interface Gi1/0/14[31m, changed state to down 0 error") {
 		t.Errorf("log:\n%s", l)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "127.0.0.1.log")); !strings.Contains(string(b), "UPDOWN") {
