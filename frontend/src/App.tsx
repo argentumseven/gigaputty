@@ -12,7 +12,7 @@ import { watchKeyboard } from './keyboard';
 import { MenuHost } from './menu';
 import { ServersPane } from './Servers';
 import { Sidebar } from './Sidebar';
-import { focused, get, isOff, modeOf, set, termModeOf, useApp, type AppState } from './state';
+import { focused, get, isOff, showTool, modeOf, set, termModeOf, useApp, type AppState } from './state';
 import { themeStyle } from './themes';
 import { Tiles } from './Tiles';
 import { TopBar } from './TopBar';
@@ -59,12 +59,12 @@ export function App() {
         {s.panels.pane === 'eye' && <HighlightPane />}
         {s.panels.pane === 'history' && <HistoryPane />}
         {s.panels.pane === 'files' && <FilesPane />}
-        {s.panels.pane === 'servers' && !isOff('servers', s) && <ServersPane />}
+        {s.panels.pane === 'servers' && showTool('servers', s) && <ServersPane />}
         {s.panels.pane === 'tunnels' && <TunnelsPane />}
         <nav className="tile hide" aria-label="Tools" style={{ width: 40, flex: 'none', alignItems: 'center', padding: '6px 0', gap: 4 }}>
-          {panes.filter(([k]) => k !== 'servers' || !isOff('servers', s)).map(([k, icon, label]) => <IconBtn key={k} icon={icon} size={31} label={label} on={s.panels.pane === k} keys={paneKeys(k, s)} onClick={pane(k)} />)}
+          {panes.filter(([k]) => showTool(k, s)).map(([k, icon, label]) => <IconBtn key={k} icon={icon} size={31} label={label} on={s.panels.pane === k} keys={paneKeys(k, s)} onClick={pane(k)} />)}
           {!isOff('scripts', s) && <IconBtn icon="script" size={31} label="Scripts" onClick={() => set({ dialog: { kind: 'scripts' } })} />}
-          {!isOff('automation', s) && <IconBtn icon="link" size={31} label="Automation" onClick={() => set({ dialog: { kind: 'automation' } })} />}
+          {showTool('automation', s) && <IconBtn icon="link" size={31} label="Automation" onClick={() => set({ dialog: { kind: 'automation' } })} />}
           <IconBtn icon="edit" size={31} label="Buttons and macros" onClick={() => set({ dialog: { kind: 'buttons', bar: barFor(get(), focused(get()))?.id ?? 'general' } })} />
           <span style={{ flex: 1 }} />
           <IconBtn icon="gear" size={31} label="Settings" onClick={() => set({ dialog: { kind: 'settings', page: 'terminal' } })} />
@@ -80,7 +80,7 @@ export function App() {
         {s.broadcast.length > 0 && <button type="button" onClick={broadcastHere} style={{ ...foot, fontWeight: 600, background: 'var(--bcast)', color: '#111', padding: '1px 9px', borderRadius: 'min(var(--r),4px)' }}>Typing into {s.broadcast.length} sessions. Stop</button>}
         {open.filter((t) => t.recording).map((t) => <button type="button" key={t.id} onClick={() => void stopRecording(t)} style={{ ...foot, fontWeight: 600 }}><Led c="alert" s={7} />Recording {t.session.name}. Stop</button>)}
         {logs > 0 && <span className="g hide">Logging {logs}</span>}
-        {s.jobs.map((j) => <span key={j.id} style={foot}><Led c="alert" s={7} />{j.kind === 'paste' && j.size ? `Pasting into ${s.tabs[j.tab]?.session.name ?? ''}, line ${(j.done ?? 0) + 1} of ${j.size}${j.file?.startsWith('waiting') ? `, ${j.file}` : ''}` : <>{j.name}{j.size ? ` ${Math.round(((j.done ?? 0) / j.size) * 100)} %` : ''}</>}<button type="button" onClick={() => void api.StopJob(j.id)} className="g">Stop</button></span>)}
+        {s.jobs.filter((j) => !s.deliveries.some((d) => d.key === j.operation)).map((j) => <span key={j.id} style={foot}><Led c="alert" s={7} />{j.kind === 'paste' && j.size ? `Pasting into ${s.tabs[j.tab]?.session.name ?? ''}, line ${(j.done ?? 0) + 1} of ${j.size}${j.file?.startsWith('waiting') ? `, ${j.file}` : ''}` : <>{j.name}{j.size ? ` ${Math.round(((j.done ?? 0) / j.size) * 100)} %` : ''}</>}<button type="button" onClick={() => void api.StopJob(j.id)} className="g">Stop</button></span>)}
         <span className="hints">{['open', 'palette', 'find', 'broadcast', 'fill'].map((id) => commands.find((c) => c.id === id)!).map((c) => <button type="button" key={c.id} className="g hide" onClick={() => void c.run(focused(s)!, s)} disabled={!!c.when && !c.when(focused(s), s)}>{keysOf(c, s)} {c.name.toLowerCase()}</button>)}</span>
       </footer>
       <Dialogs />

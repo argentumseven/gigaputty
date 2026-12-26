@@ -34,3 +34,15 @@ test('broadcast results stay separate and a reconnected destination is ineligibl
   set({ tabs: { ...tabs, b: { ...tabs.b, generation: 4 } } });
   expect(unchanged(to)).toBe(false);
 });
+
+test('private duplicates stay temporary and never take the ordinary saved-tab path', async () => {
+  const { openSession, blank } = await import('./state');
+  const once = vi.spyOn(api, 'ConnectOnce').mockRejectedValueOnce(new Error('canceled'));
+  const normal = vi.spyOn(api, 'NewTab');
+  try {
+    const profile = blank();
+    await openSession(profile, undefined, 'private');
+    expect(once).toHaveBeenCalledWith(profile, {}, true);
+    expect(normal).not.toHaveBeenCalled();
+  } finally { vi.restoreAllMocks(); }
+});

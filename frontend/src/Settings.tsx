@@ -16,11 +16,11 @@ import { Storage } from './Storage';
 import { Btn, Field, Ic, Modal, Select, Switch, Table, Text, type Icon } from './ui';
 import { Passwords } from './Vault';
 
-type Page = 'terminal' | 'mouse' | 'connections' | 'keys' | 'logging' | 'storage' | 'exchange' | 'vault' | 'logins' | 'sshkeys' | 'hosts' | 'authorities' | 'triggers' | 'snippets';
+type Page = 'layout' | 'guide' | 'terminal' | 'mouse' | 'connections' | 'keys' | 'logging' | 'storage' | 'exchange' | 'vault' | 'logins' | 'sshkeys' | 'hosts' | 'authorities' | 'triggers' | 'snippets';
 const pages: ([Page, string, Icon] | null)[] = [
-  ['terminal', 'Terminal', 'script'], ['mouse', 'Mouse and paste', 'copy'], ['connections', 'Connections', 'link'], ['keys', 'Shortcuts', 'edit'], ['logging', 'Logs', 'files'], ['storage', 'Storage', 'trash'], ['exchange', 'Encrypted sync', 'lock'], null,
+  ['terminal', 'Terminal', 'script'], ['layout', 'Layout and tools', 'split'], ['mouse', 'Mouse and paste', 'copy'], ['connections', 'Connections', 'link'], ['keys', 'Shortcuts', 'edit'], ['logging', 'Logs', 'files'], ['storage', 'Storage', 'trash'], ['exchange', 'Encrypted sync', 'lock'], null,
   ['vault', 'Passwords', 'lock'], ['logins', 'Logins', 'unlock'], ['sshkeys', 'SSH keys', 'key'], ['hosts', 'Known hosts', 'server'], ['authorities', 'Certificates', 'shield'], null,
-  ['triggers', 'Triggers', 'bell'], ['snippets', 'Snippets', 'snippet'],
+  ['triggers', 'Triggers', 'bell'], ['snippets', 'Snippets', 'snippet'], ['guide', 'Quick guide', 'help'],
 ];
 const onOff: [string, string][] = [['on', 'On'], ['off', 'Off']];
 const nums = (list: number[], now: number): [string, string][] => [...new Set([...list, now])].sort((a, b) => a - b).map((n) => [String(n), n.toLocaleString()]);
@@ -118,6 +118,8 @@ export function SettingsDialog({ first }: { first: string }) {
             </Row>
             <LogFiles />
           </>}
+          {page === 'layout' && <LayoutSettings />}
+          {page === 'guide' && <Guide />}
           {page === 'exchange' && <Exchange />}
           {page === 'storage' && <Storage show={setPage} />}
           {page === 'triggers' && <Triggers />}
@@ -385,4 +387,37 @@ function Hosts() {
       {!list.length && <span className="g">None yet.</span>}
     </>
   );
+}
+
+function LayoutSettings() {
+  const p = useApp((s) => s.panels);
+  const edit = (patch: Partial<typeof p>) => set((s) => ({ panels: { ...s.panels, ...patch } }));
+  return <>
+    <Head note="Presets change visible tools and panels. Open connections and running jobs stay in place.">Workspace layout</Head>
+    <Field label="Preset">
+      <Select label="Workspace layout" value={p.layout ?? 'full'} options={[['full', 'All tools'], ['network', 'Network equipment'], ['admin', 'Server administration']]} onChange={(layout) => edit({
+        layout: layout as typeof p.layout, side: true, bar: layout !== 'admin', pane: null, hideAutomation: layout === 'network', hideServers: layout !== 'full',
+      })} />
+    </Field>
+    <span className="g">{p.layout === 'network' ? 'Keeps the button bar and device history close. Tunnels remain available from the palette.' : p.layout === 'admin' ? 'Makes room for shells, files and tunnels. The palette still offers command history.' : 'Shows the full toolbar and button bar.'}</span>
+    <Head note="Hiding a tool leaves its services and refresh schedules unchanged. Administrator policy still applies.">Optional tools</Head>
+    <Switch on={!p.hideAutomation} onChange={(on) => edit({ hideAutomation: !on })}>Show automation</Switch>
+    <Switch on={!p.hideServers} onChange={(on) => edit({ hideServers: !on, pane: !on && p.pane === 'servers' ? null : p.pane })}>Show built-in servers</Switch>
+  </>;
+}
+
+function Guide() {
+  return <>
+    <Head>Connect and verify</Head>
+    <span>Alt+Q opens quick connect. Type ops@switch:2222 or ssh://ops@[2001:db8::1]:22, or use the arrow keys to select a saved session. Check the destination, production marker and host key before entering credentials. A pending change takes effect on reconnect.</span>
+    <Head>Send to a console</Head>
+    <span>Strict mode checks each full echo before Enter. If the device redraws or hides input, check the prompt. Retrying sends Ctrl+U. Fixed delays and fast paste cannot verify delivery. An echo or a returned prompt alone cannot prove the device accepted a command.</span>
+    <span>Stop broadcasting in the status bar. Review any partial delivery on the target before retrying. A reconnect removes that target.</span>
+    <Head>Privacy and storage</Head>
+    <span>Private tabs skip saved credentials, logs, command history, recent connections and restore. Scrollback is still visible. Host trust decisions, explicit exports, scripts, remote history, clipboard and OS records can outlive a tab. Use Settings → Storage for retention and cleanup.</span>
+    <Head>Move between computers</Head>
+    <span>Use Import sessions for OpenSSH, SecureCRT or PuTTY. Review proxies, jump hosts, key paths and legacy algorithms before connecting. Encrypted sync offers manual preview and undo. It cannot recover a lost passphrase.</span>
+    <Head>Tools and trust</Head>
+    <span>Use Alt+X to search commands, workspaces, snippets and sessions. Review macros, sign-in steps and output triggers before enabling them. Run only trusted scripts. Inventory polling, local API access and file servers are separate choices. Your administrator can turn features off.</span>
+  </>;
 }

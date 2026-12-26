@@ -15,7 +15,7 @@ export interface Look {
   font?: string;
 }
 
-export interface Panels { side: boolean; bar: boolean; pane: string | null; sideWidth: number; paneWidth: number; locked: boolean; /** How many lines of the button bar are there at once. */ lines: number; /** Folders that are folded. */ closed?: Record<string, boolean> }
+export interface Panels { layout?: 'network' | 'admin' | 'full'; hideAutomation?: boolean; hideServers?: boolean; side: boolean; bar: boolean; pane: string | null; sideWidth: number; paneWidth: number; locked: boolean; /** How many lines of the button bar are there at once. */ lines: number; /** Folders that are folded. */ closed?: Record<string, boolean> }
 
 export type Dialog =
   | { kind: 'session'; session: Session; folder?: string }
@@ -269,7 +269,14 @@ export function place(info: TabInfo, side?: L.Side) {
   setSpace((w) => ({ ...w, ...put(w, info.id, side) }));
 }
 
-export async function openSession(s: Session | string, side?: L.Side) {
+export async function openSession(s: Session | string, side?: L.Side, mode?: 'private' | 'once') {
+  if (mode) {
+    const profile = typeof s === 'string' ? state.cfg.sessions?.find((x) => x.id === s) : s;
+    if (!profile) { toast('The selected session is no longer available.', true); return; }
+    const info = await attempt(api.ConnectOnce(profile, {}, mode === 'private'));
+    if (info) place(info, side);
+    return info;
+  }
   const info = await attempt(typeof s === 'string' ? api.NewTab(s, null) : api.NewTab('', s));
   if (info) place(info, side);
   return info;
@@ -345,7 +352,7 @@ export const modeOf = (s: AppState): Mode => {
   return a === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : a === 'light' ? 'light' : 'dark';
 };
 export const termModeOf = (s: AppState): Mode => (s.look.term === 'follow' ? modeOf(s) : s.look.term);
-// Keep optimistic patches apart from the last acknowledged snapshot. On a
+// Keep pending patches apart from the last acknowledged snapshot. On a
 // failed write later edits are replayed without the failed patch.
 const edits: Partial<Settings>[] = [];
 let committed: Settings;
@@ -388,6 +395,12 @@ export function parseAddress(text: string): Session | null {
 }
 
 /** Whether the administrator of this computer has turned a feature off. */
+export function showTool(what: string, s: AppState) {
+  if (isOff(what, s)) return false;
+  if (what === 'automation') return !s.panels.hideAutomation;
+  if (what === 'servers') return !s.panels.hideServers;
+  return !(s.panels.layout === 'network' && what === 'tunnels' || s.panels.layout === 'admin' && what === 'history');
+}
 export const isOff = (what: string, s: AppState = get()) => !!s.cfg.policy.off?.includes(what);
 
 // ---- what was open

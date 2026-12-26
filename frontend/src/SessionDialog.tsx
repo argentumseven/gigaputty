@@ -344,7 +344,11 @@ export function SessionDialog({ first }: { first: Session }) {
           </>}
 
           {now === 'steps' && <>
-            <Head note="Each step waits for a text in the output and then sends a macro.">Steps</Head>
+            <Head note="Steps wait for output before sending a macro. Keep passwords out of these plain-text fields. Use templates only with the matching device.">Steps</Head>
+            <div style={row}>
+              {([['Cisco IOS', 'terminal length 0'], ['Junos', 'set cli screen-length 0'], ['Huawei VRP', 'screen-length 0 temporary']] as const).map(([vendor, command]) =>
+                <Btn key={vendor} label={vendor + " · " + command} onClick={() => up({ loginSteps: [...(x.loginSteps ?? []), { expect: '[>#] ?$', send: command + '\\r' }] })}>Add {vendor} paging step</Btn>)}
+            </div>
             {(x.loginSteps ?? []).map((p, i) => {
               const edit = (v: Partial<typeof p>) => up({ loginSteps: x.loginSteps!.map((y, k) => (k === i ? { ...y, ...v } : y)) });
               return <div key={i} style={{ display: 'flex', gap: 9, alignItems: 'flex-end' }}><Field label="Wait for, a pattern" style={{ flex: 1 }}><Text mono value={p.expect} onChange={(expect) => edit({ expect })} /></Field><Field label="Then send" style={{ flex: 1 }}><Text mono value={p.send} onChange={(send) => edit({ send })} /></Field><Btn style={{ height: 31 }} onClick={() => up({ loginSteps: x.loginSteps!.filter((_, k) => k !== i) })}>Remove</Btn></div>;
@@ -353,6 +357,7 @@ export function SessionDialog({ first }: { first: Session }) {
             {isSSH && <>
               <Head>On the server</Head>
               <Field label="Run this in place of the shell"><Text mono value={x.ssh.command ?? ''} placeholder="tmux new -A -s main" onChange={(command) => ssh({ command })} /></Field>
+              {(!x.ssh.command || x.ssh.command === 'tmux new -A -s main') && <Switch on={!!x.ssh.command} onChange={(on) => ssh({ command: on ? 'tmux new -A -s main' : '', noPty: on ? false : x.ssh.noPty })}>Create or reattach to tmux session “main” on this server</Switch>}
               <Several label="Environment variables, if the server accepts them" list={x.ssh.env ?? []} onChange={(l) => ssh({ env: l.length ? l : undefined })} placeholder="NAME=value" />
             </>}
           </>}

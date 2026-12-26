@@ -6,7 +6,7 @@ import { chord, mac } from './chord';
 import * as L from './layout';
 import type { Icon } from './icons';
 import { head, line, type MenuItem } from './menu';
-import { addSpace, attempt, blank, closeSpace, closeTab, cut, focusTab, focused, get, isOff, modeOf, openSession, renameSpace, saveAndOpen, saveSettings, set, setSpace, showSpace, spaceOf, split, stepSpace, toast, type AppState } from './state';
+import { addSpace, attempt, blank, closeSpace, closeTab, cut, focusTab, focused, get, isOff, showTool, modeOf, openSession, renameSpace, saveAndOpen, saveSettings, set, setSpace, showSpace, spaceOf, split, stepSpace, toast, type AppState } from './state';
 import { copy } from './bridge';
 import { browse } from './Files';
 import { keepOutput } from './Compare';
@@ -122,10 +122,10 @@ export function newMenu(where: 'tile' | 'window'): MenuItem[] {
   ];
 }
 
-export const startShell = (name?: string, side?: L.Side) => {
+export const startShell = (name?: string, side?: L.Side, privateTab = false) => {
   const shells = get().cfg.shells ?? [];
   const x = shells.find((y) => y.name === name) ?? shells[0];
-  if (x) return openSession({ ...blank(), name: x.name, protocol: 'local', local: { command: x.command, args: x.args } }, side);
+  if (x) return openSession({ ...blank(), name: x.name, protocol: 'local', local: { command: x.command, args: x.args } }, side, privateTab ? 'private' : undefined);
 };
 
 /** Says where the output goes, because nobody sees it otherwise. */
@@ -150,7 +150,7 @@ export const commands: Command[] = [
   { id: 'open', name: 'Quick connect…', icon: 'link', group: 'Sessions', keys: 'Alt+Q', run: openAnything },
   { id: 'new-session', name: 'New session…', icon: 'plus', group: 'Sessions', run: () => newSession() },
   { id: 'local-shell', name: 'New local shell', icon: 'script', group: 'Sessions', when: (_, s) => s.cfg.shells?.length, keys: 'Alt+T', run: () => startShell() },
-  { id: 'duplicate', name: 'Open the same session again', icon: 'copy', group: 'Sessions', keys: 'Alt+A', when: (t) => t, run: (t) => openSession(t.session.id || t.session) },
+  { id: 'duplicate', name: 'Open the same session again', icon: 'copy', group: 'Sessions', keys: 'Alt+A', when: (t) => t, run: (t) => openSession(t.session.id || t.session, undefined, t.private ? 'private' : t.temporary ? 'once' : undefined) },
   { id: 'connect', name: 'Connect again', icon: 'again', group: 'Sessions', keys: 'Alt+R', when: (t) => t && !isOpen(t), run: (t) => termOf(t.id)?.start() },
   { id: 'disconnect', name: 'Disconnect', icon: 'x', group: 'Sessions', when: isOpen, run: (t) => attempt(api.Disconnect(t.id)) },
   { id: 'close', name: 'Close the tab', icon: 'x', group: 'Sessions', keys: 'Alt+W', when: (_, s) => spaceOf(s).focus, run: (_, s) => closeTab(spaceOf(s).focus!) },
@@ -179,10 +179,10 @@ export const commands: Command[] = [
   { id: 'history', name: 'Command history', icon: 'history', group: 'Terminal', keys: 'Ctrl+F5', on: (_, s) => s.panels.pane === 'history', when: (t) => t, run: () => toggleHistory() },
   { id: 'config', name: 'Save the configuration…', icon: 'copy', group: 'Terminal', when: (t) => terminal(t) && t!.state === 'open', run: (t) => set({ popup: { kind: 'config', tab: t.id } }) },
   { id: 'log', name: 'Log to a file, on or off', icon: 'note', group: 'Terminal', keys: 'Ctrl+F3', on: (t) => t?.logging, when: terminal, run: (t) => t.logging ? stopLog(t) : startLog(t) },
-  { id: 'log-start', name: 'Start logging to a file', icon: 'note', group: 'Terminal', when: (t) => terminal(t) && !t!.logging, run: (t) => startLog(t) },
+  { id: 'log-start', name: 'Start logging to a file', icon: 'note', group: 'Terminal', when: (t) => terminal(t) && !t!.private && !t!.logging, run: (t) => startLog(t) },
   { id: 'log-stop', name: 'Stop logging', icon: 'note', group: 'Terminal', when: (t) => t?.logging, run: (t) => stopLog(t) },
-  { id: 'log-to', name: 'Log to a file of your choice…', icon: 'note', group: 'Terminal', when: (t) => terminal(t) && !t!.logging, run: (t) => set({ popup: { kind: 'log', tab: t.id } }) },
-  { id: 'record', name: 'Record what I type as a button', icon: 'edit', group: 'Terminal', on: (t) => t?.recording, when: terminal, run: (t) => (t.recording ? stopRecording(t) : attempt(api.Record(t.id, true))) },
+  { id: 'log-to', name: 'Log to a file of your choice…', icon: 'note', group: 'Terminal', when: (t) => terminal(t) && !t!.private && !t!.logging, run: (t) => set({ popup: { kind: 'log', tab: t.id } }) },
+  { id: 'record', name: 'Record what I type as a button', icon: 'edit', group: 'Terminal', on: (t) => t?.recording, when: (t) => terminal(t) && !t?.private, run: (t) => (t.recording ? stopRecording(t) : attempt(api.Record(t.id, true))) },
   { id: 'record-stop', name: 'Stop recording', group: 'Terminal', when: (t) => t?.recording, run: stopRecording },
   { id: 'broadcast', name: 'Type into all tiles', icon: 'all', group: 'Terminal', on: (_, s) => s.broadcast.length, keys: 'Alt+G', when: (t, s) => t || s.broadcast.length, run: broadcastHere },
   ...sides.map((d): Command => ({ id: `focus-${d.toLowerCase()}`, name: `Go to the tile ${where(d)}`, group: 'Tiles', keys: `Alt+${d}`, run: () => go(d.toLowerCase() as 'left', false) })),
@@ -210,14 +210,17 @@ export const commands: Command[] = [
   { id: 'highlighting', name: 'Highlighting pane', icon: 'eye', on: (_, s) => s.panels.pane === 'eye', group: 'Window', keys: 'Ctrl+F2', run: pane('eye') },
   { id: 'files', name: 'Files pane', icon: 'files', on: (_, s) => s.panels.pane === 'files', group: 'Window', keys: 'Ctrl+F1', run: pane('files') },
   { id: 'tunnels', name: 'Tunnels pane', icon: 'tunnel', on: (_, s) => s.panels.pane === 'tunnels', group: 'Window', run: pane('tunnels') },
-  { id: 'servers', name: 'Servers on this computer', icon: 'server', on: (_, s) => s.panels.pane === 'servers', group: 'Window', when: (_, s) => !isOff('servers', s), run: pane('servers') },
+  { id: 'servers', name: 'Servers on this computer', icon: 'server', on: (_, s) => s.panels.pane === 'servers', group: 'Window', when: (_, s) => showTool('servers', s), run: pane('servers') },
   { id: 'scripts', name: 'Scripts…', group: 'Window', when: (_, s) => !isOff('scripts', s), run: () => set({ dialog: { kind: 'scripts' } }) },
-  { id: 'automation', name: 'Automation…', group: 'Window', when: (_, s) => !isOff('automation', s), run: () => set({ dialog: { kind: 'automation' } }) },
+  { id: 'automation', name: 'Automation…', group: 'Window', when: (_, s) => showTool('automation', s), run: () => set({ dialog: { kind: 'automation' } }) },
   { id: 'play', name: 'Play a recorded session…', group: 'Window', run: async () => { const p = (await attempt(api.PickFiles('Recordings, .cast', false)))?.[0]; if (p) set({ dialog: { kind: 'play', path: p } }); } },
   { id: 'buttons', name: 'Edit buttons and macros…', group: 'Window', run: (t, s) => set({ dialog: { kind: 'buttons', bar: (t && s.barOf[t.id]) || 'general' } }) },
   { id: 'rules', name: 'Edit highlighting rules…', group: 'Window', run: (t) => set({ dialog: { kind: 'rules', set: t?.detected || 'cisco-ios' } }) },
   { id: 'mode', name: 'Switch between light and dark', group: 'Window', run: (_, s) => saveSettings({ appearance: modeOf(s) === 'dark' ? 'light' : 'dark' }) },
   { id: 'appearance', name: 'Edit themes and colors…', group: 'Window', run: () => set({ dialog: { kind: 'appearance' } }) },
+  { id: 'layout', name: 'Workspace layout and tools…', group: 'Window', run: () => set({ dialog: { kind: 'settings', page: 'layout' } }) },
+  { id: 'exchange', name: 'Encrypted sync…', group: 'Sessions', run: () => set({ dialog: { kind: 'settings', page: 'exchange' } }) },
+  { id: 'guide', name: 'Connection and privacy guide…', group: 'Window', run: () => set({ dialog: { kind: 'settings', page: 'guide' } }) },
   { id: 'settings', name: 'Settings…', group: 'Window', keys: 'Ctrl+,', run: () => set({ dialog: { kind: 'settings', page: 'terminal' } }) },
   { id: 'vault-lock', name: 'Lock the vault', group: 'Window', when: (_, s) => s.cfg.vault.mode === 'passphrase' && !s.cfg.vault.locked, run: () => attempt(api.VaultLock()) },
 ];

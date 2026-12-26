@@ -46,12 +46,26 @@ try {
     }
     return route.continue();
   });
+  page.setDefaultTimeout(9000);
   await page.goto(url.href);
   await page.locator('.launch').first().waitFor();
   await sleep(11000); // includes the first inventory timer, with no sources configured
-  const shell = page.locator('.launch').first().getByRole('button', { name: /^bash$/i });
+  const tools = page.getByRole('navigation', { name: 'Tools' });
+  await tools.getByRole('button', { name: 'Settings' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Layout and tools' }).click();
+  await dialog.getByRole('switch', { name: 'Show automation' }).click();
+  await dialog.getByRole('button', { name: 'Encrypted sync' }).click();
+  await dialog.getByRole('button', { name: 'Choose file and preview…' }).waitFor();
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  assert.equal(await tools.getByRole('button', { name: 'Automation' }).count(), 0);
+  await page.keyboard.press('Alt+q');
+  const privacy = page.getByRole('switch', { name: /Private session/ });
+  await privacy.click();
+  const shell = page.locator('.launch').filter({ has: privacy }).first().getByRole('button', { name: /^bash$/i });
   await shell.click();
   await page.locator('main .xterm').first().waitFor();
+  await page.getByText('Private', { exact: true }).first().waitFor();
   await sleep(400);
   await page.keyboard.type("head -c 5500000 /dev/zero | tr '\\0' x; echo finished");
   await page.keyboard.press('Enter');

@@ -1,5 +1,5 @@
 // The way to open anything: what an empty tile shows, and the quick connect window.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { usePorts, portOption } from './serial';
 import { type Session } from './api';
 import { chord } from './chord';
@@ -7,7 +7,7 @@ import { addressOf, calledBy, keysFor, newSession, protocolPorts, protocolNames,
 import { matches } from './filter';
 import type { Side } from './layout';
 import { addSpace, blank, focusTab, get, openSession, parseAddress, set, spaceOf, useApp } from './state';
-import { Btn, Criticality, Ic, Led, Off, Select } from './ui';
+import { Btn, Criticality, Ic, Led, Off, Select, Switch } from './ui';
 
 const speeds = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
 
@@ -47,7 +47,9 @@ export function Launcher({ tab, active, place }: { tab?: string; active: boolean
   const s = useApp((x) => x);
   const [text, setText] = useState('');
   const [protocol, setProtocol] = useState('ssh');
-  const [at, setAt] = useState(0);
+  const [at, setAt] = useState(-1);
+  const [privateTab, privacy] = useState(false);
+  const listID = useId();
   const [port, setPort] = useState('');
   const [baud, setBaud] = useState('9600');
   const box = useRef<HTMLInputElement>(null);
@@ -58,7 +60,7 @@ export function Launcher({ tab, active, place }: { tab?: string; active: boolean
   };
   const open = (x: Session | string) => {
     const side = here();
-    return openSession(x, side);
+    return openSession(x, side, privateTab ? 'private' : undefined);
   };
   useEffect(() => {
     if (active && (place || !document.querySelector('[role=dialog],[role=menu]'))) box.current?.focus();
@@ -78,10 +80,10 @@ export function Launcher({ tab, active, place }: { tab?: string; active: boolean
   // An address goes first when it looks like one, or when no session fits.
   const first = address && (/[.@:]/.test(text) || !hits.length);
   const rows: { key: string; run: () => unknown; x?: Session }[] = [...(first ? [{ key: 'address', run: () => open(address) }] : []), ...hits.map((x) => ({ key: x.id || addressOf(x), x, run: () => open(x.id || x) })), ...(address && !first ? [{ key: 'address', run: () => open(address) }] : [])];
-  const i = Math.min(at, rows.length - 1);
+  const i = Math.min(words.length ? Math.max(0, at) : at, rows.length - 1);
   const go = () => {
     if (serial) return present && void open({ ...blank('serial'), name: port, serial: { device: port, baud: +baud } });
-    if (text.trim()) void rows[i]?.run();
+    if (i >= 0) void rows[i]?.run();
   };
   const note = (x: Session) => !x.id ? 'not saved' : [x.folder, [x.username, x.host].filter(Boolean).join('@')].filter(Boolean).join('  ');
   const shells = s.cfg.shells ?? [];
@@ -91,27 +93,27 @@ export function Launcher({ tab, active, place }: { tab?: string; active: boolean
         <div className="ask">
           <Select label="Protocol" value={protocol} options={protocolsFor(protocol).filter(([k]) => k !== 'local')} onChange={(p) => (setProtocol(p), setTimeout(() => box.current?.focus()))} style={{ height: 33 }} />
           {!serial && <input
-            ref={box} className="f m" style={{ height: 33, flex: 1, minWidth: 0 }} aria-label="Address or name of a session" placeholder={protocolPorts[protocol] ? `user@host or host:${protocolPorts[protocol]}` : 'host:port'} value={text} spellCheck={false} autoComplete="off"
-            onChange={(e) => (setText(e.target.value), setAt(0))}
+            ref={box} role="combobox" aria-controls={listID} aria-expanded={!!rows.length} aria-activedescendant={i >= 0 ? listID + '-' + i : undefined} className="f m"  style={{ height: 33, flex: 1, minWidth: 0 }} aria-label="Address or name of a session" placeholder={protocolPorts[protocol] ? `user@host or host:${protocolPorts[protocol]}` : 'host:port'} value={text} spellCheck={false} autoComplete="off"
+            onChange={(e) => (setText(e.target.value), setAt(-1))}
             onKeyDown={(e) => {
-              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') (e.preventDefault(), rows.length && setAt((i + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length));
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') (e.preventDefault(), rows.length && setAt((Math.max(i, e.key === 'ArrowUp' ? 0 : -1) + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length));
             }}
           />}
           {serial && <>
             <Select label="Port" value={port} options={[[ '', 'Choose port' ], ...(ports ?? []).map(portOption)]} onChange={setPort} style={{ flex: 1, height: 33 }} disabled={!ports?.length} />
             <Select label="Speed" value={baud} options={speeds.map((b) => [String(b), String(b)])} onChange={setBaud} style={{ width: 92, height: 33 }} />
           </>}
-          <Btn pri type="submit" style={{ height: 33 }} disabled={serial ? !present : !text.trim() || !rows.length}>Connect</Btn>
+          <Btn pri type="submit" style={{ height: 33 }} disabled={serial ? !present : i < 0}>Connect</Btn>
         </div>
         {serial && error && <span role="alert">{error}</span>}
         {serial && ports?.length && port && !present ? <span className="warn">{port} disconnected. Reconnect it or select another port.</span> : null}
         {serial && ports && !ports.length && <span className="g" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>No serial port found. Plug the adapter in and <button type="button" onClick={look} style={{ textDecoration: 'underline' }}>look again</button></span>}
-        {!serial && !!rows.length && <div role="listbox" aria-label="Sessions" className="rows">
+        {!serial && !!rows.length && <div id={listID} role="listbox" aria-label="Sessions" className="rows">
           {!words.length && <span className="g head">{recent.length ? 'Recent' : 'Saved sessions'}</span>}
           {rows.map((r, k) => {
             const up = r.x && Object.values(s.tabs).some((t) => t.session.id === r.x!.id && (t.session.id || addressOf(t.session) === addressOf(r.x!)) && t.state === 'open');
             return (
-              <button type="button" key={r.key} role="option" aria-selected={!!words.length && k === i} className="nav" style={{ height: 30, background: words.length && k === i ? 'var(--sel)' : undefined }} onClick={() => void r.run()}>
+              <button type="button" key={r.key} id={listID + '-' + k} role="option"  aria-selected={k === i} className="nav" style={{ height: 30, background: k === i ? 'var(--sel)' : undefined }} onClick={() => void r.run()}>
                 {r.x ? up ? <Led c="up" /> : <Off /> : <Ic n="plus" s={12} />}
                 <span style={{ flex: '0 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.x ? r.x.id ? r.x.name || r.x.host : calledBy(r.x) : `Connect to ${text.trim()} with ${protocolNames.find((p) => p[0] === address!.protocol)?.[1]}`}</span>
                 {r.x && <span className={r.x.id ? 'g m' : 'g'} style={{ flex: '1 10 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12 }}>{note(r.x)}</span>}
@@ -121,10 +123,11 @@ export function Launcher({ tab, active, place }: { tab?: string; active: boolean
           })}
         </div>}
         {!serial && words.length > 0 && !rows.length && <span className="g">No session fits, and this is no address.</span>}
+        <Switch on={privateTab} onChange={privacy}>Private session · skip history, logs and restore</Switch>
       </form>
       {shells.length > 0 && <div className="rows">
         <span className="g head">On this computer</span>
-        <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', padding: '2px 0' }}>{shells.map((x) => <Btn key={x.name} icon="script" onClick={() => { const side = here(); void startShell(x.name, side); }}>{x.name}</Btn>)}</div>
+        <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', padding: '2px 0' }}>{shells.map((x) => <Btn key={x.name} icon="script" onClick={() => { const side = here(); void startShell(x.name, side, privateTab); }}>{x.name}</Btn>)}</div>
       </div>}
       <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
         <Btn icon="plus" onClick={() => (here(), newSession())}>New session…</Btn>

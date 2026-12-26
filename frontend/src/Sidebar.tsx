@@ -138,7 +138,7 @@ function looseOf(s: AppState): Loose[] {
   const saved = new Set((s.cfg.sessions ?? []).map((x) => x.id));
   const out = new Map<string, Loose>();
   for (const t of Object.values(s.tabs)) {
-    if (saved.has(t.session.id)) continue;
+    if (t.private || t.temporary || t.deleted || saved.has(t.session.id)) continue;
     const key = t.session.protocol === 'local' ? t.id : addressOf(t.session);
     const l = out.get(key);
     if (l) l.tabs.push(t);
