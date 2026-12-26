@@ -21,7 +21,7 @@ export type Dialog =
   | { kind: 'session'; session: Session; folder?: string }
   | { kind: 'buttons'; bar: string; button?: string }
   | { kind: 'rules'; set: string }
-  | { kind: 'paste'; tab: string; text: string; destinations: Record<string, number>; retry?: boolean }
+  | { kind: 'paste'; tab: string; text: string; destinations: Record<string, number>; retry?: string }
   | { kind: 'palette' }
   | { kind: 'quick' } | { kind: 'compare'; sides?: [Sample, Sample]; /** What is left out. */ pattern?: string }
   | { kind: 'import' }
@@ -288,6 +288,12 @@ export interface Delivery {
 export const destinations = (ids: string[]) => Object.fromEntries(ids.map((id) => [id, state.tabs[id]?.generation ?? 0]));
 export const unchanged = (to: Record<string, number>, tabs = state.tabs) =>
   Object.entries(to).every(([id, g]) => tabs[id]?.state === 'open' && tabs[id].generation === g);
+
+// A retry replaces just one attempt, even when several batches used the same tab.
+export function startDeliveries(rows: Delivery[], retry?: string) {
+  set((s) => ({ deliveries: [...rows, ...s.deliveries.filter((d) =>
+    retry ? d.key !== retry : !d.error && (!d.job || d.job.state === 'running'))] }));
+}
 
 export function recordJob(j: Job) {
   if (j.operation) set((s) => ({ deliveries: s.deliveries.map((d) => d.key === j.operation ? {

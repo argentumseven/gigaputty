@@ -13,7 +13,7 @@ function Targets({ ids }: { ids: string[] }) {
   if (list.length < 2 && !list.some((t) => t.session.production || t.session.criticality)) return null;
   return (
     <div className="targets" aria-label="Goes to">
-      {list.map((t) => <span key={t.id}>{t.state === 'open' ? <Led c="up" s={7} /> : <Off />}<span className="cut">{t.session.name || t.session.host}</span>{!!t.session.criticality && <Criticality n={t.session.criticality} />}{t.session.production && <Production />}</span>)}
+      {list.map((t) => <span key={t.id}>{t.state === 'open' ? <Led c="up" s={7} /> : <Off />}<span className="cut">{t.session.name || t.session.host}{t.endpoint && ' · ' + t.endpoint}</span>{!!t.session.criticality && <Criticality n={t.session.criticality} />}{t.session.production && <Production />}</span>)}
     </div>
   );
 }
@@ -54,7 +54,7 @@ export function ShareDialog({ ids }: { ids: string[] }) {
         {list.map((t) => (
           <label key={t.id}>
             <input type="checkbox" checked={!out.includes(t.id)} onChange={() => flip(t.id)} />
-            <span className="cut" style={{ flex: 1 }}>{t.session.name || t.session.host}</span>
+            <span className="cut" style={{ flex: 1 }}>{t.session.name || t.session.host}{t.endpoint && ' · ' + t.endpoint}</span>
             {!!t.session.criticality && <Criticality n={t.session.criticality} />}{t.session.production && <Production />}
           </label>
         ))}
@@ -73,7 +73,7 @@ export function PasteDialog({ tab, text, destinations: snapshot, retry }: Extrac
   const [approved, approve] = useState(false);
   const changed = !unchanged(snapshot, tabs);
   const production = to.some((x) => tabs[x]?.session.production);
-  const review = (production && (to.length > 1 || retry)) || retry;
+  const review = !!retry || (production && to.length > 1);
   const first = useMemo(() => clean(text), [text]);
   const [v, setV] = useState(first.text);
   const [enter, setEnter] = useState(first.text.endsWith('\n'));
@@ -108,7 +108,7 @@ export function PasteDialog({ tab, text, destinations: snapshot, retry }: Extrac
       {(first.controls > 0 || first.hidden > 0) && <span className="warn">{[first.controls && `${first.controls} control ${first.controls === 1 ? 'character' : 'characters'}`, first.hidden && `${first.hidden} invisible ${first.hidden === 1 ? 'character' : 'characters'}`].filter(Boolean).join(' and ')} taken out. Such characters can hide what a text really does.</span>}
       <Targets ids={to} />
       {changed && <span role="alert">A destination disconnected or reconnected. Close this preview and choose the targets again.</span>}
-      {review && <Switch on={approved} onChange={approve}>{retry ? 'I checked which lines already ran and edited the retry below' : 'Confirm sending to the production devices shown above'}</Switch>}
+      {review && <Switch on={approved} onChange={approve}>{retry ? 'I checked which lines already ran and reviewed the retry below' : 'Confirm sending to the production devices shown above'}</Switch>}
       <div className="f paste" style={{ height: 'min(340px,42vh)' }}>
         <div ref={numbers} aria-hidden="true" className="m g numbers">{v.split('\n').map((_, i) => <div key={i}>{i + 1}</div>)}</div>
         <textarea className="m" autoFocus aria-label="Text to paste" value={v} wrap="off" onScroll={(e) => numbers.current && (numbers.current.scrollTop = e.currentTarget.scrollTop)} onChange={(e) => setV(clean(e.target.value).text)} onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && (e.preventDefault(), send())} spellCheck={false} />
@@ -175,8 +175,8 @@ export function Deliveries() {
         {failed && current && d.text && <Btn onClick={() => {
           const to = { [d.tab]: d.generation };
           if (d.macro) set({ popup: { kind: 'send', title: 'Repeat the entire macro after checking partial results', tabs: [d.tab], text: d.text!, danger: true,
-            run: () => macroTo(to, d.macro!, d.text!, termOf(d.tab)?.term.getSelection() ?? '', true) } });
-          else set({ dialog: { kind: 'paste', retry: true, destinations: to, tab: d.tab, text: d.text! } });
+            run: () => macroTo(to, d.macro!, d.text!, termOf(d.tab)?.term.getSelection() ?? '', d.key) } });
+          else set({ dialog: { kind: 'paste', retry: d.key, destinations: to, tab: d.tab, text: d.text! } });
         }}>Review retry</Btn>}
       </div>;
     })}

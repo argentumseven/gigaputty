@@ -46,3 +46,18 @@ test('private duplicates stay temporary and never take the ordinary saved-tab pa
     expect(normal).not.toHaveBeenCalled();
   } finally { vi.restoreAllMocks(); }
 });
+
+test('a selective retry keeps other failures eligible and leaves unrelated attempts alone', async () => {
+  const { startDeliveries } = await import('./state');
+  const row = (key: string, tab: string) => ({ key, tab, name: tab, generation: 1, text: 'line' });
+  set({ deliveries: [
+    { ...row('send-a', 'a'), error: 'timeout' },
+    { ...row('send-b', 'b'), error: 'rejected' },
+    row('more-a', 'a'),
+  ] });
+  startDeliveries([row('retry-a', 'a')], 'send-a');
+  expect(get().deliveries.map((r) => r.key)).toEqual(['retry-a', 'send-b', 'more-a']);
+  expect(get().deliveries[1]).toMatchObject({ error: 'rejected', text: 'line' });
+  startDeliveries([row('next', 'c')]);
+  expect(get().deliveries.map((r) => r.key)).toEqual(['next', 'retry-a', 'more-a']);
+});
