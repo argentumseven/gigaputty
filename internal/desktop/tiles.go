@@ -134,6 +134,14 @@ func (t *tab) label() string {
 	return t.title()
 }
 
+// ledOn is a led on a title bar. In some themes that has a color of its own.
+func (c canvas) ledOn(x, y int, t *tab, bg ink) {
+	if contrast(bg, c.panel) > 1.6 {
+		c.dot(x, y, 7, c.panel)
+	}
+	c.led(x, y, t)
+}
+
 // led shows the state of a tab: open, on its way, failed or neither.
 func (c canvas) led(x, y int, t *tab) {
 	switch {
@@ -406,13 +414,13 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 	edge -= 6
 	x := 12
 	if several {
-		x = c.tabStrip(l, on, fg, edge)
+		x = c.tabStrip(l, on, fg, face.top, edge)
 	} else {
 		if col := t.info.Session.Color; col != "" && !t.blank {
 			c.box(0, 0, 4, headHigh, 0, c.markerInk(col))
 			x += 2
 		}
-		c.led(x+4, 16, t)
+		c.ledOn(x+4, 16, t, face.top)
 		name := t.label()
 		tw, _ := c.measureFont(name, 13, "", 0)
 		tw = min(tw+3, max(70, (edge-x)*3/5))
@@ -449,7 +457,7 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 		word("Logging", t.info.Logging, sub, false, nil)
 	}
 	if t.info.Recording {
-		word("Recording", "What you type becomes a button. Click to stop", blend(fg, c.palette.bad, .75), true, func() { c.record(t) })
+		word("Recording", "What you type becomes a button. Click to stop", legibleOn(blend(fg, c.palette.bad, .75), face.top, fg), true, func() { c.record(t) })
 	}
 	if s.Production {
 		name := firstIf(w > 520, "PRODUCTION", "PROD")
@@ -469,16 +477,17 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 				fn = func() { c.askCriticality([]model.Session{s}, t.title()) }
 			}
 			over := c.touch(id+"crit", x, 7, tw+13, 18, levelTip(n), touch{click: fn, plain: fn == nil})
-			c.box(x, 7, tw+13, 18, 3, blend(face.top, c.levelInk(n), firstFloat(over && fn != nil, .4, .26)))
-			c.label(x+6, 7, tw+7, 18, 11, blend(fg, c.levelInk(n), .6), name, font.Medium)
+			// On the color of the panels, so that every title bar leaves it legible.
+			c.box(x, 7, tw+13, 18, 3, blend(c.panel, c.levelInk(n), firstFloat(over && fn != nil, .4, .26)))
+			c.label(x+6, 7, tw+7, 18, 11, blend(c.fg, c.levelInk(n), .6), name, font.Medium)
 			x += tw + 21
 		}
 	}
 	if p := t.info.Pending; p != nil {
-		word("Reconnect to apply", "The settings were changed. The next connection goes to "+summary(*p)+". Click to look at them", blend(fg, c.warn, .8), true, func() { c.session(*p) })
+		word("Reconnect to apply", "The settings were changed. The next connection goes to "+summary(*p)+". Click to look at them", legibleOn(blend(fg, c.warn, .8), face.top, fg), true, func() { c.session(*p) })
 	}
 	if t.info.Deleted {
-		word("Removed", "The saved session was deleted", blend(fg, c.palette.bad, .75), true, nil)
+		word("Removed", "The saved session was deleted", legibleOn(blend(fg, c.palette.bad, .75), face.top, fg), true, nil)
 	}
 	if text, tip := t.security(); text != "" && w > 400 {
 		tw, _ := c.measure(text, 12, false, 0)
@@ -488,7 +497,7 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 			at := edge - width
 			col := sub
 			if !t.info.Info.Encrypted || len(t.info.Info.Weak) > 0 {
-				col = blend(fg, c.warn, .8)
+				col = legibleOn(blend(fg, c.warn, .8), face.top, fg)
 			}
 			if c.hit(id+"secure", at-4, 5, width+6, 22, text+"\n"+tip+"\nClick to copy", func() { c.copy(tip) }) {
 				col = fg
@@ -580,7 +589,7 @@ func (t *tab) security() (word, more string) {
 }
 
 // tabStrip draws the tabs of a tile and returns where it ends.
-func (c canvas) tabStrip(l *node, on bool, fg ink, edge int) int {
+func (c canvas) tabStrip(l *node, on bool, fg, bg ink, edge int) int {
 	n := len(l.tabs)
 	room := edge - 150
 	if edge < 420 {
@@ -605,7 +614,7 @@ func (c canvas) tabStrip(l *node, on bool, fg ink, edge int) int {
 		if col := t.info.Session.Color; col != "" && !t.blank {
 			c.box(x, 0, 3, headHigh, 0, c.markerInk(col))
 		}
-		c.led(x+14, 16, t)
+		c.ledOn(x+14, 16, t, bg)
 		weight := font.Normal
 		if t == l.active {
 			weight = font.Medium

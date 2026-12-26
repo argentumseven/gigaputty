@@ -160,6 +160,9 @@ func brightness(c ink) float64 {
 	return (.299*float64(c.R) + .587*float64(c.G) + .114*float64(c.B)) / 255
 }
 
+// legibleOn is col, or other where that would be hard to read on bg.
+func legibleOn(col, bg, other ink) ink { return firstInk(contrast(col, bg) < 3, other, col) }
+
 // contrast of two colors, from 1 to 21, as the accessibility guidelines count it.
 func contrast(a, b ink) float64 {
 	light := func(c ink) float64 {
