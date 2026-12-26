@@ -101,7 +101,7 @@ func (u *UI) closePopover() {
 	} else if d := u.top(); d != nil {
 		u.focus = d
 	} else {
-		u.refocus()
+		u.giveBack()
 	}
 	if p.closed != nil {
 		p.closed()

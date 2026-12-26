@@ -351,6 +351,7 @@ func (u *UI) deleteRow(r treeRow) {
 
 func (c canvas) treeKeys(rows []treeRow) {
 	s := &c.UI.tree
+	c.remembers(&s.focus)
 	at := slices.IndexFunc(rows, func(r treeRow) bool { return r.key == s.cursor })
 	move := func(i int) {
 		if len(rows) == 0 {

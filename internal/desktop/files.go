@@ -691,6 +691,7 @@ func (s *filesState) keys(c canvas, x *fileSide) {
 		x.cursor = name
 		s.k.scroll("t:" + s.table(x)).scrollTo(to)
 	}
+	c.remembers(&x.focus)
 	keysOnly(c, &x.focus, func(e key.Event) {
 		at := slices.Index(x.order, x.cursor)
 		shift := e.Modifiers.Contain(key.ModShift)

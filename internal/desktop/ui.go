@@ -57,6 +57,9 @@ type UI struct {
 	next     []func()
 	modal    []*dialog
 	focus    event.Tag
+	held     event.Tag // the list that had the keyboard before a menu or a window opened
+	heldFor  *tab      // what was in front then
+	heldAt   int       // the last frame with that list
 	pop      *popover
 	anchor   image.Rectangle // of what was clicked
 	mouse    image.Point
@@ -736,6 +739,27 @@ func (u *UI) refocus() {
 	u.wake()
 }
 
+// remembers keeps in mind which list has the keyboard, so that it gets it again.
+func (c canvas) remembers(list event.Tag) {
+	if c.gtx.Focused(list) {
+		c.UI.held, c.UI.heldFor = list, c.front()
+	}
+	if c.UI.held == list {
+		c.UI.heldAt = c.UI.frame
+	}
+}
+
+// giveBack is for the end of a menu or a window: the keyboard goes back to the
+// list that it was opened from, otherwise to what is in front.
+func (u *UI) giveBack() {
+	if u.top() == nil && u.held != nil && u.heldFor == u.front() && u.frame-u.heldAt <= 1 {
+		u.focus = u.held
+		u.wake()
+		return
+	}
+	u.refocus()
+}
+
 func (u *UI) launch(s model.Session, private bool) *tab { return u.launchAt(s, private, "") }
 func (u *UI) launchAt(s model.Session, private bool, side string) *tab {
 	var info app.TabInfo
@@ -774,6 +798,9 @@ func (u *UI) drawAll(gtx layout.Context) {
 	c := canvas{UI: u, gtx: gtx}
 	c.seen = image.Rect(0, 0, c.width(), c.height())
 	under := c
+	if u.pop == nil && u.top() == nil {
+		u.held = nil
+	}
 	if u.pop != nil {
 		under.gtx = gtx.Disabled()
 	}

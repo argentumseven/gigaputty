@@ -27,6 +27,7 @@ type person struct {
 	scale  float32
 	mouse  f32.Point
 	words  []word
+	side   bool // look at the session list, not at what is right of it
 }
 
 func window(t testing.TB) *UI {
@@ -72,7 +73,7 @@ func (p *person) frame() {
 func (p *person) find(s string) *word {
 	// What is drawn last is on top.
 	for i := len(p.words) - 1; i >= 0; i-- {
-		if p.words[i].s == s {
+		if p.words[i].s == s && (!p.side || p.top() != nil || p.pop != nil || p.words[i].at.Min.X < 215) {
 			return &p.words[i]
 		}
 	}

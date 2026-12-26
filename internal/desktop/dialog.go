@@ -110,7 +110,11 @@ func (u *UI) finish(d *dialog) {
 		if d.closed != nil {
 			d.closed()
 		}
-		u.refocus()
+		if d.paint != nil { // the palette and quick connect belong to no list
+			u.refocus()
+		} else {
+			u.giveBack()
+		}
 		u.wake()
 		return
 	}

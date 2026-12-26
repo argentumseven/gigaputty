@@ -383,7 +383,8 @@ func (f *form) bind(p *string, multi bool, o opt) *bound {
 		if (f.k.auto == nil || o.focus) && !o.read && !o.wait {
 			f.k.auto = b.ed
 			if !multi && !o.secret && *p != "" {
-				b.ed.SetCaret(b.ed.Len(), 0) // typing replaces what is proposed
+				// Typing replaces what is proposed, and continues the start of a path.
+				b.ed.SetCaret(b.ed.Len(), firstInt(strings.HasSuffix(*p, "/"), b.ed.Len(), 0))
 			}
 		}
 	}
