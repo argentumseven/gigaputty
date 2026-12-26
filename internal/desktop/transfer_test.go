@@ -382,3 +382,20 @@ func TestFilePaneTFTP(t *testing.T) {
 		t.Fatalf("got %q %v, %d channel attempts", b, err, attempts.Load())
 	}
 }
+
+// Text input and Enter can be delivered in the same frame.
+func TestQuickConnectFinalInput(t *testing.T) {
+	session, _ := simulatedSwitch(t, switchConfig{noSFTP: true})
+	p := sit(t)
+	p.quickConnect()
+	p.look()
+	p.click("SSH")
+	p.click("SCP, files only")
+	p.write("test@127.0.0.1:")
+	p.types(digits(session.Port))
+	p.key(key.NameReturn, 0)
+	if v := p.current(); v == nil || v.info.Session.Protocol != model.ProtoSCP || v.info.Session.Port != session.Port {
+		t.Fatalf("submitted an old address: %s", p.all())
+	}
+	p.signIn(p.current())
+}

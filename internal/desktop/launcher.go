@@ -83,6 +83,54 @@ func (u *UI) addressIn(l *launcher) *model.Session {
 	return &s
 }
 
+type launchHit struct {
+	s    model.Session
+	addr bool
+}
+
+// launchRows prefers an explicit address when the user chose a file protocol.
+// A matching saved SSH terminal is still selectable in the results.
+func (u *UI) launchRows(l *launcher, words []string, recent []model.Session) []launchHit {
+	var rows []launchHit
+	if l.protocol != "serial" {
+		if len(words) > 0 {
+			for i := range u.state.Sessions {
+				if fits(&u.state.Sessions[i], words) {
+					rows = append(rows, launchHit{s: u.state.Sessions[i]})
+				}
+			}
+			for i := range recent {
+				if recent[i].ID == "" && fits(&recent[i], words) {
+					rows = append(rows, launchHit{s: recent[i]})
+				}
+			}
+		} else {
+			seen := map[string]bool{}
+			for _, s := range recent {
+				seen[s.ID] = true
+				rows = append(rows, launchHit{s: s})
+			}
+			for _, s := range u.state.Sessions {
+				if len(rows) >= 8 {
+					break
+				}
+				if !seen[s.ID] {
+					rows = append(rows, launchHit{s: s})
+				}
+			}
+		}
+		rows = rows[:min(8, len(rows))]
+		if a := u.addressIn(l); a != nil {
+			if len(rows) == 0 || looksLikeAddress(l.text) || model.FilesOnly(l.protocol) {
+				rows = append([]launchHit{{*a, true}}, rows...)
+			} else {
+				rows = append(rows, launchHit{*a, true})
+			}
+		}
+	}
+	return rows
+}
+
 func (f *form) launch(l *launcher, where func() string) {
 	u := f.UI
 	open := func(s model.Session) {
@@ -95,50 +143,8 @@ func (f *form) launch(l *launcher, where func() string) {
 	if l.typed != l.text {
 		l.typed, l.at = l.text, -1
 	}
-	// What can be opened: an address goes first when it looks like one, or when
-	// no session fits.
-	type hit struct {
-		s    model.Session
-		addr bool
-	}
-	var rows []hit
 	recent := u.recents()
-	if !serial {
-		if len(words) > 0 {
-			for i := range u.state.Sessions {
-				if fits(&u.state.Sessions[i], words) {
-					rows = append(rows, hit{s: u.state.Sessions[i]})
-				}
-			}
-			for i := range recent {
-				if recent[i].ID == "" && fits(&recent[i], words) {
-					rows = append(rows, hit{s: recent[i]})
-				}
-			}
-		} else {
-			seen := map[string]bool{}
-			for _, s := range recent {
-				seen[s.ID] = true
-				rows = append(rows, hit{s: s})
-			}
-			for _, s := range u.state.Sessions {
-				if len(rows) >= 8 {
-					break
-				}
-				if !seen[s.ID] {
-					rows = append(rows, hit{s: s})
-				}
-			}
-		}
-		rows = rows[:min(8, len(rows))]
-		if a := u.addressIn(l); a != nil {
-			if len(rows) == 0 || looksLikeAddress(l.text) || model.FilesOnly(l.protocol) {
-				rows = append([]hit{{*a, true}}, rows...)
-			} else {
-				rows = append(rows, hit{*a, true})
-			}
-		}
-	}
+	rows := u.launchRows(l, words, recent)
 	at := l.at
 	if len(words) > 0 {
 		at = max(0, at)
@@ -149,6 +155,15 @@ func (f *form) launch(l *launcher, where func() string) {
 		switch {
 		case serial && present:
 			open(model.Session{Name: l.port, Protocol: "serial", Serial: model.SerialOptions{Device: l.port, Baud: l.baud}})
+		case !serial && l.typed != l.text:
+			// Enter and the last edits may arrive together. The displayed
+			// selection then still belongs to the previous address.
+			words := strings.Fields(strings.ToLower(l.text))
+			if len(words) > 0 {
+				if current := u.launchRows(l, words, recent); len(current) > 0 {
+					open(current[0].s)
+				}
+			}
 		case !serial && at >= 0:
 			open(rows[at].s)
 		}
@@ -157,7 +172,7 @@ func (f *form) launch(l *launcher, where func() string) {
 	y := f.next(33)
 	const pw, bw = 138, 88
 	f.dropdown("protocol", f.x, y+1, pw, l.protocol, slices.DeleteFunc(u.protocolsFor(l.protocol), func(o option) bool { return o.value == "local" }), func(v string) {
-		l.protocol = v
+		l.protocol, l.at = v, -1
 		u.focus = l.field()
 	})
 	mx, my, mid := f.x+pw+8, y+1, f.w-pw-bw-16
