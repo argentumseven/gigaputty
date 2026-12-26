@@ -222,7 +222,7 @@ export const commands: Command[] = [
   { id: 'scripts', name: 'Scripts…', group: 'Window', when: (_, s) => !isOff('scripts', s), run: () => set({ dialog: { kind: 'scripts' } }) },
   { id: 'automation', name: 'Automation…', group: 'Window', when: (_, s) => showTool('automation', s), run: () => set({ dialog: { kind: 'automation' } }) },
   { id: 'play', name: 'Play a recorded session…', group: 'Window', run: async () => { const p = (await attempt(api.PickFiles('Recordings, .cast', false)))?.[0]; if (p) set({ dialog: { kind: 'play', path: p } }); } },
-  { id: 'buttons', name: 'Edit buttons and macros…', group: 'Window', run: (t, s) => set({ dialog: { kind: 'buttons', bar: (t && s.barOf[t.id]) || 'general' } }) },
+  { id: 'buttons', name: 'Edit buttons and macros…', group: 'Window', run: (t, s) => set({ dialog: { kind: 'buttons', bar: barFor(s, t)?.id ?? 'general' } }) },
   { id: 'rules', name: 'Edit highlighting rules…', group: 'Window', run: (t) => set({ dialog: { kind: 'rules', set: t?.detected || 'cisco-ios' } }) },
   { id: 'mode', name: 'Switch between light and dark', group: 'Window', run: (_, s) => saveSettings({ appearance: modeOf(s) === 'dark' ? 'light' : 'dark' }) },
   { id: 'appearance', name: 'Edit themes and colors…', group: 'Window', run: () => set({ dialog: { kind: 'appearance' } }) },

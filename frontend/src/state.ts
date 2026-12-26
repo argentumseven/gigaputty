@@ -39,7 +39,7 @@ export type Popup =
   /** The commands of a tab. */
   | { kind: 'purge'; tab: string }
   /** A text that goes to these tabs. */
-  | { kind: 'send'; title: string; text: string; tabs: string[]; danger?: boolean; ok?: string; run: () => void }
+  | { kind: 'send'; title: string; text: string; literal?: boolean; tabs: string[]; danger?: boolean; ok?: string; run: () => void }
   /** Which of these tabs get the same keys. */
   | { kind: 'share'; tabs: string[] }
   /** Where the output of a tab is written to. */

@@ -203,6 +203,23 @@ func sshd(t *testing.T, options ...string) model.Session {
 	return model.Session{Name: "server", Protocol: model.ProtoSSH, Host: "127.0.0.1", Port: port, Username: user, SSH: model.SSHOptions{IdentityFiles: []string{id}, NoAgent: true}}
 }
 
+func TestSaveInsertButton(t *testing.T) {
+	a, _ := open(t)
+	save := func(text string) (model.ButtonBar, error) {
+		return a.SaveBar(model.ButtonBar{ID: "mine", Name: "Mine", Buttons: []model.Button{{Label: "Type", Action: "insert", Value: text}}})
+	}
+	const literal = `/read {{filename}} \r `
+	bar, err := save(literal)
+	if err != nil || bar.Buttons[0].Value != literal {
+		t.Fatalf("did not preserve literal text: %v, %+v", err, bar)
+	}
+	for _, text := range []string{"", "   ", "a\r", "\x03", "a\nb", "\x1b[A", "a\tb", "a\u0085b", "a\u2028b", "a\u202eb"} {
+		if _, err := save(text); err == nil {
+			t.Errorf("accepted %q", text)
+		}
+	}
+}
+
 func TestMacrosInAShell(t *testing.T) {
 	t.Parallel()
 	a, w := open(t)

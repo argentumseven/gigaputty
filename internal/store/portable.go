@@ -160,14 +160,18 @@ func safeBar(b model.ButtonBar, commands bool) model.ButtonBar {
 			if !plainID.MatchString(btn.Value) {
 				continue
 			}
-		case "send":
-			if !commands {
+		case "send", "insert":
+			if !commands || btn.Action == "insert" && !btn.ValidInsert() {
 				continue
 			}
 		default:
 			continue
 		}
-		out.Buttons = append(out.Buttons, model.Button{ID: btn.ID, Label: btn.Label, Action: btn.Action, Value: btn.Value, Ask: "always"})
+		safe := model.Button{ID: btn.ID, Label: btn.Label, Action: btn.Action, Value: btn.Value, Ask: "always"}
+		if btn.Action == "send" && btn.Target == "single" {
+			safe.Target = "single"
+		}
+		out.Buttons = append(out.Buttons, safe)
 	}
 	return out
 }

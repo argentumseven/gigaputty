@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, type ScriptFile } from './api';
-import { barFor, press } from './Buttons';
-import { commands, keysOf, startShell, usable } from './commands';
+import { barFor, buttonTip, press } from './Buttons';
+import { commands, gets, keysOf, startShell, usable } from './commands';
 import { attempt, focused, openSession, parseAddress, set, showSpace, useApp } from './state';
 import { termOf } from './term';
 import { Ic, type Icon } from './ui';
@@ -39,10 +39,14 @@ export function Palette() {
   const all = useMemo<Row[]>(() => [
     ...(s.cfg.sessions ?? []).map((x): Row => ({ key: x.id, icon: 'folder', name: x.name || x.host || '', note: [x.folder, [x.username, x.host].filter(Boolean).join('@')].filter(Boolean).join('  '), run: () => openSession(x.id) })),
     ...commands.filter((c) => c.id !== 'palette' && usable(c, s)).map((c): Row => ({ key: c.id, icon: 'chevr', name: c.name, note: c.group, keys: keysOf(c, s), run: () => c.run(t!, s) })),
-    ...(t ? (barFor(s, t)?.buttons ?? []).map((b): Row => ({ key: 'b' + b.id, icon: 'script', name: b.label, note: b.tooltip || 'Button', keys: b.hotkey, run: () => press(b) })) : []),
+    ...(t ? (barFor(s, t)?.buttons ?? []).map((b): Row => ({ key: 'b' + b.id, icon: b.action === 'insert' ? 'edit' : 'script', name: b.label, note: buttonTip(b) || 'Button', keys: b.hotkey, run: () => press(b) })) : []),
     ...(t ? (s.cfg.snippets ?? []).map((x): Row => ({ key: 's' + x.id, icon: 'note', name: x.name, note: 'Snippet', run: () => press({ id: '', label: x.name, action: 'send', value: x.body }) })) : []),
     ...(t ? scripts.map((x): Row => ({ key: x.path, icon: 'script', name: x.name, note: x.about || `Script, ${x.language}`, run: () => attempt(api.RunScriptAt(t.id, t.generation, x.path, [])) })) : []),
     ...(s.cfg.shells ?? []).map((x): Row => ({ key: 'l' + x.name, icon: 'script', name: x.name, note: 'Local shell', run: () => startShell(x.name) })),
+    ...(t && gets(t) ? (s.cfg.bars ?? []).map((b): Row => ({
+      key: 'bar-' + b.id, icon: 'menu', name: `Show ${b.name} buttons`, note: ['Button bar', b.group].filter(Boolean).join(' · '),
+      run: () => set((s) => ({ barOf: { ...s.barOf, [t.id]: b.id }, panels: { ...s.panels, bar: true } })),
+    })) : []),
     ...s.spaces.map((x): Row => ({ key: x.id, icon: 'split', name: x.name, note: 'Workspace', run: () => showSpace(x.id) })),
   ], [s, scripts]);
   const a = parseAddress(q);

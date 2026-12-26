@@ -1,7 +1,11 @@
 // Package model holds the types that are stored on disk and shared with the UI.
 package model
 
-import "errors"
+import (
+	"errors"
+	"strings"
+	"unicode"
+)
 
 // Protocols.
 const (
@@ -232,12 +236,20 @@ type Button struct {
 	Label   string `json:"label"`
 	Tooltip string `json:"tooltip,omitempty"`
 	Color   string `json:"color,omitempty"`
-	Action  string `json:"action"` // send, script, session, request, command: something the program does itself
+	Action  string `json:"action"` // insert, send, script, session, request, command: something the program does itself
 	Value   string `json:"value"`
-	Target  string `json:"target,omitempty"` // "", all, broadcast
+	Target  string `json:"target,omitempty"` // "" or broadcast, all, single (refuse while broadcasting)
 	Hotkey  string `json:"hotkey,omitempty"`
 	Ask     string `json:"ask,omitempty"`     // when to ask first: "" = for several sessions and in production, always, many = for several sessions, never
 	Confirm bool   `json:"confirm,omitempty"` // older files: always ask first
+}
+
+// ValidInsert restricts literal buttons to one line without terminal keys.
+// The terminal receives the text as typed, without macro expansion.
+func (b Button) ValidInsert() bool {
+	return strings.TrimSpace(b.Value) != "" && strings.IndexFunc(b.Value, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Cf) && r != '\u200c' && r != '\u200d'
+	}) < 0
 }
 
 type ButtonBar struct {

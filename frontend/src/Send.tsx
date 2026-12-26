@@ -29,7 +29,7 @@ export function SendDialog({ q }: { q: Extract<Popup, { kind: 'send' }> }) {
     <Modal width={560} title={`${q.title} ${q.tabs.length ? `on ${names(q.tabs)}` : ''}?`} onClose={close} onSubmit={() => !changed && (close(), q.run())} foot={<><Btn onClick={close}>Cancel</Btn><Btn pri type="submit" disabled={changed} style={q.danger ? { background: 'var(--prod)', color: '#fff' } : undefined}>{q.tabs.length > 1 ? `Send to all ${q.tabs.length}` : q.ok ?? 'Send'}</Btn></>}>
       {changed && <span role="alert">A destination changed. Select the targets again.</span>}
       <Targets ids={q.tabs} />
-      {q.text && <pre className="f m view" style={{ maxHeight: 220 }}>{readable(q.text)}</pre>}
+      {q.text && <pre className="f m view" style={{ maxHeight: 220 }}>{q.literal ? q.text : readable(q.text)}</pre>}
     </Modal>
   );
 }

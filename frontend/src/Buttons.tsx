@@ -9,7 +9,7 @@ import { readAsk, readFor, readIf, readPause, readWait, tokenize, writeAsk, writ
 import { head, line, openMenu, type MenuItem, type Option } from './menu';
 import { readable } from './clean';
 import { captured, PatternEditor, patternWords, Sample } from './regex/PatternEditor';
-import { attempt, destinations, focused, get, openSession, saveAndOpen, set, subscribe, targets, toast, useApp, type AppState } from './state';
+import { attempt, destinations, focused, get, openSession, saveAndOpen, set, subscribe, targets, toast, unchanged, useApp, type AppState } from './state';
 import { macroTo, stackOf, termOf } from './term';
 import { Btn, Field, Ic, IconBtn, Range, Seg, Select, Switch, Text, useFocus } from './ui';
 
@@ -55,6 +55,26 @@ export async function request(id: string, tab: string, ask = '') {
   else await go();
 }
 
+// Leaving part of a command in several terminals is particularly risky:
+// the user will finish it at the keyboard, where broadcast also applies.
+function singleTarget(b: Button) {
+  return b.action === 'insert' || (b.action === 'send' && b.target === 'single');
+}
+
+function unavailable(b: Button, t: TabInfo | null, s: AppState) {
+  if (!singleTarget(b)) return '';
+  if (!t || !gets(t)) return 'Open a terminal first.';
+  if (s.broadcast.includes(t.id)) return 'Stop broadcasting before using this button.';
+  if (b.action === 'insert' && (!b.value.trim() || /[\p{Cc}\p{Zl}\p{Zp}]|(?![\u200c\u200d])\p{Cf}/u.test(b.value))) return 'Enter one line of visible text in the button editor.';
+  return '';
+}
+
+export function buttonTip(b: Button) {
+  if (b.action === 'insert') return 'Insert without Enter · ' + b.value.trimEnd() + (b.tooltip ? ' · ' + b.tooltip : '');
+  if (b.action === 'send' && b.target === 'single') return [readable(b.value), b.tooltip].filter(Boolean).join(' · ');
+  return b.tooltip;
+}
+
 /** What a button does on its own, without asking. */
 export async function press(b: Button) {
   const s = get();
@@ -66,17 +86,34 @@ export async function press(b: Button) {
   }
   if (b.action === 'session') return void openSession(b.value);
   if (b.action === 'request') return void request(b.value, t?.id ?? '', b.ask === 'always' && !s.automation?.requests?.find((r) => r.id === b.value)?.confirm ? b.label : '');
-  const tabs = b.target === 'all' ? Object.values(s.tabs).filter((x) => gets(x)).map((x) => x.id) : t ? targets(t.id) : [];
+  const reason = unavailable(b, t, s);
+  if (reason) return toast(reason, true);
+  const single = singleTarget(b);
+  const tabs = single ? [t!.id] : b.target === 'all' ? Object.values(s.tabs).filter((x) => gets(x)).map((x) => x.id) : t ? targets(t.id) : [];
   if (!tabs.length) return toast(b.target === 'all' ? 'No session is connected.' : 'Open a session first.');
   if (b.action !== 'script' && t && b.target !== 'all' && !gets(t)) return toast(`${t.session.name} is not connected.`);
   const reviewed = destinations(tabs);
   const run = () => {
-    if (b.action === 'script') void attempt(api.RunScriptAt(t!.id, t!.generation, b.value, []));
-    else macroTo(reviewed, b.label, b.value, t ? (termOf(t.id)?.term.getSelection() ?? '') : '');
+    if (single) {
+      const now = get();
+      if (focused(now)?.id !== t!.id || !unchanged(reviewed, now.tabs)) return toast('The active terminal changed. Try again.', true);
+      const reason = unavailable(b, now.tabs[t!.id], now);
+      if (reason) return toast(reason, true);
+    }
+    if (b.action === 'insert') {
+      const term = termOf(t!.id);
+      if (!term) return toast('The terminal is not ready.', true);
+      term.input(b.value);
+    } else if (b.action === 'script') void attempt(api.RunScriptAt(t!.id, t!.generation, b.value, []));
+    else macroTo(reviewed, b.label, b.value, t && b.value.includes('{{') ? (termOf(t.id)?.term.getSelection() ?? '') : '');
     if (t) termOf(t.id)?.term.focus();
   };
   if (b.action === 'script' && !t) return toast('Open a session first.');
-  if (asks(b, tabs, s)) set({ popup: { kind: 'send', title: b.label.replace(/…$/, ''), text: b.action === 'script' ? '' : b.value, tabs: b.action === 'script' ? [t!.id] : tabs, ok: b.action === 'script' ? 'Run the script' : undefined, danger: tabs.some((id) => s.tabs[id]?.session.production), run } });
+  if (asks(b, tabs, s)) set({ popup: {
+    kind: 'send', title: b.label.replace(/…$/, ''), text: b.action === 'script' ? '' : b.value, literal: b.action === 'insert',
+    tabs: b.action === 'script' ? [t!.id] : tabs, danger: tabs.some((id) => s.tabs[id]?.session.production),
+    ok: b.action === 'script' ? 'Run the script' : b.action === 'insert' ? 'Insert without Enter' : undefined, run,
+  } });
   else run();
 }
 
@@ -87,6 +124,7 @@ export function asks(b: Button, tabs: string[], s: AppState): boolean {
   if (b.ask === 'never') return false;
   return tabs.length > 1 || (b.ask !== 'many' && tabs.some((id) => s.tabs[id]?.session.production));
 }
+const singleAskChoices: [string, string][] = [['', 'In production'], ['always', 'Always'], ['never', 'Never']];
 export const askChoices: [string, string][] = [['', 'In production and for several sessions'], ['many', 'Only for several sessions'], ['always', 'Always'], ['never', 'Only for production broadcasts']];
 
 /** The bars by group, for menus and choices. */
@@ -189,9 +227,10 @@ export function Ribbon({ bar, unlocked, lines = 0, selected, onSelect, onChange 
       {list.map((b, i) => {
         const c = b.action === 'command' ? commands.find((x) => x.id === b.value) : undefined;
         const on = !unlocked && !!c?.on?.(t, s);
-        const off = !unlocked && !!c && !usable(c, s);
+        const reason = unlocked ? '' : unavailable(b, t, s);
+        const off = !!reason || (!unlocked && !!c && !usable(c, s));
         const keys = b.hotkey || (c ? keysOf(c, s) : '');
-        const tip = [b.label.length > 13 ? b.label : '', b.tooltip || c?.name || (b.action === 'send' ? readable(b.value) : ''), keys].filter(Boolean).join('  ');
+        const tip = [b.label.length > 13 ? b.label : '', reason, buttonTip(b) || c?.name || (b.action === 'send' ? readable(b.value) : ''), keys].filter(Boolean).join('  ');
         return (
         <button
           type="button" key={b.id || i} className={'btn' + (on ? ' lit' : '') + (off ? ' dim' : '')} title={unlocked ? undefined : tip} draggable={unlocked} aria-pressed={unlocked ? i === selected : c?.on ? on : undefined} aria-disabled={off || undefined}
@@ -219,6 +258,7 @@ export function Ribbon({ bar, unlocked, lines = 0, selected, onSelect, onChange 
           style={{ cursor: unlocked ? 'grab' : 'pointer', ...(unlocked && i === selected && { borderColor: 'var(--acc)', background: 'var(--sel)' }), opacity: drag === i ? 0.45 : 1 }}
         >
           {b.color && <i aria-hidden="true" className="mark tall" style={{ background: colorOf(b.color) }} />}
+          {b.action === 'insert' && <Ic n="edit" s={13} />}
           {c?.icon && <Ic n={c.icon} s={13} />}
           <span className="cut">{b.label}</span>
         </button>
@@ -365,7 +405,8 @@ function Does({ b, edit }: { b: Button; edit: (p: Partial<Button>) => void }) {
   const x = what[b.action];
   return (
     <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-      <Field label="What it does" style={{ flex: '0 0 210px' }}><Select value={b.action || 'send'} options={[['send', 'Sends text or a macro'], ['session', 'Opens a session'], ['script', 'Runs a script'], ['command', 'Does something in this program'], ['request', 'Sends a web request']]} onChange={(action) => edit({ action, value: action === 'send' ? '\\r' : '' })} /></Field>
+      <Field label="What it does" style={{ flex: '0 0 210px' }}><Select value={b.action || 'send'} options={[['send', 'Sends text or a macro'], ['insert', 'Inserts without Enter'], ['session', 'Opens a session'], ['script', 'Runs a script'], ['command', 'Does something in this program'], ['request', 'Sends a web request']]} onChange={(action) => edit({ action, target: '', value: action === 'send' ? '\\r' : '' })} /></Field>
+      {b.action === 'insert' && <Field label="Text to type in the active terminal, without Enter" style={{ flex: '1 1 260px' }}><Text mono value={b.value} onChange={(value) => edit({ value })} /></Field>}
       {x && (x[1].length ? <Field label={x[0]} style={{ flex: '1 1 220px' }}><Select value={b.value} options={[...(x[1].some(([id]) => id === b.value) ? [] : [[b.value, b.value ? 'Does not exist any more' : 'Choose one'] as [string, string]]), ...x[1]]} onChange={(value) => edit({ value })} /></Field> : <span className="g" style={{ lineHeight: '31px' }}>{x[2]}</span>)}
     </div>
   );
@@ -434,6 +475,7 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
 
   const pattern = cur?.kind === 'wait' ? readWait(cur.src).pattern : cur?.kind === 'if' ? readIf(cur.src).pattern : cur?.kind === 'ask' ? readAsk(cur.src).pattern : null;
   const setPattern = (p: string) => cur && setSrc(cur.kind === 'wait' ? writeWait({ ...readWait(cur.src), pattern: p }) : cur.kind === 'if' ? writeIf({ ...readIf(cur.src), pattern: p }) : writeAsk({ ...readAsk(cur.src), pattern: p }));
+  const single = b && singleTarget(b);
   const lines = useMemo(() => (live && tab && termOf(tab)?.lastLines(14)) || samples[bar.id] || samples['cisco-ios'], [live, tab, bar.id]);
   const got = pattern !== null ? captured(pattern, lines) : { found: false, names: [] };
 
@@ -506,8 +548,9 @@ export function ButtonEditor({ bar: barId, button }: { bar: string; button?: str
                   )}
                 </div></>}
                 <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-                  {!['command', 'session'].includes(b.action) && <Field label="Ask before it runs" style={{ width: 300 }}><Select label="Ask before it runs" value={b.ask ?? ''} options={askChoices} onChange={(ask) => edit({ ask })} /></Field>}
-                  {b.action === 'send' && <Switch on={b.target === 'all'} onChange={(on) => edit({ target: on ? 'all' : '' })}>Send to all connected sessions</Switch>}
+                  {!['command', 'session'].includes(b.action) && <Field label="Ask before it runs" style={{ width: 300 }}><Select label="Ask before it runs" value={single && b.ask === 'many' ? 'never' : b.ask ?? ''} options={single ? singleAskChoices : askChoices} onChange={(ask) => edit({ ask })} /></Field>}
+                  {b.action === 'send' && <Field label="Send to" style={{ width: 275 }}><Select label="Send to" value={b.target === 'broadcast' ? '' : b.target ?? ''} options={[['', 'Active terminal or broadcast group'], ['single', 'Active terminal, block during broadcast'], ['all', 'All connected sessions']]} onChange={(target) => edit({ target })} /></Field>}
+                  {b.action === 'insert' && <span className="g">Types one line literally. It leaves the cursor at the prompt and is disabled during broadcast.</span>}
                 </div>
               </main>
               {b.action === 'send' && <aside style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 'var(--gap)' }}>

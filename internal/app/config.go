@@ -367,6 +367,9 @@ func (a *App) SaveBar(b model.ButtonBar) (model.ButtonBar, error) {
 		if x.Action == "" {
 			x.Action = "send"
 		}
+		if x.Action == "insert" && !x.ValidInsert() {
+			return b, errors.New(x.Label + ": enter one line of text without control characters")
+		}
 		if x.Action == "send" {
 			if _, err := macro.Parse(x.Value, a.snippet); err != nil {
 				return b, errors.New(x.Label + ": " + err.Error())
