@@ -685,3 +685,21 @@ func TestOutputCredit(t *testing.T) {
 		t.Fatal(hold.sizes, tab.unacked)
 	}
 }
+
+func TestOutputTriggerNeedsApproval(t *testing.T) {
+	a, w := open(t)
+	if _, err := a.SaveTrigger(model.Trigger{Name: "sensitive", Pattern: "^send-now$", Action: "send", Value: "{{clipboard}}"}); err != nil {
+		t.Fatal(err)
+	}
+	id := connect(t, a, w, shell(t))
+	tab, _ := a.tab(id)
+	tab.onLine("send-now")
+	w.wait("approval", func() bool {
+		return slices.ContainsFunc(w.jobs, func(j job) bool { return j.Name == "sensitive" && j.State == "stopped" })
+	})
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !strings.Contains(strings.Join(w.asked, " "), "Allow output trigger") || strings.Contains(w.text(id), "from clipboard") {
+		t.Error("untrusted output read the clipboard")
+	}
+}

@@ -439,7 +439,7 @@ func (t *Tab) onLine(line string) {
 		return
 	}
 	t.mu.Lock()
-	only := t.session.Triggers
+	only, life, production, private := t.session.Triggers, t.life, t.session.Production, t.private
 	t.mu.Unlock()
 	for _, tr := range list {
 		if len(only) > 0 && !slices.Contains(only, tr.ID) || !tr.re.Match(line) {
@@ -460,10 +460,27 @@ func (t *Tab) onLine(line string) {
 			continue
 		}
 		switch tr.Action {
-		case "send":
-			a.start(a.ctx, t.ID, "macro", tr.Name, func(ctx context.Context, _ *job) error { return t.runMacro(ctx, tr.Value, nil) })
-		case "script":
-			a.RunScript(t.ID, tr.Value, nil)
+		case "send", "script":
+			// Terminal output is untrusted. Automatic replies can send fixed
+			// text. Dynamic macros and local programs need explicit approval.
+			if life == nil || life.Err() != nil || private {
+				continue
+			}
+			ctx := bindAttempt(life, t, life)
+			confirm := production || tr.Action == "script" || strings.Contains(tr.Value, "{{") || strings.Contains(tr.Value, "\\v")
+			a.start(ctx, t.ID, "macro", tr.Name, func(ctx context.Context, _ *job) error {
+				if confirm {
+					ok := false
+					q := map[string]any{"title": "Allow output trigger “" + tr.Name + "”?", "text": "Terminal output matched a trigger that can run commands or access local data. Only allow it on a trusted connection.", "ok": "Allow once", "danger": true}
+					if err := a.ask(ctx, t.ID, "confirm", q, &ok); err != nil || !ok {
+						return transport.ErrCanceled
+					}
+				}
+				if tr.Action == "script" {
+					return a.runScript(life, t.ID, tr.Value, nil)
+				}
+				return t.runMacro(ctx, tr.Value, nil)
+			})
 		default:
 			t.flush()
 			a.shell.Emit("trigger", map[string]any{"tab": t.ID, "name": tr.Name, "action": tr.Action, "text": or(tr.Value, line), "line": line})

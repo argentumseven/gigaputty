@@ -752,3 +752,14 @@ func TestInventoryChangedDuringRefresh(t *testing.T) {
 		t.Fatal("published stale results")
 	}
 }
+
+func TestLocalAddressValidation(t *testing.T) {
+	for _, address := range []string{"x:0", "x:65536", "ssh://ops:secret@example.com", "router?token=secret", "ssh://user%3Asecret@host"} {
+		if _, err := parseAddress(address); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Errorf("unsafe address validation: %v", err)
+		}
+	}
+	if v, err := parseAddress("ops@[::1]:2222"); err != nil || v.Port != 2222 || v.Host != "::1" {
+		t.Fatal(v, err)
+	}
+}

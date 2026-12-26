@@ -836,7 +836,14 @@ func (a *App) CloseTab(tab string) {
 	}
 	a.mu.Lock()
 	delete(a.tabs, tab)
+	triggers := a.triggers
 	a.mu.Unlock()
+	a.links.api.reads.Delete(tab)
+	for _, tr := range triggers {
+		tr.mu.Lock()
+		delete(tr.last, tab)
+		tr.mu.Unlock()
+	}
 	t.close()
 	a.shell.Emit("closed", tab)
 }

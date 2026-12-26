@@ -559,7 +559,7 @@ type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(b []byte) (int, error) { return f(b) }
 
-func (a *App) copyFiles(tab string, up bool, paths []string, dir, policy string) (*job, error) {
+func (a *App) copyFiles(tab string, up bool, paths []string, dir, policy string, generation int) (*job, error) {
 	t, err := a.tab(tab)
 	if err != nil {
 		return nil, err
@@ -567,6 +567,12 @@ func (a *App) copyFiles(tab string, up bool, paths []string, dir, policy string)
 	f, err := a.remote(tab)
 	if err != nil {
 		return nil, err
+	}
+	t.mu.Lock()
+	gen, life := t.gen, t.life
+	t.mu.Unlock()
+	if generation != 0 && generation != gen {
+		return nil, errNotConnected
 	}
 	c := &copier{from: f, to: localSet{}, policy: or(policy, keepBoth)}
 	title := "Download"
@@ -578,7 +584,7 @@ func (a *App) copyFiles(tab string, up bool, paths []string, dir, policy string)
 	} else {
 		title += fmt.Sprintf(" %d items", len(paths))
 	}
-	return a.start(a.ctx, t.ID, "transfer", title, func(ctx context.Context, j *job) error {
+	return a.start(bindAttempt(a.ctx, t, life), t.ID, "transfer", title, func(ctx context.Context, j *job) error {
 		fs, release, err := f.fork(ctx)
 		if err != nil {
 			return err
@@ -610,11 +616,11 @@ func (a *App) copyFiles(tab string, up bool, paths []string, dir, policy string)
 // Upload and Download copy files and folders over SFTP. policy says what to do
 // with files that exist: rename, overwrite or skip.
 func (a *App) Upload(tab string, paths []string, dir, policy string) error {
-	_, err := a.copyFiles(tab, true, paths, dir, policy)
+	_, err := a.copyFiles(tab, true, paths, dir, policy, 0)
 	return err
 }
 func (a *App) Download(tab string, paths []string, dir, policy string) error {
-	_, err := a.copyFiles(tab, false, paths, dir, policy)
+	_, err := a.copyFiles(tab, false, paths, dir, policy, 0)
 	return err
 }
 

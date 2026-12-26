@@ -107,7 +107,8 @@ func (a *App) adopt(loose, saved *model.Session) {
 	for _, t := range tabs {
 		t.mu.Lock()
 		if !t.temporary && t.session.ID == "" && store.Covers(loose, &t.session) {
-			t.session = *saved
+			// Adoption links history to the saved ID without changing a live identity.
+			t.session.ID = saved.ID
 		}
 		t.mu.Unlock()
 	}

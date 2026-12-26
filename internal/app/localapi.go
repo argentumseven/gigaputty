@@ -141,6 +141,7 @@ func (a *App) stopAPI() {
 
 func (a *App) startAPI() {
 	a.stopAPI()
+	a.links.api.reads.Clear()
 	v, err := a.store.Automation()
 	if err != nil || a.allowed("localAPI") != nil || !v.API.On || v.API.Hash == "" {
 		return
@@ -180,6 +181,7 @@ type apiCall struct {
 	a   *App
 	r   *http.Request
 	may model.LocalAPI
+	gen int
 	log Activity
 }
 
@@ -271,6 +273,7 @@ func (c *apiCall) tab() (*Tab, *model.Session, error) {
 	}
 	t.mu.Lock()
 	s, life := t.session, t.life
+	c.gen = t.gen
 	t.mu.Unlock()
 	c.r = c.r.WithContext(bindAttempt(c.r.Context(), t, life))
 	c.log.Target = or(s.Name, s.Host)
@@ -348,15 +351,21 @@ func parseAddress(text string) (*model.Session, error) {
 		text = "ssh://" + text
 	}
 	u, err := url.Parse(text)
-	if err != nil || u.Hostname() == "" || strings.Trim(u.Path, "/") != "" {
-		return nil, fmt.Errorf("%q is no address like ssh://user@host:22", text)
+	if err != nil || u.Hostname() == "" || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("expected an address like ssh://user@host:22")
+	}
+	if _, ok := u.User.Password(); ok || strings.ContainsAny(u.User.Username(), ":\n\r") {
+		return nil, errors.New("do not put a password in an address")
 	}
 	switch u.Scheme {
 	case model.ProtoSSH, model.ProtoTelnet, model.ProtoTelnetS, model.ProtoRaw, model.ProtoRlogin, model.ProtoSFTP:
 	default:
 		return nil, errors.New("the protocol " + u.Scheme + " is not possible here")
 	}
-	port, _ := strconv.Atoi(u.Port())
+	port, err := strconv.Atoi(u.Port())
+	if strings.HasSuffix(u.Host, ":") || u.Port() != "" && (err != nil || port < 1 || port > 65535) {
+		return nil, errors.New("port must be between 1 and 65535")
+	}
 	return &model.Session{Name: u.Hostname(), Protocol: u.Scheme, Host: u.Hostname(), Port: port, Username: u.User.Username()}, nil
 }
 
@@ -397,7 +406,6 @@ func (c *apiCall) close() (any, error) {
 		return nil, err
 	}
 	c.a.CloseTab(t.ID)
-	c.a.shell.Emit("closed", t.ID)
 	return map[string]bool{"ok": true}, nil
 }
 
@@ -406,11 +414,11 @@ func (c *apiCall) output() (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, asked := c.a.links.api.reads.Load(t.ID); !asked {
+	if gen, asked := c.a.links.api.reads.Load(t.ID); !asked || gen != c.gen {
 		if err := c.allow(t.ID, s, "read the output of "+c.log.Target, ""); err != nil {
 			return nil, err
 		}
-		c.a.links.api.reads.Store(t.ID, true)
+		c.a.links.api.reads.Store(t.ID, c.gen)
 		c.log.What = "Read the output"
 		c.a.note(c.log)
 	}
@@ -424,7 +432,11 @@ func (c *apiCall) output() (any, error) {
 		n, _ := strconv.Atoi(q.Get("lines"))
 		text = t.stream.Tail(orN(max(n, 0), 200))
 	}
-	return map[string]any{"text": text, "next": fmt.Sprintf("%d:%d", mark.Line, mark.Col), "state": t.info().State}, nil
+	info := t.info()
+	if info.Generation != c.gen {
+		return nil, errNotConnected
+	}
+	return map[string]any{"text": text, "next": fmt.Sprintf("%d:%d", mark.Line, mark.Col), "state": info.State}, nil
 }
 
 func (c *apiCall) send() (any, error) {
@@ -512,7 +524,7 @@ func (c *apiCall) copy(up bool) (any, error) {
 	if err := c.allow(t.ID, s, what+c.log.Target, strings.Join(in.Files, "\n")+"\n→ "+in.Folder); err != nil {
 		return nil, err
 	}
-	j, err := c.a.copyFiles(t.ID, up, in.Files, in.Folder, in.Exists)
+	j, err := c.a.copyFiles(t.ID, up, in.Files, in.Folder, in.Exists, c.gen)
 	if err != nil {
 		return nil, err
 	}

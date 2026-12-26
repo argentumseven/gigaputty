@@ -18,6 +18,7 @@ import (
 
 	"github.com/dop251/goja"
 
+	"github.com/argentumseven/gigaputty/internal/disk"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/rx"
 	"github.com/argentumseven/gigaputty/internal/textstream"
@@ -94,6 +95,9 @@ func (s *scriptAPI) send(ctx context.Context, text string) error {
 
 // call runs one function of the API.
 func (s *scriptAPI) call(ctx context.Context, name string, raw []json.RawMessage) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	arg := func(i int, v any) {
 		if i < len(raw) {
 			json.Unmarshal(raw[i], v)
@@ -215,14 +219,13 @@ func (s *scriptAPI) call(ctx context.Context, name string, raw []json.RawMessage
 		return string(b), err
 	case "fs.write", "fs.append":
 		p := s.path(str(0))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		if name == "fs.write" {
+			return nil, disk.Write(p, []byte(str(1)))
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
 			return nil, err
 		}
-		flag := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
-		if name == "fs.append" {
-			flag = os.O_CREATE | os.O_WRONLY | os.O_APPEND
-		}
-		f, err := os.OpenFile(p, flag, 0o644)
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 		if err != nil {
 			return nil, err
 		}
@@ -382,12 +385,16 @@ func (a *App) SaveScript(path, text string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", err
 	}
-	return path, a.changed("scripts", os.WriteFile(path, []byte(text), 0o600))
+	return path, a.changed("scripts", disk.Write(path, []byte(text)))
 }
 
 // RunScript starts a script in a tab. A relative path is looked up in the
 // script folder.
 func (a *App) RunScript(tab, path string, args []string) error {
+	return a.runScript(a.ctx, tab, path, args)
+}
+
+func (a *App) runScript(ctx context.Context, tab, path string, args []string) error {
 	t, err := a.tab(tab)
 	if err != nil {
 		return err
@@ -395,6 +402,13 @@ func (a *App) RunScript(tab, path string, args []string) error {
 	if err := a.allowed("scripts"); err != nil {
 		return err
 	}
+	t.mu.Lock()
+	life := t.life
+	t.mu.Unlock()
+	if life == nil || life.Err() != nil || ctx.Err() != nil {
+		return errNotConnected
+	}
+	ctx = bindAttempt(ctx, t, life)
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(a.scriptDir(), path)
 	}
@@ -406,7 +420,7 @@ func (a *App) RunScript(tab, path string, args []string) error {
 		args = []string{}
 	}
 	s := &scriptAPI{a: a, t: t, file: path, args: args, pos: t.stream.Mark()}
-	a.start(a.ctx, t.ID, "script", filepath.Base(path), func(ctx context.Context, _ *job) error {
+	a.start(ctx, t.ID, "script", filepath.Base(path), func(ctx context.Context, _ *job) error {
 		if strings.EqualFold(filepath.Ext(path), ".py") {
 			return s.python(ctx)
 		}
