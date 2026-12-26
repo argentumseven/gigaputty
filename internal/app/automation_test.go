@@ -572,6 +572,20 @@ func TestLocalAPI(t *testing.T) {
 	if n != 200 || !strings.Contains(out["text"].(string), "42") {
 		t.Error(n, out)
 	}
+	// Without a prompt on screen it waits for one, like after connecting to a slow device.
+	x, err := a.tab(strings.TrimPrefix(tab, "/tabs/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, out := call("POST", tab+"/send", map[string]any{"text": "sleep 2\r"}); n != 200 && n != 204 {
+		t.Fatal(n, out)
+	}
+	for end := time.Now().Add(5 * time.Second); x.stream.Current() != "" && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n, out := call("POST", tab+"/run", map[string]any{"command": "echo $((50+3))"}); n != 200 || out["output"] != "53" {
+		t.Error(n, out)
+	}
 	next := out["next"].(string)
 	if n, out := call("POST", tab+"/send", map[string]any{"text": "echo $((3*5))"}); n != 200 {
 		t.Error(n, out)

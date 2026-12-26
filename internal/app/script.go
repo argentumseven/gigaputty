@@ -138,6 +138,16 @@ func (s *scriptAPI) call(ctx context.Context, name string, raw []json.RawMessage
 		arg(1, &pats)
 		if len(pats) == 0 {
 			if prompt == "" {
+				// Right after connecting, or while a command still runs, the prompt is on its way.
+				wctx, cancel := context.WithTimeout(ctx, min(10*time.Second, msOr(num(2), 10*time.Second)))
+				s.t.stream.WaitIdle(wctx, 200*time.Millisecond, func(line string) bool { return strings.TrimSpace(line) != "" })
+				cancel()
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				prompt = strings.TrimSpace(s.t.stream.Current())
+			}
+			if prompt == "" {
 				return nil, errors.New("term.run needs a prompt: none is on screen, pass one as the second argument")
 			}
 			pats = []pattern{{Text: `^\s*` + rx.Quote(prompt) + `\s*$`, Case: true}}
