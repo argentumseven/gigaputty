@@ -242,9 +242,11 @@ func (c canvas) popover() {
 	icons := false
 	if p.draw == nil && p.w == 0 {
 		names, notes := 0, 0
-		for _, v := range p.items {
+		p.list.heights = make([]int, len(p.items))
+		for i, v := range p.items {
+			p.list.heights[i] = firstInt(v.kind == 'l', 11, 28)
+			p.h += p.list.heights[i]
 			if v.kind == 'l' {
-				p.h += 11
 				continue
 			}
 			w, _ := c.measureFont(v.name, 13, v.face, 0)
@@ -254,7 +256,6 @@ func (c canvas) popover() {
 				n += k + 14
 			}
 			names, notes = max(names, w), max(notes, n)
-			p.h += 28
 		}
 		p.w = min(460, max(p.least, 150, names+notes+firstInt(notes > 0, 24, 0)+58))
 		p.h += 10
@@ -284,19 +285,19 @@ func (c canvas) popover() {
 		c.area(x, y, p.w, h, p.draw)
 		return
 	}
-	c.list(&p.list, x+5, y+5, p.w-10, h-10, len(p.items), func(c canvas, i int) int {
+	c.choices(&p.list, x+5, y+5, p.w-10, h-10, &p.cursor, func(c canvas, i int) {
 		v, w := p.items[i], p.w-10
 		switch v.kind {
 		case 'l':
 			c.box(4, 5, w-8, 1, 0, c.border)
-			return 11
+			return
 		case 'h':
 			c.small(10, 3, w-20, 25, c.sub, v.name)
-			return 28
+			return
 		}
 		c.reach = false
-		if c.hit("menu"+digits(i), 0, 0, w, 28, "", func() { c.choose1(p, i) }) && c.entered == c.frame && !v.off {
-			p.cursor = i
+		if !v.off {
+			c.hit("menu"+digits(i), 0, 0, w, 28, "", func() { c.choose1(p, i) })
 		}
 		fg, sub := c.fg, c.sub
 		if v.danger {
@@ -333,7 +334,6 @@ func (c canvas) popover() {
 			right -= n + 10
 		}
 		c.textFont(left, 0, right-left, 28, 13, fg, v.name, v.face)
-		return 28
 	})
 }
 

@@ -87,7 +87,6 @@ func (c canvas) touch(id string, x, y, w, h int, tip string, t touch) bool {
 			if p.Kind != pointer.Cancel { // which has no position
 				at = image.Pt(c.ox+c.dp(p.Position.X), c.oy+c.dp(p.Position.Y))
 			}
-			moved := at != c.mouse
 			if c.pointed(p) {
 				c.activeNow()
 			}
@@ -95,9 +94,6 @@ func (c canvas) touch(id string, x, y, w, h int, tip string, t touch) bool {
 			switch p.Kind {
 			case pointer.Enter:
 				a.hover = true
-				if moved { // and not the thing below the mouse
-					c.entered = c.frame
-				}
 			case pointer.Leave:
 				a.hover = false
 			case pointer.Cancel:
@@ -272,9 +268,44 @@ func (s *scroll) clamp() (m float32) {
 	return m
 }
 
+// choices observes the pointer once for the whole menu. A previous row can
+// receive Leave at exactly the same coordinates as the next row's Enter.
+// Use real motion and wheel events so a keyboard scroll cannot steal focus.
+func (c canvas) choices(s *scroll, x, y, w, h int, cursor *int, row func(canvas, int)) {
+	c.drawList(s, x, y, w, h, len(s.heights), cursor, func(c canvas, i int) int {
+		row(c, i)
+		return s.heights[i]
+	})
+}
+
+func (c canvas) hoverChoice(s *scroll, cursor *int, off int) {
+	for {
+		e, ok := c.gtx.Event(pointer.Filter{Target: cursor, Kinds: pointer.Move | pointer.Scroll})
+		if !ok {
+			return
+		}
+		p := e.(pointer.Event)
+		if p.Source != pointer.Mouse {
+			continue
+		}
+		at := int(p.Position.Y) + off
+		for i, height := range s.heights {
+			at -= c.p(height)
+			if at < 0 {
+				*cursor = i
+				break
+			}
+		}
+	}
+}
+
 // list draws rows of any height that scroll. row draws one and returns its
 // height. Rows out of view are not drawn.
 func (c canvas) list(s *scroll, x, y, w, h, n int, row func(canvas, int) int) {
+	c.drawList(s, x, y, w, h, n, nil, row)
+}
+
+func (c canvas) drawList(s *scroll, x, y, w, h, n int, cursor *int, row func(canvas, int) int) {
 	if w <= 0 || h <= 0 {
 		return
 	}
@@ -319,6 +350,10 @@ func (c canvas) list(s *scroll, x, y, w, h, n int, row func(canvas, int) int) {
 		s.reveal, s.mid = 0, 0
 		pos, seen := 0, 0
 		off := int(math.Round(float64(s.off)))
+		if cursor != nil {
+			// Use the final scroll offset before painting even the first row.
+			c.hoverChoice(s, cursor, off)
+		}
 		for i := range n {
 			known := s.heights[i]
 			if known > 0 && (pos+c.p(known) < off || pos > off+s.view) {
@@ -346,6 +381,13 @@ func (c canvas) list(s *scroll, x, y, w, h, n int, row func(canvas, int) int) {
 			if int(s.off) > max(0, pos-s.view) {
 				c.gtx.Execute(op.InvalidateCmd{})
 			}
+		}
+		if cursor != nil {
+			// Observe the rows beneath the scrollbar. Pass clicks and all
+			// scroll distance through to the controls that own them.
+			pass := pointer.PassOp{}.Push(c.gtx.Ops)
+			event.Op(c.gtx.Ops, cursor)
+			pass.Pop()
 		}
 		c.drawScrollBar(s, w, h)
 	})

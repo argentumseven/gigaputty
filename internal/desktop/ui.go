@@ -68,7 +68,6 @@ type UI struct {
 	findRegex, findExact bool          // how was searched last
 	pointedAt            time.Duration // the time stamp of the last event of the mouse
 	mods                 key.Modifiers // of the last click
-	entered              int           // frame in which the mouse came over something
 	tipID                string
 	tipText              string
 	tipSince             time.Time

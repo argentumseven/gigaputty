@@ -574,7 +574,12 @@ func (u *UI) palette1() {
 			rows = append([]found{{icon: "plus", name: "Connect to " + q, run: func() { u.launch(a, false) }}}, rows...)
 		}
 		cursor = 0
-		d.k.scroll("rows").top()
+		list := d.k.scroll("rows")
+		list.top()
+		list.heights = make([]int, len(rows))
+		for i := range list.heights {
+			list.heights[i] = 32
+		}
 	}
 	look()
 	run := func(i int) {
@@ -653,11 +658,9 @@ func (u *UI) palette1() {
 			c.text(x+17, y+53, w-34, 32, c.sub, firstIf(idle != "", "“"+strings.TrimSuffix(idle, "…")+"” cannot be used right now.", "Nothing found."))
 			return
 		}
-		c.list(d.k.scroll("rows"), x+6, y+53, w-12, h-59, len(rows), func(c canvas, i int) int {
+		c.choices(d.k.scroll("rows"), x+6, y+53, w-12, h-59, &cursor, func(c canvas, i int) {
 			r, w := rows[i], w-12
-			if c.hit("palette"+digits(i), 0, 0, w, 32, "", func() { run(i) }) && c.entered == c.frame {
-				cursor = i
-			}
+			c.hit("palette"+digits(i), 0, 0, w, 32, "", func() { run(i) })
 			if i == cursor {
 				c.box(0, 0, w, 32, min(c.radius, 6), c.active)
 			}
@@ -671,7 +674,6 @@ func (u *UI) palette1() {
 			nw := min(c.textW(r.name)+3, right-33)
 			c.text(33, 0, nw, 32, c.fg, r.name)
 			c.text(33+nw+10, 0, right-43-nw, 32, c.sub, r.note)
-			return 32
 		})
 	}
 }
