@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -234,7 +236,13 @@ func (a *App) TFTPGet(host, remote, local string) error {
 		return err
 	}
 	a.start(a.ctx, "", "transfer", "TFTP get "+path.Base(remote), func(ctx context.Context, j *job) error {
-		wt, err := c.Receive(remote, "octet")
+		wt, err := tftpWait(ctx, host, func() (io.WriterTo, error) {
+			wt, err := c.Receive(remote, "octet")
+			if err == nil && ctx.Err() != nil { // tells the server, and lets go of the port
+				wt.WriteTo(writerFunc(func([]byte) (int, error) { return 0, ctx.Err() }))
+			}
+			return wt, err
+		})
 		if err != nil {
 			return err
 		}
@@ -247,19 +255,22 @@ func (a *App) TFTPGet(host, remote, local string) error {
 			return err
 		}
 		var done int64
-		_, err = wt.WriteTo(writerFunc(func(b []byte) (int, error) {
-			if err := ctx.Err(); err != nil {
-				return 0, err
-			}
-			n, err := f.Write(b)
-			done += int64(n)
-			a.progress(j, path.Base(remote), done, size)
-			return n, err
-		}))
+		_, err = tftpWait(ctx, host, func() (int64, error) {
+			return wt.WriteTo(writerFunc(func(b []byte) (int, error) {
+				if err := ctx.Err(); err != nil {
+					return 0, err
+				}
+				n, err := f.Write(b)
+				done += int64(n)
+				a.progress(j, path.Base(remote), done, size)
+				return n, err
+			}))
+		})
 		if err := errors.Join(err, f.Close()); err != nil {
 			os.Remove(f.Name()) // ours, and incomplete
 			return err
 		}
+		a.result(j, "Received "+f.Name())
 		return nil
 	})
 	return nil
@@ -283,7 +294,14 @@ func (a *App) TFTPPut(host, local, remote string) error {
 		if err != nil {
 			return err
 		}
-		rf, err := c.Send(or(remote, st.Name()), "octet")
+		name := or(remote, st.Name())
+		rf, err := tftpWait(ctx, host, func() (io.ReaderFrom, error) {
+			rf, err := c.Send(name, "octet")
+			if err == nil && ctx.Err() != nil {
+				rf.ReadFrom(readerFunc(func([]byte) (int, error) { return 0, ctx.Err() }))
+			}
+			return rf, err
+		})
 		if err != nil {
 			return err
 		}
@@ -291,19 +309,56 @@ func (a *App) TFTPPut(host, local, remote string) error {
 			t.SetSize(st.Size())
 		}
 		var done int64
-		_, err = rf.ReadFrom(readerFunc(func(b []byte) (int, error) {
-			if err := ctx.Err(); err != nil {
-				return 0, err
-			}
-			n, err := f.Read(b)
-			done += int64(n)
-			a.progress(j, st.Name(), done, st.Size())
-			return n, err
-		}))
-		return err
+		_, err = tftpWait(ctx, host, func() (int64, error) {
+			return rf.ReadFrom(readerFunc(func(b []byte) (int, error) {
+				if err := ctx.Err(); err != nil {
+					return 0, err
+				}
+				n, err := f.Read(b)
+				done += int64(n)
+				a.progress(j, st.Name(), done, st.Size())
+				return n, err
+			}))
+		})
+		if err != nil {
+			return err
+		}
+		a.result(j, "Sent "+st.Name()+" as "+name)
+		return nil
 	})
 	return nil
 }
+
+// tftpWait does a step that cannot be interrupted while it waits for an answer.
+// After a stop it is left to itself, and ends without touching a file.
+func tftpWait[T any](ctx context.Context, host string, step func() (T, error)) (T, error) {
+	type outcome struct {
+		value T
+		err   error
+	}
+	c := make(chan outcome, 1)
+	go func() {
+		v, err := step()
+		c <- outcome{v, err}
+	}()
+	var o outcome
+	select {
+	case o = <-c:
+	case <-ctx.Done():
+		return o.value, ctx.Err()
+	}
+	var late net.Error
+	if errors.As(o.err, &late) && late.Timeout() {
+		o.err = errors.New(host + " does not answer")
+	} else if o.err != nil {
+		if m := tftpSays.FindStringSubmatch(o.err.Error()); m != nil {
+			o.err = errors.New(host + " says: " + m[1])
+		}
+	}
+	return o.value, o.err
+}
+
+var tftpSays = regexp.MustCompile(`code[:=] ?\d+, (?:message|error): (.+)`)
 
 func tftpClient(host string) (*tftp.Client, error) {
 	if _, _, err := net.SplitHostPort(host); err != nil {

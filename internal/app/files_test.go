@@ -2,11 +2,14 @@ package app
 
 import (
 	"bytes"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/serve"
@@ -119,15 +122,64 @@ func TestTFTPClient(t *testing.T) {
 	os.WriteFile(filepath.Join(here, "up"), data, 0o644)
 	host := net.JoinHostPort("127.0.0.1", itoa(port))
 	a.TFTPPut(host, filepath.Join(here, "up"), "")
-	if j := w.finished("TFTP put"); j.State != "done" {
-		t.Fatal(j.Error)
+	if j := w.finished("TFTP put"); j.State != "done" || j.Result != "Sent up as up" {
+		t.Fatal(j.Error, j.Result)
 	}
 	a.TFTPGet(host, "up", filepath.Join(here, "down"))
-	if j := w.finished("TFTP get"); j.State != "done" {
-		t.Fatal(j.Error)
+	if j := w.finished("TFTP get"); j.State != "done" || j.Result != "Received "+filepath.Join(here, "down") {
+		t.Fatal(j.Error, j.Result)
 	}
 	if b, _ := os.ReadFile(filepath.Join(here, "down")); !bytes.Equal(b, data) {
 		t.Errorf("got %d bytes", len(b))
+	}
+}
+
+// A server that is not there does not keep anybody waiting, and errors are in
+// words that somebody can use.
+func TestTFTPWithoutAnswer(t *testing.T) {
+	a, w := open(t)
+	dir, here := t.TempDir(), t.TempDir()
+	port := freePort(t)
+	if err := a.StartServer(serve.Options{Kind: serve.TFTP, Dir: dir, Host: "127.0.0.1", Port: port}); err != nil {
+		t.Fatal(err)
+	}
+	host := net.JoinHostPort("127.0.0.1", itoa(port))
+	a.TFTPGet(host, "missing", filepath.Join(here, "down"))
+	if j := w.finished("TFTP get"); j.State != "failed" || !strings.HasPrefix(j.Error, host+" says: ") {
+		t.Errorf("%s %q", j.State, j.Error)
+	}
+	os.WriteFile(filepath.Join(here, "up"), []byte("x"), 0o600)
+	a.TFTPPut(host, filepath.Join(here, "up"), "")
+	if j := w.finished("TFTP put"); j.State != "failed" || !strings.HasPrefix(j.Error, host+" says: ") || j.Result != "" {
+		t.Errorf("%s %q %q", j.State, j.Error, j.Result)
+	}
+
+	silent, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	os.WriteFile(filepath.Join(here, "later"), []byte("x"), 0o600)
+	for _, name := range []string{"TFTP get x", "TFTP put later"} {
+		if name == "TFTP get x" {
+			a.TFTPGet(silent.LocalAddr().String(), "x", filepath.Join(here, "down"))
+		} else {
+			a.TFTPPut(silent.LocalAddr().String(), filepath.Join(here, "later"), "")
+		}
+		silent.ReadFrom(make([]byte, 600)) // it is waiting now
+		begun := time.Now()
+		a.mu.Lock()
+		ids := slices.Collect(maps.Keys(a.jobs))
+		a.mu.Unlock()
+		for _, id := range ids {
+			a.StopJob(id)
+		}
+		if j := w.finished(name); j.State != "stopped" || time.Since(begun) > 2*time.Second {
+			t.Errorf("%s is %s after %v", name, j.State, time.Since(begun))
+		}
+	}
+	if _, err := os.Stat(filepath.Join(here, "down")); err == nil {
+		t.Error("an empty file is left")
 	}
 }
 

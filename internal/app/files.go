@@ -714,6 +714,7 @@ func (a *App) ScpUpload(tab, local, remote string) error {
 				return err
 			}
 			w.Write([]byte{0})
+			a.result(j, "Sent "+st.Name()+" as "+remote)
 			return ack()
 		})
 	})
@@ -766,6 +767,7 @@ func (a *App) ScpDownload(tab, remote, local string) error {
 				os.Remove(f.Name()) // ours, and incomplete
 				return err
 			}
+			a.result(j, "Received "+f.Name())
 			w.Write([]byte{0})
 			return nil
 		})

@@ -383,6 +383,13 @@ func (a *App) progress(j *job, file string, done, size int64) {
 	a.shell.Emit("job", now)
 }
 
+// result says what a job has done, in place of "done".
+func (a *App) result(j *job, text string) {
+	a.mu.Lock()
+	j.Result = text
+	a.mu.Unlock()
+}
+
 // StopJob cancels a macro, script or transfer.
 func (a *App) StopJob(id string) {
 	a.mu.Lock()

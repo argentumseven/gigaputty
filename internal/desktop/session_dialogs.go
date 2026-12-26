@@ -284,7 +284,7 @@ func (u *UI) transfer(t *tab) {
 	}
 	id, valid := t.info.ID, u.guard(t)
 	send, way := "send", ways[0].id
-	from, to, dir, host, remote, blocks := "", "", u.lastDir, t.info.Session.Host, "", "xmodem"
+	from, to, dir, host, remote, blocks := "", "", first(u.lastDir, app.Downloads()), t.info.Session.Host, "", "xmodem"
 	d := u.show("Transfer files over the terminal")
 	d.width = 600
 	through := func() bool { return strings.HasSuffix(way, "modem") }
@@ -320,7 +320,7 @@ func (u *UI) transfer(t *tab) {
 		default:
 			f.text("File on the device", &remote, opt{mono: true, focus: true, hint: firstIf(way == "scp", "flash:image.bin", "startup-config"), done: func(v string) {
 				if to == "" && v != "" {
-					to = filepath.Join(u.lastDir, base(v))
+					to = filepath.Join(dir, base(v))
 				}
 			}})
 			f.path("Save as", &to, "Save as", pathSave)

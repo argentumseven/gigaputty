@@ -72,6 +72,11 @@ func run(dir string) error {
 	if err != nil {
 		return err
 	}
+	// Names without a folder mean the home folder, not wherever the program was
+	// started. That place can then also be moved or unplugged meanwhile.
+	if home, err := os.UserHomeDir(); err == nil {
+		os.Chdir(home)
+	}
 	release, err := lockProfile(dir)
 	if err != nil {
 		return fmt.Errorf("cannot open profile %s exclusively. Close its other window first. %w", dir, err)

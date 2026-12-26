@@ -89,7 +89,8 @@ func createNew(path string) (*os.File, error) {
 	}
 }
 
-func downloads() string {
+// Downloads is the folder for received files.
+func Downloads() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return os.TempDir()
@@ -136,9 +137,7 @@ func (t *Tab) transfer(ctx context.Context, name string, rest []byte, fn func(ct
 			result, err = fn(ctx, p)
 		}
 		if err == nil {
-			t.app.mu.Lock()
-			j.Result = result
-			t.app.mu.Unlock()
+			t.app.result(j, result)
 		}
 		t.mu.Lock()
 		t.port = nil
@@ -157,7 +156,7 @@ func (t *Tab) zmodem(ctx context.Context, mode string, rest []byte) {
 	fn := func(ctx context.Context, p *xfer.Port) (string, error) {
 		if mode == "receive" {
 			var dir string
-			err := t.app.ask(ctx, t.ID, "receive", map[string]any{"dir": downloads()}, &dir)
+			err := t.app.ask(ctx, t.ID, "receive", map[string]any{"dir": Downloads()}, &dir)
 			if err != nil {
 				p.Cancel()
 				return "", err

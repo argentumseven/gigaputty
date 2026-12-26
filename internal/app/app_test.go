@@ -414,14 +414,15 @@ func TestServer(t *testing.T) {
 	src := filepath.Join(dir, "a file")
 	os.WriteFile(src, []byte("content"), 0o600)
 	a.ScpUpload(id, src, filepath.Join(dir, "it's up"))
-	if j := w.finished("SCP upload"); j.State != "done" {
-		t.Fatal(j.Error)
+	if j := w.finished("SCP upload"); j.State != "done" || j.Result != "Sent a file as "+filepath.Join(dir, "it's up") {
+		t.Fatal(j.Error, j.Result)
 	}
+	os.WriteFile(filepath.Join(dir, "down"), []byte("mine"), 0o600)
 	a.ScpDownload(id, filepath.Join(dir, "it's up"), filepath.Join(dir, "down"))
-	if j := w.finished("SCP download"); j.State != "done" {
-		t.Fatal(j.Error)
+	if j := w.finished("SCP download"); j.State != "done" || j.Result != "Received "+filepath.Join(dir, "down (2)") {
+		t.Fatal(j.Error, j.Result)
 	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "down")); string(b) != "content" {
+	if b, _ := os.ReadFile(filepath.Join(dir, "down (2)")); string(b) != "content" {
 		t.Errorf("got %q", b)
 	}
 	if err := a.StartTunnel(id, model.PortForward{Kind: "dynamic", BindPort: 0}, false); err != nil {
