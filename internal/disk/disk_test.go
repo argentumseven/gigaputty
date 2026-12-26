@@ -114,3 +114,21 @@ func TestInterruptedReplacement(t *testing.T) {
 		t.Fatal("temporary file or lock remains", files, err)
 	}
 }
+
+func TestGlobLiteralFolder(t *testing.T) {
+	parent := t.TempDir()
+	for _, name := range []string{"USB [1]", "USB 1"} {
+		dir := filepath.Join(parent, name)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "file.ini"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(parent, "USB [1]")
+	got, err := Glob(dir, "*.ini")
+	if err != nil || len(got) != 1 || got[0] != filepath.Join(dir, "file.ini") {
+		t.Fatalf("wrong profile %v, %v", got, err)
+	}
+}

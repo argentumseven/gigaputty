@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -34,23 +35,28 @@ const (
 // Store is the configuration directory.
 type Store struct{ Dir string }
 
-// DefaultDir returns the portable directory next to the program when it
-// exists, and the per-user configuration directory otherwise.
+// DefaultDir keeps a profile with the application. Never silently switch to
+// a different profile (including a different trust store) on a read-only disk.
 func DefaultDir() (string, error) {
 	if d := os.Getenv("GIGAPUTTY_HOME"); d != "" {
 		return filepath.Abs(d)
 	}
-	if exe, err := os.Executable(); err == nil {
-		d := filepath.Join(filepath.Dir(exe), "gigaputty-data")
-		if st, err := os.Stat(d); err == nil && st.IsDir() {
-			return d, nil
-		}
-	}
-	base, err := os.UserConfigDir()
+	exe, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, "GigaPuTTY"), nil
+	return beside(exe, runtime.GOOS), nil
+}
+
+func beside(exe, platform string) string {
+	dir := filepath.Dir(exe)
+	// Do not modify the signed contents of a macOS application bundle.
+	if platform == "darwin" && filepath.Base(dir) == "MacOS" && filepath.Base(filepath.Dir(dir)) == "Contents" {
+		if app := filepath.Dir(filepath.Dir(dir)); filepath.Ext(app) == ".app" {
+			dir = filepath.Dir(app)
+		}
+	}
+	return filepath.Join(dir, "gigaputty-data")
 }
 
 // Open prepares the directory.
@@ -59,6 +65,27 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	return &Store{Dir: dir}, nil
+}
+
+// Only paths managed inside the profile move with it. Preserve absolute
+// destinations chosen elsewhere, including logs from earlier versions.
+func (s *Store) storedPath(path, folder string) string {
+	if rel, err := filepath.Rel(filepath.Join(s.Dir, folder), path); err == nil && rel != "." && filepath.IsLocal(rel) {
+		return folder + "/" + filepath.ToSlash(rel)
+	}
+	return path
+}
+
+func (s *Store) resolvedPath(path, folder string) (string, error) {
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	rel, ok := strings.CutPrefix(path, folder+"/")
+	local, err := filepath.Localize(rel)
+	if !ok || err != nil || local == "." || !filepath.IsLocal(local) {
+		return "", fmt.Errorf("invalid relative path in %s", folder)
+	}
+	return filepath.Join(s.Dir, folder, local), nil
 }
 
 // NewID returns a random identifier.

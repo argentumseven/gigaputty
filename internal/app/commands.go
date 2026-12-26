@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/argentumseven/gigaputty/internal/disk"
 	"github.com/argentumseven/gigaputty/internal/history"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/textstream"
@@ -387,7 +388,7 @@ func (a *App) ClearOutput(tab string) error {
 
 // tidyCommands deletes what was saved of sessions that do not exist any more.
 func (a *App) tidyCommands(now time.Time) {
-	files, _ := filepath.Glob(filepath.Join(a.memory.saved.Dir, "*.sealed"))
+	files, _ := disk.Glob(a.memory.saved.Dir, "*.sealed")
 	if len(files) == 0 {
 		return
 	}

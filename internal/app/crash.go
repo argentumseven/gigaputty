@@ -15,11 +15,11 @@ func WatchCrashes(a *App) {
 		old := filepath.Join(a.store.Dir, st.ModTime().Format("crash-2006-01-02-150405.log"))
 		if os.Rename(path, old) == nil {
 			a.mu.Lock()
-			a.crash = fmt.Sprintf("GigaPuTTY ended on its own last time. The report is in %s. It stays on this computer.", old)
+			a.crash = fmt.Sprintf("GigaPuTTY ended on its own last time. The report is in %s. It stays in this profile.", old)
 			a.mu.Unlock()
 		}
 	}
-	if all, _ := filepath.Glob(filepath.Join(a.store.Dir, "crash-*.log")); len(all) > 5 {
+	if all := a.crashes(); len(all) > 5 {
 		slices.Sort(all)
 		for _, p := range all[:len(all)-5] {
 			os.Remove(p)

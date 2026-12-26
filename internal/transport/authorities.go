@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/crypto/ocsp"
 
+	"github.com/argentumseven/gigaputty/internal/disk"
 	"github.com/argentumseven/gigaputty/internal/model"
 	ssh "github.com/argentumseven/gigaputty/internal/xssh"
 )
@@ -170,7 +171,7 @@ func (h *HostStore) authorities() (out []*x509.Certificate, err error) {
 	if h.Authorities == "" {
 		return nil, nil
 	}
-	files, err := filepath.Glob(filepath.Join(h.Authorities, "*.pem"))
+	files, err := disk.Glob(h.Authorities, "*.pem")
 	if err != nil {
 		return nil, err
 	}

@@ -12,6 +12,16 @@ import (
 	"time"
 )
 
+// Glob applies a slash-separated pattern inside a literal directory. A
+// portable folder named "USB [1]" must never match files inside "USB 1".
+func Glob(dir, pattern string) ([]string, error) {
+	matches, err := fs.Glob(os.DirFS(dir), pattern)
+	for i, path := range matches {
+		matches[i] = filepath.Join(dir, filepath.FromSlash(path))
+	}
+	return matches, err
+}
+
 // patient repeats what Windows refuses while another program has the file open,
 // such as a second window or a virus scanner.
 func patient(fn func() error) error {

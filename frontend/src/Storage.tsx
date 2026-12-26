@@ -21,7 +21,7 @@ const kinds: Record<string, { name: string; limit: string; ask?: string; page?: 
   python: { name: 'Libraries for Python', limit: 'Until you remove them', page: 'scripts' },
   scripts: { name: 'Your scripts', limit: 'Yours' },
   shared: { name: 'Files of the built-in servers', limit: 'Yours' },
-  window: { name: 'Cache of the window', limit: 'A few MB at most', ask: 'It is emptied at the next start, because it is in use until then. Nothing of yours is in it.' },
+  window: { name: 'Cache of the window', limit: 'Managed by the web view', ask: 'The cache is in use. It will be cleared at the next start. Your saved sessions and vault stay in place.' },
 };
 
 export function Storage({ show }: { show: (page: string) => void }) {

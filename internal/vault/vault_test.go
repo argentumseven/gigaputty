@@ -223,6 +223,25 @@ func TestNoStore(t *testing.T) {
 	must(t, v.Unlock(good))
 }
 
+func TestMovePassphraseVault(t *testing.T) {
+	parent := t.TempDir()
+	first, next := filepath.Join(parent, "gigaputty-data"), filepath.Join(parent, "moved [1]")
+	must(t, os.Mkdir(first, 0o700))
+	v := Open(filepath.Join(first, "vault.json"), ring())
+	must(t, v.Protect("", Protection{Passphrase: good}))
+	must(t, v.Set("session:1:password", "test value"))
+	v.Lock()
+	must(t, os.Rename(first, next))
+
+	// The destination has no shared credential store with the first one.
+	v = Open(filepath.Join(next, "vault.json"), noRing{})
+	must(t, v.Unlock(good))
+	defer v.Lock()
+	if got, ok := v.Get("session:1:password"); !ok || got != "test value" {
+		t.Fatal("the moved profile could not read its saved password")
+	}
+}
+
 // Every change of the file is noticed. Nothing is given out, nothing crashes.
 func TestTampering(t *testing.T) {
 	t.Parallel()

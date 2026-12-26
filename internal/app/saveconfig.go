@@ -70,7 +70,7 @@ const configName = "%N %Y-%M-%D %h%m%s.cfg"
 
 // configFolder is where they go when nobody says otherwise.
 func (a *App) configFolder() string {
-	return filepath.Join(filepath.Dir(a.logFolder()), map[bool]string{true: "GigaPuTTY configurations", false: "configurations"}[filepath.Base(a.logFolder()) == "GigaPuTTY logs"])
+	return filepath.Join(a.store.Dir, "configurations")
 }
 
 func configKey(t *Tab) string {

@@ -254,7 +254,7 @@ func (l *Library) List() (sets []Set, problems []string) {
 	for _, s := range l.builtin {
 		sets = append(sets, c.apply(s))
 	}
-	files, _ := filepath.Glob(filepath.Join(l.dir, "*.ini"))
+	files, _ := disk.Glob(l.dir, "*.ini")
 	for _, f := range files {
 		id := strings.TrimSuffix(filepath.Base(f), ".ini")
 		if l.builtin[id] != nil {
@@ -616,7 +616,7 @@ func (l *Library) Detect(version, output string) string {
 	for _, s := range l.builtin {
 		sets = append(sets, s)
 	}
-	files, _ := filepath.Glob(filepath.Join(l.dir, "*.ini"))
+	files, _ := disk.Glob(l.dir, "*.ini")
 	for _, f := range files {
 		if s, err := l.get(strings.TrimSuffix(filepath.Base(f), ".ini")); err == nil {
 			sets = append(sets, s)

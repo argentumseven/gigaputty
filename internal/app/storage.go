@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/argentumseven/gigaputty/internal/disk"
 	"github.com/argentumseven/gigaputty/internal/store"
 )
 
@@ -70,13 +71,13 @@ func (a *App) Kept() ([]Kept, error) {
 	add("vault", filepath.Join(dir, "vault.json"), len(secrets), in("vault.json"))
 	tree, _ := a.store.Sessions()
 	add("sessions", filepath.Join(dir, "sessions.json"), len(tree.Sessions), in("sessions.json", "credentials.json"))
-	saved, _ := filepath.Glob(filepath.Join(a.memory.saved.Dir, "*.sealed"))
+	saved, _ := disk.Glob(a.memory.saved.Dir, "*.sealed")
 	add("commands", a.memory.saved.Dir, len(saved), sizeOf(a.memory.saved.Dir))
 	add("recent", filepath.Join(dir, "state.json"), len(a.store.Recent()), in("state.json"))
 	add("other", dir, 0, in("settings.json", "buttons.json", "snippets.json", "triggers.json", "automation.json", "found.json", "logs.json", "configs.json", "highlight"))
 	if p := a.pythonDir(); isFile(venvPython(p)) {
-		n, _ := filepath.Glob(filepath.Join(p, "*", "*", "site-packages", "*.dist-info"))
-		m, _ := filepath.Glob(filepath.Join(p, "Lib", "site-packages", "*.dist-info"))
+		n, _ := disk.Glob(p, "*/*/site-packages/*.dist-info")
+		m, _ := disk.Glob(p, "Lib/site-packages/*.dist-info")
 		add("python", p, len(n)+len(m), sizeOf(p))
 	}
 	scripts := or(a.settings().ScriptDir, filepath.Join(dir, "scripts"))
@@ -84,7 +85,7 @@ func (a *App) Kept() ([]Kept, error) {
 	if p := filepath.Join(dir, "shared"); countFiles(p) > 0 {
 		add("shared", p, countFiles(p), sizeOf(p))
 	}
-	if p := filepath.Join(dir, viewFolder); runtime.GOOS == "windows" {
+	if p := filepath.Join(dir, viewFolder); runtime.GOOS == "windows" || runtime.GOOS == "linux" {
 		add("window", p, countFiles(p), sizeOf(p))
 		out[len(out)-1].Next = isFile(p + ".clear")
 	}
@@ -115,7 +116,7 @@ func (a *App) ClearKept(id string) error {
 	return errors.New("this cannot be emptied here")
 }
 
-// viewFolder is where the web view of Windows keeps its own files.
+// viewFolder holds the Windows and Linux web views’ cache and data.
 const viewFolder = "webview"
 
 // ViewFolder returns that folder, and empties it first if the user has asked
@@ -131,7 +132,7 @@ func ViewFolder(dir string) string {
 }
 
 func (a *App) crashes() []string {
-	all, _ := filepath.Glob(filepath.Join(a.store.Dir, "crash-*.log"))
+	all, _ := disk.Glob(a.store.Dir, "crash-*.log")
 	return all
 }
 

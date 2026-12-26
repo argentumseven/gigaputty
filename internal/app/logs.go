@@ -32,9 +32,6 @@ type Logs struct {
 
 // logFolder is where logs go when their name is not a full path.
 func (a *App) logFolder() string {
-	if home, err := os.UserHomeDir(); err == nil && os.Getenv("GIGAPUTTY_HOME") == "" {
-		return filepath.Join(home, "GigaPuTTY logs")
-	}
 	return filepath.Join(a.store.Dir, "logs")
 }
 
