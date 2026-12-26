@@ -192,8 +192,10 @@ func half(img image.Image) image.Image {
 	return out
 }
 
-// resources writes the icon, the version and the manifest for Windows.
-func resources(path, arch, ver string) error {
+// Gio loads IDI_APPLICATION from the executable for its Win32 window
+// class. Explorer also uses this group because it is the only one.
+func windowsIcon(rs *winres.ResourceSet) error {
+	const idiApplication winres.ID = 32512
 	f, err := os.Open("build/icon.png")
 	if err != nil {
 		return err
@@ -203,13 +205,18 @@ func resources(path, arch, ver string) error {
 	if err != nil {
 		return err
 	}
-	icon, err := winres.NewIconFromResizedImage(img, nil)
+	// Include the small caption sizes for 100%, 125%, 150%, 175% and 200% DPI.
+	icon, err := winres.NewIconFromResizedImage(img, []int{256, 64, 48, 40, 32, 28, 24, 20, 16})
 	if err != nil {
 		return err
 	}
+	return rs.SetIcon(idiApplication, icon)
+}
+
+// resources writes the icon, the version and the manifest for Windows.
+func resources(path, arch, ver string) error {
 	rs := &winres.ResourceSet{}
-	// The window takes its icon from number 3.
-	if err := rs.SetIcon(winres.ID(3), icon); err != nil {
+	if err := windowsIcon(rs); err != nil {
 		return err
 	}
 	rs.SetManifest(winres.AppManifest{

@@ -22,6 +22,16 @@ Assert-NativeBinary $ArmExe 0xaa64
 $testProfile = Join-Path ([IO.Path]::GetTempPath()) ('gp-native-' + [Guid]::NewGuid())
 New-Item -ItemType Directory $testProfile | Out-Null
 $state = Join-Path $testProfile 'state.json'
+# The file icon alone does not tell us whether Gio found the resource
+# when registering the native window class. The live test runs on x64.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class GigaPuTTYWindow {
+    [DllImport("user32.dll", EntryPoint="GetClassLongPtrW")]
+    public static extern IntPtr GetClassLongPtr(IntPtr hwnd, int index);
+}
+'@
 $keyboard = New-Object -ComObject WScript.Shell
 $process = Start-Process -FilePath $Exe -ArgumentList '-dir', ('"' + $testProfile + '"') -PassThru
 try {
@@ -32,6 +42,10 @@ try {
         Start-Sleep -Milliseconds 200
     }
     if ($i -ge 150) { throw 'Window failed to activate' }
+    # GCLP_HICON is the class icon Windows uses for the title bar.
+    if ([GigaPuTTYWindow]::GetClassLongPtr($process.MainWindowHandle, -14) -eq [IntPtr]::Zero) {
+        throw 'The native window has no application icon'
+    }
     Start-Sleep -Seconds 2
     $keyboard.SendKeys('%s')
     for ($i = 0; $i -lt 100; $i++) {
