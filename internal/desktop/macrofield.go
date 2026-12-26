@@ -370,7 +370,7 @@ func (m *macroField) keys(c canvas, change func(string)) {
 		if !ok {
 			return
 		}
-		c.activeNow()
+		c.typing()
 		m.since = c.gtx.Now
 		switch e := e.(type) {
 		case key.EditEvent:

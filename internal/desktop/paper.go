@@ -68,6 +68,7 @@ func (p *paper) draw(c canvas, x, y, w, h int, text string, follow bool) {
 		c.gtx.Constraints.Min = c.gtx.Constraints.Max
 		c.terminal(t)
 	})
+	c.termBar(t, x+w-10, y+2, 9, h-4)
 }
 
 // paperKeys are those of a terminal that only shows something.
@@ -84,6 +85,7 @@ func (t *tab) paperKeys(gtx layout.Context) {
 		if !ok || e.State != key.Press {
 			continue
 		}
+		t.ui.typing()
 		at := t.vt.ScrollOffset()
 		switch e.Name {
 		case "C":

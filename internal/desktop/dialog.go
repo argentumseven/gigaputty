@@ -100,6 +100,7 @@ func (u *UI) finish(d *dialog) {
 			continue
 		}
 		u.closePopover()
+		u.tipHold = u.mouse
 		u.modal = append(u.modal[:i], u.modal[i+1:]...)
 		d.k.clear()
 		if d.closed != nil {

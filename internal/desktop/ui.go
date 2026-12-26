@@ -67,6 +67,7 @@ type UI struct {
 	tipSince time.Time
 	tipSeen  int
 	tipPlace image.Rectangle
+	tipHold  image.Point // no tips until the mouse leaves this place
 	toasts   []note
 	carry    *carry
 
@@ -379,6 +380,12 @@ func (u *UI) changed() {
 	if !u.state.Settings.RestoreTabs {
 		u.scheduleSave()
 	}
+}
+
+// typing is called for every key. Nothing should cover what is typed at then.
+func (u *UI) typing() {
+	u.tipHold = u.mouse
+	u.activeNow()
 }
 
 func (u *UI) activeNow() {
@@ -774,7 +781,6 @@ func (u *UI) Layout(gtx layout.Context) {
 	todo := u.next
 	u.next = nil
 	for _, fn := range todo {
-		u.activeNow()
 		fn()
 	}
 	if len(todo) > 0 {

@@ -149,6 +149,7 @@ func (c canvas) popoverKeys(p *popover) {
 		if !ok || k.State != key.Press {
 			continue
 		}
+		c.typing()
 		switch k.Name {
 		case key.NameEscape, key.NameTab:
 			c.later(c.closePopover)

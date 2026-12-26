@@ -377,6 +377,7 @@ func (c canvas) treeKeys(rows []treeRow) {
 			if e.State != key.Press {
 				continue
 			}
+			c.typing()
 			switch e.Name {
 			case key.NameDownArrow:
 				move(at + 1)

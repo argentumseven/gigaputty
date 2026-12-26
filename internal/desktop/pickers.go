@@ -360,6 +360,7 @@ func keysOnly(c canvas, tag event.Tag, fn func(key.Event)) {
 			return
 		}
 		if k, ok := e.(key.Event); ok && k.State == key.Press {
+			c.typing()
 			fn(k)
 		}
 	}

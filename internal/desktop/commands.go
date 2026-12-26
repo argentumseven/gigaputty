@@ -331,6 +331,7 @@ func (c canvas) shortcuts() {
 				return
 			}
 			if k, ok := ev.(key.Event); ok && k.State == key.Press {
+				c.typing()
 				c.later(func() {
 					if c.top() == d {
 						c.cancel()
@@ -386,6 +387,7 @@ func (c canvas) shortcuts() {
 			return
 		}
 		if e, ok := ev.(key.Event); ok && e.State == key.Press {
+			c.typing()
 			k := chord{e.Modifiers, e.Name}
 			if fn := bindings[k]; fn != nil {
 				// A key that is held down must not close one tab after the other.

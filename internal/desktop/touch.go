@@ -81,6 +81,9 @@ func (c canvas) touch(id string, x, y, w, h int, tip string, t touch) bool {
 			}
 			p := e.(pointer.Event)
 			at := image.Pt(c.ox+c.dp(p.Position.X), c.oy+c.dp(p.Position.Y))
+			if at != c.mouse {
+				c.activeNow()
+			}
 			c.mouse = at
 			switch p.Kind {
 			case pointer.Enter:
@@ -93,6 +96,7 @@ func (c canvas) touch(id string, x, y, w, h int, tip string, t touch) bool {
 				}
 				a.pressed, a.hover, a.drag = false, false, false
 			case pointer.Press:
+				c.activeNow()
 				c.tipSince = time.Time{}
 				if p.Buttons.Contain(pointer.ButtonSecondary) {
 					if t.menu != nil {
@@ -127,6 +131,7 @@ func (c canvas) touch(id string, x, y, w, h int, tip string, t touch) bool {
 						c.later(func() { t.drop(true) })
 					}
 				case a.pressed && at.In(place):
+					c.activeNow()
 					c.mods = p.Modifiers
 					if t.double != nil && c.gtx.Now.Sub(a.clicked) < doubleClick {
 						a.clicked = time.Time{}
@@ -154,6 +159,7 @@ func (c canvas) touch(id string, x, y, w, h int, tip string, t touch) bool {
 					if e.State != key.Press {
 						continue
 					}
+					c.typing()
 					if t.click != nil {
 						run(t.click)
 					} else {
@@ -204,6 +210,10 @@ func (c canvas) tooltip() {
 		return
 	}
 	if c.tipSince.IsZero() { // after a click
+		return
+	}
+	if c.mouse == c.tipHold {
+		c.tipSince = c.gtx.Now
 		return
 	}
 	if at := c.tipSince.Add(550 * time.Millisecond); c.gtx.Now.Before(at) {
@@ -264,7 +274,10 @@ func (c canvas) list(s *scroll, x, y, w, h, n int, row func(canvas, int) int) {
 		}
 		limit := s.clamp()
 		r := pointer.ScrollRange{Min: -int(math.Ceil(float64(s.off))), Max: int(math.Ceil(float64(limit - s.off)))}
-		s.off += float32(s.flick.Update(c.gtx.Metric, c.gtx.Source, c.gtx.Now, gesture.Vertical, pointer.ScrollRange{}, r))
+		if by := s.flick.Update(c.gtx.Metric, c.gtx.Source, c.gtx.Now, gesture.Vertical, pointer.ScrollRange{}, r); by != 0 {
+			s.off += float32(by)
+			c.activeNow()
+		}
 		if s.flick.State() == gesture.StateFlinging {
 			c.gtx.Execute(op.InvalidateCmd{})
 		}

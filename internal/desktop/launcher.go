@@ -175,6 +175,7 @@ func (f *form) launch(l *launcher, where func() string) {
 				break
 			}
 			if k, ok := e.(key.Event); ok && k.State == key.Press && len(rows) > 0 {
+				c.typing()
 				if k.Name == key.NameDownArrow {
 					at = (at + 1) % len(rows)
 				} else {
@@ -480,6 +481,7 @@ func (u *UI) palette1() {
 				break
 			}
 			if k, ok := e.(key.Event); ok && k.State == key.Press && len(rows) > 0 {
+				c.typing()
 				switch k.Name {
 				case key.NameDownArrow:
 					cursor = (cursor + 1) % len(rows)

@@ -38,12 +38,13 @@ var (
 	}
 	terminalColors = []themeColor{
 		{"term", "Background", "#0b0d0f", "#fdfdfb"}, {"tink", "Text", "#e6e8ea", "#1a1d20"}, {"cur", "Cursor", "#62c6ee", "#0c6f98"}, {"curt", "Text under the cursor", "#0b0d0f", "#ffffff"},
-		{"selb", "Selection", "#264f6b", "#b9dcec"}, {"find", "Search match", "#6b5200", "#ffe28a"},
+		{"selb", "Selection", "#264f6b", "#b9dcec"}, findColor,
 	}
 	markerColors = []themeColor{
 		{"prod", "Production", "#c4232f", "#c4232f"}, {"crit1", "Criticality, low", "", ""}, {"crit2", "Criticality, medium", "", ""}, {"crit3", "Criticality, high", "", ""}, {"crit4", "Criticality, critical", "", ""},
 		{"bcast", "Shares the keyboard", "#b87a00", "#b87a00"}, {"up", "Connected", "#7ee787", "#1a7f37"}, {"alert", "Needs attention", "#f2cc60", "#8a5a00"},
 	}
+	findColor = themeColor{"find", "Search match", "#6b5200", "#ffe28a"}
 	ansiNames = []string{"Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White", "Bright black", "Bright red", "Bright green", "Bright yellow", "Bright blue", "Bright magenta", "Bright cyan", "Bright white"}
 )
 

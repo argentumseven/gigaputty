@@ -148,23 +148,13 @@ func (t *tab) step(by int) { t.search(by) }
 
 func (t *tab) search(by int) {
 	f := t.find
-	if f == nil {
+	if f == nil || t.vt == nil {
 		return
 	}
-	f.bad, f.n = false, 0
-	if f.text == "" {
+	all := t.found()
+	if len(all) == 0 {
 		t.selected = false
-		return
-	}
-	re, err := f.expression()
-	if err != nil {
-		f.bad = true
-		return
-	}
-	all := t.vt.Search(re)
-	all = slices.DeleteFunc(all, func(m cvt.Match) bool { return m.Start == m.End && re.MatchString("") })
-	if f.n = len(all); f.n == 0 {
-		t.selected = false
+		t.ui.wake()
 		return
 	}
 	switch {
@@ -179,13 +169,50 @@ func (t *tab) search(by int) {
 	default:
 		f.at = ((f.at+by)%len(all) + len(all)) % len(all)
 	}
-	f.at = min(f.at, len(all)-1)
 	m := all[f.at]
 	t.from, t.to, t.selected, t.clicks = m.Start, m.End, true, 1
 	if y := t.from.Y + t.vt.ScrollOffset(); y < 2 || y >= t.rows-1 {
 		t.vt.SetScrollOffset(max(0, t.rows/2-t.from.Y))
 	}
 	t.ui.wake()
+}
+
+// found looks for all matches. The one that was gone to last stays the same
+// when there is new output.
+func (t *tab) found() []cvt.Match {
+	f := t.find
+	f.bad, f.n, f.lines, f.re = false, 0, f.lines[:0], nil
+	f.seq, f.cols = t.seq, t.cols
+	began := time.Now()
+	defer func() {
+		// Most of the time is left for other things while output comes in.
+		f.next = time.Now().Add(max(200*time.Millisecond, 10*time.Since(began)))
+	}()
+	if f.text == "" {
+		return nil
+	}
+	re, err := f.expression()
+	if err != nil {
+		f.bad = true
+		return nil
+	}
+	f.re = re
+	all := slices.DeleteFunc(t.vt.Search(re), func(m cvt.Match) bool { return m.Start == m.End && re.MatchString("") })
+	for i, m := range all {
+		f.lines = append(f.lines, t.lineOf(m.Start.Y))
+		if t.selected && m.Start == t.from && m.End == t.to {
+			f.at = i
+		}
+	}
+	f.n = len(all)
+	f.at = max(0, min(f.at, f.n-1))
+	return all
+}
+
+// onMatch tells whether what is selected is the match that was gone to.
+func (t *tab) onMatch() bool {
+	f := t.find
+	return f != nil && t.selected && f.at < len(f.lines) && t.from.Y <= t.to.Y && f.lines[f.at] == t.lineOf(t.from.Y)
 }
 
 // ---- links

@@ -3,6 +3,8 @@ package desktop
 import (
 	"image"
 	"image/color"
+	"math"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -51,6 +53,7 @@ type tab struct {
 	selected, selecting             bool
 	from, to                        image.Point
 	scroll                          float32
+	side                            scroll // its bar
 	lastClick, blinkStart           time.Time
 	lastPoint                       image.Point
 	bar                             string
@@ -165,10 +168,29 @@ func (t *tab) output(b []byte) {
 	if t.info.Terminal.ImplicitCR == "on" {
 		b = []byte(strings.ReplaceAll(string(b), "\n", "\r\n"))
 	}
+	alt, first := t.vt.IsAltScreen(), t.lineOf(0)
 	t.vt.Write(b)
+	t.scrolledBy(t.lineOf(0)-first, alt != t.vt.IsAltScreen())
 	t.seq++
 	if t.firstText.IsZero() {
 		t.firstText = time.Now()
+	}
+}
+
+// scrolledBy keeps the selection on its text while that moves up.
+func (t *tab) scrolledBy(n int, other bool) {
+	if !t.selected && !t.selecting {
+		return
+	}
+	for _, p := range []*image.Point{&t.from, &t.to, &t.lastPoint, &t.drag} {
+		p.Y -= n
+	}
+	if top := -t.vt.ScrollbackLen(); other || max(t.from.Y, t.to.Y) < top {
+		t.selected, t.selecting, t.auto = false, false, 0
+	} else if t.from.Y < top {
+		t.from = image.Pt(0, top)
+	} else if t.to.Y < top {
+		t.to = image.Pt(0, top)
 	}
 }
 
@@ -183,8 +205,10 @@ func (t *tab) start() {
 
 func (t *tab) fit(cols, rows int) {
 	if t.cols != cols || t.rows != rows {
+		narrow, first := t.cols != cols, t.lineOf(0)
 		t.cols, t.rows = cols, rows
 		t.vt.Resize(cols, rows)
+		t.scrolledBy(t.lineOf(0)-first, narrow)
 		if t.info.State != "new" {
 			t.ui.a.Resize(t.info.ID, cols, rows)
 		}
@@ -293,7 +317,7 @@ func (t *tab) keys(gtx layout.Context) {
 				t.vt.Blur()
 			}
 		case key.EditEvent:
-			u.activeNow()
+			u.typing()
 			if strings.IndexFunc(e.Text, unicode.IsControl) >= 0 {
 				u.pasteText(t, e.Text)
 				continue
@@ -306,7 +330,7 @@ func (t *tab) keys(gtx layout.Context) {
 			if e.State != key.Press {
 				continue
 			}
-			u.activeNow()
+			u.typing()
 			if t.info.State == "closed" && (e.Name == key.NameEnter || e.Name == key.NameReturn) {
 				t.start()
 				continue
@@ -378,6 +402,7 @@ func (t *tab) pointers(gtx layout.Context, cw, ch int) {
 		e := ev.(pointer.Event)
 		p := at(e)
 		if e.Kind == pointer.Move || e.Kind == pointer.Leave {
+			u.activeNow()
 			// Links can be opened while Ctrl is held.
 			t.hover = e.Kind == pointer.Move && e.Modifiers.Contain(key.ModShortcut) && t.linkAt(image.Pt(p.X, p.Y-t.vt.ScrollOffset())) != ""
 			continue
@@ -676,6 +701,20 @@ func (c canvas) terminal(t *tab) {
 	if lo.Y > hi.Y || lo.Y == hi.Y && lo.X > hi.X {
 		lo, hi = hi, lo
 	}
+	var seek *regexp.Regexp
+	foundBg, foundFg := c.own.color("find", mode, hex(findColor.side(mode), ink{})), fg
+	if t.find != nil {
+		if seek = t.find.re; t.onMatch() {
+			sel, selectedText = c.accent, bg
+			if contrast(fg, sel) > contrast(bg, sel) {
+				selectedText = fg
+			}
+		}
+		if contrast(bg, foundBg) > contrast(fg, foundBg) {
+			foundFg = bg
+		}
+	}
+	var hits [][]int
 	t.painted.begin(size, bg, c.theme.Shaper)
 	cells := make([]cellPaint, 0, cols)
 	for r := range rows {
@@ -683,6 +722,10 @@ func (c canvas) terminal(t *tab) {
 		row := r - offset
 		cells = cells[:0]
 		idx, at, spans := 0, line.at, line.spans
+		if seek != nil && (r == 0 || line.at == 0) {
+			hits = seek.FindAllStringIndex(line.text, -1)
+		}
+		hit := 0
 		for _, cell := range line.cells {
 			x, s := cell.x, cell.style
 			f := face{vtColor(s.Fg, fg, palette), vtColor(s.Bg, bg, palette), s.Attrs&uv.AttrBold != 0, s.Attrs&uv.AttrItalic != 0, s.Underline != 0, s.Attrs&uv.AttrStrikethrough != 0}
@@ -697,6 +740,12 @@ func (c canvas) terminal(t *tab) {
 			}
 			if idx < len(spans) && spans[idx].start <= at && allowHighlight(s, c.state.Settings.OverANSI) {
 				spans[idx].apply(&f, mode)
+			}
+			for hit < len(hits) && at >= hits[hit][1] {
+				hit++
+			}
+			if hit < len(hits) && hits[hit][0] <= at {
+				f.bg, f.fg = foundBg, foundFg
 			}
 			at += len(cell.text)
 			if t.selected && (row > lo.Y || row == lo.Y && x+cell.w > lo.X) && (row < hi.Y || row == hi.Y && x <= hi.X) {
@@ -736,13 +785,47 @@ func (c canvas) terminal(t *tab) {
 		paint.Fill(g.Ops, ink{R: fg.R, G: fg.G, B: fg.B, A: 38})
 		g.Execute(op.InvalidateCmd{At: left})
 	}
-	if n := offset; n > 0 {
-		length := v.ScrollbackLen() + rows
-		h := max(15, rows*rows*ch/length)
-		y := (rows*ch - h) * (v.ScrollbackLen() - n) / max(v.ScrollbackLen(), 1)
-		x := g.Constraints.Max.X
-		paint.FillShape(g.Ops, c.muted, clip.Rect(image.Rect(x-c.p(4), y, x, y+h)).Op())
+}
+
+// termBar is the scroll bar beside a terminal, with the lines in which something
+// was found.
+func (c canvas) termBar(t *tab, x, y, w, h int) {
+	if t.vt == nil || t.vt.IsAltScreen() || t.vt.ScrollbackLen() == 0 || h < 40 {
+		return
 	}
+	const line = 20 // so that small steps count
+	s := &t.side
+	past := t.vt.ScrollbackLen()
+	at := past - t.vt.ScrollOffset()
+	s.view, s.total, s.off = t.rows*line, (past+t.rows)*line, float32(at*line)
+	c.area(x, y, w, h, func(c canvas) {
+		c.scrollBar(s, w-1, h)
+		if to := int(math.Round(float64(s.off) / line)); to != at {
+			t.vt.SetScrollOffset(past - to)
+			c.gtx.Execute(op.InvalidateCmd{})
+		}
+		bg, fg, mode := t.colors()
+		c.panel, c.fg = bg, fg
+		c.drawScrollBar(s, w-1, h)
+		if t.find == nil {
+			return
+		}
+		first, last := t.lineOf(-past), -9
+		col := blend(c.own.color("find", mode, hex(findColor.side(mode), ink{})), c.warn, .6)
+		for i, n := range t.find.lines {
+			on := i == t.find.at
+			p := (n - first) * (h - 3) / max(1, past+t.rows)
+			if p < 0 || p == last && !on {
+				continue
+			}
+			last = p
+			if on {
+				c.box(0, p-1, w, 4, 1, c.accent)
+			} else {
+				c.box(1, p, w-3, 2, 0, col)
+			}
+		}
+	})
 }
 
 // cursorStyle is the one a program asked for, such as an editor, or that of the

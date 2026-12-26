@@ -1,0 +1,86 @@
+package desktop
+
+import (
+	"fmt"
+	"image"
+	"regexp"
+	"testing"
+	"time"
+
+	"github.com/argentumseven/gigaputty/internal/app"
+	"github.com/argentumseven/gigaputty/internal/model"
+)
+
+func plainTab(cols, rows, most int) *tab {
+	t := &tab{ui: &UI{wake: func() {}}, cols: cols, rows: rows, info: app.TabInfo{Terminal: model.TerminalOptions{Scrollback: most}}}
+	t.reset(t.info)
+	return t
+}
+
+// A selection stays on its text while more output comes in.
+func TestSelectionFollowsText(t *testing.T) {
+	v := plainTab(20, 5, 50)
+	defer v.stop()
+	for i := range 4 {
+		v.output(fmt.Appendf(nil, "line %d\r\n", i))
+	}
+	v.from, v.to, v.selected = image.Pt(0, 1), image.Pt(5, 2), true
+	want := "line 1\nline 2"
+	if got := v.selection(); got != want {
+		t.Fatalf("selected %q", got)
+	}
+	for i := 4; i < 40; i++ {
+		v.output(fmt.Appendf(nil, "line %d\r\n", i))
+		if got := v.selection(); got != want {
+			t.Fatalf("after line %d the selection is %q", i, got)
+		}
+	}
+	for i := 40; i < 80; i++ {
+		v.output(fmt.Appendf(nil, "line %d\r\n", i))
+	}
+	if v.selected {
+		t.Errorf("selected text that is gone: %q", v.selection())
+	}
+	v.from, v.to, v.selected = image.Pt(0, 1), image.Pt(5, 1), true
+	v.output([]byte("\x1b[?1049h"))
+	if v.selected {
+		t.Error("the selection is still there on the other screen")
+	}
+}
+
+// Matches are found again in new output, and the current one stays.
+func TestFindFollowsOutput(t *testing.T) {
+	v := plainTab(20, 5, 5000)
+	defer v.stop()
+	for i := range 30 {
+		v.output(fmt.Appendf(nil, "port %d %s\r\n", i, map[bool]string{true: "down", false: "up"}[i%10 == 0]))
+	}
+	v.find = &find{text: "down"}
+	v.lookUp()
+	if v.find.n != 3 || v.selection() != "down" || !v.onMatch() {
+		t.Fatalf("%d found, selected %q", v.find.n, v.selection())
+	}
+	v.step(-1)
+	line := v.lineOf(v.from.Y)
+	for i := range 2000 {
+		v.output(fmt.Appendf(nil, "port %d %s\r\n", i, map[bool]string{true: "down", false: "up"}[i%10 == 0]))
+	}
+	v.found()
+	if v.find.n != 203 || v.find.at != 1 || v.lineOf(v.from.Y) != line || v.selection() != "down" || !v.onMatch() {
+		t.Errorf("%d found, at %d, line %d instead of %d, selected %q", v.find.n, v.find.at, v.lineOf(v.from.Y), line, v.selection())
+	}
+}
+
+func BenchmarkFind(b *testing.B) {
+	v := plainTab(120, 40, 20000)
+	defer v.stop()
+	for i := range 20000 {
+		v.output(fmt.Appendf(nil, "GigabitEthernet1/0/%d is up, line protocol is up (connected), 0 input errors, 0 CRC\r\n", i))
+	}
+	re := regexp.MustCompile(`(?i)ethernet1/0/77`)
+	b.ResetTimer()
+	for range b.N {
+		v.vt.Search(re)
+	}
+	b.ReportMetric(float64(b.Elapsed())/float64(b.N)/float64(time.Millisecond), "ms")
+}

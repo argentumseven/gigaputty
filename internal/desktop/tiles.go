@@ -2,8 +2,10 @@ package desktop
 
 import (
 	"image"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -222,7 +224,8 @@ func (c canvas) tile(ws *space, l *node, x, y, w, h int) {
 			}
 		} else {
 			c.box(0, headHigh, w, h-headHigh, 0, bg)
-			c.area(9, headHigh+7, w-13, h-headHigh-12, func(c canvas) { c.terminal(t) })
+			c.area(9, headHigh+7, w-19, h-headHigh-12, func(c canvas) { c.terminal(t) })
+			c.termBar(t, w-10, headHigh+3, 9, h-headHigh-6)
 			c.finder(t, w)
 		}
 		if t.info.State != "open" && t.info.State != "new" {
@@ -738,6 +741,10 @@ type find struct {
 	n            int
 	at           int
 	bad          bool
+	re           *regexp.Regexp
+	lines        []int // of the matches, counted from the first line ever
+	seq, cols    int   // what was searched
+	next         time.Time
 	k            *keep
 }
 
@@ -839,5 +846,16 @@ func (c canvas) finder(t *tab, w int) {
 	if s.text != before || s.last == "\x00" {
 		s.last = s.text
 		c.later(func() { t.lookUp() })
+	} else if s.text != "" && (s.seq != t.seq || s.cols != t.cols) {
+		if c.gtx.Now.Before(s.next) {
+			c.gtx.Execute(op.InvalidateCmd{At: s.next})
+		} else {
+			c.later(func() {
+				if t.find == s && t.vt != nil {
+					t.found()
+					t.ui.wake()
+				}
+			})
+		}
 	}
 }

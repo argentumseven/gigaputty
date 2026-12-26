@@ -493,7 +493,7 @@ func (c canvas) field(e *widget.Editor, x, y, w, h int, o opt) {
 			if !ok {
 				break
 			}
-			c.activeNow()
+			c.typing()
 			if _, ok := ev.(widget.SubmitEvent); ok {
 				if o.submit != nil {
 					c.later(o.submit)
@@ -837,6 +837,7 @@ func (f *form) slider(name string, x, y, w, value, least, most int, fn func(int)
 				break
 			}
 			if k, ok := e.(key.Event); ok && k.State == key.Press {
+				f.typing()
 				by := firstInt(k.Name == key.NameLeftArrow, -1, 1)
 				f.later(func() { fn(min(most, max(least, value+by))) })
 			}
