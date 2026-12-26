@@ -32,7 +32,7 @@ jobs:
           go build -o "$RUNNER_TEMP/devserver" ./cmd/devserver
           node test/window/linux.mjs "$RUNNER_TEMP/devserver"
       - run: go test -run '^$' -fuzz '^FuzzMigration$' -fuzztime 15s ./internal/importer
-      - run: go test -race -timeout 20m -tags webkit2_41 ./...
+      - run: go test -race -p 2 -parallel 2 -timeout 20m -tags webkit2_41 ./...
         env: { GP_FIDO: 1 }
   # Locked memory and the credential store differ on Windows.
   vault:

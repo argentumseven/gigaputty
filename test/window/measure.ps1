@@ -1,6 +1,6 @@
 # Starts the program that people get and writes down what it costs, and whom its
 # web view talks to: measure.ps1 <GigaPuTTY.exe> [-Quiet]
-# With -Quiet it fails when the web view has contacted anything at all.
+# -Quiet fails for observed non-loopback TCP connections in the process family.
 param([string]$Exe, [int]$Seconds = 60, [switch]$Quiet)
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path ([IO.Path]::GetTempPath()) ('gp-' + [Guid]::NewGuid())
@@ -61,4 +61,4 @@ $p = Start-Window
 Start-Sleep 5
 $p.CloseMainWindow() | Out-Null
 if (-not $p.WaitForExit(15000)) { $p.Kill() }
-if ($Quiet -and $seen.Count) { Write-Error 'the web view has contacted something' }
+if ($Quiet -and $seen.Count) { Write-Error 'Observed a non-loopback TCP connection in the application process tree' }
