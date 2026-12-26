@@ -307,8 +307,9 @@ func withoutBlank(root *node) *node {
 	return root
 }
 
-// arrange lays out all tiles anew, the focused one first. A lone stack of tabs
-// is spread out. Empty tiles fill up what the picture shows.
+// arrange lays out all tiles anew. The focused one gets the large place where
+// there is one, otherwise they keep their order. A lone stack of tabs is spread
+// out. Empty tiles fill up what the picture shows.
 func arrange(root *node, how string, focus *tab, empty func() *tab) *node {
 	root = withoutBlank(root)
 	var list []*node
@@ -319,7 +320,7 @@ func arrange(root *node, how string, focus *tab, empty func() *tab) *node {
 	} else {
 		list = root.leaves()
 	}
-	if i := slices.IndexFunc(list, func(l *node) bool { return slices.Contains(l.tabs, focus) }); i > 0 {
+	if i := slices.IndexFunc(list, func(l *node) bool { return slices.Contains(l.tabs, focus) }); i > 0 && (how == "main" || how == "left") {
 		lead := list[i]
 		list = slices.Insert(slices.Delete(slices.Clone(list), i, i+1), 0, lead)
 	}
@@ -362,7 +363,8 @@ func (n *node) arrangement() string {
 
 // resize moves the border after kid i.
 func (n *node) resize(i int, delta float64) {
-	const least = .08
+	// Two that are small already share what they have. Neither ever vanishes.
+	least := min(.08, (n.sizes[i]+n.sizes[i+1])/2)
 	d := max(least-n.sizes[i], min(n.sizes[i+1]-least, delta))
 	n.sizes[i] += d
 	n.sizes[i+1] -= d

@@ -134,6 +134,15 @@ func (t *tab) label() string {
 	return t.title()
 }
 
+// production is the mark of a production system, right is where it ends.
+func (c canvas) production(right, y int) int {
+	const name = "PRODUCTION"
+	tw, _ := c.measureFont(name, 11, "", 0)
+	c.box(right-tw-15, y, tw+15, 18, 3, c.prod)
+	c.label(right-tw-8, y, tw+8, 18, 11, rgb(0xffffff), name, font.Bold)
+	return tw + 15
+}
+
 // ledOn is a led on a title bar. In some themes that has a color of its own.
 func (c canvas) ledOn(x, y int, t *tab, bg ink) {
 	if contrast(bg, c.panel) > 1.6 {
@@ -412,6 +421,24 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 		c.toolOn(id+"new", edge, 5, 22, "plus", "Open something here", fg, func() { c.selectTab(l.active); c.newMenu(true) })
 	}
 	edge -= 6
+	sub := blend(face.top, fg, .72)
+	if len(c.cast) > 0 && t.online() {
+		// First of all, so that nothing ever pushes it out.
+		_, in := c.cast[t.info.ID]
+		name := firstIf(in, firstIf(edge > 240, "Shares keys", "Keys"), firstIf(edge > 240, "Left out", ""))
+		if tw, _ := c.measureFont(name, 12, "", 0); name != "" {
+			at := edge - tw - 18
+			c.hit(id+"cast", at, 6, tw+17, 20, "Keys typed into one of these tiles go to all of them", func() { c.share(t) })
+			if in {
+				c.box(at, 6, tw+17, 20, 4, c.castMarker)
+				c.label(at+8, 6, tw+8, 20, 12, rgb(0x14161a), name, font.Medium)
+			} else {
+				c.outline(at, 6, tw+17, 20, 4, face.top, sub)
+				c.label(at+8, 6, tw+8, 20, 12, sub, name, font.Medium)
+			}
+			edge = at - 8
+		}
+	}
 	x := 12
 	if several {
 		x = c.tabStrip(l, on, fg, face.top, edge)
@@ -431,7 +458,6 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 		return
 	}
 	s := t.info.Session
-	sub := blend(face.top, fg, .72)
 	// What stands at the right end goes first, the address gets the rest.
 	word := func(text, tip string, fg ink, medium bool, fn func()) {
 		tw, _ := c.measure(text, 12, false, 0)
@@ -491,7 +517,7 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 	}
 	if text, tip := t.security(); text != "" && w > 400 {
 		tw, _ := c.measure(text, 12, false, 0)
-		show := w > 520
+		show := w > 520 && x+tw+64 < edge
 		width := 20 + firstInt(show, tw+4, 0)
 		if x+width+40 < edge {
 			at := edge - width
@@ -507,23 +533,6 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 				c.small(at+18, 0, tw+4, headHigh, col, text)
 			}
 			edge = at - 10
-		}
-	}
-	if len(c.cast) > 0 && t.online() {
-		_, in := c.cast[t.info.ID]
-		name := firstIf(in, "Shares keys", "Left out")
-		tw, _ := c.measureFont(name, 12, "", 0)
-		if x+tw+30 < edge {
-			at := edge - tw - 18
-			c.hit(id+"cast", at, 6, tw+17, 20, "Keys typed into one of these tiles go to all of them", func() { c.share(t) })
-			if in {
-				c.box(at, 6, tw+17, 20, 4, c.castMarker)
-				c.label(at+8, 6, tw+8, 20, 12, rgb(0x14161a), name, font.Medium)
-			} else {
-				c.outline(at, 6, tw+17, 20, 4, face.top, sub)
-				c.label(at+8, 6, tw+8, 20, 12, sub, name, font.Medium)
-			}
-			edge = at - 8
 		}
 	}
 	address := t.address()

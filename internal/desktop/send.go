@@ -10,7 +10,6 @@ import (
 	"time"
 	"unicode"
 
-	"gioui.org/font"
 	"gioui.org/op"
 
 	"github.com/argentumseven/gigaputty/internal/app"
@@ -204,9 +203,7 @@ func (f *form) goesTo(tabs []*tab) {
 		f.canvas.text(x+24, y, w-26, 27, f.fg, name)
 		at := x + w + more - 8
 		if s.Production {
-			f.canvas.box(at-86, y+5, 86, 17, 3, f.prod)
-			f.label(at-79, y+5, 82, 17, 11, rgb(0xffffff), "PRODUCTION", font.Bold)
-			at -= 94
+			at -= f.production(at, y+4) + 8
 		}
 		if s.Criticality > 0 {
 			f.level(at, y, 27, s.Criticality)
@@ -268,9 +265,7 @@ func (u *UI) broadcast() {
 			col{w: 140, draw: func(c canvas, i, w int) {
 				s := list[i].info.Session
 				if s.Production {
-					c.box(w-86, 7, 86, 18, 3, c.prod)
-					c.label(w-79, 7, 82, 18, 11, rgb(0xffffff), "PRODUCTION", font.Bold)
-					w -= 94
+					w -= c.production(w, 7) + 8
 				}
 				if s.Criticality > 0 {
 					c.level(w, 0, 32, s.Criticality)
@@ -281,7 +276,7 @@ func (u *UI) broadcast() {
 		}
 		now := chosen()
 		d.danger = anyProduction(now)
-		d.accept = "Type into " + digits(len(now))
+		d.accept = firstIf(len(now) > 1, "Type into "+digits(len(now)), "Type into them")
 		if d.danger {
 			d.accept += ", with production"
 		}
