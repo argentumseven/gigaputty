@@ -317,7 +317,7 @@ B:"Unused"=00000044
 		!px.AutoReconnect || !px.SSH.ForwardAgent || px.SSH.IdentityFiles[0] != `C:\keys\all` {
 		t.Errorf("%+v", px)
 	}
-	if want := (model.SerialOptions{Device: "COM3", Baud: 115200, DataBits: 7, Parity: "even", StopBits: "2", Flow: "xonxoff"}); con.Serial != want {
+	if want := (model.SerialOptions{Device: "COM3", Baud: 115200, DataBits: 7, Parity: "even", StopBits: "2", Flow: "rtscts+xonxoff"}); con.Serial != want {
 		t.Errorf("%+v", con.Serial)
 	}
 	if want := []Proxy{{Name: "office", Sessions: []string{px.ID, by["px2"].ID}}}; !reflect.DeepEqual(r.Proxies, want) || !reflect.DeepEqual(r.Logins, []string{con.ID}) {

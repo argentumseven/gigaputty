@@ -1,6 +1,7 @@
 // The settings of one session.
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { api, type AlgorithmCatalog, type AlgorithmSet, type CodePreview, type Passwords, type Session, type StoreCertificate } from './api';
+import { usePorts, portOption } from './serial';
 import { barOptions } from './Buttons';
 import { ColorPick } from './ColorPick';
 import { protocolPorts, protocolsFor } from './commands';
@@ -144,14 +145,11 @@ export function SessionDialog({ first }: { first: Session }) {
   const [has, setHas] = useState<Record<string, boolean>>({});
   const [page, setPage] = useState<Page>('main');
   const [catalog, setCatalog] = useState<AlgorithmCatalog | null>(null);
-  const [devices, setDevices] = useState<string[]>([]);
+  const { ports: devices, error: portError } = usePorts(x.protocol === 'serial');
   useEffect(() => {
     if (first.id) void api.HasPassword(first).then((h) => setHas(h ?? {}), () => {});
     void api.Algorithms().then(setCatalog, () => {});
   }, []);
-  useEffect(() => {
-    if (x.protocol === 'serial') void api.SerialPorts().then((l) => setDevices((l ?? []).map((p) => p.name)), () => {});
-  }, [x.protocol]);
   const up = (p: Partial<Session>) => setX((o) => ({ ...o, ...p }));
   const ssh = (p: Partial<Session['ssh']>) => setX((o) => ({ ...o, ssh: { ...o.ssh, ...p } }));
   const policyOff = cfg.policy.off ?? [];
@@ -208,7 +206,7 @@ export function SessionDialog({ first }: { first: Session }) {
               {net && <Field label="Address" style={{ flex: '1 1 200px' }}><Text mono auto value={x.host ?? ''} placeholder="Name or IP address" onChange={(host) => up({ host })} /></Field>}
               {net && <Field label="Port" style={{ flex: '0 0 86px' }}><Text mono value={x.port ? String(x.port) : ''} placeholder={String(protocolPorts[x.protocol] ?? '')} onChange={(p) => up({ port: Math.min(65535, +p.replace(/\D/g, '')) || undefined })} /></Field>}
               {x.protocol === 'serial' && <>
-                <Field label="Port" style={{ flex: '1 1 160px' }}><Select label="Port" value={x.serial.device ?? ''} options={devices.map((d) => [d, d])} onChange={(device) => serial({ device })} /></Field>
+                <Field label="Port" style={{ flex: '1 1 160px' }}><Select label="Port" value={x.serial.device ?? ''} options={[['', 'Choose port'], ...(x.serial.device && !devices?.some((d) => d.name === x.serial.device) ? [[x.serial.device, x.serial.device + ' (not listed)'] as [string, string]] : []), ...(devices ?? []).map(portOption)]} onChange={(device) => serial({ device })} /></Field>
                 <Btn style={{ height: 31 }} onClick={() => set({ popup: { kind: 'text', title: 'Serial port', label: 'Name of the port', value: x.serial.device ?? '', run: (device) => serial({ device: device.trim() }) } })}>Another…</Btn>
               </>}
               {x.protocol === 'local' && <Field label="Program, empty for the usual shell" style={{ flex: '1 1 200px' }}><Text mono value={x.local.command ?? ''} onChange={(command) => up({ local: { ...x.local, command } })} /></Field>}
@@ -218,8 +216,13 @@ export function SessionDialog({ first }: { first: Session }) {
               <Field label="Data bits" style={{ flex: '1 1 80px' }}><Select label="Data bits" value={String(x.serial.dataBits ?? 8)} options={['5', '6', '7', '8'].map((b) => [b, b])} onChange={(b) => serial({ dataBits: +b })} /></Field>
               <Field label="Parity" style={{ flex: '1 1 90px' }}><Select label="Parity" value={x.serial.parity || 'none'} options={[['none', 'None'], ['even', 'Even'], ['odd', 'Odd'], ['mark', 'Mark'], ['space', 'Space']]} onChange={(parity) => serial({ parity })} /></Field>
               <Field label="Stop bits" style={{ flex: '1 1 80px' }}><Select label="Stop bits" value={x.serial.stopBits || '1'} options={[['1', '1'], ['1.5', '1.5'], ['2', '2']]} onChange={(stopBits) => serial({ stopBits })} /></Field>
-              <Field label="Flow control" style={{ flex: '1 1 110px' }}><Select label="Flow control" value={x.serial.flow || 'none'} options={[['none', 'None'], ['xonxoff', 'XON/XOFF']]} onChange={(flow) => serial({ flow })} /></Field>
+              <Field label="Flow control" style={{ flex: '1 1 110px' }}><Select label="Flow control" value={x.serial.flow || 'none'} options={[['none', 'None'], ['xonxoff', 'XON/XOFF'], ['rtscts', 'RTS/CTS'], ['rtscts+xonxoff', 'RTS/CTS + XON/XOFF']]} onChange={(flow) => serial({ flow, noRts: flow.startsWith('rtscts') ? false : x.serial.noRts })} /></Field>
             </div>}
+            {x.protocol === 'serial' && <>
+              {portError && <span role="alert">{portError}</span>}
+              <Switch on={!x.serial.noDtr} onChange={(on) => serial({ noDtr: !on })}>Assert DTR on open</Switch>
+              {x.serial.flow?.startsWith('rtscts') ? <span className="g">The driver controls RTS during handshaking.</span> : <Switch on={!x.serial.noRts} onChange={(on) => serial({ noRts: !on })}>Assert RTS on open</Switch>}
+            </>}
             {x.protocol === 'local' && <div style={row}>
               <Field label="Its arguments, one in each line" style={{ flex: '1 1 200px' }}><textarea className="f m" value={(x.local.args ?? []).join('\n')} onChange={(e) => up({ local: { ...x.local, args: e.target.value ? e.target.value.split('\n') : undefined } })} spellCheck={false} style={{ height: 62, padding: '6px 10px', resize: 'vertical', fontSize: 12.5 }} /></Field>
               <Field label="Start in this folder" style={{ flex: '1 1 200px' }}><Text mono value={x.local.dir ?? ''} placeholder="Your home folder" onChange={(dir) => up({ local: { ...x.local, dir } })} /></Field>

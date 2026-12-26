@@ -138,7 +138,7 @@ type SerialOptions struct {
 	DataBits int    `json:"dataBits,omitempty"`
 	Parity   string `json:"parity,omitempty"` // none, odd, even, mark, space
 	StopBits string `json:"stopBits,omitempty"`
-	Flow     string `json:"flow,omitempty"` // none, xonxoff
+	Flow     string `json:"flow,omitempty"` // none, xonxoff, rtscts, rtscts+xonxoff
 	NoDTR    bool   `json:"noDtr,omitempty"`
 	NoRTS    bool   `json:"noRts,omitempty"`
 }

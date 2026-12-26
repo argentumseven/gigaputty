@@ -1,6 +1,7 @@
 // The way to open anything: what an empty tile shows, and the quick connect window.
 import { useEffect, useRef, useState } from 'react';
-import { api, type Session } from './api';
+import { usePorts, portOption } from './serial';
+import { type Session } from './api';
 import { chord } from './chord';
 import { addressOf, calledBy, keysFor, newSession, protocolPorts, protocolNames, protocolsFor, recents, startShell } from './commands';
 import { matches } from './filter';
@@ -47,7 +48,6 @@ export function Launcher({ tab, active, place }: { tab?: string; active: boolean
   const [text, setText] = useState('');
   const [protocol, setProtocol] = useState('ssh');
   const [at, setAt] = useState(0);
-  const [ports, setPorts] = useState<string[] | null>(null);
   const [port, setPort] = useState('');
   const [baud, setBaud] = useState('9600');
   const box = useRef<HTMLInputElement>(null);
@@ -63,12 +63,11 @@ export function Launcher({ tab, active, place }: { tab?: string; active: boolean
   useEffect(() => {
     if (active && (place || !document.querySelector('[role=dialog],[role=menu]'))) box.current?.focus();
   }, [active]);
-  const look = () => void api.SerialPorts().then((l) => {
-    const names = (l ?? []).map((p) => p.name);
-    setPorts(names);
-    setPort((p) => (names.includes(p) ? p : names[0] ?? ''));
-  }).catch(() => setPorts([]));
-  useEffect(() => { if (serial) look(); }, [serial]);
+  const { ports, look, error } = usePorts(serial && active);
+  useEffect(() => {
+    if (ports) setPort((p) => p || (ports.length === 1 ? ports[0].name : ''));
+  }, [ports]);
+  const present = ports?.some((p) => p.name === port);
 
   const sessions = s.cfg.sessions ?? [];
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
@@ -81,7 +80,7 @@ export function Launcher({ tab, active, place }: { tab?: string; active: boolean
   const rows: { key: string; run: () => unknown; x?: Session }[] = [...(first ? [{ key: 'address', run: () => open(address) }] : []), ...hits.map((x) => ({ key: x.id || addressOf(x), x, run: () => open(x.id || x) })), ...(address && !first ? [{ key: 'address', run: () => open(address) }] : [])];
   const i = Math.min(at, rows.length - 1);
   const go = () => {
-    if (serial) return port && void open({ ...blank('serial'), name: port, serial: { device: port, baud: +baud } });
+    if (serial) return present && void open({ ...blank('serial'), name: port, serial: { device: port, baud: +baud } });
     if (text.trim()) void rows[i]?.run();
   };
   const note = (x: Session) => !x.id ? 'not saved' : [x.folder, [x.username, x.host].filter(Boolean).join('@')].filter(Boolean).join('  ');
@@ -99,11 +98,13 @@ export function Launcher({ tab, active, place }: { tab?: string; active: boolean
             }}
           />}
           {serial && <>
-            <Select label="Port" value={port} options={(ports ?? []).map((p) => [p, p])} onChange={setPort} style={{ flex: 1, height: 33 }} disabled={!ports?.length} />
+            <Select label="Port" value={port} options={[[ '', 'Choose port' ], ...(ports ?? []).map(portOption)]} onChange={setPort} style={{ flex: 1, height: 33 }} disabled={!ports?.length} />
             <Select label="Speed" value={baud} options={speeds.map((b) => [String(b), String(b)])} onChange={setBaud} style={{ width: 92, height: 33 }} />
           </>}
-          <Btn pri type="submit" style={{ height: 33 }} disabled={serial ? !port : !text.trim() || !rows.length}>Connect</Btn>
+          <Btn pri type="submit" style={{ height: 33 }} disabled={serial ? !present : !text.trim() || !rows.length}>Connect</Btn>
         </div>
+        {serial && error && <span role="alert">{error}</span>}
+        {serial && ports?.length && port && !present ? <span className="warn">{port} disconnected. Reconnect it or select another port.</span> : null}
         {serial && ports && !ports.length && <span className="g" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>No serial port found. Plug the adapter in and <button type="button" onClick={look} style={{ textDecoration: 'underline' }}>look again</button></span>}
         {!serial && !!rows.length && <div role="listbox" aria-label="Sessions" className="rows">
           {!words.length && <span className="g head">{recent.length ? 'Recent' : 'Saved sessions'}</span>}

@@ -3,33 +3,27 @@ package transport
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"sync"
 	"time"
 
 	"go.bug.st/serial"
-	"go.bug.st/serial/enumerator"
 )
 
 // SerialPort describes an available port.
 type SerialPort struct {
-	Name    string `json:"name"`
-	Product string `json:"product,omitempty"`
-	USB     string `json:"usb,omitempty"`
+	SerialNumber string `json:"serialNumber,omitempty"`
+	Name         string `json:"name"`
+	Product      string `json:"product,omitempty"`
+	USB          string `json:"usb,omitempty"`
 }
 
 // SerialPorts lists the ports of this computer.
 func SerialPorts() ([]SerialPort, error) {
-	out := []SerialPort{}
-	if list, err := enumerator.GetDetailedPortsList(); err == nil {
-		for _, p := range list {
-			sp := SerialPort{Name: p.Name, Product: p.Product}
-			if p.IsUSB {
-				sp.USB = p.VID + ":" + p.PID
-			}
-			out = append(out, sp)
-		}
-	} else {
+	out := detailedPorts()
+	if out == nil {
+		out = []SerialPort{}
 		names, err := serial.GetPortsList()
 		if err != nil {
 			return out, err
@@ -52,10 +46,39 @@ type serialConn struct {
 	closed  bool
 }
 
+// go.bug.st/serial v1.8.0 has no public handle accessor. Read only the
+// numeric handle of that exact implementation before sharing the port.
+// Failing closed here keeps a driver or API change from disabling flow control.
+func portHandle(p serial.Port, name string, kind reflect.Kind) (uintptr, error) {
+	v := reflect.ValueOf(p)
+	if v.Kind() == reflect.Pointer && !v.IsNil() {
+		v = v.Elem()
+		if v.Type().PkgPath() == "go.bug.st/serial" && v.Type().Name() == name {
+			h := v.FieldByName("handle")
+			if h.Kind() == kind {
+				if kind == reflect.Int && h.Int() >= 0 {
+					return uintptr(h.Int()), nil
+				}
+				if kind == reflect.Uintptr && h.Uint() != 0 {
+					return uintptr(h.Uint()), nil
+				}
+			}
+		}
+	}
+	return 0, errors.New("the serial driver does not expose a usable handle for RTS/CTS")
+}
+
 func openSerial(o *Options) (Conn, error) {
 	s := o.Session.Serial
 	if s.Device == "" {
 		return nil, errors.New("no serial port selected")
+	}
+	hardware := s.Flow == "rtscts" || s.Flow == "rtscts+xonxoff"
+	if hardware && s.NoRTS {
+		return nil, errors.New("RTS is controlled by hardware handshaking")
+	}
+	if !hardware && s.Flow != "" && s.Flow != "none" && s.Flow != "xonxoff" {
+		return nil, fmt.Errorf("unsupported serial flow control %q", s.Flow)
 	}
 	mode := &serial.Mode{BaudRate: s.Baud, DataBits: s.DataBits, InitialStatusBits: &serial.ModemOutputBits{DTR: !s.NoDTR, RTS: !s.NoRTS}}
 	if mode.BaudRate == 0 {
@@ -89,7 +112,7 @@ func openSerial(o *Options) (Conn, error) {
 		return nil, fmt.Errorf("unknown stop bits %q", s.StopBits)
 	}
 	p, err := serial.Open(s.Device, mode)
-	if e := (*serial.PortError)(nil); errors.As(err, &e) && e.Code() == serial.InvalidSerialPort {
+	if e := (*serial.PortError)(nil); errors.As(err, &e) && e.Code() == serial.InvalidSerialPort && !s.NoDTR && !s.NoRTS {
 		// A virtual line, such as the console of a virtual machine, can be without
 		// the wires that say who is ready.
 		mode.InitialStatusBits = nil
@@ -100,12 +123,18 @@ func openSerial(o *Options) (Conn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", s.Device, err)
 	}
+	if hardware {
+		if err := enableRTSCTS(p); err != nil {
+			p.Close()
+			return nil, fmt.Errorf("%s: RTS/CTS unavailable: %w", s.Device, err)
+		}
+	}
 	parity := map[string]string{"": "N", "none": "N", "odd": "O", "even": "E", "mark": "M", "space": "S"}[s.Parity]
 	stop := s.StopBits
 	if stop == "" {
 		stop = "1"
 	}
-	c := &serialConn{Port: p, xonxoff: s.Flow == "xonxoff", info: Info{
+	c := &serialConn{Port: p, xonxoff: s.Flow == "xonxoff" || s.Flow == "rtscts+xonxoff", info: Info{
 		Protocol: "serial", Remote: fmt.Sprintf("%s %d %d%s%s", s.Device, mode.BaudRate, mode.DataBits, parity, stop),
 	}}
 	c.cond = sync.NewCond(&c.mu)

@@ -98,7 +98,7 @@ export interface SavedSecret { key: string; kind: string; for: string; gone: boo
 export interface ScriptFile { path: string; name: string; language: string; about?: string; }
 export interface ScriptList { dir: string; files: ScriptFile[] | null; }
 export interface SerialOptions { device?: string; baud?: number; dataBits?: number; parity?: string; stopBits?: string; flow?: string; noDtr?: boolean; noRts?: boolean; }
-export interface SerialPort { name: string; product?: string; usb?: string; }
+export interface SerialPort { serialNumber?: string; name: string; product?: string; usb?: string; }
 export interface ServeEvent { time: number; kind: string; peer: string; action: string; name?: string; size?: number; error?: string; }
 export interface ServerStatus { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; minutes?: number;  listening: string; ends?: number; }
 export interface ServerView { running: ServerStatus[] | null; log: ServeEvent[] | null; addresses: Address[] | null; dir: string; }

@@ -414,7 +414,12 @@ func (a *archive) serial(name string, v map[string]string) model.SerialOptions {
 		o.Flow = "xonxoff"
 	}
 	if v["CTS Flow"] == "1" {
-		a.note(name, "uses RTS/CTS flow control, which is not available here")
+		if o.Flow == "xonxoff" {
+			o.Flow = "rtscts+xonxoff"
+			a.note(name, "uses RTS/CTS and XON/XOFF together")
+		} else {
+			o.Flow = "rtscts"
+		}
 	}
 	return o
 }
