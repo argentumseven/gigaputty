@@ -114,6 +114,9 @@ func (a *App) SaveConfig(tab string, p ConfigPlan) (*ConfigSaved, error) {
 	if err != nil {
 		return nil, err
 	}
+	if t.info().State != "open" {
+		return nil, errNotConnected
+	}
 	var commands []string
 	for _, c := range strings.Split(p.Commands, "\n") {
 		if c = strings.TrimSpace(c); c != "" {
@@ -155,7 +158,7 @@ func (t *Tab) capture(ctx context.Context, j *job, commands []string) (string, e
 	defer t.sendMu.Unlock()
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	r := &capture.Terminal{Send: t.write}
+	r := &capture.Terminal{Send: func(text string) error { return t.writeContext(ctx, text) }}
 	t.mu.Lock()
 	if err := t.free(t.stream.Current()); err != nil {
 		t.mu.Unlock()

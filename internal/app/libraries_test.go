@@ -191,6 +191,12 @@ func TestAdministrator(t *testing.T) {
 	}
 	a.Start(info.ID, 80, 24)
 	w.wait("the refusal", func() bool { return strings.Contains(w.tabs[info.ID].Error, "turned off by the administrator") })
+	if err := a.TFTPGet("localhost", "config", "config"); err == nil || !strings.Contains(err.Error(), "administrator") {
+		t.Error(err)
+	}
+	if err := a.TFTPPut("localhost", "config", "config"); err == nil || !strings.Contains(err.Error(), "administrator") {
+		t.Error(err)
+	}
 	if err := a.vault.Set("x", "y"); err == nil {
 		t.Error("a password is stored")
 	}

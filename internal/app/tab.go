@@ -316,7 +316,9 @@ func (a *App) refresh() {
 				} else {
 					// Display preferences may safely follow edits on a live terminal.
 					t.session.Highlight, t.session.Color, t.session.ButtonBar = x.Highlight, x.Color, x.ButtonBar
-					t.session.Terminal, t.session.Logging, t.session.KeepAlive = x.Terminal, x.Logging, x.KeepAlive
+					display := x.Terminal
+					display.Encoding = t.session.Terminal.Encoding
+					t.session.Terminal, t.session.Logging, t.session.KeepAlive = display, x.Logging, x.KeepAlive
 					t.session.AutoReconnect = x.AutoReconnect
 					if !same(t.session, *x) {
 						t.pending = x
@@ -325,8 +327,11 @@ func (a *App) refresh() {
 			}
 		}
 		t.settings = settings
+		encoding := t.term.Encoding
 		t.term = mergeTerminal(t.session.Terminal, settings.Terminal)
-		if t.state != "open" {
+		if t.state == "open" || t.state == "connecting" {
+			t.term.Encoding = encoding
+		} else {
 			t.enc = charset(t.term.Encoding)
 		}
 		now, open := t.keeps(), t.state == "open"
@@ -503,6 +508,8 @@ func (t *Tab) connect(tries, expected int) {
 		t.user = ""
 		t.got.Clear()
 	}
+	t.term = mergeTerminal(t.session.Terminal, t.settings.Terminal)
+	t.enc = charset(t.term.Encoding)
 	t.connInfo = transport.Info{}
 	t.since = time.Time{}
 	ctx, cancel := context.WithCancel(t.app.ctx)
@@ -872,9 +879,21 @@ var errNotConnected = errors.New("not connected")
 // write encodes and sends text to the server.
 func (t *Tab) write(text string) error { return t.writeContext(t.app.ctx, text) }
 
+// bindAttempt keeps the original attempt through questions and writer queues.
+// Context cancellation alone can arrive after a replacement socket opens.
+type attemptKey struct{ tab *Tab }
+
+func bindAttempt(ctx context.Context, t *Tab, life context.Context) context.Context {
+	if life == nil || ctx.Value(attemptKey{t}) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, attemptKey{t}, life)
+}
+
 func (t *Tab) writeContext(ctx context.Context, text string) error {
 	t.mu.Lock()
-	if ctx.Err() != nil || t.closed || (t.life != nil && t.life.Err() != nil) || t.conn == nil {
+	expected, _ := ctx.Value(attemptKey{t}).(context.Context)
+	if expected != nil && expected != t.life || ctx.Err() != nil || t.closed || (t.life != nil && t.life.Err() != nil) || t.conn == nil {
 		t.mu.Unlock()
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -972,6 +991,7 @@ func (a *App) InputAll(tabs []string, data string) {
 func (t *Tab) send(ctx context.Context, text string) error {
 	t.mu.Lock()
 	life := t.life
+	ctx = bindAttempt(ctx, t, life)
 	t.mu.Unlock()
 	t.sendMu.Lock()
 	defer t.sendMu.Unlock()

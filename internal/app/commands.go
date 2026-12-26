@@ -144,7 +144,10 @@ func (a *App) commandKeys() (hpke.PublicKey, *history.Key, error) {
 		}
 		return nil, nil, vault.ErrLocked
 	}
-	text, ok := a.vault.Get(commandKey)
+	text, ok, err := a.vault.Lookup(commandKey)
+	if err != nil {
+		return nil, nil, err
+	}
 	if !ok {
 		key, err := history.NewKey()
 		if err != nil {

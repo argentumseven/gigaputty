@@ -704,3 +704,51 @@ func TestRequestsKeepSecrets(t *testing.T) {
 		t.Errorf("http is possible although protocols without encryption are off: %v", err)
 	}
 }
+
+type heldInventory struct{ started, finish chan struct{} }
+
+func (h heldInventory) Check(context.Context) (string, error) { return "", nil }
+func (h heldInventory) Hosts(ctx context.Context, _ func(*automation.Host) bool) ([]automation.Host, error) {
+	close(h.started)
+	select {
+	case <-h.finish:
+		return []automation.Host{{ID: "one", Name: "old"}}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestInventoryChangedDuringRefresh(t *testing.T) {
+	a, _ := open(t)
+	c := model.Connection{ID: "inventory", Kind: model.ConnTerraform, Fills: []model.Fill{{Folder: "Old"}}}
+	if err := a.store.SaveConnection(c); err != nil {
+		t.Fatal(err)
+	}
+	h := heldInventory{make(chan struct{}), make(chan struct{})}
+	a.links.mu.Lock()
+	a.links.open[c.ID] = &link{Connection: c, inventory: h}
+	a.links.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { _, err := a.Refresh(c.ID); done <- err }()
+	select {
+	case <-h.started:
+	case err := <-done:
+		t.Fatal("did not fetch", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("did not start")
+	}
+	if _, err := a.Refresh(c.ID); err == nil {
+		t.Error("duplicate refresh")
+	}
+	c.Name = "new"
+	if err := a.store.SaveConnection(c); err != nil {
+		t.Fatal(err)
+	}
+	close(h.finish)
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "changed") {
+		t.Fatal(err)
+	}
+	if len(a.store.FoundAt()) != 0 {
+		t.Fatal("published stale results")
+	}
+}

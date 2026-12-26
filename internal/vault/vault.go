@@ -613,22 +613,28 @@ func (v *Vault) Reset() error {
 
 // Get returns a secret.
 func (v *Vault) Get(key string) (string, bool) {
+	s, ok, _ := v.Lookup(key)
+	return s, ok
+}
+
+// Lookup distinguishes an absent entry from locked or damaged storage.
+func (v *Vault) Lookup(key string) (string, bool, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if data, ok := v.memory[key]; ok && v.once != nil {
 		s, err := openEntry(v.once.bytes(), key, data)
-		return s, err == nil
+		return s, err == nil, err
 	}
 	f, err := v.load()
-	if err != nil {
-		return "", false
+	if err != nil || f.Mode == ModeNone {
+		return "", false, err
 	}
 	m, err := v.entries(f)
 	if err != nil || m[key] == nil {
-		return "", false
+		return "", false, err
 	}
 	s, err := openEntry(v.key.bytes(), key, m[key])
-	return s, err == nil
+	return s, err == nil, err
 }
 
 // Has reports whether a secret is available, without decrypting it.
@@ -717,16 +723,6 @@ func (v *Vault) Remember(key, value string) {
 
 // Delete removes a secret.
 func (v *Vault) Delete(key string) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	delete(v.memory, key)
-	f, err := v.load()
-	if err != nil || f.Mode == ModeNone {
-		return err
-	}
-	m, err := v.entries(f)
-	if err != nil || m[key] == nil {
-		return err
-	}
-	return v.change(func(m map[string][]byte) error { delete(m, key); return nil })
+	empty := ""
+	return v.Edit(map[string]*string{key: &empty}, nil, false, func() error { return nil })
 }

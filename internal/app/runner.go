@@ -41,7 +41,7 @@ func (a *App) runner(on string) (automation.Runner, error) {
 	return &automation.Shell{Name: s.Name, Start: func(ctx context.Context, command string, out, errs io.Writer) error {
 		var run *ssh.Session
 		for try := 0; ; try++ {
-			c, err := a.toolSSH(ctx, on, try > 0)
+			c, err := a.toolSSH(ctx, *s, try > 0)
 			if err != nil {
 				return err
 			}
@@ -74,39 +74,45 @@ func unquote(s string) string {
 	return s
 }
 
+type toolClient struct {
+	session model.Session
+	client  *transport.SSHClient
+}
+
 // toolSSH uses the connection of an open tab, or opens one of its own that
 // stays for the next time.
-func (a *App) toolSSH(ctx context.Context, id string, fresh bool) (*transport.SSHClient, error) {
-	a.mu.Lock()
-	var tabs []string
-	for _, t := range a.tabs {
-		tabs = append(tabs, t.ID)
-	}
-	a.mu.Unlock()
-	if !fresh {
-		for _, tab := range tabs {
-			if t, err := a.tab(tab); err == nil && t.info().Session.ID == id {
-				if c, err := a.ssh(tab); err == nil {
-					return c, nil
-				}
-			}
-		}
-	}
-	a.links.toolsMu.Lock() // also while connecting, so that nobody is asked twice
-	defer a.links.toolsMu.Unlock()
-	if c := a.links.tools[id]; c != nil {
-		if !fresh {
-			return c, nil
-		}
-		c.Close()
-		delete(a.links.tools, id)
-	}
-	if quiet(ctx) {
-		return nil, errors.New("the session where the tools run is not open")
-	}
+func (a *App) toolSSH(ctx context.Context, expected model.Session, fresh bool) (*transport.SSHClient, error) {
+	id := expected.ID
 	s, err := a.session(id)
 	if err != nil {
 		return nil, err
+	}
+	if !same(*s, expected) {
+		return nil, errors.New("the session for these tools changed. Review the connection and reopen it before running commands")
+	}
+	if !fresh {
+		for _, t := range a.allTabs() {
+			t.mu.Lock()
+			c, ok := t.conn.(*transport.SSHConn)
+			reuse := ok && !t.temporary && !t.deleted && t.pending == nil && t.state == "open" && t.session.ID == id && same(t.session, expected)
+			t.mu.Unlock()
+			if reuse {
+				return c.Client, nil
+			}
+		}
+	}
+	a.links.toolsMu.Lock()
+	defer a.links.toolsMu.Unlock()
+	if c, ok := a.links.tools[id]; ok {
+		if !fresh && same(c.session, expected) {
+			return c.client, nil
+		}
+		c.client.Close()
+		delete(a.links.tools, id)
+		a.links.got.Clear()
+	}
+	if quiet(ctx) {
+		return nil, errors.New("the session where the tools run is not open")
 	}
 	if s.Protocol != model.ProtoSSH && s.Protocol != "" {
 		return nil, errors.New(s.Name + " is no SSH session, so no tools can run there")
@@ -120,7 +126,7 @@ func (a *App) toolSSH(ctx context.Context, id string, fresh bool) (*transport.SS
 	if err != nil {
 		return nil, err
 	}
-	a.links.tools[id] = c
+	a.links.tools[id] = toolClient{expected, c}
 	return c, nil
 }
 

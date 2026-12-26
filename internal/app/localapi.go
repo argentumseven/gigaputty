@@ -269,7 +269,10 @@ func (c *apiCall) tab() (*Tab, *model.Session, error) {
 	if t.private {
 		return nil, nil, refuse(http.StatusNotFound, "there is no such tab")
 	}
-	s := t.info().Session
+	t.mu.Lock()
+	s, life := t.session, t.life
+	t.mu.Unlock()
+	c.r = c.r.WithContext(bindAttempt(c.r.Context(), t, life))
 	c.log.Target = or(s.Name, s.Host)
 	return t, &s, nil
 }

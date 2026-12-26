@@ -282,3 +282,19 @@ func TestSettingsConflict(t *testing.T) {
 		t.Fatal(string(b))
 	}
 }
+
+func TestDeleteConnectionRollback(t *testing.T) {
+	s := &Store{Dir: t.TempDir()}
+	if err := s.SaveConnection(model.Connection{ID: "device"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.Dir, fileFound), []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteConnection("device"); err == nil {
+		t.Fatal("discarded inventory error")
+	}
+	if a, err := s.Automation(); err != nil || len(a.Connections) != 1 || a.Connections[0].ID != "device" {
+		t.Fatal(a, err)
+	}
+}

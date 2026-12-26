@@ -36,7 +36,8 @@ type links struct {
 	trusted map[string]time.Time
 
 	toolsMu sync.Mutex
-	tools   map[string]*transport.SSHClient
+	tools   map[string]toolClient
+	looking sync.Map
 	got     sync.Map
 
 	plans  map[string]*automation.Configurations // independent of authenticated links
@@ -52,13 +53,14 @@ func (a *App) startLinks() {
 	l.plans = map[string]*automation.Configurations{}
 	a.recoverPlans()
 	l.open, l.health, l.logins = map[string]*link{}, map[string]Health{}, map[string]fetchedLogin{}
-	l.tried, l.trusted, l.tools = map[string]time.Time{}, map[string]time.Time{}, map[string]*transport.SSHClient{}
+	l.tried, l.trusted, l.tools = map[string]time.Time{}, map[string]time.Time{}, map[string]toolClient{}
 	l.http = &http.Client{Transport: &http.Transport{
 		Proxy: http.ProxyFromEnvironment, DialTLSContext: a.dialTLS, MaxIdleConnsPerHost: 8, IdleConnTimeout: time.Minute, ResponseHeaderTimeout: 90 * time.Second,
 	}}
 	a.startAPI()
 	go func() {
 		wait := time.NewTimer(10 * time.Second)
+		defer wait.Stop()
 		for {
 			select {
 			case <-a.ctx.Done():
@@ -76,8 +78,10 @@ func (a *App) stopLinks() {
 	a.links.toolsMu.Lock()
 	defer a.links.toolsMu.Unlock()
 	for _, c := range a.links.tools {
-		c.Close()
+		c.client.Close()
 	}
+	clear(a.links.tools)
+	a.links.http.CloseIdleConnections()
 }
 
 type quietKey struct{}
@@ -180,7 +184,10 @@ func (a *App) link(ctx context.Context, id string) (*link, error) {
 	if needsSecret(&c) {
 		ok := false
 		if quiet(ctx) {
-			secret, ok = a.vault.Get(secretKey(id))
+			secret, ok, err = a.vault.Lookup(secretKey(id))
+			if err != nil {
+				return nil, err
+			}
 		} else {
 			secret, ok = secrets{a.vault, a, "", nil}.Get(secretKey(id))
 		}
@@ -593,6 +600,10 @@ func parseFills(fills []model.Fill) ([]automation.Filter, error) {
 func (a *App) Refresh(id string) (int, error) { return a.look(a.ctx, id) }
 
 func (a *App) look(ctx context.Context, id string) (int, error) {
+	if _, busy := a.links.looking.LoadOrStore(id, true); busy {
+		return 0, errors.New("this inventory is already refreshing")
+	}
+	defer a.links.looking.Delete(id)
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	l, err := a.link(ctx, id)
@@ -600,13 +611,25 @@ func (a *App) look(ctx context.Context, id string) (int, error) {
 		return 0, err
 	}
 	list, err := a.find(ctx, l)
+	if err == nil {
+		a.configMu.Lock()
+		current, e := a.connection(id)
+		switch {
+		case ctx.Err() != nil:
+			err = ctx.Err()
+		case e != nil:
+			err = e
+		case !same(current, l.Connection):
+			err = errors.New("this inventory changed during refresh. Refresh again")
+		default:
+			err = a.store.SetFound(id, list)
+		}
+		a.configMu.Unlock()
+	}
 	a.setHealth(id, "", err)
 	e := Activity{Source: l.Name, What: "Sessions refreshed", Result: itoa(len(list)) + " found"}
 	if err != nil {
 		e.Failed, e.Result = true, err.Error()
-	}
-	if err == nil {
-		err = a.store.SetFound(id, list)
 	}
 	if !quiet(ctx) || err != nil {
 		a.note(e)

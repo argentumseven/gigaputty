@@ -78,23 +78,16 @@ func isDir(p string) bool {
 	return err == nil && st.IsDir()
 }
 
-type tabWriter struct{ t *Tab }
-
-func (w tabWriter) Write(b []byte) (int, error) {
-	w.t.mu.Lock()
-	conn := w.t.conn
-	w.t.mu.Unlock()
-	if conn == nil {
-		return 0, errNotConnected
-	}
-	return conn.Write(b)
-}
-
 // transfer runs a protocol on the terminal connection. rest is input that was
 // already read.
 func (t *Tab) transfer(ctx context.Context, name string, rest []byte, fn func(ctx context.Context, p *xfer.Port) error) error {
-	p := xfer.NewPort(tabWriter{t})
 	t.mu.Lock()
+	if t.conn == nil {
+		t.mu.Unlock()
+		return errNotConnected
+	}
+	p := xfer.NewPort(t.conn)
+	ctx = bindAttempt(ctx, t, t.life)
 	if t.port != nil {
 		t.mu.Unlock()
 		return errors.New("a transfer is already running in this tab")
@@ -106,7 +99,10 @@ func (t *Tab) transfer(ctx context.Context, name string, rest []byte, fn func(ct
 	}
 	t.app.start(ctx, t.ID, "transfer", name, func(ctx context.Context, j *job) error {
 		p.Progress = func(x xfer.Progress) { t.app.progress(j, x.Name, x.Done, x.Size) }
-		err := fn(ctx, p)
+		err := ctx.Err()
+		if err == nil {
+			err = fn(ctx, p)
+		}
 		t.mu.Lock()
 		t.port = nil
 		t.mu.Unlock()

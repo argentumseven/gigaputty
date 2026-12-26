@@ -58,6 +58,16 @@ func (a *App) StartServer(o serve.Options) error {
 	if err := a.allowed("servers"); err != nil {
 		return err
 	}
+	if o.Kind != serve.SCP {
+		if err := a.allowed("insecureProtocols"); err != nil {
+			return err
+		}
+	}
+	a.serverMu.Lock()
+	defer a.serverMu.Unlock()
+	if err := a.ctx.Err(); err != nil {
+		return err
+	}
 	a.mu.Lock()
 	busy := a.servers[o.Kind] != nil
 	a.mu.Unlock()
@@ -216,6 +226,9 @@ func deviceCommands(o serve.Options, set, name, host, file string) []DeviceComma
 
 // TFTPGet and TFTPPut copy a file from or to a device that runs a TFTP server.
 func (a *App) TFTPGet(host, remote, local string) error {
+	if err := a.allowed("insecureProtocols"); err != nil {
+		return err
+	}
 	c, err := tftpClient(host)
 	if err != nil {
 		return err
@@ -253,6 +266,9 @@ func (a *App) TFTPGet(host, remote, local string) error {
 }
 
 func (a *App) TFTPPut(host, local, remote string) error {
+	if err := a.allowed("insecureProtocols"); err != nil {
+		return err
+	}
 	c, err := tftpClient(host)
 	if err != nil {
 		return err

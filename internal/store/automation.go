@@ -51,11 +51,42 @@ func (s *Store) SaveConnection(c model.Connection) error {
 
 // DeleteConnection removes a connection with the sessions it has found.
 func (s *Store) DeleteConnection(id string) error {
+	var removed *model.Connection
+	index := 0
 	err := s.automation(func(a *Automation) error {
-		a.Connections = slices.DeleteFunc(a.Connections, func(c model.Connection) bool { return c.ID == id })
+		for i, c := range a.Connections {
+			if c.ID == id {
+				removed = &c
+				index = i
+				a.Connections = slices.Delete(a.Connections, i, i+1)
+				break
+			}
+		}
 		return nil
 	})
-	return errors.Join(err, s.foundFile(func(f *foundFile) error { delete(f.By, id); return nil }))
+	if err != nil {
+		return err
+	}
+	err = s.foundFile(func(f *foundFile) error {
+		for _, x := range f.By[id].Sessions {
+			delete(f.Changes, x.ID)
+		}
+		delete(f.By, id)
+		return nil
+	})
+	if err == nil || removed == nil {
+		return err
+	}
+	undo := s.automation(func(a *Automation) error {
+		for _, c := range a.Connections {
+			if c.ID == id {
+				return errors.New("could not restore the connection because another window changed it")
+			}
+		}
+		a.Connections = slices.Insert(a.Connections, min(index, len(a.Connections)), *removed)
+		return nil
+	})
+	return errors.Join(err, undo)
 }
 
 func (s *Store) SaveRequest(r model.Request) error {

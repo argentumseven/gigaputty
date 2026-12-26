@@ -29,18 +29,21 @@ func (s secrets) Get(key string) (string, bool) {
 			return v.(string), true
 		}
 	}
-	v, ok := s.Vault.Get(key)
-	if ok || s.a.noUnlock.Load() {
-		return v, ok
+	v, ok, err := s.Vault.Lookup(key)
+	if errors.Is(err, vault.ErrLocked) {
+		if s.a.noUnlock.Load() {
+			return "", false
+		}
+		if err = s.a.openVault(s.a.ctx, s.tab); err != nil {
+			s.a.noUnlock.Store(true)
+		} else {
+			v, ok, err = s.Vault.Lookup(key)
+		}
 	}
-	if st := s.Status(); st.Mode != vault.ModePassphrase || !st.Locked {
-		return v, ok
+	if err != nil && !errors.Is(err, transport.ErrCanceled) {
+		(&prompter{a: s.a, tab: s.tab}).note(fmt.Errorf("cannot read a saved credential: %w", err))
 	}
-	if s.a.openVault(s.a.ctx, s.tab) != nil {
-		s.a.noUnlock.Store(true) // once is enough until it is locked again
-		return "", false
-	}
-	return s.Vault.Get(key)
+	return v, ok
 }
 
 // keep stores a password. A vault that is locked, or that needs a passphrase

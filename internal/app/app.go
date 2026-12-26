@@ -69,6 +69,7 @@ type App struct {
 	triggers  []*trigger
 	sftps     map[*transport.SSHClient]*sftp.Client
 
+	serverMu    sync.Mutex // serializes start against other starts and shutdown
 	servers     map[string]*serve.Server
 	serverStart map[string]time.Time
 	serverLog   []serve.Event
@@ -125,6 +126,7 @@ func New(shell Shell, o Options) (*App, error) {
 func (a *App) Shutdown() {
 	a.stop()
 	a.forgetPlans()
+	a.serverMu.Lock()
 	a.mu.Lock()
 	tabs := make([]*Tab, 0, len(a.tabs))
 	for _, t := range a.tabs {
@@ -135,6 +137,7 @@ func (a *App) Shutdown() {
 		servers = append(servers, s)
 	}
 	a.mu.Unlock()
+	a.serverMu.Unlock()
 	for _, t := range tabs {
 		t.close()
 	}
@@ -299,12 +302,14 @@ func (a *App) start(ctx context.Context, tab, kind, name string, fn func(ctx con
 	ctx, cancel := context.WithCancel(ctx)
 	// Tie queued and running work to this attempt even if a tab ID is reused.
 	var detach func() bool
+	var life context.Context
 	if tab != "" {
 		if t, err := a.tab(tab); err == nil {
 			t.mu.Lock()
-			life := t.life
+			life = t.life
 			t.mu.Unlock()
 			if life != nil {
+				ctx = bindAttempt(ctx, t, life)
 				detach = context.AfterFunc(life, cancel)
 				if life.Err() != nil {
 					cancel()
@@ -325,7 +330,7 @@ func (a *App) start(ctx context.Context, tab, kind, name string, fn func(ctx con
 			defer detach()
 		}
 		err := ctx.Err()
-		if err == nil {
+		if err == nil || kind == "transfer" || kind == "run" {
 			err = fn(ctx, j)
 		}
 		a.mu.Lock()
@@ -333,6 +338,8 @@ func (a *App) start(ctx context.Context, tab, kind, name string, fn func(ctx con
 		switch {
 		case err == nil:
 			j.State = "done"
+		case life != nil && life.Err() != nil && kind == "config":
+			j.State, j.Error = "failed", "the connection ended, so nothing was saved"
 		case ctx.Err() != nil || errors.Is(err, transport.ErrCanceled):
 			j.State = "stopped"
 		default:
@@ -349,6 +356,10 @@ func (a *App) start(ctx context.Context, tab, kind, name string, fn func(ctx con
 // progress updates a transfer, at most ten times a second.
 func (a *App) progress(j *job, file string, done, size int64) {
 	a.mu.Lock()
+	if a.jobs[j.ID] != j {
+		a.mu.Unlock()
+		return
+	}
 	fresh := file != j.Name2
 	j.Name2, j.Done, j.Size = file, done, size
 	if !fresh && time.Since(j.last) < 100*time.Millisecond {
