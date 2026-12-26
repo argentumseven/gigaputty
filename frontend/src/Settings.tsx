@@ -11,13 +11,14 @@ import { openMenu } from './menu';
 import { PatternEditor } from './regex/PatternEditor';
 import { charsets } from './SessionDialog';
 import { attempt, saveSettings, set, toast, useApp } from './state';
+import { Exchange } from './Exchange';
 import { Storage } from './Storage';
 import { Btn, Field, Ic, Modal, Select, Switch, Table, Text, type Icon } from './ui';
 import { Passwords } from './Vault';
 
-type Page = 'terminal' | 'mouse' | 'connections' | 'keys' | 'logging' | 'storage' | 'vault' | 'logins' | 'sshkeys' | 'hosts' | 'authorities' | 'triggers' | 'snippets';
+type Page = 'terminal' | 'mouse' | 'connections' | 'keys' | 'logging' | 'storage' | 'exchange' | 'vault' | 'logins' | 'sshkeys' | 'hosts' | 'authorities' | 'triggers' | 'snippets';
 const pages: ([Page, string, Icon] | null)[] = [
-  ['terminal', 'Terminal', 'script'], ['mouse', 'Mouse and paste', 'copy'], ['connections', 'Connections', 'link'], ['keys', 'Shortcuts', 'edit'], ['logging', 'Logs', 'files'], ['storage', 'Storage', 'trash'], null,
+  ['terminal', 'Terminal', 'script'], ['mouse', 'Mouse and paste', 'copy'], ['connections', 'Connections', 'link'], ['keys', 'Shortcuts', 'edit'], ['logging', 'Logs', 'files'], ['storage', 'Storage', 'trash'], ['exchange', 'Encrypted sync', 'lock'], null,
   ['vault', 'Passwords', 'lock'], ['logins', 'Logins', 'unlock'], ['sshkeys', 'SSH keys', 'key'], ['hosts', 'Known hosts', 'server'], ['authorities', 'Certificates', 'shield'], null,
   ['triggers', 'Triggers', 'bell'], ['snippets', 'Snippets', 'snippet'],
 ];
@@ -117,6 +118,7 @@ export function SettingsDialog({ first }: { first: string }) {
             </Row>
             <LogFiles />
           </>}
+          {page === 'exchange' && <Exchange />}
           {page === 'storage' && <Storage show={setPage} />}
           {page === 'triggers' && <Triggers />}
           {page === 'snippets' && <Snippets />}

@@ -59,6 +59,7 @@ type App struct {
 	rules    *keywords.Library
 	hosts    *transport.HostStore
 
+	exchange  exchangeState
 	configMu  sync.Mutex // serializes related configuration and credential mutations
 	refreshMu sync.Mutex
 	mu        sync.Mutex
@@ -125,6 +126,7 @@ func New(shell Shell, o Options) (*App, error) {
 // Shutdown closes all connections.
 func (a *App) Shutdown() {
 	a.stop()
+	a.exchange.clear()
 	a.forgetPlans()
 	a.serverMu.Lock()
 	a.mu.Lock()

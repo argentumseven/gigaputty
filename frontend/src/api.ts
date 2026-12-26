@@ -74,6 +74,7 @@ export interface PatternMatch { line: number; start: number; end: number; groups
 export interface Plan { run: string; state: string; text: string; add: number; change: number; destroy: number; import: number; known: boolean; apply: boolean; discard: boolean; output: string; outputs: Output[] | null; }
 export interface Policy { source: string; off: string[] | null; problem?: string; }
 export interface PortForward { id: string; name?: string; kind: string; bindHost?: string; bindPort: number; destHost?: string; destPort?: number; manual?: boolean; }
+export interface Preview { id: string; items: string[] | null; conflicts: string[] | null; }
 export interface Problem { warning?: boolean; summary: string; detail?: string; where?: string; code?: string; }
 export interface Protection { passphrase: string; bound: boolean; }
 export interface Proxy { name: string; sessions: string[] | null; }
@@ -135,6 +136,7 @@ export const api = {
   AddX509Authority: (path: string) => call<number>('AddX509Authority', [path]),
   Algorithms: () => call<AlgorithmCatalog>('Algorithms', []),
   Answer: (id: string, answer: unknown) => call<void>('Answer', [id, answer]),
+  ApplyExchange: (id: string, undo: boolean) => call<void>('ApplyExchange', [id, undo]),
   ApplyPlan: (id: string, workspace: string, name: string, plan: string, typed: string) => call<string>('ApplyPlan', [id, workspace, name, plan, typed]),
   AskHistory: (tab: string, command: string, sure: boolean) => call<DeviceHistory | null>('AskHistory', [tab, command, sure]),
   Automation: () => call<AutomationView>('Automation', []),
@@ -215,6 +217,7 @@ export const api = {
   PlanConfig: (tab: string) => call<ConfigPlan>('PlanConfig', [tab]),
   PlanHistory: (tab: string) => call<HistoryPlan>('PlanHistory', [tab]),
   PlanLibraries: (folder: string) => call<LibraryPlan | null>('PlanLibraries', [folder]),
+  PreviewExchange: (path: string, pass: string, writing: boolean, commands: boolean) => call<Preview>('PreviewExchange', [path, pass, writing, commands]),
   PreviewMacro: (text: string, answers: Record<string, string>) => call<MacroPreview>('PreviewMacro', [text, answers]),
   PublicKey: (path: string) => call<string>('PublicKey', [path]),
   PurgeAllCommands: () => call<void>('PurgeAllCommands', []),

@@ -42,7 +42,6 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/argentumseven/gigaputty/internal/disk"
-	"github.com/argentumseven/gigaputty/internal/store"
 )
 
 // Modes.
@@ -461,7 +460,7 @@ type Protection struct {
 // CheckStore writes something into the credential store of the system, reads it
 // and deletes it again. It returns what went wrong.
 func (v *Vault) CheckStore() error {
-	id, value := "test-"+store.NewID(), store.NewID()
+	id, value := "test-"+rand.Text(), rand.Text()
 	if err := v.ring.Set(service, id, value); err != nil {
 		return fmt.Errorf("writing to it failed: %w", err)
 	}
@@ -558,7 +557,7 @@ func (v *Vault) swap(p Protection, weak bool, key []byte, entries func(f *file) 
 			after = file{Version: version, Mode: ModeKeyring}
 		}
 		if after.Bound || after.Mode == ModeKeyring {
-			after.ID = store.NewID()
+			after.ID = rand.Text()
 			secret := random()
 			defer clear(secret)
 			if err := v.ring.Set(service, "vault-"+after.ID, base64.StdEncoding.EncodeToString(secret)); err != nil {

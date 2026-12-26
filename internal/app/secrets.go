@@ -124,6 +124,7 @@ func (a *App) openVaultFor(ctx context.Context, tab, why string) error {
 // read from it or fetched with it. Open connections stay.
 func (a *App) lockVault() {
 	a.locks.Add(1)
+	a.exchange.clear()
 	a.vault.Lock()
 	a.noUnlock.Store(false)
 	a.links.got.Clear()

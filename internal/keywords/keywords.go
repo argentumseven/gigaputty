@@ -668,3 +668,11 @@ func (l *Library) Detect(version, output string) string {
 	}
 	return ""
 }
+
+// UserFile checks an imported set identifier using the same rules as Save.
+func (l *Library) UserFile(id string) (string, error) {
+	if !validID(id) || l.builtin[id] != nil || !filepath.IsLocal(id+".ini") {
+		return "", errors.New("invalid or reserved highlighting set identifier")
+	}
+	return filepath.Join(l.dir, id+".ini"), nil
+}

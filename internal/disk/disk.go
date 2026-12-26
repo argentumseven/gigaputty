@@ -3,7 +3,9 @@
 package disk
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -62,6 +64,10 @@ func Write(path string, data []byte) error {
 // Update rewrites a file while holding its lock. fn receives nil when the file
 // does not exist yet.
 func Update(path string, fn func(old []byte) ([]byte, error)) error {
+	return replace(path, false, fn)
+}
+
+func replace(path string, remove bool, fn func(old []byte) ([]byte, error)) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -78,6 +84,12 @@ func Update(path string, fn func(old []byte) ([]byte, error)) error {
 	if err != nil {
 		return err
 	}
+	if remove {
+		if old == nil {
+			return nil
+		}
+		return patient(func() error { return os.Remove(path) })
+	}
 	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
 	if err != nil {
 		return err
@@ -90,4 +102,15 @@ func Update(path string, fn func(old []byte) ([]byte, error)) error {
 		return err
 	}
 	return patient(func() error { return os.Rename(f.Name(), path) })
+}
+
+// ReplaceIf applies a reviewed change only if the file is still the one
+// reviewed. nil denotes a missing file, including on rollback.
+func ReplaceIf(path string, before, after []byte) error {
+	return replace(path, after == nil, func(old []byte) ([]byte, error) {
+		if (old == nil) != (before == nil) || !bytes.Equal(old, before) {
+			return nil, fmt.Errorf("%s changed since preview. Review changes again", filepath.Base(path))
+		}
+		return after, nil
+	})
 }

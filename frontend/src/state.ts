@@ -117,11 +117,20 @@ const subs = new Set<() => void>();
 
 export const get = () => state;
 export function set(p: Partial<AppState> | ((s: AppState) => Partial<AppState>)) {
+  update(p, true);
+}
+
+export async function refreshThemes() {
+  const window = (await api.UIState('window')) as { look?: Look } | null;
+  update({ look: { ...state.look, custom: window?.look?.custom ?? [] } }, false);
+}
+
+function update(p: Partial<AppState> | ((s: AppState) => Partial<AppState>), persist: boolean) {
   const next = typeof p === 'function' ? p(state) : p;
   const saves = next.look || next.panels || next.barOf;
   state = { ...state, ...next };
   subs.forEach((f) => f());
-  if (saves && state.ready) later('window', () => saveUI('window', { look: state.look, panels: state.panels }));
+  if (saves && state.ready && persist) later('window', () => saveUI('window', { look: state.look, panels: state.panels }));
 }
 export const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 export function useApp<T>(pick: (s: AppState) => T): T {
