@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/argentumseven/gigaputty/internal/disk"
 )
 
 // Look is a window theme in a file of its own. Colors are [dark, light], or a
@@ -37,7 +39,7 @@ func WriteLook(path string, l Look) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o644)
+	return disk.Write(path, append(b, '\n'))
 }
 
 // Looks reads theme files: the program's own, Windows Terminal schemes,

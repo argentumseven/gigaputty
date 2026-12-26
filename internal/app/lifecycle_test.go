@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/argentumseven/gigaputty/internal/model"
@@ -150,5 +151,22 @@ func TestRecoverOwnPlan(t *testing.T) {
 	a.recoverPlans()
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
 		t.Fatal("crash left plan behind")
+	}
+}
+
+func TestCSVNotesAreOptional(t *testing.T) {
+	a, _ := open(t)
+	if _, err := a.store.SaveSessions(model.Session{Host: "box", Notes: "private-notes"}); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "sessions.csv")
+	for _, notes := range []bool{false, true} {
+		if err := a.ExportCSV(p, nil, notes); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil || strings.Contains(string(b), "private-notes") != notes {
+			t.Fatal(err, "unexpected notes")
+		}
 	}
 }

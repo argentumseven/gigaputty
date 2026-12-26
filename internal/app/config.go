@@ -953,13 +953,26 @@ func (a *App) AddImport(r importer.Result, skip []string, folder string) error {
 
 // ExportSessions writes sessions, without passwords, as CSV.
 func (a *App) ExportSessions(path string, ids []string) error {
+	return a.ExportCSV(path, ids, false)
+}
+
+func (a *App) ExportCSV(path string, ids []string, notes bool) error {
 	tree, err := a.store.Sessions()
 	if err != nil {
 		return err
 	}
 	list := tree.Sessions
 	if len(ids) > 0 {
-		list = slices.DeleteFunc(list, func(s model.Session) bool { return !slices.Contains(ids, s.ID) })
+		selected := map[string]bool{}
+		for _, id := range ids {
+			selected[id] = true
+		}
+		list = slices.DeleteFunc(list, func(s model.Session) bool { return !selected[s.ID] })
+	}
+	if !notes {
+		for i := range list {
+			list[i].Notes = ""
+		}
 	}
 	var buf bytes.Buffer
 	if err := importer.Export(&buf, list); err != nil {

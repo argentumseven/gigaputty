@@ -159,9 +159,16 @@ export const commands: Command[] = [
   { id: 'criticality', name: 'Set the criticality of this device…', icon: 'gauge', group: 'Sessions', when: (t) => t?.session.id, run: (t) => askCriticality([t.session], t.session.name) },
   { id: 'import', name: 'Import sessions…', icon: 'folder', group: 'Sessions', run: () => set({ dialog: { kind: 'import' } }) },
   { id: 'export', name: 'Export all sessions as CSV…', group: 'Sessions', when: (_, s) => s.cfg.sessions?.length, run: async (_, s) => {
-    const p = await attempt(api.PickSave('Export sessions, without passwords', 'sessions.csv'));
+    const p = await attempt(api.PickSave('Export sessions without passwords or notes', 'sessions.csv'));
     if (p && (await attempt(api.ExportSessions(p, s.cfg.sessions!.map((x) => x.id)).then(() => true)))) toast(`Saved as ${p}`);
   } },
+  { id: 'export-notes', name: 'Export CSV with notes…', group: 'Sessions', when: (_, s) => s.cfg.sessions?.some((x) => x.notes), run: (_, s) => set({ popup: {
+    kind: 'confirm', title: 'Include notes in a plain-text CSV?', text: 'Check notes for credentials, customer information and other sensitive details first.', danger: true, ok: 'Include notes',
+    run: async () => {
+      const path = await attempt(api.PickSave('Export sessions with notes', 'sessions.csv'));
+      if (path && await attempt(api.ExportCSV(path, s.cfg.sessions!.map((x) => x.id), true).then(() => true))) toast('CSV saved');
+    },
+  } }) },
   { id: 'copy', name: 'Copy', icon: 'copy', group: 'Terminal', keys: 'Alt+C', also: ['Ctrl+Shift+C', 'Ctrl+Insert'], when: (t) => t && termOf(t.id)?.term.hasSelection(), run: (t) => termOf(t.id)?.copy() },
   { id: 'select-all', name: 'Select everything', group: 'Terminal', when: (t) => t, run: (t) => termOf(t.id)?.term.selectAll() },
   { id: 'copy-all', name: 'Copy all of the output', icon: 'copy', group: 'Terminal', when: (t) => t, run: (t) => { const x = termOf(t.id)?.everything(); if (x) void copy(x).then(() => toast('All of the output is in the clipboard')); } },

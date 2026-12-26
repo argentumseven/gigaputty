@@ -601,10 +601,10 @@ func (l *Library) Export(id, path, format string) error {
 	c := l.load().apply(s)
 	l.mu.Unlock()
 	if format != "list" {
-		return os.WriteFile(path, Format(&c), 0o644)
+		return disk.Write(path, Format(&c))
 	}
 	c.Rules = l.Resolve([]Ref{{id, MaxLevel}})
-	return os.WriteFile(path, formatList(&c, l.Palette()), 0o644)
+	return disk.Write(path, formatList(&c, l.Palette()))
 }
 
 // Detect picks the best matching set for a server version string and the first

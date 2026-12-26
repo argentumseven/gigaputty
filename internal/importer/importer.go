@@ -380,8 +380,47 @@ func CSV(data []byte) (Result, error) {
 			continue
 		}
 		s.Protocol = proto
-		if p, err := strconv.Atoi(get("port")); err == nil && p != model.DefaultPort(proto) {
-			s.Port = p
+		if port := get("port"); port != "" {
+			p, err := strconv.Atoi(port)
+			if err != nil || p < 1 || p > 65535 {
+				r.warn("line %d: invalid port, skipped", n)
+				continue
+			}
+			if p != model.DefaultPort(proto) {
+				s.Port = p
+			}
+		}
+		if raw := get("production"); raw != "" {
+			switch strings.ToLower(raw) {
+			case "1", "true", "yes":
+				s.Production = true
+			case "0", "false", "no":
+			default:
+				r.warn("line %d: unknown production classification, skipped", n)
+				continue
+			}
+		}
+		if proto == model.ProtoSerial {
+			s.Serial.Device, s.Host = s.Host, ""
+			s.Serial.Flow, s.Serial.Parity, s.Serial.StopBits = get("flow"), get("parity"), get("stopbits")
+			s.Serial.NoDTR = get("dtr") == "off"
+			s.Serial.NoRTS = get("rts") == "off"
+			if raw := get("baud"); raw != "" {
+				speed, err := strconv.Atoi(raw)
+				if err != nil || speed <= 0 {
+					r.warn("line %d: invalid baud rate, skipped", n)
+					continue
+				}
+				s.Serial.Baud = speed
+			}
+			if raw := get("databits"); raw != "" {
+				bits, err := strconv.Atoi(raw)
+				if err != nil || bits < 5 || bits > 8 {
+					r.warn("line %d: invalid data bits, skipped", n)
+					continue
+				}
+				s.Serial.DataBits = bits
+			}
 		}
 		for _, tag := range strings.FieldsFunc(get("tags"), func(c rune) bool { return c == ' ' || c == ';' || c == '|' || c == ',' }) {
 			s.Tags = append(s.Tags, tag)
@@ -420,6 +459,8 @@ func protocol(p string) (string, bool) {
 		return model.ProtoRaw, true
 	case "serial":
 		return model.ProtoSerial, true
+	case "ftp", "ftps", "sftp":
+		return strings.ToLower(strings.TrimSpace(p)), true
 	case "local", "local shell":
 		return model.ProtoLocal, true
 	}
@@ -429,7 +470,7 @@ func protocol(p string) (string, bool) {
 // Export writes sessions as CSV.
 func Export(w io.Writer, sessions []model.Session) error {
 	c := csv.NewWriter(w)
-	c.Write([]string{"name", "host", "port", "protocol", "username", "folder", "tags", "notes", "criticality"})
+	c.Write([]string{"name", "host", "port", "protocol", "username", "folder", "tags", "notes", "criticality", "production", "baud", "databits", "parity", "stopbits", "flow", "dtr", "rts"})
 	for _, s := range sessions {
 		host, port := s.Host, ""
 		if s.Port != 0 {
@@ -442,7 +483,26 @@ func Export(w io.Writer, sessions []model.Session) error {
 		if s.Criticality != 0 {
 			level = strconv.Itoa(s.Criticality)
 		}
-		c.Write([]string{s.Name, host, port, s.Protocol, s.Username, s.Folder, strings.Join(s.Tags, " "), s.Notes, level})
+		row := []string{s.Name, host, port, s.Protocol, s.Username, s.Folder, strings.Join(s.Tags, " "), s.Notes, level, strconv.FormatBool(s.Production)}
+		var extra [7]string
+		if s.Protocol == model.ProtoSerial {
+			if s.Serial.Baud != 0 {
+				extra[0] = strconv.Itoa(s.Serial.Baud)
+			}
+			if s.Serial.DataBits != 0 {
+				extra[1] = strconv.Itoa(s.Serial.DataBits)
+			}
+			extra[2], extra[3], extra[4] = s.Serial.Parity, s.Serial.StopBits, s.Serial.Flow
+			if s.Serial.NoDTR {
+				extra[5] = "off"
+			}
+			if s.Serial.NoRTS {
+				extra[6] = "off"
+			}
+		}
+		if err := c.Write(append(row, extra[:]...)); err != nil {
+			return err
+		}
 	}
 	c.Flush()
 	return c.Error()

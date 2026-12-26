@@ -413,3 +413,19 @@ func FuzzMigration(f *testing.F) {
 		hostPort(string(b))
 	})
 }
+
+func TestCSVProductionSerialAndFileSessions(t *testing.T) {
+	in := []model.Session{{Name: "Console", Protocol: "serial", Production: true, Serial: model.SerialOptions{Device: "COM8", Baud: 115200, Flow: "rtscts", Parity: "even", DataBits: 7, StopBits: "2", NoDTR: true}}, {Name: "Files", Protocol: "sftp", Host: "box", Production: true}}
+	var buf bytes.Buffer
+	if err := Export(&buf, in); err != nil {
+		t.Fatal(err)
+	}
+	got, err := CSV(buf.Bytes())
+	if err != nil || !reflect.DeepEqual(got.Sessions, in) {
+		t.Fatal(err, got, buf.String())
+	}
+	invalid, err := CSV([]byte("host,port,production\na,22,unknown\nb,70000,true\n"))
+	if err != nil || len(invalid.Sessions) > 0 || len(invalid.Warnings) != 2 {
+		t.Fatal(err, invalid)
+	}
+}

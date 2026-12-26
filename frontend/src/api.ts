@@ -175,6 +175,7 @@ export const api = {
   EarlierCommands: (tab: string) => call<EarlierCommands>('EarlierCommands', [tab]),
   EditSessions: (ids: string[], p: SessionPatch) => call<void>('EditSessions', [ids, p]),
   Explore: (id: string, fills: Fill[], fresh: boolean) => call<Explored>('Explore', [id, fills, fresh]),
+  ExportCSV: (path: string, ids: string[], notes: boolean) => call<void>('ExportCSV', [path, ids, notes]),
   ExportRuleSet: (id: string, path: string, format: string) => call<void>('ExportRuleSet', [id, path, format]),
   ExportSessions: (path: string, ids: string[]) => call<void>('ExportSessions', [path, ids]),
   Fonts: () => call<string[]>('Fonts', []),
