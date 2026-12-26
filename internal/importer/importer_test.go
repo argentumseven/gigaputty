@@ -398,3 +398,18 @@ func TestFolders(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+// Exercise the importer's text decoders and parsers without reading user files.
+func FuzzMigration(f *testing.F) {
+	f.Add([]byte("name,host,port\nr1,[::1],22"))
+	f.Add([]byte("ProxyJump \"user@bastion:2222\""))
+	f.Add([]byte{0xff, 0xfe, 0x41})
+	f.Fuzz(func(t *testing.T, b []byte) {
+		if len(b) > 65536 {
+			t.Skip()
+		}
+		CSV(b)
+		words(text(b))
+		hostPort(string(b))
+	})
+}

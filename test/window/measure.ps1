@@ -27,26 +27,21 @@ function Get-Family($p) {
 }
 function Get-Processor($ids) { (Get-Process -Id $ids -ErrorAction SilentlyContinue | Measure-Object CPU -Sum).Sum }
 
-Clear-DnsClientCache
-$before = @{}
-Get-DnsClientCache -ErrorAction SilentlyContinue | ForEach-Object { $before[$_.Entry] = 1 }
 $p = Start-Window
 "first start: window after $started ms"
 $seen = @{}
-$names = @{}
+$udp = @{}
 $end = (Get-Date).AddSeconds($Seconds)
 $ids = Get-Family $p
 $next = Get-Date
 while ((Get-Date) -lt $end) {
   if ((Get-Date) -gt $next) { $ids = Get-Family $p; $next = (Get-Date).AddSeconds(2) }
   Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess -and $_.State -ne 'Listen' -and $_.RemoteAddress -notmatch '^(127\.|::1$|0\.0\.0\.0|::$)' } | ForEach-Object { $seen["$($_.RemoteAddress):$($_.RemotePort)"] = 1 }
-  Get-DnsClientCache -ErrorAction SilentlyContinue | Where-Object { -not $before[$_.Entry] } | ForEach-Object { $names["$($_.Entry) $($_.Data)"] = 1 }
+  Get-NetUDPEndpoint -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.OwningProcess } | ForEach-Object { $udp["$($_.OwningProcess):$($_.LocalPort)"] = 1 }
   Start-Sleep -Milliseconds 150
 }
 "connections of the program and its web view: $($seen.Count)"
-$seen.Keys | Sort-Object | ForEach-Object { "  $_" }
-"names looked up on this computer meanwhile, by anything: $($names.Count)"
-$names.Keys | Sort-Object | ForEach-Object { "  $_" }
+"UDP bindings of the program and its web view (bindings alone do not establish outbound activity): $($udp.Count)"
 
 $ids = Get-Family $p
 $a = Get-Processor $ids; Start-Sleep 20; $b = Get-Processor $ids

@@ -15,14 +15,23 @@ jobs:
         with: { go-version-file: go.mod }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
-      - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev lrzsz libfido2-1
-      - run: npm ci --no-audit --no-fund && npm run build && npx vitest run
+      - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev lrzsz libfido2-1 strace
+      - run: npm ci --no-audit --no-fund && npm ls --all && npm run build -- --emptyOutDir false && npx vitest run
         working-directory: frontend
       - name: The generated interface is current
         run: go run ./internal/gen && git diff --exit-code frontend/src/api.ts
       - run: test -z "$(gofmt -l assets.go cmd internal)"
+      - run: go mod verify
       - run: go vet -tags webkit2_41 ./...
       - run: go test -tags webkit2_41 ./...
+        env: { GP_FIDO: 1 }
+      - name: Exercise the browser, PTY and offline defaults
+        run: |
+          npm ci --prefix test/window --ignore-scripts --no-audit --no-fund
+          go build -o "$RUNNER_TEMP/devserver" ./cmd/devserver
+          node test/window/linux.mjs "$RUNNER_TEMP/devserver"
+      - run: go test -run '^$' -fuzz '^FuzzMigration$' -fuzztime 15s ./internal/importer
+      - run: go test -race -timeout 20m -tags webkit2_41 ./...
         env: { GP_FIDO: 1 }
   # Locked memory and the credential store differ on Windows.
   vault:
@@ -59,7 +68,7 @@ jobs:
       - run: go test ./internal/...
         env: { GP_FIDO: 1 }
   program:
-    needs: test
+    needs: [test, vault, shells, windows]
     strategy:
       fail-fast: false
       matrix:
@@ -91,9 +100,19 @@ jobs:
       - if: matrix.os == 'windows' && matrix.arch == 'amd64'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: only-for-the-test, path: dist/gigaputty-0.0.1-windows-amd64/GigaPuTTY.exe, if-no-files-found: error }
+  # Require this aggregate check for the complete build, including the native UI.
+  validation:
+    if: always()
+    needs: [test, vault, shells, windows, program, mac, window]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every platform and window check
+        env:
+          RESULTS: ${{ join(needs.*.result, ',') }}
+        run: test "$RESULTS" = "success,success,success,success,success,success,success"
   # Apart, because its runners are scarce and the test of the window waits.
   mac:
-    needs: test
+    needs: [test, vault, shells, windows]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
