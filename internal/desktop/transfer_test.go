@@ -25,6 +25,7 @@ type switchConfig struct {
 	prompts       bool // after every line, as a device does
 	singleChannel bool
 	noSFTP        bool
+	reply         string // response between command echo and the next prompt
 }
 
 func simulatedSwitch(t *testing.T, config switchConfig) (model.Session, *atomic.Int32) {
@@ -83,7 +84,7 @@ func simulatedSwitch(t *testing.T, config switchConfig) (model.Session, *atomic.
 									return
 								}
 								if b[0] == '\r' {
-									io.WriteString(channel, "\r\nlab-switch# ")
+									io.WriteString(channel, "\r\n"+config.reply+"lab-switch# ")
 								} else {
 									channel.Write(b)
 								}
