@@ -110,6 +110,9 @@ func pack(goos, arch, ver string) error {
 	if err := os.WriteFile(filepath.Join(out, "README.md"), offline(readme), 0o644); err != nil {
 		return err
 	}
+	if err := copyFile("LICENSE", filepath.Join(out, "LICENSE")); err != nil {
+		return err
+	}
 	extra := map[string]string{}
 	if goos == "linux" {
 		extra["build/icon.png"], extra["build/gigaputty.desktop"] = "gigaputty.png", "gigaputty.desktop"

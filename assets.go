@@ -1,10 +1,9 @@
-// Package gigaputty provides reference assets solely for cmd/devserver.
-// The desktop executable does not import this package.
+// Package gigaputty provides the project's license for offline use.
 package gigaputty
 
-import "embed"
+import _ "embed"
 
-// Assets holds frontend/dist.
+// License is the complete license distributed with GigaPuTTY.
 //
-//go:embed all:frontend/dist
-var Assets embed.FS
+//go:embed LICENSE
+var License string

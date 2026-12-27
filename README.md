@@ -22,6 +22,7 @@ developers, and not endorsed by them.
 
 [Latest release and change notes](https://github.com/argentumseven/gigaputty/releases/latest) ·
 [SHA-256 checksums](https://github.com/argentumseven/gigaputty/releases/latest/download/SHA256SUMS.txt) ·
+[Apache 2.0 license](LICENSE) ·
 [Windows component licenses](https://github.com/argentumseven/gigaputty/releases/latest/download/LICENSES.txt)
 
 To hear about new versions, choose **Watch → Custom → Releases** on this repository.
@@ -313,6 +314,19 @@ the filename as needed. Windows and macOS may warn on first launch because
 the builds have no verified publisher certificate. Archives include
 `sbom.cdx.json` and `LICENSES.txt`. Linux packages install these files in
 `/usr/share/doc/gigaputty`.
+
+## License
+
+GigaPuTTY's original code is licensed under the [Apache License, Version 2.0](LICENSE).
+You may use, modify and redistribute it commercially under those terms.
+The license includes an express patent grant from contributors.
+When redistributing GigaPuTTY, include the license, keep applicable notices
+and identify files you changed.
+
+Builds after v0.1.5 include the full text offline in **Settings → License**
+and in `LICENSE` alongside the packaged README. Third-party code, fonts
+and libraries keep their own licenses. See `LICENSES.txt` in the distribution
+and the notices alongside those components in the source tree.
 
 ## Where things are kept
 

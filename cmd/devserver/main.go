@@ -26,7 +26,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	gigaputty "github.com/argentumseven/gigaputty"
+	"github.com/argentumseven/gigaputty/frontend"
 	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/rpc"
 	"github.com/argentumseven/gigaputty/internal/store"
@@ -117,7 +117,7 @@ func main() {
 	if !l.Addr().(*net.TCPAddr).IP.IsLoopback() {
 		log.Fatal("the development server only listens on this computer")
 	}
-	files, err := fs.Sub(gigaputty.Assets, "frontend/dist")
+	files, err := fs.Sub(frontend.Assets, "dist")
 	if err != nil {
 		log.Fatal(err)
 	}

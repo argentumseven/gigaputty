@@ -71,7 +71,7 @@ dependencies. They use temporary profiles.
 ```sh
 go run ./internal/gen
 git diff --exit-code -- frontend/src/api.ts
-test -z "$(gofmt -l assets.go cmd internal)"
+test -z "$(gofmt -l assets.go frontend/assets.go cmd internal)"
 go mod verify
 sh test/upstream.sh
 go vet -tags novulkan ./...

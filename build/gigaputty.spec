@@ -7,7 +7,7 @@ Name: gigaputty
 Version: %{app_version}
 Release: 1
 Summary: Native terminal and file transfer client
-License: LicenseRef-GigaPuTTY
+License: Apache-2.0
 URL: https://github.com/argentumseven/gigaputty
 ExclusiveArch: x86_64
 # Private libraries must not satisfy dependencies of other packages.
@@ -29,4 +29,9 @@ cp -a "%{_topdir}/payload/." "%{buildroot}/"
 /usr/lib/gigaputty
 /usr/share/applications/gigaputty.desktop
 /usr/share/pixmaps/gigaputty.png
-/usr/share/doc/gigaputty
+%dir /usr/share/doc/gigaputty
+%license /usr/share/doc/gigaputty/LICENSE
+%license /usr/share/doc/gigaputty/LICENSES.txt
+%license /usr/share/doc/gigaputty/copyright
+%doc /usr/share/doc/gigaputty/README.md
+/usr/share/doc/gigaputty/sbom.cdx.json

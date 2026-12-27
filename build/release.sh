@@ -11,9 +11,10 @@ for target in windows-amd64.zip windows-arm64.zip darwin-arm64.zip \
     cp "artifacts/$prefix-$target" "release/gigaputty-$target"
 done
 cd release
-for file in GigaPuTTY.exe LICENSES.txt; do
+for file in GigaPuTTY.exe LICENSE LICENSES.txt; do
     unzip -p gigaputty-windows-amd64.zip "$prefix-windows-amd64/$file" > "$file"
     test -s "$file"
 done
-sha256sum GigaPuTTY.exe LICENSES.txt gigaputty-* > SHA256SUMS.txt
+cmp ../LICENSE LICENSE
+sha256sum GigaPuTTY.exe LICENSE LICENSES.txt gigaputty-* > SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt

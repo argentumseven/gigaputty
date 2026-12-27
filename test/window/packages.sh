@@ -15,6 +15,7 @@ unset GIGAPUTTY_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME
 version=$(dpkg-deb -f "$1" Version)
 test "$(dpkg-deb -f "$1" Architecture)" = amd64
 test "$(rpm -qp --dbpath "$tmp/db" --qf '%{VERSION}-%{RELEASE}.%{ARCH}' "$2")" = "$version.x86_64"
+test "$(rpm -qp --dbpath "$tmp/db" --qf '%{LICENSE}' "$2")" = Apache-2.0
 rpmkeys --dbpath "$tmp/db" --checksig --nosignature "$2"
 dpkg-deb -x "$1" "$tmp/deb"
 rpm2cpio "$2" | (cd "$tmp/rpm" && cpio -id --quiet --no-absolute-filenames)
@@ -26,6 +27,8 @@ for type in deb rpm; do
     desktop-file-validate "$usr/share/applications/gigaputty.desktop"
     cmp "$tmp/portable/gigaputty.png" "$usr/share/pixmaps/gigaputty.png"
     cmp "$tmp/portable/gigaputty" "$usr/lib/gigaputty/gigaputty"
+    cmp LICENSE "$usr/share/doc/gigaputty/LICENSE"
+    cmp "$tmp/portable/LICENSES.txt" "$usr/share/doc/gigaputty/LICENSES.txt"
     diff -r "$tmp/portable/lib" "$usr/lib/gigaputty/lib"
     test "$(env -u LD_LIBRARY_PATH "$usr/bin/gigaputty" -version)" = "${version%-1}"
     if [[ $type == rpm ]]; then export XDG_CONFIG_HOME="$tmp/custom settings"; fi

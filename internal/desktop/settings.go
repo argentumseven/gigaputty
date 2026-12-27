@@ -11,6 +11,7 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 
+	"github.com/argentumseven/gigaputty"
 	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/transport"
@@ -133,6 +134,7 @@ func (u *UI) settings(name string) {
 	add("Automatic", "Triggers", (&triggersPage{}).draw, true)
 	add("Automatic", "Snippets", (&snippetsPage{}).draw, true)
 	add("Help", "Quick guide", pageGuide, true)
+	add("Help", "License", pageLicense, true)
 	d.closed = func() { u.catching = ""; u.saveSettings(); go u.a.StopSecurityKey() }
 	u.turnTo(d, first(name, "Terminal"))
 }
@@ -948,6 +950,11 @@ func (p *authorityPage) draw(f *form) {
 		f.link("Do not use them anymore", func() { use("") })
 	}
 	f.toggled("Trust a certificate only when a current list covers it and the authorities above it", v.NeedList, func(on bool) { put(func(a *model.AuthorityOptions) { a.NeedList = on }) })
+}
+
+func pageLicense(f *form) {
+	f.head("GigaPuTTY "+f.UI.state.Version, "GigaPuTTY's original code is licensed under the Apache License, Version 2.0. See LICENSES.txt in the distribution for third-party software and font licenses.")
+	f.view("", strings.Trim(gigaputty.License, "\n"), f.rest(180))
 }
 
 func pageGuide(f *form) {

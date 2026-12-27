@@ -22,7 +22,7 @@ jobs:
         working-directory: frontend
       - name: The generated interface is current
         run: go run ./internal/gen && git diff --exit-code frontend/src/api.ts
-      - run: test -z "$(gofmt -l assets.go cmd internal)"
+      - run: test -z "$(gofmt -l assets.go frontend/assets.go cmd internal)"
       - run: go mod verify
       - run: sh test/upstream.sh --updates
       - run: go vet -tags novulkan ./...

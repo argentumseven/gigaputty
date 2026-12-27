@@ -126,6 +126,16 @@ func bill(path, exe, ver string, list []part) error {
 		Hashes   []hash `json:"hashes,omitempty"`
 		Licenses []any  `json:"licenses,omitempty"`
 	}
+	license := func(id string) []any {
+		if id == "" {
+			return nil
+		}
+		key := "id"
+		if strings.HasPrefix(id, "UFL") {
+			key = "name"
+		}
+		return []any{map[string]any{"license": map[string]string{key: id}}}
+	}
 	sum, err := sha(exe)
 	if err != nil {
 		return err
@@ -137,18 +147,15 @@ func bill(path, exe, ver string, list []part) error {
 			name = "stdlib"
 		}
 		url := "pkg:" + p.kind + "/" + strings.Replace(name, "@", "%40", 1) + "@" + strings.ReplaceAll(p.version, ":", "%3A")
-		c := component{Type: "library", Ref: url, Name: name, Version: p.version, PURL: url}
-		if p.license != "" {
-			c.Licenses = []any{map[string]any{"license": map[string]string{"id": p.license}}}
-			if strings.HasPrefix(p.license, "UFL") {
-				c.Licenses = []any{map[string]any{"license": map[string]string{"name": p.license}}}
-			}
-		}
+		c := component{Type: "library", Ref: url, Name: name, Version: p.version, PURL: url, Licenses: license(p.license)}
 		items = append(items, c)
 	}
 	b, err := json.MarshalIndent(map[string]any{
 		"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
-		"metadata":   map[string]any{"component": component{Type: "application", Name: "GigaPuTTY", Version: ver, Hashes: []hash{{"SHA-256", sum}}}},
+		"metadata": map[string]any{"component": component{
+			Type: "application", Name: "GigaPuTTY", Version: ver,
+			Hashes: []hash{{"SHA-256", sum}}, Licenses: license("Apache-2.0"),
+		}},
 		"components": items,
 	}, "", "  ")
 	if err != nil {
