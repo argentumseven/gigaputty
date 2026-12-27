@@ -149,9 +149,10 @@ jobs:
                   print(f"::error title=Validation blocked by {name}::The {name} job reported {result}. Open that job for details.")
                   passed = False
           sys.exit(0 if passed else 1)
-  # Queue once for a Mac. Keep the other platforms independent of Mac availability.
+  # Keep branch builds independent of Apple silicon runner capacity.
+  # Release tags always test and build on native Apple silicon.
   mac:
-    runs-on: macos-latest
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-latest' || 'macos-26-intel' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -161,7 +162,12 @@ jobs:
       - name: Load the security key library on macOS
         run: brew install libfido2 && go test -v -run Library ./internal/fido
         env: { GP_FIDO: 1 }
-      - run: go run ./internal/pack -os darwin -arch arm64 -version "$BUILD_VERSION"
+      - name: Build and verify the Apple silicon app
+        run: |
+          go run ./internal/pack -os darwin -arch arm64 -version "$BUILD_VERSION"
+          app="dist/gigaputty-${BUILD_VERSION#v}-darwin-arm64/GigaPuTTY.app"
+          lipo "$app/Contents/MacOS/gigaputty" -verify_arch arm64
+          codesign --verify --deep --strict "$app"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gigaputty-darwin-arm64
