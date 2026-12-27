@@ -244,6 +244,8 @@ func TestSaveConfig(t *testing.T) {
 	a.Input(id, "low\r")
 	time.Sleep(200 * time.Millisecond)
 	fails("the connection ended")
+	// The interrupted save can finish before the tab reports the disconnect.
+	w.wait("the SSH session to close", func() bool { return w.tabs[id].State == "closed" })
 	fails("not connected")
 }
 
