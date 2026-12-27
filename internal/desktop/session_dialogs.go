@@ -257,11 +257,17 @@ func (f *form) strongLine(s string) {
 type wayOf struct{ id, name, about string }
 
 func (u *UI) waysOf(t *tab) (out []wayOf) {
+	if u.security.Strict() && len(t.info.Info.Weak) > 0 {
+		return nil
+	}
 	limited := t.files != nil && errors.Is(t.files.there.trouble, app.ErrFileChannelLimit)
 	if t.info.Session.Protocol == model.ProtoSCP {
 		out = append(out, wayOf{"scp", "SCP", "Copy one file by its full path on the device."})
 	} else if t.info.Session.Protocol == model.ProtoSSH && !limited {
 		out = append(out, wayOf{"scp", "SCP", "Use this SSH session to copy a file by path. The device must support SCP."})
+	}
+	if u.security.Strict() {
+		return out
 	}
 	if !u.isOff("insecureProtocols") {
 		out = append(out, wayOf{"tftp", "TFTP", "Enter the remote TFTP server address. TFTP has no authentication or encryption."})

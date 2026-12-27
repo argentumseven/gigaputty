@@ -518,6 +518,9 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 	if t.hasSecurity() && edge-x >= 40 {
 		i := t.info.Info
 		title := securityTitle(i)
+		if c.security.Strict() && len(i.Weak) != 0 {
+			title = "Maintenance · weak SSH"
+		}
 		label := title
 		tip := title
 		if i.KeyExchange != "" {

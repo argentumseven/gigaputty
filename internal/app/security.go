@@ -33,6 +33,13 @@ const (
 
 func (s Security) Strict() bool { return s.Mode == StrictSecurity }
 
+func (s Security) keyPassphrase(passphrase string) error {
+	if s.Strict() && !vault.StrongEnough(passphrase) {
+		return errors.New("STIG hardening requires a key passphrase of at least 15 characters with uppercase, lowercase, a number and a symbol")
+	}
+	return nil
+}
+
 func (s Security) normalized(profile *vault.Profile) (Security, error) {
 	switch s.Mode {
 	case DefaultSecurity:

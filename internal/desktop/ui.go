@@ -1073,6 +1073,10 @@ func (u *UI) Clipboard() (string, error) {
 }
 
 func (u *UI) OpenURL(url string) {
+	if u.security.Strict() {
+		u.toast("STIG hardening blocks opening external links.")
+		return
+	}
 	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
 		return
 	}

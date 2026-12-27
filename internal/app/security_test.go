@@ -6,11 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/policy"
+	"github.com/argentumseven/gigaputty/internal/serve"
 	"github.com/argentumseven/gigaputty/internal/transport"
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
@@ -121,6 +123,104 @@ func TestSecurityPresets(t *testing.T) {
 	after, err := os.ReadFile(filepath.Join(dir, "vault.json"))
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("changed hidden vault")
+	}
+}
+
+func TestStrictTransfersAndMaintenance(t *testing.T) {
+	dir := t.TempDir()
+	p, err := vault.OpenProfile(dir, securePass, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Close)
+	setup := securityApp(t, dir, p, policy.Policy{})
+	ssh := model.Session{Protocol: model.ProtoSSH, Host: "device.test"}
+	if _, err := MaintenanceSSH(setup, ssh); err == nil {
+		t.Fatal("the maintenance action must be scoped to the hardening preset")
+	}
+	if err := SaveSecurity(setup, Security{Mode: StrictSecurity}); err != nil {
+		t.Fatal(err)
+	}
+	setup.Shutdown()
+	a := securityApp(t, dir, p, policy.Policy{})
+	blocked := func(err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "stig") {
+			t.Fatalf("expected refusal by STIG before doing work, got %v", err)
+		}
+	}
+	for _, proto := range []string{"local", "telnet", "telnets", "rlogin", "raw", "ssh1", "ftp", "ftps", "tftp"} {
+		_, err := a.NewTab("", &model.Session{Protocol: proto})
+		blocked(err)
+	}
+	for _, proto := range []string{"ssh", "scp", "sftp", "serial"} {
+		if err := a.mayConnect(&model.Session{Protocol: proto}); err != nil {
+			t.Errorf("blocked %s: %v", proto, err)
+		}
+	}
+	proxy, jump := ssh, ssh
+	proxy.Proxy.Kind = "socks5"
+	jump.SSH.Jump = []string{"hop"}
+	blocked(a.mayConnect(&proxy))
+	blocked(a.mayConnect(&jump))
+	path := filepath.Join(dir, "off")
+	blocked(a.TFTPGet("127.0.0.1", "download", path))
+	blocked(a.TFTPPut("127.0.0.1", path, "upload"))
+	for _, kind := range []string{serve.TFTP, serve.FTP, serve.Syslog, serve.SCP, serve.HTTPS, serve.HTTP} {
+		blocked(a.StartServer(serve.Options{Kind: kind}))
+	}
+	for _, proto := range []string{"xmodem", "ymodem", "zmodem"} {
+		blocked(a.SendFiles("", proto, []string{path}))
+		blocked(a.ReceiveFiles("", proto, path))
+	}
+	blocked(a.SaveText(path, "test"))
+	blocked(a.ExportCSV(path, nil, true))
+	blocked(a.InstallKey("", path))
+	_, err = a.GenerateKey(path, "ed25519", "", "")
+	blocked(err)
+	_, err = a.PreviewExchange(path, "", true, true)
+	blocked(err)
+	blocked(a.ApplyExchange("", false))
+	_, err = a.AskHistory("", "show history", true)
+	blocked(err)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("wrote a blocked file")
+	}
+	for _, s := range []model.Session{proxy, jump, {Protocol: "sftp", Host: "device.test"}, {Protocol: "ssh1", Host: "device.test"}} {
+		if _, err := MaintenanceSSH(a, s); err == nil {
+			t.Fatal("maintenance allowed an indirect or non-terminal connection")
+		}
+	}
+	ssh.ID, ssh.SSH.Algorithms, ssh.SSH.Allow = "device", "legacy", []string{"saved"}
+	info, err := MaintenanceSSH(a, ssh)
+	if err != nil || !info.Temporary || !info.Private || info.Session.ID != "" {
+		t.Fatal("maintenance was not a private one-off", err)
+	}
+	tab, err := a.tab(info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked(tab.transfer(a.ctx, "ZMODEM", nil, nil))
+	o := tab.options(a.ctx)
+	if o.Session.SSH.Algorithms != "modern" || len(o.Session.SSH.Allow) != 0 || !o.Session.SSH.NoAgent || !o.StrongOnly || o.Maintenance {
+		t.Fatal("ordinary tab options must remain hardened")
+	}
+	tab.mu.Lock()
+	tab.connInfo.Weak = []string{"obsolete"}
+	tab.mu.Unlock()
+	blockedFile := func(err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "terminal only") {
+			t.Fatal(err)
+		}
+	}
+	_, err = a.ListRemote(info.ID, "/")
+	blockedFile(err)
+	blockedFile(a.ScpUpload(info.ID, path, "image"))
+	a.Shutdown()
+	locked := securityApp(t, dir, p, policy.Policy{Off: []string{"oldEncryption"}})
+	if _, err := MaintenanceSSH(locked, ssh); err == nil || !strings.Contains(err.Error(), "administrator") {
+		t.Fatal("did not enforce administrator policy", err)
 	}
 }
 

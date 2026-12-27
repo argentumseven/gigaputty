@@ -125,14 +125,14 @@ func (u *UI) settings(name string) {
 	add("", "Logs", (&logsPage{}).draw, true)
 	add("", "Profile security", u.profileSettings, true)
 	add("", "Storage", (&storagePage{}).draw, true)
-	add("", "Encrypted sync", (&syncPage{}).draw, true)
+	add("", "Encrypted sync", (&syncPage{}).draw, !u.security.Strict())
 	add("Access", "Passwords", (&vaultPage{}).draw, true)
 	add("Access", "Logins", (&loginsPage{}).draw, true)
 	add("Access", "SSH keys", (&sshKeysPage{}).draw, true)
 	add("Access", "Known hosts", hosts.draw, true)
 	add("Access", "Certificates", auth.draw, true)
-	add("Automatic", "Triggers", (&triggersPage{}).draw, true)
-	add("Automatic", "Snippets", (&snippetsPage{}).draw, true)
+	add("Automatic", "Triggers", (&triggersPage{}).draw, !u.security.Strict())
+	add("Automatic", "Snippets", (&snippetsPage{}).draw, !u.security.Strict())
 	add("Help", "Quick guide", pageGuide, true)
 	add("Help", "License", pageLicense, true)
 	d.closed = func() { u.catching = ""; u.saveSettings(); go u.a.StopSecurityKey() }
@@ -327,6 +327,10 @@ var ciphers = options("modern", "Modern: strong algorithms only", "standard", "S
 func (u *UI) pageConnections(f *form) {
 	v := u.state.Settings
 	f.row(flex(2, 300, func(f *form) {
+		if u.security.Strict() || u.isOff("oldEncryption") {
+			f.head("Modern encryption", "Required by the active security policy.")
+			return
+		}
 		f.choose("Encryption for sessions without a choice of their own", v.Algorithms, ciphers, func(n string) { u.set(func(s *model.Settings) { s.Algorithms = n }) })
 	}), flex(1, 200, func(f *form) {
 		f.choose("A server that does not answer", digits(v.ConnectSec), withNow(digits(v.ConnectSec), options("15", "Try for 15 s", "30", "Try for 30 s", "60", "Try for a minute", "120", "Try for 2 minutes", "300", "Try for 5 minutes", "-1", "Try until I stop it")), func(n string) {
@@ -341,6 +345,10 @@ func (u *UI) pageConnections(f *form) {
 			u.set(func(s *model.Settings) { s.KeepAlive.Seconds, _ = strconv.Atoi(n) })
 		})
 	}), flex(1, 260, func(f *form) {
+		if u.security.Strict() {
+			f.note("Only protocol keepalives are allowed. No text is sent to the terminal.")
+			return
+		}
 		f.typed("By sending, empty for a packet nobody sees", v.KeepAlive.Send, opt{mono: true}, func(n string) { u.set(func(s *model.Settings) { s.KeepAlive.Send = n }) })
 	}))
 	f.row(fix(400, func(f *form) {
@@ -967,7 +975,7 @@ func pageGuide(f *form) {
 		{"Send to a console", "Strict mode checks that every line came back whole before it presses Enter. When a device redraws or hides what is typed, look at the prompt. Trying a line again sends Ctrl+U first. Fixed delays and sending at once cannot check anything. Neither an echo nor a prompt proves that the device accepted a command.", "While you type into several sessions, the line at the bottom of the window says so and ends it. A session that reconnects does not get the shared keys any more."},
 		{"Language models on your own computer", "In a shell, press Alt+X and search for AI tools (shell) for buttons that start them and list models. Once the program runs, switch to the bar for it. Choose the bar by the program, also when two of them run the same model.", "Pencil buttons type a text and leave Enter to you. They need a terminal of their own, so they do not work while you type into several."},
 		{"Privacy", "Private tabs save no passwords, logs, commands or recent connections and are not brought back. Shared logins and SSH keys still work in them. What is on the screen stays there until the tab is closed. Trusted host keys, exports, scripts, the history on the server, the clipboard and records of the system can outlive a tab. Settings, Storage shows everything the program keeps."},
-		{"Move to another computer", "Close GigaPuTTY and move the whole folder, including gigaputty-data. For another system take only that folder to a fresh copy of the program. Passwords protected by your master passphrase move with it. Keys of the system, files elsewhere and installed tools do not.", "Import sessions reads OpenSSH, PuTTY, folders with .ini files and XML exports. Look at proxies, jump hosts, key files and old algorithms before you connect. Encrypted sync shows everything before it changes something, and can undo it."},
+		{"Move to another computer", "Local profiles depend on this account and folder. Use Export portable profile in Profile security before moving. If export is restricted, leave the local profile in place. Close GigaPuTTY before moving an existing portable profile.", "Import sessions reads OpenSSH, PuTTY, folders with .ini files and XML exports. Look at proxies, jump hosts, key files and old algorithms before you connect. Encrypted sync shows everything before it changes something, and can undo it."},
 		{"Scripts and automation", "Look at macros, sign-in steps and triggers before you turn them on. Run only scripts that you trust. Inventories are not refreshed on their own until you turn that on for the time the program runs. Your administrator can turn features off."},
 	} {
 		f.head(s[0], "")

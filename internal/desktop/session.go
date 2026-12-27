@@ -410,8 +410,14 @@ func (e *sessionEditor) signIn(f *form) {
 			f.pick("An X.509 certificate signs in", &s.X509, options("", "As a certificate, then as a plain key", "only", "Only as a certificate", "never", "Only as a plain key"))
 		}))
 	}
-	f.toggled("Use the key agent", !s.NoAgent, func(on bool) { s.NoAgent = !on })
+	if !u.security.Strict() {
+		f.toggled("Use the key agent", !s.NoAgent, func(on bool) { s.NoAgent = !on })
+	}
 	f.toggled("Offer keys at all", !s.NoPublicKey, func(on bool) { s.NoPublicKey = !on })
+	if u.security.Strict() {
+		f.note("STIG hardening disables the SSH agent and automatic codes. Enter a code only when the server requests it.")
+		return
+	}
 	f.head("Second factor", "For servers that ask for a code after the password or the key.")
 	e.code.draw(f, "Secret of the authenticator app, or the otpauth:// address of its QR code", "Codes are asked for when none is saved")
 	e.codeNow(f)
@@ -454,6 +460,13 @@ var cipherChoices = [][3]string{
 }
 
 func (e *sessionEditor) crypto(f *form) {
+	if f.security.Strict() {
+		f.head("Modern SSH only", "STIG hardening ignores saved algorithm exceptions. Host key verification is required.")
+		if !slices.Contains(app.MachineRestrictions(f.UI.a), "oldEncryption") {
+			f.note("For older equipment, use Quick connect and select Request a one-time SSH maintenance exception.")
+		}
+		return
+	}
 	s := &e.x.SSH
 	half := (f.w - 12) / 2
 	if f.w < 480 {
@@ -586,6 +599,13 @@ func proxyPort(kind string) string {
 
 func (e *sessionEditor) net(f *form) {
 	u, x := f.UI, &e.x
+	if u.security.Strict() {
+		f.head("Direct connections only", "STIG hardening blocks proxies and jump hosts. Only protocol keepalives are sent.")
+		if x.Proxy.Kind != "" || len(x.SSH.Jump) > 0 {
+			f.button(btn{name: "Remove proxy and jump hosts", fn: func() { x.Proxy, x.SSH.Jump = model.ProxyOptions{}, nil }})
+		}
+		return
+	}
 	if e.isSSH() {
 		f.head("Jump hosts", "The connection goes through them, the outermost first. None of them can read it.")
 		var more []option
@@ -671,7 +691,11 @@ func (e *sessionEditor) terminal(f *form) {
 	}), flex(1, 110, func(f *form) {
 		f.pick("Enter sends", &t.EnterSends, options("", "What fits", "cr", "CR", "lf", "LF", "crlf", "CR LF"))
 	}), flex(1, 170, func(f *form) {
-		f.pick("Show what is typed", &t.LocalEcho, options("", "When the server does not", "on", "Always", "off", "Never"))
+		if f.security.Strict() {
+			f.note("STIG hardening disables local echo to avoid displaying passwords.")
+		} else {
+			f.pick("Show what is typed", &t.LocalEcho, options("", "When the server does not", "on", "Always", "off", "Never"))
+		}
 	}), flex(1, 140, func(f *form) {
 		f.pick("LF also returns", &t.ImplicitCR, inherited(onOff))
 	}))

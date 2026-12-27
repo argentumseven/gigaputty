@@ -610,12 +610,18 @@ func (a *App) Algorithms() transport.AlgorithmCatalog       { return transport.A
 func (a *App) SerialPorts() ([]transport.SerialPort, error) { return transport.SerialPorts() }
 func (a *App) PublicKey(path string) (string, error)        { return transport.PublicKeyOf(path) }
 func (a *App) GenerateKey(path, kind, comment, passphrase string) (*transport.GeneratedKey, error) {
+	if err := a.security.keyPassphrase(passphrase); err != nil {
+		return nil, err
+	}
 	return transport.GenerateKey(path, kind, comment, passphrase)
 }
 
 // GenerateSecurityKey makes a key on a security key. What to do with that comes
 // as "hint" events, and StopSecurityKey gives up.
 func (a *App) GenerateSecurityKey(path, kind, comment, passphrase string, pin bool) (*transport.GeneratedKey, error) {
+	if err := a.security.keyPassphrase(passphrase); err != nil {
+		return nil, err
+	}
 	ctx, stop := context.WithCancel(a.ctx)
 	defer stop()
 	a.mu.Lock()
@@ -646,11 +652,17 @@ func (a *App) StopSecurityKey() {
 }
 
 func (a *App) ConvertKey(src, dst, passphrase, comment string) (*transport.GeneratedKey, error) {
+	if err := a.security.keyPassphrase(passphrase); err != nil {
+		return nil, err
+	}
 	return transport.ConvertKey(src, dst, passphrase, comment)
 }
 
 // InstallKey adds a public key to authorized_keys of a connected server.
 func (a *App) InstallKey(tab, path string) error {
+	if a.security.Strict() {
+		return errors.New("STIG hardening blocks automatic installation of SSH keys")
+	}
 	pub, err := transport.PublicKeyOf(path)
 	if err != nil {
 		return err
@@ -674,6 +686,9 @@ func (a *App) ssh(tab string) (*transport.SSHClient, error) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if a.security.Strict() && len(t.connInfo.Weak) > 0 {
+		return nil, errors.New("maintenance exceptions are terminal only. Use a modern SSH connection for file transfers")
+	}
 	if c, ok := t.conn.(*transport.SSHConn); ok {
 		return c.Client, nil
 	}
@@ -998,6 +1013,9 @@ func (a *App) ExportSessions(path string, ids []string) error {
 }
 
 func (a *App) ExportCSV(path string, ids []string, notes bool) error {
+	if a.security.Strict() {
+		return errors.New("STIG hardening blocks exporting sessions to CSV")
+	}
 	if err := a.requireOpen(); err != nil {
 		return err
 	}

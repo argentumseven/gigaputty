@@ -69,7 +69,7 @@ func (u *UI) filesPane(t *tab) *filesState {
 		switch proto := t.info.Session.Protocol; {
 		case model.FilesOnly(proto):
 			s.protocol = proto
-		case proto == model.ProtoSSH:
+		case proto == model.ProtoSSH || u.security.Strict():
 			s.protocol = model.ProtoSFTP
 		default:
 			s.protocol = "zmodem"
@@ -434,8 +434,11 @@ func (s *filesState) menu(x *fileSide) {
 // Methods are explicit. Choosing a protocol never probes a device or sends
 // credentials. Only an SSH terminal can share its connection with SFTP/SCP.
 func (s *filesState) methods() []option {
-	opts := options("sftp", "SFTP", "scp", "SCP", "ftps", "FTP over TLS")
-	if !s.ui.isOff("insecureProtocols") {
+	opts := options("sftp", "SFTP", "scp", "SCP")
+	if !s.ui.security.Strict() {
+		opts = append(opts, option{value: "ftps", name: "FTP over TLS"})
+	}
+	if !s.ui.security.Strict() && !s.ui.isOff("insecureProtocols") {
 		opts = append(opts, option{value: "ftp", name: "FTP"})
 	}
 	for _, w := range s.ui.waysOf(s.t) {
@@ -532,6 +535,11 @@ func (c canvas) filesPane() {
 }
 
 func (c canvas) filesOf(t *tab) {
+	if c.security.Strict() && len(t.info.Info.Weak) > 0 {
+		f := c.form(newKeep(), 13, 13, c.width()-26)
+		f.warns("This maintenance exception is for terminal access only. Reconnect with modern SSH to transfer files.")
+		return
+	}
 	u := c.UI
 	s := u.filesPane(t)
 	s.k.begin()

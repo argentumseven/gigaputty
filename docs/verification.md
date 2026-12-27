@@ -56,6 +56,15 @@ synthetic credentials. Switch users and check that the correct settings
 return. A wrong passphrase must leave the workspace closed. Let the
 shorter timeout expire, then sign in as the other user.
 
+In a STIG profile check that Files offers SFTP and SCP. Test that both
+TFTP operations, all servers, terminal file transfers, broadcast, CSV export
+and settings sync are rejected. For an older test SSH device with a trusted
+host key, check that normal connection fails. Request maintenance in Quick
+connect and decline the prompt before testing one-time approval. Check that
+the exception is visible, file transfer is unavailable and reconnect fails
+without another request. Verify that machine policy disabling obsolete
+encryption also removes the option. Use disposable credentials.
+
 Rename a local and a portable user from **Profile security**. Confirm that
 the active workspace stays open and the profile folder stays in place.
 Check the new local name at sign-in and the unchanged portable ID. A wrong

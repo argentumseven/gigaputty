@@ -41,9 +41,28 @@ fixed set including every feature restriction supported by machine policy.
 | --- | --- |
 | Access | Requires a qualifying master passphrase. Manual lock or 10 minutes of inactivity signs out, including when minimized. |
 | Credentials | Blocks the stored vault, including login and enable passwords, proxy secrets and automation tokens. Leaves earlier encrypted entries intact. Temporary logins expire on sign-out. |
-| Connections | Allows SSH-2, SFTP, SCP and serial consoles. Requires modern SSH settings and previously trusted keys. Blocks forwarding, automatic login steps and automatic reconnect. |
-| Tools | Disables local shells, local servers, automatic actions, command buttons, scripts, automation and the local API. |
-| Data | Disables workspace restoration, command history, session logging, recording and configuration capture. Requires confirmation before paste. |
+| Connections | Direct SSH-2, SFTP, SCP and serial consoles. Requires a trusted SSH host. Blocks proxies, jump hosts, SSH agent use, forwarding, automatic login steps, custom keepalive text and automatic reconnect. |
+| Transfers | Blocks FTP, FTPS, TFTP and X/Y/ZMODEM, including remote requests to start ZMODEM. Only modern SSH connections can share a file channel. |
+| Tools | Disables local shells, all local servers, automatic actions, command buttons, scripts, automation, the local API, browser launches, automatic key installation and broadcast typing. |
+| Data | Disables local echo, workspace restoration, device history retrieval, command history, session logging, recording, configuration capture, CSV and profile export and settings sync. Requires confirmation before paste. New and converted SSH private keys require a qualifying passphrase. |
+
+### One-time maintenance
+
+The **Quick connect** SSH checkbox permits a single request to negotiate
+older SSH-2 algorithms, subject to administrator policy. Users must opt in
+before the attempt, then explicitly approve the listed algorithms if modern
+negotiation fails. There is no permanent approval. A failed attempt consumes
+the request. SSH-1 and small group overrides remain blocked. The device needs
+a previously trusted key, and the normal host key check still runs before
+authentication. A weak connection cannot be used for SCP or SFTP.
+
+Treat this as an exception to the modern encryption requirement. Use it only
+for planned work on trusted networks. End the session immediately afterward.
+Set **oldEncryption** to disabled in administrator policy to prohibit exceptions.
+The preset governs GigaPuTTY operations. It cannot restrict what a remote
+device does with a command typed into its shell. Manual clipboard use,
+files explicitly downloaded over SSH and external programs need separate
+controls. A serial cable provides no cryptographic protection.
 
 These rules apply to this user. A different user can have a different
 preset. A user who can sign in can change their own preset. Use

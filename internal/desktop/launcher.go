@@ -14,6 +14,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
+	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/transport"
 )
@@ -26,6 +27,7 @@ type launcher struct {
 	typed          string
 	at             int
 	private        bool
+	maintenance    bool
 	port           string
 	baud           int
 	ports          []transport.SerialPort
@@ -136,6 +138,16 @@ func (f *form) launch(l *launcher, where func() string) {
 	open := func(s model.Session) {
 		side := where()
 		l.text = ""
+		if l.maintenance {
+			l.maintenance = false
+			info, err := app.MaintenanceSSH(u.a, s)
+			if err != nil {
+				u.problem(err)
+				return
+			}
+			u.addAt(info, side)
+			return
+		}
 		u.launchAt(s, l.private, side)
 	}
 	serial := l.protocol == "serial"
@@ -172,7 +184,7 @@ func (f *form) launch(l *launcher, where func() string) {
 	y := f.next(33)
 	const pw, bw = 138, 88
 	f.dropdown("protocol", f.x, y+1, pw, l.protocol, slices.DeleteFunc(u.protocolsFor(l.protocol), func(o option) bool { return o.value == "local" }), func(v string) {
-		l.protocol, l.at = v, -1
+		l.protocol, l.at, l.maintenance = v, -1, false
 		u.focus = l.field()
 	})
 	mx, my, mid := f.x+pw+8, y+1, f.w-pw-bw-16
@@ -292,7 +304,15 @@ func (f *form) launch(l *launcher, where func() string) {
 		f.note("No session fits, and this is no address.")
 	}
 	f.space(2)
-	f.toggle("Private session: no history, no logs, not restored", &l.private)
+	if u.security.Strict() && l.protocol == model.ProtoSSH && !slices.Contains(app.MachineRestrictions(u.a), "oldEncryption") {
+		f.toggle("Request a one-time SSH maintenance exception", &l.maintenance)
+		if l.maintenance {
+			f.warns("For upgrading or retiring an old device with a trusted host key. Modern SSH is tried first. Review the specific exceptions before signing in. This private terminal cannot reuse an exception on reconnect.")
+		}
+	}
+	if !l.maintenance {
+		f.toggle("Private session: no history, no logs, not restored", &l.private)
+	}
 	if len(u.state.Shells) > 0 {
 		f.space(4)
 		f.caption("On this computer")

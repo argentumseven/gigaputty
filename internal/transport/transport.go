@@ -73,6 +73,9 @@ type Options struct {
 	Allowed func(s *model.Session, algorithms []string)
 	// StrongOnly refuses obsolete encryption, whatever the session says.
 	StrongOnly bool
+	// Maintenance permits a single consent request on a direct SSH-2
+	// terminal with a pre-existing host key. StrongOnly takes precedence.
+	Maintenance bool
 	// SSH1Policy applies equally to explicit and negotiated SSH-1.
 	SSH1Policy func() error
 	// ClearPassword is asked before a password goes over the network without

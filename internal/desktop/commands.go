@@ -217,7 +217,20 @@ func (t *tab) settings() model.Session {
 	return t.info.Session
 }
 
-func (u *UI) usable(c *command) bool { return c.when == nil || c.when(u, u.current()) }
+func (u *UI) usable(c *command) bool {
+	if u.security.Strict() {
+		switch c.id {
+		case "broadcast", "copy-all", "history", "config", "log", "log-start", "log-to", "record", "buttons", "tunnels", "export", "export-notes", "exchange":
+			return false
+		case "transfer":
+			t := u.current()
+			if t == nil || len(u.waysOf(t)) == 0 {
+				return false
+			}
+		}
+	}
+	return c.when == nil || c.when(u, u.current())
+}
 
 // command runs one by its ID.
 func (u *UI) command(id string) {

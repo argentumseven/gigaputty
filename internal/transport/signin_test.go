@@ -26,6 +26,7 @@ import (
 
 // device is an SSH server that notes who signs in with what.
 type device struct {
+	key  ssh.PublicKey
 	mu   sync.Mutex
 	seen [][2]string
 	port int
@@ -39,7 +40,7 @@ func startDevice(t *testing.T, cfg ssh.ServerConfig, good string) *device {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &device{}
+	d := &device{key: signer.PublicKey()}
 	cfg.AddHostKey(signer)
 	cfg.PasswordCallback = func(c ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) {
 		d.mu.Lock()
@@ -520,6 +521,73 @@ func TestWeakIsAllowedOneByOne(t *testing.T) {
 		if _, err = Open(context.Background(), o); err == nil || !strings.Contains(err.Error(), "strong encryption only") || len(p.weak) != 0 || len(d.tried()) != 2 {
 			t.Errorf("%s: %v, asked %d times", preset, err, len(p.weak))
 		}
+	}
+}
+
+func TestMaintenanceSSH(t *testing.T) {
+	cfg := ssh.ServerConfig{}
+	cfg.Ciphers = []string{"aes128-cbc"}
+	d := startDevice(t, cfg, "pw")
+	for _, tc := range []struct {
+		name                    string
+		maintenance, pin, admin bool
+		answer                  Decision
+		questions               int
+		ok                      bool
+	}{
+		{"normal", false, true, false, Once, 0, false},
+		{"no trust", true, false, false, Once, 0, false},
+		{"administrator", true, true, true, Once, 0, false},
+		{"decline", true, true, false, Reject, 1, false},
+		{"cannot save", true, true, false, Always, 1, false},
+		{"allow once", true, true, false, Once, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, p := quick(t, d, "operator")
+			o.Maintenance, o.StrongOnly = tc.maintenance, tc.admin
+			o.Session.SSH.Algorithms, o.Session.SSH.Allow = "modern", []string{"aes128-cbc"}
+			o.Session.ID = "saved"
+			p.host, p.secret, p.allow = Reject, "pw", tc.answer
+			o.Allowed = func(*model.Session, []string) { t.Error("saved an exception") }
+			if tc.pin {
+				if err := o.Hosts.append(sessionAddr(o.Session), d.key); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := len(d.tried())
+			c, err := Open(context.Background(), o)
+			if err == nil {
+				defer c.Close()
+				if !slices.Contains(c.Info().Weak, "aes128-cbc") {
+					t.Error("missing connection warning")
+				}
+			}
+			if (err == nil) != tc.ok || len(p.weak) != tc.questions || len(p.hostKeys) != 0 {
+				t.Fatalf("connection %v, questions %+v, keys %d", err, p.weak, len(p.hostKeys))
+			}
+			for _, q := range p.weak {
+				if q.CanSave || q.Host != sessionAddr(o.Session) || !slices.Equal(q.Offered, []string{"aes128-cbc"}) {
+					t.Fatalf("unexpected maintenance offer %+v", q)
+				}
+			}
+			if !tc.ok && len(d.tried()) != before {
+				t.Error("attempted credentials before approval")
+			}
+		})
+	}
+	modern := startDevice(t, ssh.ServerConfig{}, "pw")
+	o, p := quick(t, modern, "operator")
+	o.Maintenance, o.Session.SSH.Algorithms, p.secret = true, "modern", "pw"
+	if err := o.Hosts.append(sessionAddr(o.Session), modern.key); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Open(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if len(p.weak) != 0 || len(c.Info().Weak) != 0 {
+		t.Fatal("asked for an unnecessary exception")
 	}
 }
 

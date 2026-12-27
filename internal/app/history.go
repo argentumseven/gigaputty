@@ -64,6 +64,9 @@ type HistoryPlan struct {
 
 // PlanHistory proposes how to ask the device of a tab.
 func (a *App) PlanHistory(tab string) (HistoryPlan, error) {
+	if a.security.Strict() {
+		return HistoryPlan{}, errors.New("STIG hardening blocks fetching device command history")
+	}
 	t, err := a.tab(tab)
 	if err != nil {
 		return HistoryPlan{}, err
@@ -107,6 +110,9 @@ type DeviceHistory struct {
 // device answers with. It uses this session, not another connection. sure is set
 // when the user has said that the last line is a prompt.
 func (a *App) AskHistory(tab, command string, sure bool) (*DeviceHistory, error) {
+	if a.security.Strict() {
+		return nil, errors.New("STIG hardening blocks fetching device command history")
+	}
 	t, err := a.tab(tab)
 	if err != nil {
 		return nil, err

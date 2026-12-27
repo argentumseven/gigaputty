@@ -130,7 +130,7 @@ func (u *UI) targets(t *tab) []*tab {
 	if t == nil || !t.online() {
 		return nil
 	}
-	if _, cast := u.cast[t.info.ID]; !cast {
+	if _, cast := u.cast[t.info.ID]; !cast || u.security.Strict() {
 		return []*tab{t}
 	}
 	var tabs []*tab
@@ -217,6 +217,9 @@ func (f *form) goesTo(tabs []*tab) {
 
 // broadcast types into several sessions, or ends that.
 func (u *UI) broadcast() {
+	if u.security.Strict() {
+		return
+	}
 	if len(u.cast) > 0 {
 		u.cast = nil
 		return

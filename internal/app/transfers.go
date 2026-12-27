@@ -107,10 +107,14 @@ func isDir(p string) bool {
 }
 
 var errTransfer = errors.New("a file transfer is running in this terminal")
+var errTerminalTransferBlocked = errors.New("STIG hardening blocks terminal file transfers. Use SFTP or SCP over SSH-2")
 
 // transfer runs a protocol on the terminal connection. rest is input that was
 // already read.
 func (t *Tab) transfer(ctx context.Context, name string, rest []byte, fn func(ctx context.Context, p *xfer.Port) (string, error)) error {
+	if t.app.security.Strict() {
+		return errTerminalTransferBlocked
+	}
 	t.mu.Lock()
 	if t.conn == nil {
 		t.mu.Unlock()
@@ -204,6 +208,9 @@ func localFiles(paths []string) (files []xfer.File, err error) {
 // SendFiles sends local files over the terminal with xmodem, xmodem-1k,
 // ymodem or zmodem.
 func (a *App) SendFiles(tab, protocol string, paths []string) error {
+	if a.security.Strict() {
+		return errTerminalTransferBlocked
+	}
 	t, err := a.tab(tab)
 	if err != nil {
 		return err
@@ -234,6 +241,9 @@ func (a *App) SendFiles(tab, protocol string, paths []string) error {
 // ReceiveFiles receives files over the terminal. For xmodem, dest is a file;
 // otherwise a directory.
 func (a *App) ReceiveFiles(tab, protocol, dest string) error {
+	if a.security.Strict() {
+		return errTerminalTransferBlocked
+	}
 	t, err := a.tab(tab)
 	if err != nil {
 		return err

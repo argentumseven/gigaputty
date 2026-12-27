@@ -26,6 +26,9 @@ func (s *exchangeState) clear() {
 }
 
 func (a *App) PreviewExchange(path, pass string, writing, commands bool) (store.Preview, error) {
+	if a.security.Strict() {
+		return store.Preview{}, errors.New("STIG hardening blocks sharing settings through encrypted sync")
+	}
 	s := &a.exchange
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -49,6 +52,9 @@ func (a *App) PreviewExchange(path, pass string, writing, commands bool) (store.
 
 // ApplyExchange applies the exact preview once or undoes that application.
 func (a *App) ApplyExchange(id string, undo bool) error {
+	if a.security.Strict() {
+		return errors.New("STIG hardening blocks sharing settings through encrypted sync")
+	}
 	a.configMu.Lock()
 	defer a.configMu.Unlock()
 	s := &a.exchange

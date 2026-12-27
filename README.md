@@ -338,7 +338,7 @@ The license includes an express patent grant from contributors.
 When redistributing GigaPuTTY, include the license, keep applicable notices
 and identify files you changed.
 
-GigaPuTTY v0.1.6 includes the full text offline in **Settings → License**
+GigaPuTTY v0.1.7 includes the full text offline in **Settings → License**
 and in `LICENSE` alongside the packaged README. Third-party code, fonts
 and libraries keep their own licenses. See `LICENSES.txt` in the distribution
 and the notices alongside those components in the source tree.
@@ -563,10 +563,30 @@ rules always apply to every user.
 - **STIG hardening** enforces stricter interactive use. It requires at least
   15 characters including uppercase, lowercase, a digit and a symbol. It
   limits connections to SSH-2, SCP, SFTP and serial, requires trusted hosts
-  for SSH and disables weak encryption, forwarding, local shells, stored
-  credentials, automated login steps, command buttons, scripts, automation,
-  local servers, the API, persistent history, automatic tab restoration,
-  logging and recording. Pasting requires confirmation.
+  for SSH and uses modern algorithms by default. TFTP, FTP, FTPS, Telnet,
+  SSH-1, raw TCP, rlogin and X/Y/ZMODEM are blocked. Use SFTP or SCP on
+  a modern SSH connection for file transfers. Serial consoles remain
+  available for hands-on recovery. Use a trusted cable and console.
+  The preset also blocks proxies, jump hosts, SSH agent use and forwarding,
+  local shells and servers, saved credentials, automatic login steps, command
+  buttons, scripts, automation, the API, broadcasting input, terminal links,
+  session CSV export, settings sync, command history, tab restoration, logging
+  and recording. Pasting requires confirmation.
+
+**Maintaining an older device.** For an upgrade or replacement, open
+**Quick connect** with **Alt+Q**, choose **SSH** and enable **Request a
+one-time SSH maintenance exception**. Use a trusted maintenance network.
+The device must already have a verified host key at that address and port.
+If administrator policy disables obsolete encryption, the option is unavailable.
+
+GigaPuTTY tries modern SSH first. Only when negotiation fails does it offer
+the specific older algorithms the device needs. Review the host and list,
+then choose **Allow once** or **Do not connect**. The request comes before
+the server proves its identity. Host key verification still runs before
+authentication. Older encryption can expose passwords and traffic. A weak
+connection is marked **Maintenance · weak SSH** and is for terminal use
+only. Disconnect when finished. Reconnecting requires modern SSH again.
+No approval is saved. SSH-1 and unencrypted protocols stay disabled.
 
 This is a local hardening preset. DoD compliance also depends on deployment,
 identity, audit and validated cryptography. See the
@@ -854,7 +874,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.6-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.7-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.

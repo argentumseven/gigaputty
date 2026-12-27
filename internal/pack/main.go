@@ -38,7 +38,7 @@ func main() {
 	log.SetFlags(0)
 	goos := flag.String("os", runtime.GOOS, "windows, linux or darwin")
 	arch := flag.String("arch", runtime.GOARCH, "amd64 or arm64")
-	ver := flag.String("version", "0.1.6", "version")
+	ver := flag.String("version", "0.1.7", "version")
 	flag.Parse()
 	if err := pack(*goos, *arch, strings.TrimPrefix(*ver, "v")); err != nil {
 		log.Fatal(err)

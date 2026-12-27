@@ -389,7 +389,9 @@ func (p *sshKeysPage) draw(f *form) {
 			}
 			t := u.front()
 			name, why := "Allow it on a server", "Open a session to the server first."
-			if t != nil && t.info.Session.Protocol == model.ProtoSSH && t.online() {
+			if u.security.Strict() {
+				why = "STIG hardening blocks automatic key installation"
+			} else if t != nil && t.info.Session.Protocol == model.ProtoSSH && t.online() {
 				name, why = "Allow it on "+t.title(), ""
 			}
 			f.buttons(btn{name: "Copy", icon: "copy", fn: func() { u.copy(k.PublicKey) }}, btn{name: name, why: why, fn: func() {
@@ -399,6 +401,9 @@ func (p *sshKeysPage) draw(f *form) {
 		})
 	}
 	f.head("New key", "")
+	if u.security.Strict() {
+		f.note("New and converted private keys require at least 15 characters with uppercase, lowercase, a number and a symbol. Installing keys on a server is disabled.")
+	}
 	f.row(flex(1, 230, func(f *form) {
 		f.choose("Kind", p.kind, keyKinds, func(k string) {
 			p.kind = k

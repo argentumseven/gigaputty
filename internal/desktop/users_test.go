@@ -179,6 +179,36 @@ func TestPerUserSecurity(t *testing.T) {
 	if _, err := v.a.NewTab("", &model.Session{Protocol: model.ProtoLocal}); err == nil {
 		t.Fatal("local shell allowed")
 	}
+	v.command("open")
+	v.look()
+	v.expect("Request a one-time SSH maintenance exception")
+	v.click("Request a one-time SSH maintenance exception")
+	v.expect("Modern SSH is tried first")
+	v.cancel()
+	for _, id := range []string{"broadcast", "copy-all", "tunnels", "servers", "exchange", "config", "log", "buttons", "history", "export", "scripts", "automation"} {
+		if v.usable(commandByID[id]) {
+			t.Fatal("enabled", id)
+		}
+	}
+	terminal := &tab{ui: v.UI}
+	terminal.info.Session.Protocol = model.ProtoSSH
+	files := &filesState{ui: v.UI, t: terminal}
+	if got := files.methods(); len(got) != 2 || got[0].value != "sftp" || got[1].value != "scp" {
+		t.Fatal(got)
+	}
+	terminal.info.Session.Protocol = model.ProtoSerial
+	if got := v.waysOf(terminal); len(got) != 0 {
+		t.Fatal(got)
+	}
+	terminal.info.Session.Protocol = model.ProtoSSH
+	terminal.info.Info.Weak = []string{"obsolete"}
+	if got := v.waysOf(terminal); len(got) != 0 {
+		t.Fatal(got)
+	}
+	v.setting("Profile security")
+	if v.sees("Encrypted sync") || v.sees("Export readable copy…") || v.sees("Triggers") {
+		t.Fatal("restricted settings available")
+	}
 }
 
 func TestLocalShellSecurityControls(t *testing.T) {

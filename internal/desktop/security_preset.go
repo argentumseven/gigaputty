@@ -40,6 +40,10 @@ func (u *UI) editSecurity() {
 		case app.StrictSecurity:
 			f.head("Restricted interactive access", "For SSH-2, SCP, SFTP and serial consoles. Provision trusted host keys first. SSH tunneling, automatic sign-in steps, command buttons, scripts, triggers, local shells, servers, automation and the API are disabled.")
 			f.plain("Stored credentials stay untouched and unavailable. Prompts use memory only. Logs, recordings, configuration capture, history and workspace restoration are disabled. Pasting requires confirmation.")
+			f.plain("Use direct connections only. Proxies, jump hosts, the SSH agent, terminal file transfers, broadcast typing, browser links, CSV exports and settings sync are disabled.")
+			if !slices.Contains(machine, "oldEncryption") {
+				f.note("Quick connect can request a one-time SSH exception for a trusted device under maintenance. Exceptions are never saved.")
+			}
 			f.warns("Manual lock or 10 minutes without input ends the session and closes all connections. This preset alone does not establish DoD compliance, MFA or validated cryptography.")
 			if !u.profileKey.StrongPassphrase() {
 				f.fails(app.StrictRequirements)

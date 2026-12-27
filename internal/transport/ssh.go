@@ -82,6 +82,7 @@ func dialSSH(ctx context.Context, o *Options, dial dialFunc) (*SSHClient, error)
 		set = join(set, named(s.SSH.Allow, set))
 		smallGroups = smallGroups || slices.Contains(s.SSH.Allow, SmallGroups)
 	}
+	maintenance := o.Maintenance && !o.StrongOnly && preset == "modern" && s.Protocol == model.ProtoSSH && s.Proxy.Kind == "" && len(s.SSH.Jump) == 0
 	auth := &authenticator{o: o, ctx: ctx, strong: preset == "modern"}
 	defer auth.close()
 	for range 8 {
@@ -117,7 +118,17 @@ func dialSSH(ctx context.Context, o *Options, dial dialFunc) (*SSHClient, error)
 			if q.Offered = slices.Concat(more.KeyExchanges, more.Ciphers, more.MACs, more.HostKeys); len(q.Offered) == 0 {
 				return nil, err
 			}
-			if strict {
+			if maintenance {
+				// No credentials are sent until the server proves possession
+				// of a trusted key in the regular host-key callback.
+				_, known, revoked, lookupErr := o.Hosts.lookup(addr, nil)
+				if lookupErr != nil {
+					return nil, lookupErr
+				}
+				if revoked || len(known) == 0 {
+					return nil, errors.New("SSH maintenance requires a previously verified host key for " + addr)
+				}
+			} else if strict {
 				return nil, Failure{fmt.Sprintf("%s only offers obsolete encryption (%s), and this session is set to use strong encryption only.", addr, strings.Join(q.Offered, ", ")), err}
 			}
 			q.What = "obsolete encryption"
@@ -128,14 +139,15 @@ func dialSSH(ctx context.Context, o *Options, dial dialFunc) (*SSHClient, error)
 		default:
 			return nil, err
 		}
-		q.CanSave = keeps(s) && o.Allowed != nil
+		q.CanSave = !maintenance && keeps(s) && o.Allowed != nil
 		d, perr := o.Prompter.Weak(ctx, q)
 		if perr != nil {
 			return nil, perr
 		}
-		if d == Reject {
+		if d == Reject || maintenance && d != Once {
 			return nil, err
 		}
+		maintenance = false
 		if d == Always && q.CanSave {
 			o.Allowed(s, q.Offered)
 		}

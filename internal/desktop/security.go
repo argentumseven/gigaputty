@@ -109,6 +109,10 @@ func (u *UI) securityDetails(t *tab) {
 	valid := u.guard(t)
 	i := t.info.Info
 	title, description := securityTitle(i), securityDescription(i)
+	if u.security.Strict() && len(i.Weak) != 0 {
+		title = "SSH maintenance exception"
+		description = "This terminal uses obsolete algorithms. Complete the maintenance task and disconnect. File transfers are disabled. Reconnecting requires modern SSH."
+	}
 	var rows [][2]string
 	var report strings.Builder
 	report.WriteString(title + "\n")

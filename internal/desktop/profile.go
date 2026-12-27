@@ -290,6 +290,10 @@ func (u *UI) profileSettings(f *form) {
 	f.head("What stays in memory", "Unsaved prompts, one-time credentials and temporary logins can remain in memory until the tab closes, the workspace locks or the app exits. External programs, the OS clipboard, swap and crash dumps have separate lifetimes.")
 	f.head("What can be saved", "Usernames, automation definitions and button text follow profile encryption. Login and enable passwords saved through password fields use the encrypted vault. Use {{password}} or {{enable}} instead of a literal password.")
 	f.head("Backups and recovery", firstIf(u.profileKey.Portable(), portableLimits, profileLimits))
+	if u.security.Strict() {
+		f.head("Restricted transfers", "Use SFTP or SCP with a trusted SSH host. TFTP, FTP, terminal transfer protocols, profile export and settings sync are disabled. Protect any files you download.")
+		return
+	}
 	f.head("What stays outside the profile", "Downloads, CSV exports, files from scripts and old logs outside the profile may remain readable. Use full-disk encryption and protect backups. Choose Encrypted sync when sharing settings.")
 	f.head("Saved passwords", "Use the password vault or a prompt instead of putting a password in a command. A device or shell may record anything you send.")
 

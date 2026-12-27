@@ -95,12 +95,26 @@ func (u *UI) ask(m map[string]any) {
 		decode(q, &v)
 		d.width, d.no, d.safe = 560, "Do not connect", true
 		d.title = v.Host + " needs " + firstIf(v.What == "obsolete encryption", v.What, "an obsolete "+v.What)
-		if v.CanSave {
-			d.foot = append(d.foot, give("Always for this session", transport.Always))
+		if u.security.Strict() {
+			d.title = "SSH maintenance exception"
+			allow := give("Allow once", transport.Once)
+			allow.danger = true
+			d.foot = append(d.foot, allow)
+		} else {
+			if v.CanSave {
+				d.foot = append(d.foot, give("Always for this session", transport.Always))
+			}
+			d.foot = append(d.foot, give("Just this once", transport.Once))
 		}
-		d.foot = append(d.foot, give("Just this once", transport.Once))
 		d.body = func(f *form) {
-			f.plain("It offers nothing newer. Someone on the network between could read or change what is sent, passwords included. Nothing more than this is allowed:")
+			if u.security.Strict() {
+				f.code(v.Host)
+				f.warns("This connection would use obsolete SSH algorithms outside the hardening preset. An attacker could read or change traffic, including passwords.")
+				f.plain("Proceed only on a trusted maintenance network. The device must still prove its host key before sign-in. Approval applies to this terminal once. File transfers stay disabled.")
+				f.caption("Requested algorithms")
+			} else {
+				f.plain("It offers nothing newer. Someone on the network between could read or change what is sent, passwords included. Nothing more than this is allowed:")
+			}
 			f.box(func(f *form) {
 				f.gap = 4
 				for _, x := range v.Offered {

@@ -208,6 +208,9 @@ func (a *App) mayConnect(s *model.Session) error {
 		if !model.UsesSSH(s.Protocol) && s.Protocol != "" && s.Protocol != model.ProtoSerial {
 			return errors.New("STIG hardening permits only SSH-2, SCP, SFTP and serial devices")
 		}
+		if s.Proxy.Kind != "" || len(s.SSH.Jump) != 0 {
+			return errors.New("STIG hardening requires a direct connection. Remove the proxy and jump hosts first")
+		}
 		if s.SSH.ForwardAgent || s.SSH.ForwardX11 || len(s.SSH.Forwards) > 0 || s.SSH.Command != "" || len(s.SSH.Env) > 0 || len(s.LoginSteps) > 0 {
 			return errors.New("STIG hardening blocks forwarding, automatic commands, environment variables and sign-in steps. Remove them from this session first")
 		}
@@ -485,6 +488,9 @@ func (a *App) PickSave(title, name string) (string, error) { return a.shell.Save
 // SaveText writes a text to a file that the user has chosen. A new file is only
 // for its owner.
 func (a *App) SaveText(path, text string) error {
+	if a.security.Strict() {
+		return errors.New("STIG hardening blocks plain-text exports")
+	}
 	if err := a.store.Profile.CheckOutput(path); err != nil {
 		return err
 	}

@@ -41,11 +41,12 @@ const (
 
 // Tab is one terminal.
 type Tab struct {
-	temporary bool
-	private   bool
-	supplied  sync.Map
-	ID        string
-	app       *App
+	temporary   bool
+	private     bool
+	maintenance bool // one interactive SSH attempt, never part of a saved session
+	supplied    sync.Map
+	ID          string
+	app         *App
 
 	emitMu sync.Mutex
 
@@ -189,7 +190,7 @@ func (a *App) prepareTab(id string, s *model.Session, restored bool) (TabInfo, e
 	if s == nil {
 		return TabInfo{}, errors.New("no session given")
 	}
-	return a.makeTab(*s, nil, false, restored)
+	return a.makeTab(*s, nil, tabMode{restored: restored})
 }
 
 // ConnectOnce keeps entered passwords scoped to one tab, including reconnects.
@@ -207,10 +208,30 @@ func (a *App) ConnectOnce(s model.Session, p Passwords, privateTab bool) (TabInf
 }
 
 func (a *App) newTab(s model.Session, p *Passwords, private bool) (TabInfo, error) {
-	return a.makeTab(s, p, private, false)
+	return a.makeTab(s, p, tabMode{private: private})
 }
 
-func (a *App) makeTab(s model.Session, p *Passwords, private, restored bool) (TabInfo, error) {
+type tabMode struct {
+	private, restored, maintenance bool
+}
+
+// MaintenanceSSH is a local desktop action. Only the first connection can
+// request an exception. Neither saved sessions nor RPC can grant one.
+func MaintenanceSSH(a *App, s model.Session) (TabInfo, error) {
+	if !a.security.Strict() || s.Protocol != model.ProtoSSH || strings.TrimSpace(s.Host) == "" {
+		return TabInfo{}, errors.New("maintenance requires a direct SSH-2 terminal in STIG hardening")
+	}
+	if err := a.admin.Check("oldEncryption"); err != nil {
+		return TabInfo{}, err
+	}
+	if err := checkSession(&s); err != nil {
+		return TabInfo{}, err
+	}
+	s.ID, s.Source, s.CredentialID = "", "", ""
+	return a.makeTab(s, &Passwords{}, tabMode{private: true, maintenance: true})
+}
+
+func (a *App) makeTab(s model.Session, p *Passwords, mode tabMode) (TabInfo, error) {
 	if err := a.requireOpen(); err != nil {
 		return TabInfo{}, err
 	}
@@ -220,8 +241,8 @@ func (a *App) makeTab(s model.Session, p *Passwords, private, restored bool) (Ta
 		}
 	}
 	s.NormalizeDeviceLabels()
-	t := &Tab{ID: store.NewID(), app: a, session: s, temporary: p != nil, private: private, run: store.NewID(), state: "new", cols: 80, rows: 24}
-	if restored {
+	t := &Tab{ID: store.NewID(), app: a, session: s, temporary: p != nil, private: mode.private, maintenance: mode.maintenance, run: store.NewID(), state: "new", cols: 80, rows: 24}
+	if mode.restored {
 		t.state, t.status = "closed", "From last time, not connected"
 	}
 	if p != nil {
@@ -441,7 +462,7 @@ func (a *App) options(s *model.Session, g *model.Settings, p *prompter, got *syn
 	a.credential(s)
 	if a.security.Strict() {
 		s.SSH.Algorithms, s.SSH.Allow = "modern", nil
-		s.SSH.SendCodes = false
+		s.SSH.SendCodes, s.SSH.NoAgent = false, true
 	}
 	return &transport.Options{
 		Session: s, Settings: g, Cols: 80, Rows: 24, Prompter: p, Secrets: secrets{a.vault, a, p.tab, got}, Hosts: a.hosts, StrongOnly: a.allowed("oldEncryption") != nil,
@@ -555,6 +576,8 @@ func (t *Tab) connect(tries, expected int) {
 	t.since = time.Time{}
 	ctx, cancel := context.WithCancel(t.app.ctx)
 	t.life = ctx
+	maintenance := t.maintenance && t.gen == 0 && tries == 0
+	t.maintenance = false
 	t.gen++
 	gen := t.gen
 	t.state, t.status, t.err, t.ended, t.cancel = "connecting", "", "", false, cancel
@@ -564,6 +587,14 @@ func (t *Tab) connect(tries, expected int) {
 	var conn transport.Conn
 	o := t.options(ctx)
 	err := t.app.mayConnect(o.Session)
+	if err == nil && maintenance && t.app.security.Strict() && o.Session.Protocol == model.ProtoSSH {
+		// Machine policy remains authoritative. Still start with modern
+		// algorithms and require a separate decision for this specific peer.
+		err = t.app.admin.Check("oldEncryption")
+		if err == nil {
+			o.Maintenance, o.StrongOnly, o.Allowed = true, false, nil
+		}
+	}
 	if err == nil {
 		err = o.Prepare(ctx, o)
 	}
@@ -714,7 +745,13 @@ func (t *Tab) read(ctx context.Context, conn transport.Conn) error {
 				continue
 			}
 			var rest []byte
-			mode, end := zm.Find(b)
+			// Do not interpret remote output as a transfer request in
+			// a hardened session, including a serial console.
+			var mode string
+			var end int
+			if !t.app.security.Strict() {
+				mode, end = zm.Find(b)
+			}
 			if mode != "" {
 				rest = append(xfer.Intro(mode), b[end:]...)
 				b = bytes.TrimSuffix(b[:end], xfer.Intro(mode))
@@ -965,8 +1002,8 @@ func (t *Tab) writeContext(ctx context.Context, text string) error {
 		return errTransfer
 	}
 	conn, enc, enter := t.conn, t.enc, t.term.EnterSends
-	echo := t.term.LocalEcho == "on"
-	if t.term.LocalEcho == "auto" || t.term.LocalEcho == "" {
+	echo := !t.app.security.Strict() && t.term.LocalEcho == "on"
+	if !t.app.security.Strict() && (t.term.LocalEcho == "auto" || t.term.LocalEcho == "") {
 		if e, ok := conn.(transport.Echoer); ok {
 			echo = !e.RemoteEcho()
 		}
@@ -1054,6 +1091,9 @@ func (a *App) InputAt(tab string, generation int, data string) error {
 
 // InputAll types into several tabs at once.
 func (a *App) InputAll(tabs []string, data string) {
+	if a.security.Strict() {
+		return
+	}
 	for _, id := range tabs {
 		a.Input(id, data)
 	}
@@ -1327,7 +1367,7 @@ func (t *Tab) keepAlive(ctx context.Context, conn transport.Conn) {
 		if !due {
 			continue
 		}
-		if _, files := conn.(*fileConn); !files && k.Send != "" {
+		if _, files := conn.(*fileConn); !files && k.Send != "" && !t.app.security.Strict() {
 			t.runMacro(ctx, k.Send, nil)
 		} else if n, ok := conn.(transport.NoOper); ok {
 			if n.NoOp() != nil {
