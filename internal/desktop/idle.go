@@ -48,9 +48,10 @@ func (c canvas) idleWarning() {
 }
 
 // idleReason tells at the next sign-in what has happened meanwhile.
-func (u *UI) idleReason(now time.Time) string {
-	s := "Signed out at " + now.Format(time.TimeOnly) + " after " + plural(u.state.Settings.VaultLockMin, "one minute", "minutes") + " without input."
-	if n := app.OpenCount(u.a); n > 0 {
+func (u *UI) idleReason() string {
+	at, n := app.IdleEnd(u.a)
+	s := "Signed out at " + at.Format(time.TimeOnly) + " after " + plural(u.state.Settings.VaultLockMin, "one minute", "minutes") + " without input."
+	if n > 0 {
 		s += " " + plural(n, "One open connection was", "open connections were") + " ended."
 	}
 	return s

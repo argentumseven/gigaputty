@@ -52,7 +52,7 @@ func (noRing) Get(string, string) (string, error) { return "", errors.New("no st
 func (noRing) Set(string, string, string) error   { return errors.New("no store") }
 func (noRing) Delete(string, string) error        { return errors.New("no store") }
 
-const good, better = "purple otter climbs 47 fjords", "granite waffle orbit 9 lemurs"
+const good, better = "Purple otter climbs 47 fjords!", "Granite waffle, orbit 9 lemurs"
 
 func must(t *testing.T, err error) {
 	t.Helper()
@@ -80,7 +80,7 @@ func TestVault(t *testing.T) {
 	if _, err := os.Stat(path); err == nil {
 		t.Error("there is a file already")
 	}
-	for _, p := range []string{"short", "password1234", "Password123!Password", "aaaaaaaaaaaaaaaaaaaa", "qwertyuiopasdfgh", "cisco cisco cisco"} {
+	for _, p := range []string{"short", "Sh0rt!", "password1234", "PASSWORD123!", "Password12345", "Password!!!!", "only words in here"} {
 		if err := v.Protect("", Protection{Passphrase: p}); err == nil {
 			t.Errorf("%q was accepted", p)
 		}
@@ -461,20 +461,20 @@ func TestTwoWindows(t *testing.T) {
 func TestAccents(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "vault.json")
-	must(t, Open(path, noRing{}).Protect("", Protection{Passphrase: "Bl\u00fcten kr\u00e4hen 47 Fjorde"}))
-	must(t, Open(path, noRing{}).Unlock("Blu\u0308ten kra\u0308hen 47 Fjorde"))
+	must(t, Open(path, noRing{}).Protect("", Protection{Passphrase: "Bl\u00fcten kr\u00e4hen 47 Fjorde!"}))
+	must(t, Open(path, noRing{}).Unlock("Blu\u0308ten kra\u0308hen 47 Fjorde!"))
 }
 
 func TestRateAndSuggest(t *testing.T) {
 	seen := map[string]bool{}
 	for range 200 {
 		p := Suggest()
-		if r := Rate(p); len(p) != 23 || seen[p] || !r.OK || r.Share != 1 {
+		if r := Rate(p); len(p) != 23 || seen[p] || !r.OK || r.Share != 1 || r.Hint != "" || !StrongEnough(p) {
 			t.Fatalf("%q %+v", p, r)
 		}
 		seen[p] = true
 	}
-	for p, ok := range map[string]bool{"": false, good: true, "correct horse battery staple": true, "Sommer2026!Sommer": false, "gigaputty vault": false, "12345678901234567890": false, strings.Repeat("ab", 5000): false} {
+	for p, ok := range map[string]bool{"": false, good: true, "correct horse battery staple": false, "Sommer2026!Sommer": true, "gigaputty vault": false, "12345678901234567890": false, strings.Repeat("ab", 5000): false, strings.Repeat("aB1!", 5000): true} {
 		if r := Rate(p); r.OK != ok || r.Text == "" || r.Share < 0 || r.Share > 1 || ok != (r.Share == 1) {
 			t.Errorf("%.40q: %+v", p, r)
 		}
@@ -483,30 +483,47 @@ func TestRateAndSuggest(t *testing.T) {
 
 func TestPassphraseGuidance(t *testing.T) {
 	for _, test := range []struct {
-		pass    string
-		ok      bool
-		message string
+		pass          string
+		ok            bool
+		message, hint string
 	}{
-		{"", false, "at least 12"},
-		{"vmZ!93d?qT*", false, "1 more character "},
-		{"1234567890界", false, "1 more character "},
-		{"vmZ!93d?qT*5", true, "requirements met"},
-		{"tMw!49d?rB*8x", true, "requirements met"},
-		{"river shark pelican island", true, "requirements met"},
-		{"passwordpassword", false, "Repeated"},
-		{"gigaputty vault", false, "networking term"},
-		{"Password123!", false, "common password"},
-		{strings.Repeat("ab", 250), false, "Repeated"},
-		{strings.Repeat("a", 128) + "river shark pelican island", true, "requirements met"},
+		{"", false, "at least 12", ""},
+		{"vmZ!93d?qT*", false, "needs 1 more character.", ""},
+		{"Ab1!567890界", false, "needs 1 more character.", ""},
+		{"short", false, "needs 7 more characters, an uppercase letter, a number and a symbol.", ""},
+		{"river shark pelican island", false, "needs an uppercase letter, a number and a symbol.", ""},
+		{"RIVER SHARK 7!", false, "needs a lowercase letter.", ""},
+		{"River shark pelican 7", false, "needs a symbol.", ""}, // a space is none
+		{"vmZ!93d?qT*5", true, "requirements met", ""},
+		{"tMw!49d?rB*8x", true, "requirements met", ""},
+		{"River shark pelican island 7!", true, "requirements met", ""},
+		// Words, names, dates and patterns are no reason to refuse one.
+		{"Password123!", true, "requirements met", "a common password"},
+		{"Jennifer2026!", true, "requirements met", "Allowed"},
+		{"Cisco-Switch-1", true, "requirements met", "Allowed"},
+		{strings.Repeat("Ab1!", 60), true, "requirements met", "repeated text"},
+		{strings.Repeat("a", 128) + "River shark pelican island 7!", true, "requirements met", ""},
 		// The 100th byte is in the middle of a Unicode character.
-		{"river shark pelican island" + strings.Repeat("界", 40), true, "requirements met"},
+		{"River shark pelican island 7!" + strings.Repeat("界", 40), true, "requirements met", ""},
+		{"Bad\xff bytes 12!", false, "Invalid text", ""},
 	} {
 		r := Rate(test.pass)
-		if r.OK != test.ok || !strings.Contains(r.Text, test.message) || r.OK != (r.Share == 1) {
-			t.Errorf("expected %q, got %+v", test.message, r)
+		if r.OK != test.ok || !strings.Contains(r.Text, test.message) || r.OK != (r.Share == 1) || (r.Hint != "") != (test.hint != "") || !strings.Contains(r.Hint, test.hint) {
+			t.Errorf("expected %q and %q, got %+v", test.message, test.hint, r)
 		}
-		if test.pass != "" && strings.Contains(r.Text, test.pass) {
+		if test.pass != "" && strings.Contains(r.Text+r.Hint, test.pass) {
 			t.Error("rating disclosed the passphrase")
+		}
+	}
+	for pass, ok := range map[string]bool{"Password123!": false, "Password12345!": false, "Password123456!": true, "password123456!": false, "Password abcdef!": false, "Password1234567": false} {
+		if StrongEnough(pass) != ok || RateFor(pass, StrictLength).OK != ok {
+			t.Errorf("%q: %+v", pass, RateFor(pass, StrictLength))
+		}
+	}
+	// One from before the rules is only weak when it can be guessed.
+	for pass, weak := range map[string]bool{"purple otter climbs 47 fjords": false, "Password123!": false, "open sesame": true, "passwordpassword": true, "x7#Kq!2": true} {
+		if poor(pass) != weak {
+			t.Errorf("%q", pass)
 		}
 	}
 }

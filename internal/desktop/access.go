@@ -599,12 +599,21 @@ func (p *syncPage) draw(f *form) {
 				f.text("The same again", &p.again, opt{secret: true})
 			}
 		}))
-		f.note(firstIf(out, "At least 12 characters. Keep it somewhere safe: there is no way to get it back.", "What you have stays when both have the same entry. An import can change how the window looks."))
+		if out {
+			f.note("A new file needs at least 12 characters with an uppercase letter, a lowercase letter, a number and a symbol. To replace a file, use its present passphrase. There is no way to get it back.")
+			if p.pass != "" {
+				if r := vault.Rate(p.pass); !r.OK {
+					f.plain("For a new file: " + r.Text)
+				}
+			}
+		} else {
+			f.note("What you have stays when both have the same entry. An import can change how the window looks.")
+		}
 		why := ""
 		switch {
 		case p.pass == "":
 			why = "Enter the passphrase of the file first."
-		case out && len([]rune(p.pass)) < 12:
+		case out && len(p.pass) < vault.MinPassphraseLength:
 			why = "The passphrase needs at least 12 characters."
 		case out && p.pass != p.again:
 			why = "The two passphrases are not the same."

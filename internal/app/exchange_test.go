@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/argentumseven/gigaputty/internal/keywords"
@@ -15,7 +16,7 @@ func TestEncryptedExchange(t *testing.T) {
 	source, _ := open(t)
 	dest, _ := open(t)
 	path := filepath.Join(t.TempDir(), "team.gpsync")
-	pass := "a long test passphrase"
+	pass := "A long test passphrase, 1"
 	row := model.Session{ID: "core", Name: "router", Host: "router.example", Protocol: "ssh", Folder: "campus", Notes: "sensitive", CredentialID: "sensitive"}
 	row.SSH.IdentityFiles = []string{"sensitive"}
 	row.SSH.Command = "sensitive"
@@ -93,5 +94,39 @@ func TestEncryptedExchange(t *testing.T) {
 	}
 	if _, err := dest.PreviewExchange(path, pass, false, false); err == nil {
 		t.Fatal("accepted tampering")
+	}
+}
+
+// A new file follows the rules. One that a team already shares keeps its
+// passphrase, also when it is written again.
+func TestExchangePassphrase(t *testing.T) {
+	a, _ := open(t)
+	path := filepath.Join(t.TempDir(), "team.gpsync")
+	const old, wrong = "a phrase from before", "a phrase from nowhere"
+	if _, err := a.PreviewExchange(path, old, true, false); err == nil || !strings.Contains(err.Error(), "an uppercase letter, a number and a symbol") {
+		t.Fatal(err)
+	}
+	data, err := vault.SealPortable(old, []byte("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.PreviewExchange(path, wrong, true, false); err == nil {
+		t.Fatal("replaced a file without its passphrase")
+	}
+	p, err := a.PreviewExchange(path, old, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ApplyExchange(p.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ = os.ReadFile(path); len(data) == 0 {
+		t.Fatal("nothing written")
+	}
+	if _, err := vault.OpenPortable(old, data); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -948,7 +948,7 @@ func (u *UI) Layout(gtx layout.Context) {
 		if locked || u.gate != nil {
 			if locked && (u.security.Strict() || u.profileKey.IdleSignOut()) {
 				if u.profileKey.IdleSignOut() {
-					u.signedOut = u.idleReason(time.Now())
+					u.signedOut = u.idleReason()
 				}
 				app.LockWorkspace(u.a)
 				u.quitting, u.restartSecurity = true, true

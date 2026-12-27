@@ -257,8 +257,8 @@ func TestPlaybookHereAndThere(t *testing.T) {
 	a, w := open(t)
 	bin := tools(t, map[string]string{
 		"ansible-playbook": `case "$*" in *--version*) echo "ansible-playbook [core 2.21.0]"; exit;; esac
+case "$*" in *slow*) sh -c 'echo "PLAY [Backup] ***"; exec sleep 30'; exit;; esac
 echo "PLAY [Backup] ***"
-case "$*" in *slow*) sleep 30;; esac
 echo "args: $*"
 echo "PLAY RECAP ***"
 echo "sw1 : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0"`,
@@ -316,8 +316,8 @@ echo "sw1 : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescu
 			t.Fatal(err)
 		}
 		w.wait("output", func() bool { return strings.Contains(w.runs[id].Add, "PLAY [Backup]") })
-		// dash loses an interrupt that comes while it is starting a program.
-		time.Sleep(200 * time.Millisecond)
+		// That line comes from the program which the script has started. dash
+		// loses an interrupt while it is still starting one.
 		a.StopJob(id)
 		w.wait("the end", func() bool { return w.runs[id].State == "stopped" })
 		if d := time.Since(begin); d > 9*time.Second {

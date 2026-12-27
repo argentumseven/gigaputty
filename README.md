@@ -468,19 +468,17 @@ No recovery service exists. Protect the drive, the passphrase and backups.
 
 ### Protecting your profile
 
-**Choosing a new passphrase.** The setup and change dialogs check length,
-strength and confirmation while you type. Spaces count. Uppercase letters,
-numbers and symbols are optional. Try four or five unrelated words or use a
-password manager to generate a unique password.
+**Choosing a new passphrase.** A new passphrase needs at least 12 characters
+with an uppercase letter, a lowercase letter, a number and a symbol. STIG
+hardening needs 15. The dialogs show what is still missing while you type.
 
-The offline strength checker recognizes common passwords, names, networking
-terms, dates, keyboard patterns, sequences and repeated text. An entry with
-no detected pattern can pass at 12 characters if the checker gives it its
-highest rating. When it detects a pattern, it requires an estimate of at least
-100 trillion guesses. For entries over 100 UTF-8 bytes it checks the beginning
-and, if necessary, the end. Encryption uses the entire passphrase. The check
-applies when setting or changing a passphrase. It never blocks an existing
-passphrase from unlocking your data.
+Words, names, dates and spaces are allowed. A space does not count as a
+symbol. When a passphrase looks easy to guess, the dialog says why and lets
+you use it. This check works offline and never shows any part of the text.
+
+These rules apply when setting or changing a passphrase and to a new file for
+encrypted sync. They never block an existing passphrase from unlocking your
+data.
 
 **What stays encrypted or temporary**
 
@@ -691,9 +689,9 @@ Use a private working directory and appropriate Windows ACLs.
    credentials separately. CSV is plain text. Export omits notes by default.
    Open untrusted CSV as text to avoid spreadsheet formula evaluation.
 3. For an offline exchange, use **Settings → Encrypted sync → Export**.
-   Enter and repeat a strong file passphrase, choose a local or shared
-   `.gpsync` file, review and write it. Existing snapshots require the same
-   passphrase. On the other computer, select Import, review and apply.
+   Enter and repeat a file passphrase, choose a local or shared `.gpsync`
+   file, review and write it. A new file follows the rules for a new
+   passphrase. Replacing a file requires its present one. On the other computer, select Import, review and apply.
    Inspect the full list of changes and conflicts before applying.
    No account, file watcher or hosted service is involved.
 

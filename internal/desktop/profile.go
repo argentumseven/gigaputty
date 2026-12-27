@@ -343,14 +343,11 @@ func (u *UI) changeProfilePass() {
 	adding := u.profileKey.Automatic()
 	d := u.show(firstIf(adding, "Set master passphrase", "Change master passphrase"))
 	var now, next, repeat string
-	rating := vault.Rate("")
+	rating := u.rate("")
 	d.width = 610
 	d.ready = func() string {
 		if !adding && now == "" {
 			return "Enter your current master passphrase."
-		}
-		if u.security.Strict() && !vault.StrongEnough(next) {
-			return app.StrictRequirements
 		}
 		return passphraseProblem(rating, next, repeat)
 	}
@@ -430,7 +427,7 @@ func (f *form) passFields(rating *vault.Rating, labels []string, fields ...*stri
 		f.text(labels[i], field, opts)
 		if before != *field {
 			if i == len(fields)-2 {
-				*rating = vault.Rate(*field)
+				*rating = f.UI.rate(*field)
 			}
 			if d := f.top(); d != nil && !d.missing {
 				d.problem = ""

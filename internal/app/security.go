@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/argentumseven/gigaputty/internal/history"
@@ -197,6 +198,20 @@ func LockWorkspace(a *App) {
 	a.shell.Emit("workspaceLocked", nil)
 }
 
+// idleEnd is when the idle timer ended the profile, with how many connections.
+type idleEnd struct {
+	once sync.Once
+	at   time.Time
+	open int
+}
+
+// IdleEnd is asked before anything is closed. The window and the watcher below
+// both notice the end, in any order, and a minimized window much later.
+func IdleEnd(a *App) (at time.Time, open int) {
+	a.idle.once.Do(func() { a.idle.at, a.idle.open = time.Now(), OpenCount(a) })
+	return a.idle.at, a.idle.open
+}
+
 // Minimized windows may receive no frames for hours. Enforce hardening
 // independently of drawing and close the old backend before a fresh login.
 func (a *App) watchWorkspace() {
@@ -208,8 +223,12 @@ func (a *App) watchWorkspace() {
 			return
 		case <-timer.C:
 			if a.vault.Profile.ScreenLocked() {
+				ends := a.security.Strict() || a.vault.Profile.IdleSignOut()
+				if ends {
+					IdleEnd(a) // a lock by hand keeps the connections
+				}
 				LockWorkspace(a)
-				if a.security.Strict() || a.vault.Profile.IdleSignOut() {
+				if ends {
 					a.Shutdown()
 					a.vault.Profile.Close()
 					return

@@ -19,6 +19,7 @@ import (
 	backend "github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/desktop"
 	"github.com/argentumseven/gigaputty/internal/store"
+	"github.com/argentumseven/gigaputty/internal/transport"
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
@@ -58,6 +59,7 @@ func main() {
 		return
 	}
 	vault.Harden()
+	transport.HearSignals()
 	go func() {
 		if err := run(*dir, *setup); err != nil {
 			fail(err)

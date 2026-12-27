@@ -50,9 +50,9 @@ function Choice({ c }: { c: ReturnType<typeof useProtection> }) {
           <Field label="New passphrase" style={{ flex: 1 }}><Text mono={c.made} type={c.made ? 'text' : 'password'} value={c.pass} onChange={(v) => (c.setPass(v), c.setMade(false))} /></Field>
           <Btn onClick={c.suggest}>Make one</Btn>
         </div>
-        <span className="g">Use at least 12 characters, pass the strength check and repeat the passphrase exactly. Spaces are allowed. No specific mix of character types is required.</span>
+        <span className="g">Use at least 12 characters with an uppercase letter, a lowercase letter, a number and a symbol. Words, names and spaces are allowed. A space does not count as a symbol.</span>
         <div className="strength" role="meter" aria-label="Strength" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}><i style={{ width: `${share * 100}%`, background: c.rating?.ok ? 'var(--good)' : 'var(--warn)' }} /></div>
-        <span className={c.pass && c.rating && !c.rating.ok ? 'warn' : 'g'} aria-live="polite">{c.made ? 'Save the suggestion in your password manager, then type it again.' : c.rating?.text}</span>
+        <span className={c.pass && c.rating && !c.rating.ok ? 'warn' : 'g'} aria-live="polite">{c.made ? 'Save the suggestion in your password manager, then type it again.' : c.rating?.hint ?? c.rating?.text}</span>
         <Field label="The same again"><Text type="password" value={c.again} onChange={c.setAgain} /></Field>
         {c.again && <span className={c.pass === c.again ? 'good' : 'warn'} aria-live="polite">{c.pass === c.again ? 'Entries match.' : 'The two passphrases do not match.'}</span>}
         {c.store?.works && <Switch on={c.bound} onChange={c.setBound}>{bothNeeded}</Switch>}

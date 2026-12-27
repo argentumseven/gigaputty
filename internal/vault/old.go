@@ -24,7 +24,7 @@ func (v *Vault) upgrade(f *file, pass string) error {
 	defer clear(key)
 	next := random()
 	defer clear(next)
-	return v.swap(Protection{Passphrase: pass}, f.Mode == ModePassphrase && !Rate(pass).OK, next, func(f *file) (map[string][]byte, error) {
+	return v.swap(Protection{Passphrase: pass}, f.Mode == ModePassphrase && poor(pass), next, func(f *file) (map[string][]byte, error) {
 		list := map[string][]byte{}
 		if len(f.Data) == 0 {
 			return list, nil

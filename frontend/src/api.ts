@@ -82,7 +82,7 @@ export interface Proxy { name: string; sessions: string[] | null; }
 export interface ProxyOptions { kind?: string; host?: string; port?: number; username?: string; }
 export interface PythonInfo { path: string; version: string; problem?: string; dir: string; fetch?: string; packages: Library[] | null; }
 export interface Question { label: string; default?: string; choices?: string[]; secret?: boolean; pattern?: string; }
-export interface Rating { ok: boolean; share: number; text: string; }
+export interface Rating { ok: boolean; share: number; text: string; hint?: string; }
 export interface Recent { id?: string; session?: Session; at: string; }
 export interface Recording { width: number; height: number; title: string; events: Event[] | null; }
 export interface Ref { id: string; level?: number; }

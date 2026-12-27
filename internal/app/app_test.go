@@ -23,6 +23,8 @@ import (
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
+func init() { transport.HearSignals() } // as main does
+
 // window is a user interface that answers questions by itself.
 type window struct {
 	patience int // times ten seconds
@@ -573,7 +575,7 @@ func TestRecorder(t *testing.T) {
 	}
 }
 
-var protection = vault.Protection{Passphrase: "purple otter climbs 47 fjords"}
+var protection = vault.Protection{Passphrase: "Purple otter climbs 47 fjords!"}
 
 // The vault asks what protects it before the first password is kept, and for
 // the passphrase when a password is to be used.

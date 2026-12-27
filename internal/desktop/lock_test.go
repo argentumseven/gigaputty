@@ -144,8 +144,21 @@ func TestIdleWarning(t *testing.T) {
 	if p.look(); p.reads("Signing out in") || p.Quitting() {
 		t.Fatal("a key did not count")
 	}
-	// Terminal output is not a person.
-	left(0)
+	// Terminal output is not a person. A minimized window is not drawn at the
+	// end, and still has to tell when that was and what it has cost.
+	p.profileKey.Activity(time.Now(), 0)
+	p.profileKey.Activity(time.Now().Add(-15*time.Minute), 15)
+	for end := time.Now().Add(20 * time.Second); app.OpenCount(p.a) > 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("still connected")
+		}
+	}
+	last := time.Now()
+	time.Sleep(1100 * time.Millisecond)
+	p.look()
+	if at, _ := app.IdleEnd(p.a); at.After(last) || !strings.Contains(p.SignedOut(), at.Format(time.TimeOnly)) {
+		t.Fatal("wrong time: ", p.SignedOut())
+	}
 	if !p.Quitting() || !p.RestartForSecurity() || !strings.Contains(p.SignedOut(), "after 15 minutes without input. One open connection was ended.") {
 		t.Fatal("no reason: ", p.SignedOut())
 	}

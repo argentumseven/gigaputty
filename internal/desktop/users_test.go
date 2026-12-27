@@ -260,7 +260,7 @@ func TestCreateUserWithoutTyping(t *testing.T) {
 	}
 	p.fill("Master passphrase", "short")
 	p.click("Create user")
-	p.expect("Add 7 more characters to the passphrase")
+	p.expect("The passphrase needs 7 more characters, an uppercase letter, a number and a symbol.")
 	p.fill("Master passphrase", "")
 	p.click("Portable profile")
 	if why := p.top().ready(); !strings.Contains(why, "Enter a passphrase") {
@@ -312,6 +312,24 @@ func TestPerUserSecurity(t *testing.T) {
 	if !v.security.Strict() || v.state.Settings.VaultLockMin != 10 {
 		t.Fatal("hardening did not persist")
 	}
+	v.setting("Profile security")
+	v.click("Change master passphrase…")
+	v.expect("At least 15 characters")
+	v.fill("Current master passphrase", "X5+9vmRW2#kD8wZx")
+	v.fill("New master passphrase", "Core-Switch-14")
+	v.fill("Repeat new master passphrase", "Core-Switch-14")
+	v.expect("14 of 15 characters")
+	if why := v.top().ready(); why != "The passphrase needs 1 more character." {
+		t.Fatal(why)
+	}
+	v.fill("New master passphrase", "Core-Switch-145")
+	v.fill("Repeat new master passphrase", "Core-Switch-145")
+	v.expect("All requirements met.")
+	if why := v.top().ready(); why != "" {
+		t.Fatal(why)
+	}
+	v.click("Cancel")
+	v.cancel()
 	if _, err := v.a.NewTab("", &model.Session{Protocol: model.ProtoLocal}); err == nil {
 		t.Fatal("local shell allowed")
 	}

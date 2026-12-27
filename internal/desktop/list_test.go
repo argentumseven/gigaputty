@@ -189,7 +189,7 @@ func TestVaultActivity(t *testing.T) {
 // What the vault is asked for: a wrong passphrase, then the right one.
 func TestUnlockOnDemand(t *testing.T) {
 	p := sit(t)
-	if err := p.a.VaultProtect("", vault.Protection{Passphrase: "only for this test"}); err != nil {
+	if err := p.a.VaultProtect("", vault.Protection{Passphrase: "Only 4 this test!"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.a.VaultLock(); err != nil {
@@ -207,7 +207,7 @@ func TestUnlockOnDemand(t *testing.T) {
 	p.expect("This is not the passphrase")
 	p.below("Passphrase")
 	p.key("A", key.ModShortcut)
-	p.write("only for this test")
+	p.write("Only 4 this test!")
 	p.key(key.NameReturn, 0)
 	p.wait("an open vault", func() bool { return p.top() == nil && !p.state.Vault.Locked })
 }
@@ -467,7 +467,7 @@ func TestNoLigatures(t *testing.T) {
 func TestEarlierCommands(t *testing.T) {
 	session, _ := simulatedSwitch(t, switchConfig{prompts: true})
 	p := sit(t)
-	if err := p.a.VaultProtect("", vault.Protection{Passphrase: "only for this test"}); err != nil {
+	if err := p.a.VaultProtect("", vault.Protection{Passphrase: "Only 4 this test!"}); err != nil {
 		t.Fatal(err)
 	}
 	session.Name, session.Terminal.Commands = "delta", "saved"
@@ -506,7 +506,7 @@ func TestEarlierCommands(t *testing.T) {
 	if p.sees("show the first thing") {
 		t.Error("still there after locking the vault")
 	}
-	if err := p.a.VaultUnlock("only for this test"); err != nil {
+	if err := p.a.VaultUnlock("Only 4 this test!"); err != nil {
 		t.Fatal(err)
 	}
 	p.wait("the vault", func() bool { return !p.state.Vault.Locked })

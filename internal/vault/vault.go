@@ -456,7 +456,7 @@ func (v *Vault) Unlock(pass string) error {
 		v.setKey(nil)
 		return err
 	}
-	v.weak = f.Mode == ModePassphrase && !Rate(pass).OK
+	v.weak = f.Mode == ModePassphrase && poor(pass)
 	if f.Mode == ModePassphrase && f.Memory < costMemory {
 		return v.protect(Protection{Passphrase: pass, Bound: f.Bound}, v.weak)
 	}

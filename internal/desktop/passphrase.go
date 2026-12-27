@@ -3,7 +3,6 @@ package desktop
 import (
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
@@ -23,12 +22,19 @@ func passphraseProblem(r vault.Rating, pass, again string) string {
 	}
 }
 
+// Rate a new passphrase by the rules in force. STIG hardening needs a longer one.
+func (u *UI) rate(pass string) vault.Rating { return vault.RateFor(pass, u.leastPassphrase()) }
+func (u *UI) leastPassphrase() int {
+	if u.security.Strict() {
+		return vault.StrictLength
+	}
+	return vault.MinPassphraseLength
+}
+
 // Keep the requirements visible while typing. Neither the guidance nor
 // the disabled button's tooltip includes any part of the user's input.
 func (f *form) passphraseFeedback(r vault.Rating, pass, again string, made bool) {
-	n := utf8.RuneCountInString(pass)
-	const minChars = vault.MinPassphraseLength
-	enough := n >= minChars
+	has, least := vault.MakeupOf(pass), f.UI.leastPassphrase()
 	match := pass != "" && pass == again
 	mismatch := again != "" && !strings.HasPrefix(pass, again)
 	f.box(func(f *form) {
@@ -50,55 +56,39 @@ func (f *form) passphraseFeedback(r vault.Rating, pass, again string, made bool)
 				f.small(f.x+19, y, f.w-19, 18, col, text)
 			})
 		}
-		length := fmt.Sprintf("At least %d characters", minChars)
-		if n > 0 && !enough {
-			length = fmt.Sprintf("%d of %d characters", n, minChars)
-		} else if enough {
-			length = fmt.Sprintf("%d characters (min. %d)", n, minChars)
+		length := fmt.Sprintf("At least %d characters", least)
+		if has.Length >= least {
+			length = fmt.Sprintf("%d characters (min. %d)", has.Length, least)
+		} else if has.Length > 0 {
+			length = fmt.Sprintf("%d of %d characters", has.Length, least)
 		}
-		strength := firstIf(r.OK, "Strength passed", firstIf(enough, "Strength too low", "Strength check"))
 		f.row(
-			check(length, enough, false),
-			check(strength, r.OK, enough && !r.OK),
+			check(length, has.Length >= least, false),
+			check("Uppercase letter", has.Upper, false),
+			check("Lowercase letter", has.Lower, false),
+		)
+		f.row(
+			check("Number", has.Number, false),
+			check("Symbol", has.Symbol, false),
 			check(firstIf(match, "Entries match", firstIf(mismatch, "Entries differ", "Repeat exactly")), match, mismatch),
 		)
-		y := f.next(4)
-		f.canvas.box(f.x, y, f.w, 4, 2, blend(f.panel, f.fg, .15))
-		f.canvas.box(f.x, y, int(float64(f.w)*r.Share), 4, 2, firstInk(r.OK, f.up, f.warn))
-		switch {
+		switch { // one line, so that the fields below stay where they are
 		case made:
 			f.plain("Save the suggestion in your password manager, then type it again.")
 		case pass == "":
-			f.plain("Use unrelated words. Avoid common passwords, dates, sequences and repeats.")
+			f.plain("Words, names and spaces are allowed. A space does not count as a symbol.")
 		case !r.OK:
-			f.warns(r.Text)
+			f.plain(r.Text)
 		case mismatch:
 			f.warns("The two passphrases do not match.")
 		case !match && again != "":
 			f.plain("Finish typing the second passphrase.")
+		case !match && r.Hint != "":
+			f.plain(r.Hint)
 		case !match:
 			f.plain("Repeat the passphrase below to confirm it.")
 		default:
 			f.says(f.up, "All requirements met.")
 		}
-		const more = "How strength works"
-		f.row(
-			flex(1, 220, func(f *form) { f.note("Spaces are allowed. No specific mix of character types is required.") }),
-			fix(f.textW(more)+2, func(f *form) { f.link(more, f.UI.passphraseHelp) }),
-		)
 	})
-}
-
-func (u *UI) passphraseHelp() {
-	d := u.show("How passphrase strength works")
-	d.width, d.accept = 560, "Done"
-	d.body = func(f *form) {
-		f.head("Length and confirmation", "")
-		f.plain(fmt.Sprintf("Enter at least %d characters, then repeat them exactly. Spaces count. Uppercase letters, numbers and symbols are optional.", vault.MinPassphraseLength))
-		f.head("Offline strength check", "")
-		f.plain("GigaPuTTY checks for common passwords, names, networking terms, dates, keyboard patterns, sequences and repeated text. Changing the capitalization or swapping letters for symbols can leave a recognizable pattern.")
-		f.plain("A random string with no detected pattern can pass at 12 characters. When a pattern is detected, the checker requires an estimate of at least 100 trillion guesses. The estimate can be wrong.")
-		f.head("Choosing a passphrase", "")
-		f.plain("Try four or five unrelated words, or use a password manager to generate a unique password. For very long entries the checker samples both ends. Encryption uses the entire passphrase.")
-	}
 }

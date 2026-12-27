@@ -42,6 +42,7 @@ type Shell interface {
 
 // App holds the state shared by all tabs.
 type App struct {
+	idle     idleEnd
 	ctx      context.Context
 	stop     context.CancelFunc
 	shell    Shell

@@ -237,7 +237,7 @@ func TestLayoutPreferences(t *testing.T) {
 func TestNativeVaultLock(t *testing.T) {
 	p := sit(t)
 	u := p.UI
-	if err := u.a.VaultProtect("", vault.Protection{Passphrase: "only for this test"}); err != nil {
+	if err := u.a.VaultProtect("", vault.Protection{Passphrase: "Only 4 this test!"}); err != nil {
 		t.Fatal(err)
 	}
 	p.look()

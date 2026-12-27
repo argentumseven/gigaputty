@@ -252,6 +252,8 @@ func (s *Store) PrepareExchange(lib *keywords.Library, path, pass string, export
 		}
 	} else if !export {
 		return nil, os.ErrNotExist
+	} else if r := vault.Rate(pass); !r.OK { // a file that is there keeps its passphrase
+		return nil, errors.New(r.Text)
 	}
 	if export {
 		if raw != nil {
