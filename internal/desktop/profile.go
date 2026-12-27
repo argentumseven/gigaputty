@@ -70,7 +70,7 @@ func (u *UI) PrepareProfile(dir string, force bool) error {
 			}
 		} else {
 			f.text("Master passphrase", &pass, opt{secret: true, focus: true})
-			f.note("Your master passphrase unlocks this profile and its saved passwords. You also need it to erase the profile.")
+			f.note("Forgot your passphrase? Choose Start fresh to permanently erase this profile without unlocking it.")
 			f.note(freshFolder)
 		}
 		if d.busy {
@@ -94,7 +94,7 @@ func (u *UI) PrepareProfile(dir string, force bool) error {
 			q.no, q.safe = "Go back", true
 		}}}
 	}
-	if protected {
+	if asked {
 		d.left = append(d.left, reset)
 	}
 	d.ok(firstIf(setup, "Encrypt profile", "Unlock"), func() error {
@@ -138,7 +138,7 @@ func (u *UI) confirmProfileReset(dir string, start *dialog) {
 	d := u.show("Erase this GigaPuTTY profile?")
 	d.width, d.no, d.danger = 600, "Cancel", true
 	d.click = "Use Erase profile to confirm."
-	var pass, typed string
+	var typed string
 	d.body = func(f *form) {
 		f.caption("Profile folder")
 		f.plain(dir)
@@ -147,32 +147,22 @@ func (u *UI) confirmProfileReset(dir string, start *dialog) {
 			f.plain("All contents of these folders will be erased too, including any files you put there.")
 			f.plain(strings.Join(folders, ", "))
 		}
-		f.note("Files outside this folder stay in place. External encrypted files need a backup of the old profile key and passphrase. Backups outside this folder and system credentials stay in place.")
+		f.note("Files outside this folder and system credentials stay in place. To read external encrypted files later, keep a backup of the old profile key and its passphrase.")
 		if d.busy {
 			f.plain("Erasing profile… Keep this window open.")
 		} else {
-			f.text("Current master passphrase", &pass, opt{secret: true, focus: true, submit: func() {
-				if e := d.k.eds[&typed]; e != nil {
-					u.focus = e.ed
-					u.wake()
-				}
-			}})
-			f.text("Type RESET to confirm", &typed, opt{mono: true, submit: func() {}})
+			f.text("Type RESET to confirm", &typed, opt{mono: true, focus: true, submit: func() {}})
 		}
 	}
 	d.ready = func() string {
-		if pass == "" {
-			return "Enter your current master passphrase."
-		}
 		return firstIf(typed != "RESET", "Type RESET exactly, then click Erase profile.", "")
 	}
 	d.ok("Erase profile", func() error {
-		value := pass
-		pass, typed = "", ""
+		typed = ""
 		d.k.clear()
 		d.k = newKeep()
 		d.next()
-		u.work(d, func() error { return plan.Reset(value) }, func() {
+		u.work(d, plan.Reset, func() {
 			u.finish(d)
 			u.finish(start)
 			if err := u.PrepareProfile(dir, true); err != nil {
@@ -205,12 +195,8 @@ func (u *UI) profileSettings(f *form) {
 	f.head("Backups and recovery", profileLimits)
 	f.head("What stays outside the profile", "Downloads, CSV exports, files from scripts and old logs outside the profile may remain readable. Use full-disk encryption and protect backups. Choose Encrypted sync when sharing settings.")
 	f.head("Saved passwords", "Use the password vault or a prompt instead of putting a password in a command. A device or shell may record anything you send.")
-	if u.profileKey != nil {
-		f.head("Factory reset", "Erase this profile and return to setup. You will need your current master passphrase. Back up the profile first.")
-		f.button(btn{name: "Start fresh…", danger: true, fn: func() { u.setupProfile(true) }})
-	} else {
-		f.head("Start with a new profile", freshFolder)
-	}
+	f.head("Factory reset", "Anyone with access to the startup screen can erase this profile without a passphrase. Back up the folder first if you want to keep your data.")
+	f.button(btn{name: "Start fresh…", danger: true, fn: func() { u.setupProfile(true) }})
 }
 
 func (u *UI) exportProfileCopy() {
@@ -242,7 +228,7 @@ func (u *UI) setupProfile(reset bool) {
 	msg := "GigaPuTTY will close this workspace and reopen the same profile at the passphrase setup screen. Save your edits first. Existing profile data will be encrypted after you choose a passphrase."
 	if reset {
 		title = "Return to startup to erase this profile?"
-		msg = "GigaPuTTY will close this workspace and return to startup. Choose Start fresh there to review what will be deleted. You must enter your master passphrase and type RESET to confirm."
+		msg = "GigaPuTTY will close this workspace and return to startup. Choose Start fresh there to review what will be deleted. Nothing is erased until you type RESET and click Erase profile."
 	}
 	if list := u.ends(); len(list) != 0 {
 		msg += "\n\n" + strings.Join(list, "\n")

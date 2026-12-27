@@ -35,20 +35,11 @@ func TestResetProfileStorage(t *testing.T) {
 	}
 	plan, err := PlanReset(dir)
 	must(t, err)
-	if err := plan.Reset("wrong"); !errors.Is(err, errProfile) {
-		t.Fatal("incorrect passphrase authorized reset", err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, resetMarker)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("failed authorization left a marker")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "logs/file.log")); err != nil {
-		t.Fatal(err)
-	}
 	path := filepath.Join(dir, profileFile)
 	key, err := os.ReadFile(path)
 	must(t, err)
 	put(profileFile)
-	if err := plan.Reset(good); err == nil {
+	if err := plan.Reset(); err == nil {
 		t.Fatal("ignored replacement of the key")
 	}
 	if _, err := PlanReset(dir); err == nil {
@@ -56,8 +47,14 @@ func TestResetProfileStorage(t *testing.T) {
 	}
 	must(t, os.WriteFile(path, key, 0600))
 	put("automation.json")
-	if err := plan.Reset(good); err == nil {
+	if err := plan.Reset(); err == nil {
 		t.Fatal("ignored a change since preview")
+	}
+	if _, err := os.Stat(filepath.Join(dir, resetMarker)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("failed review left a marker")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "logs/file.log")); err != nil {
+		t.Fatal(err)
 	}
 	put(resetMarker)
 	if _, _, err := ProfileState(dir); err == nil {
@@ -65,7 +62,7 @@ func TestResetProfileStorage(t *testing.T) {
 	}
 	plan, err = PlanReset(dir)
 	must(t, err)
-	must(t, plan.Reset(good))
+	must(t, plan.Reset())
 	for _, path := range []string{other, filepath.Join(dir, "unrelated.txt"), filepath.Join(dir, "other/keep"), filepath.Join(dir, "notes.lock"), filepath.Join(dir, ".window.lock")} {
 		data, err := os.ReadFile(path)
 		if err != nil || string(data) != "original" {
@@ -82,5 +79,41 @@ func TestResetProfileStorage(t *testing.T) {
 	}
 	if on, asked, err := ProfileState(dir); on || asked || err != nil {
 		t.Fatal("profile not fresh", err)
+	}
+}
+
+func TestResetUnencryptedProfile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	must(t, os.WriteFile(path, []byte("{}"), 0600))
+	if _, err := PlanReset(dir); err == nil {
+		t.Fatal("settings.json alone identified a profile")
+	}
+	must(t, ChoosePlain(dir))
+	plan, err := PlanReset(dir)
+	must(t, err)
+	must(t, plan.Reset())
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("settings survived reset", err)
+	}
+	if on, asked, err := ProfileState(dir); on || asked || err != nil {
+		t.Fatal("profile not fresh", err)
+	}
+	if _, err := PlanReset(dir); err == nil {
+		t.Fatal("accepted a fresh folder")
+	}
+}
+
+func TestResetInterruptedAfterKeyRemoval(t *testing.T) {
+	dir := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(dir, resetMarker), nil, 0600))
+	if _, _, err := ProfileState(dir); err == nil {
+		t.Fatal("interrupted reset went undetected")
+	}
+	plan, err := PlanReset(dir)
+	must(t, err)
+	must(t, plan.Reset())
+	if on, asked, err := ProfileState(dir); on || asked || err != nil {
+		t.Fatal("could not finish interrupted reset", err)
 	}
 }

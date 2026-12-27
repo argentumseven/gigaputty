@@ -20,7 +20,8 @@ type ResetPlan struct {
 	dir            string
 	info           os.FileInfo
 	files, folders []string
-	key            []byte // sealed profile key reviewed at startup
+	key            []byte // sealed key for detecting changes, never unlocked
+	interrupted    bool
 }
 
 func (p *ResetPlan) Folders() []string { return slices.Clone(p.folders) }
@@ -71,6 +72,7 @@ func reviewReset(root *os.Root, info os.FileInfo) (*ResetPlan, error) {
 			if !e.Type().IsRegular() {
 				return nil, errors.New("invalid profile reset marker")
 			}
+			p.interrupted = true
 			continue
 		}
 		if slices.Contains(folders, name) {
@@ -86,13 +88,16 @@ func reviewReset(root *os.Root, info os.FileInfo) (*ResetPlan, error) {
 		if e.IsDir() {
 			return nil, fmt.Errorf("expected a file at %s. Move that folder before resetting", name)
 		}
+		if (name == profileFile || name == plainChoice) && !e.Type().IsRegular() {
+			return nil, fmt.Errorf("%s must be a regular file", name)
+		}
 		if name == profileFile {
-			if !e.Type().IsRegular() {
-				return nil, errProfile
-			}
 			st, err := e.Info()
-			if err != nil || st.Size() > 8192 {
-				return nil, errProfile
+			if err != nil {
+				return nil, err
+			}
+			if st.Size() > 8192 {
+				return nil, errors.New("unrecognized profile.key file")
 			}
 			p.key, err = root.ReadFile(name)
 			if err != nil {
@@ -101,28 +106,18 @@ func reviewReset(root *os.Root, info os.FileInfo) (*ResetPlan, error) {
 		}
 		p.files = append(p.files, name)
 	}
-	if !bytes.HasPrefix(p.key, []byte(keyMagic)) {
-		return nil, errors.New("a valid profile.key and the master passphrase are required to erase a profile")
+	// A reset interrupted just before clearing the marker may have already
+	// removed the key or the unencrypted profile's opt-out file.
+	if !p.interrupted && !slices.Contains(p.files, plainChoice) && !bytes.HasPrefix(p.key, []byte(keyMagic)) {
+		return nil, errors.New("no recognizable GigaPuTTY profile in this folder")
 	}
 	return p, nil
 }
 
-// Reset keeps the window lock and removes the key last. os.Root keeps
-// operations inside the reviewed directory, even for a linked subfolder.
-func (p *ResetPlan) Reset(pass string) error {
-	// Authorize before writing even the recovery marker. Opening the profile
-	// here could resume conversion and change the files under review.
-	secret, key, err := unwrapProfile(p.key, pass)
-	clear(key)
-	if err != nil {
-		return err
-	}
-	_, err = profileKEM.NewPrivateKey(secret)
-	clear(secret)
-	if err != nil {
-		return errProfile
-	}
-
+// Reset deletes the reviewed profile without opening or decrypting it.
+// Keep the window lock and remove the key last. os.Root confines removal
+// to the reviewed directory, even for a linked subfolder.
+func (p *ResetPlan) Reset() error {
 	root, err := os.OpenRoot(p.dir)
 	if err != nil {
 		return err
@@ -132,7 +127,8 @@ func (p *ResetPlan) Reset(pass string) error {
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(now.key, p.key) || !slices.Equal(now.files, p.files) || !slices.Equal(now.folders, p.folders) {
+	if now.interrupted != p.interrupted || !bytes.Equal(now.key, p.key) ||
+		!slices.Equal(now.files, p.files) || !slices.Equal(now.folders, p.folders) {
 		return errors.New("the profile changed. Cancel and review the reset again")
 	}
 	marker, err := root.OpenFile(resetMarker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -155,8 +151,10 @@ func (p *ResetPlan) Reset(pass string) error {
 			}
 		}
 	}
-	if err := root.Remove(profileFile); err != nil {
-		return err
+	if slices.Contains(p.files, profileFile) {
+		if err := root.Remove(profileFile); err != nil {
+			return err
+		}
 	}
 	return root.Remove(resetMarker)
 }

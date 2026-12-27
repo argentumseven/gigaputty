@@ -462,17 +462,17 @@ any associated system key. Backups that need that system key will lose access
 to those passwords. Save credentials again to protect them with the master
 passphrase.
 
-**Factory reset.** At the encrypted profile's startup prompt, choose
-**Start fresh…**. From an open workspace, use **Settings → Profile security
-→ Start fresh…** to return to startup first. Review the folder and contents,
-enter the current master passphrase, type `RESET` and click **Erase profile**.
-You'll return to first-run setup. Choosing encryption creates a new key.
+**Factory reset.** Choose **Start fresh…** at the startup prompt. From an
+open workspace, use **Settings → Profile security → Start fresh…** to return
+to startup. If you opted out of encryption, `-profile-setup` also shows that
+screen. Review the profile folder and its contents, type `RESET` exactly
+and click **Erase profile**. You'll return to first-run setup. Choosing
+encryption creates a new key.
 
-**Starting over without a passphrase.** If you forgot the passphrase, lost
-`profile.key` or use an unencrypted profile, close GigaPuTTY and rename
-the profile folder, or launch it with `-dir` pointing to a new empty folder.
-This leaves the old files intact. The `-profile-setup` flag shows setup again
-after opting out. It cannot bypass a passphrase or authorize deletion.
+Anyone with access to the startup prompt can erase the profile without the
+master passphrase. Reset never unlocks the old data. To keep the old files,
+close GigaPuTTY and rename the profile folder, or launch it with `-dir`
+pointing to a new empty folder.
 
 **This cannot be undone.** Reset deletes the profile key, saved passwords,
 sessions, buttons, settings, host trust records, local server keys and the
@@ -482,8 +482,8 @@ Other files at the top level, external folders, backups and operating system
 credentials stay in place. Encrypted files outside the profile still need
 the original key and passphrase. Back up the whole profile first if you need
 any of that data. Reset uses ordinary file deletion and cannot guarantee
-forensic erasure. If interrupted, choose **Start fresh…** again with the
-same master passphrase. If the key is already gone, use a new folder.
+forensic erasure. If interrupted, choose **Start fresh…** again to finish
+the reset.
 
 **Settings → Storage** shows what is kept, how large it is, and empties it.
 To remove the local profile, close the program and delete its folder.
@@ -768,7 +768,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.4-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.5-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.

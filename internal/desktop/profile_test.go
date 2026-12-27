@@ -169,8 +169,7 @@ func TestVaultPassphraseFeedback(t *testing.T) {
 func TestStartFresh(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "profile.key")
-	old := vault.Suggest()
-	before, err := vault.OpenProfile(dir, old, true)
+	before, err := vault.OpenProfile(dir, vault.Suggest(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,8 +191,10 @@ func TestStartFresh(t *testing.T) {
 	p.wait("failure", func() bool { return p.reads("incorrect master passphrase") })
 	p.click("Start fresh…")
 	p.expect("Type RESET to confirm")
-	p.write(old)
-	p.fill("Type RESET to confirm", "reset")
+	if p.reads("Current master passphrase") {
+		t.Fatal("reset asks for the forgotten passphrase")
+	}
+	p.write("reset")
 	p.click("Erase profile")
 	p.key(key.NameReturn, 0)
 	p.expect("Type RESET to confirm")
@@ -203,21 +204,18 @@ func TestStartFresh(t *testing.T) {
 		t.Fatal("erased before confirmation")
 	}
 	p.click("Start fresh…")
-	p.write("incorrect")
-	p.fill("Type RESET to confirm", "RESET")
-	p.click("Erase profile")
-	p.wait("master passphrase required", func() bool { return !p.top().busy && p.reads("master passphrase or damaged") })
-	if _, err := os.Stat(path); err != nil {
-		t.Fatal("erased using wrong passphrase")
-	}
-	p.fill("Current master passphrase", old)
-	p.fill("Type RESET to confirm", "RESET")
-	p.key(key.NameReturn, 0)
-	if p.top().busy {
-		t.Fatal("erase accepted on Enter")
+	p.write("RESET")
+	for _, mod := range []key.Modifiers{0, key.ModShortcut} {
+		p.key(key.NameReturn, mod)
+		if p.top().busy || !p.reads("Type RESET to confirm") {
+			t.Fatal("erase accepted on Enter", mod)
+		}
 	}
 	p.click("Erase profile")
 	p.wait("clean setup", func() bool { return p.reads("Protect your GigaPuTTY profile") })
+	if p.reads("Start fresh…") {
+		t.Fatal("offered reset on an empty profile")
+	}
 	if !p.ProfilePending() || p.a != nil || p.ProfileKey() != nil {
 		t.Fatal("opened the old profile")
 	}
@@ -244,6 +242,14 @@ func TestStartFresh(t *testing.T) {
 }
 
 func TestPlainProfileReset(t *testing.T) {
+	workspace := sit(t)
+	workspace.setting("Profile security")
+	workspace.click("Start fresh…")
+	workspace.click("Reopen for setup")
+	if !workspace.RestartForProfile() {
+		t.Fatal("reset did not return to startup")
+	}
+
 	dir := t.TempDir()
 	if err := vault.ChoosePlain(dir); err != nil {
 		t.Fatal(err)
@@ -254,8 +260,13 @@ func TestPlainProfileReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := at(t, u)
-	if p.reads("Start fresh…") || p.reads("Erase profile") {
-		t.Fatal("offered unauthenticated erasure")
+	p.click("Start fresh…")
+	p.expect("Type RESET to confirm")
+	p.write("RESET")
+	p.click("Erase profile")
+	p.wait("clean setup", func() bool { return !p.reads("Start fresh…") && !p.reads("Erase profile") })
+	if on, asked, err := vault.ProfileState(dir); on || asked || err != nil {
+		t.Fatal("failed to reset plain profile", err)
 	}
 	p.expect("Encrypt profile")
 	p.click("Continue without encryption…")
