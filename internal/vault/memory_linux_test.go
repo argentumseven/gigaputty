@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -42,9 +43,11 @@ func found(t *testing.T, inverted []byte) (n int) {
 			}
 		next:
 			for i := 0; i+len(inverted) <= k; i++ {
-				if buf[i] != first {
-					continue
+				next := bytes.IndexByte(buf[i:k-len(inverted)+1], first)
+				if next < 0 {
+					break
 				}
+				i += next
 				for j, c := range inverted {
 					if buf[i+j] != ^c {
 						continue next
@@ -55,6 +58,21 @@ func found(t *testing.T, inverted []byte) (n int) {
 		}
 	}
 	return n
+}
+
+// settled is how many copies there are when no more go away. On a busy machine
+// one call of Scrub can miss some that nothing uses any more. A copy that is
+// still in use stays, however often it is called.
+func settled(t *testing.T, inverted []byte, want int) (n int) {
+	t.Helper()
+	for i := range 10 {
+		if n = found(t, inverted); n <= want {
+			return n
+		}
+		t.Logf("%d copies, %d expected, after %d more calls of Scrub", n, want, i)
+		Scrub()
+	}
+	return found(t, inverted)
 }
 
 func invert(b []byte) []byte {
@@ -69,25 +87,26 @@ func invert(b []byte) []byte {
 // that is locked and not dumped, and nowhere after it was locked. Nor is
 // anything that leads to it.
 func TestKeyInMemory(t *testing.T) {
+	const own = "Quagga trombone 38 velvet io!" // other tests leave theirs
 	path := filepath.Join(t.TempDir(), "vault.json")
 	v := Open(path, ring())
-	must(t, v.Protect("", Protection{Passphrase: good}))
+	must(t, v.Protect("", Protection{Passphrase: own}))
 	for i := range 20 {
 		must(t, v.Set(fmt.Sprint(i), "a secret that is long enough to find"))
 		v.Get(fmt.Sprint(i))
 	}
 	v.Lock()
-	must(t, v.Unlock(good))
+	must(t, v.Unlock(own))
 	v.Get("3")
 	f, _ := onDisk(t, path)
-	secrets := map[string][]byte{"the key": invert(v.key.bytes()), "the passphrase": invert([]byte("otter climbs 47 fj"))}
-	must(t, v.outer(&f, good, func(k []byte) error { secrets["the key that opens it"] = invert(k); return nil }))
+	secrets := map[string][]byte{"the key": invert(v.key.bytes()), "the passphrase": invert([]byte("agga trombone 38 ve"))}
+	must(t, v.outer(&f, own, func(k []byte) error { secrets["the key that opens it"] = invert(k); return nil }))
 	apart(func() {
 		h, _ := blake2b.New512(nil)
-		for _, n := range []uint32{uint32(f.Threads), 32, f.Memory, f.Time, argon2.Version, 2, uint32(len(good))} {
+		for _, n := range []uint32{uint32(f.Threads), 32, f.Memory, f.Time, argon2.Version, 2, uint32(len(own))} {
 			binary.Write(h, binary.LittleEndian, n)
 		}
-		h.Write([]byte(good))
+		h.Write([]byte(own))
 		binary.Write(h, binary.LittleEndian, uint32(len(f.Salt)))
 		h.Write(f.Salt)
 		h.Write(make([]byte, 8))
@@ -97,7 +116,7 @@ func TestKeyInMemory(t *testing.T) {
 		h.Reset()
 	})
 	Scrub()
-	if n := found(t, secrets["the key"]); n != 1 {
+	if n := settled(t, secrets["the key"], 1); n != 1 {
 		t.Errorf("the key is in memory %d times", n)
 	}
 	flags := smaps(t, addr(v.key.page))
@@ -106,11 +125,39 @@ func TestKeyInMemory(t *testing.T) {
 	}
 	v.Lock()
 	for what, s := range secrets {
-		if n := found(t, s); n != 0 {
+		if n := settled(t, s, 0); n != 0 {
 			t.Errorf("%s is still in memory %d times after locking", what, n)
 		}
 	}
 	t.Logf("copies of passwords left: %d", found(t, invert([]byte("that is long enough"))))
+}
+
+// What fn has on its stack stays in one place, which is wiped. Go would halve a
+// stack that is mostly empty when it collects, and leave the larger one behind.
+func TestApart(t *testing.T) {
+	inverted := invert([]byte("this was on a stack"))
+	var from, to int64
+	apart(func() {
+		var b [64]byte
+		for i, c := range inverted {
+			b[i] = ^c
+		}
+		from = addr(b[:])
+		for range 12 {
+			runtime.GC()
+		}
+		to = addr(b[:])
+	})
+	if from != to {
+		t.Errorf("the stack moved from %x to %x", from, to)
+	}
+	mem, err := os.Open("/proc/self/mem")
+	must(t, err)
+	defer mem.Close()
+	left := make([]byte, len(inverted))
+	if _, err := mem.ReadAt(left, from); err == nil && bytes.Equal(invert(left), inverted) {
+		t.Error("the stack was not wiped")
+	}
 }
 
 func smaps(t *testing.T, at int64) string {

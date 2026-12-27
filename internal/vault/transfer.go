@@ -32,8 +32,8 @@ func (p *Profile) ExportUser(parent, pass string, history TransferHistory) (stri
 	current := pass
 	if p.Automatic() {
 		current = ""
-		if r := Rate(pass); !r.OK {
-			return "", errors.New(r.Text)
+		if err := meets(pass); err != nil {
+			return "", err
 		}
 	}
 	_, secret, err := p.verify(current)

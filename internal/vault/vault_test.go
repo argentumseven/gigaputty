@@ -88,12 +88,12 @@ func TestVault(t *testing.T) {
 	must(t, v.Protect("", Protection{Passphrase: good}))
 	must(t, v.Set("session:1:password", "hunter2"))
 	must(t, v.Set("session:2:password", ""))
-	must(t, v.Set("long", strings.Repeat("ü", 5000)))
+	must(t, v.Set("a-long-one", strings.Repeat("ü", 5000))) // a hyphen is never in the encoded data by chance
 	if len(r.m) != 0 {
 		t.Error("something is in the store of the system")
 	}
 	f, raw := onDisk(t, path)
-	for _, s := range []string{"session", "hunter2", "long", good, base64.StdEncoding.EncodeToString([]byte("hunter2"))} {
+	for _, s := range []string{"session", "hunter2", "a-long-one", good, base64.StdEncoding.EncodeToString([]byte("hunter2"))} {
 		if bytes.Contains(raw, []byte(s)) {
 			t.Errorf("%q can be read", s)
 		}
@@ -122,13 +122,13 @@ func TestVault(t *testing.T) {
 	if s := v.Status(); s.Locked || s.Items != 3 || s.Weak {
 		t.Errorf("%+v", s)
 	}
-	for k, want := range map[string]string{"session:1:password": "hunter2", "session:2:password": "", "long": strings.Repeat("ü", 5000)} {
+	for k, want := range map[string]string{"session:1:password": "hunter2", "session:2:password": "", "a-long-one": strings.Repeat("ü", 5000)} {
 		if got, ok := v.Get(k); !ok || got != want {
 			t.Errorf("%s: %q %v", k, got, ok)
 		}
 	}
-	must(t, v.Delete("long"))
-	if v.Has("long") || v.Delete("nothing") != nil {
+	must(t, v.Delete("a-long-one"))
+	if v.Has("a-long-one") || v.Delete("nothing") != nil {
 		t.Error("delete")
 	}
 

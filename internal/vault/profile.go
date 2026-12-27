@@ -15,8 +15,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"golang.org/x/crypto/argon2"
-
 	"github.com/argentumseven/gigaputty/internal/disk"
 )
 
@@ -119,9 +117,9 @@ func (p *Profile) Close() {
 // The key file is persisted before conversion. Its authenticated 'P' marker
 // makes migration resumable. Only after conversion is it marked ready ('R').
 func profileWrap(pass string, salt []byte) []byte {
-	b := []byte(pass)
-	defer clear(b)
-	return argon2.IDKey(b, salt, costTime, costMemory, costThreads, 32)
+	key := derive(pass, salt, costTime, costMemory, costThreads)
+	Scrub() // the hash and the estimate leave parts of the passphrase behind
+	return key
 }
 
 func wrapProfile(secret, key, salt []byte, state byte) ([]byte, error) {
@@ -178,8 +176,8 @@ func openProfile(dir, pass string, create bool, ring Keyring, vaultPass, name st
 	if create {
 		auto := ring != nil && !portable && pass == ""
 		if !auto {
-			if r := Rate(pass); !r.OK {
-				return nil, errors.New(r.Text)
+			if err := meets(pass); err != nil {
+				return nil, err
 			}
 		}
 		if err := checkUnsealed(dir, true, ring != nil); err != nil {
@@ -322,8 +320,8 @@ func (p *Profile) ChangePassphrase(now, next string) error {
 	if p == nil || p.Temporary() {
 		return ErrSetup
 	}
-	if r := Rate(next); !r.OK {
-		return errors.New(r.Text)
+	if err := meets(next); err != nil {
+		return err
 	}
 	p.auth.Lock()
 	defer p.auth.Unlock()

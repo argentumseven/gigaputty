@@ -456,7 +456,7 @@ func (v *Vault) Unlock(pass string) error {
 		v.setKey(nil)
 		return err
 	}
-	v.weak = f.Mode == ModePassphrase && !Rate(pass).OK
+	v.weak = f.Mode == ModePassphrase && meets(pass) != nil
 	if f.Mode == ModePassphrase && f.Memory < costMemory {
 		return v.protect(Protection{Passphrase: pass, Bound: f.Bound}, v.weak)
 	}
@@ -566,8 +566,10 @@ func (v *Vault) Protect(now string, p Protection) error {
 	if v.Profile != nil {
 		return errors.New("saved passwords are protected by the master passphrase")
 	}
-	if r := Rate(p.Passphrase); p.Passphrase != "" && !r.OK {
-		return errors.New(r.Text)
+	if p.Passphrase != "" {
+		if err := meets(p.Passphrase); err != nil {
+			return err
+		}
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()

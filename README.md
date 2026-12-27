@@ -362,7 +362,7 @@ The license includes an express patent grant from contributors.
 When redistributing GigaPuTTY, include the license, keep applicable notices
 and identify files you changed.
 
-GigaPuTTY v0.1.7 includes the full text offline in **Settings → License**
+GigaPuTTY v0.1.8 includes the full text offline in **Settings → License**
 and in `LICENSE` alongside the packaged README. Third-party code, fonts
 and libraries keep their own licenses. See `LICENSES.txt` in the distribution
 and the notices alongside those components in the source tree.
@@ -930,7 +930,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.7-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.8-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.

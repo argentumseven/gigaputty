@@ -3,8 +3,6 @@ package vault
 import (
 	"bytes"
 	"errors"
-
-	"golang.org/x/crypto/argon2"
 )
 
 // Portable files use a separate salt and passphrase, never the local keyring.
@@ -12,11 +10,11 @@ import (
 const portableHeader = "GigaPuTTY portable 1\n"
 
 func SealPortable(pass string, plain []byte) ([]byte, error) {
-	if r := Rate(pass); !r.OK {
-		return nil, errors.New(r.Text)
+	if err := meets(pass); err != nil {
+		return nil, err
 	}
 	salt := random()
-	key := argon2.IDKey([]byte(pass), salt, 3, 64*1024, 4, 32)
+	key := derive(pass, salt, 3, 64*1024, 4)
 	defer clear(key)
 	header := append([]byte(portableHeader), salt...)
 	body, err := seal(key, plain, header)
@@ -31,7 +29,7 @@ func OpenPortable(pass string, data []byte) ([]byte, error) {
 	if !bytes.HasPrefix(data, []byte(portableHeader)) || len(data) < offset+40 {
 		return nil, errors.New("this is not an encrypted GigaPuTTY configuration")
 	}
-	key := argon2.IDKey([]byte(pass), data[len(portableHeader):offset], 3, 64*1024, 4, 32)
+	key := derive(pass, data[len(portableHeader):offset], 3, 64*1024, 4)
 	defer clear(key)
 	plain, err := unseal(key, data[offset:], data[:offset])
 	if err != nil {

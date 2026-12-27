@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"runtime/debug"
 	"unsafe"
+
+	"golang.org/x/crypto/argon2"
 )
 
 // hidden is a key outside of the memory that Go manages: it is never moved or
@@ -50,18 +52,39 @@ func wipeCipher(c cipher.AEAD, key []byte) {
 	}
 }
 
-// apart runs fn on a stack of its own and wipes that afterwards. The stack is
-// made large first: Go moves one that grows and leaves the old one behind as
-// it was. One that shrinks was large enough to be given back by Scrub.
+// apart runs fn on a stack of its own and wipes that afterwards. Go moves a stack
+// that grows, and one that is mostly empty when it collects, and leaves the old
+// one behind as it was. So this stack is made large first, and full enough.
 func apart(fn func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		wipeStack()
-		fn()
-		wipeStack()
+		steady(fn)
 	}()
 	<-done
+}
+
+// steady has more than a quarter of the 256 KB on the stack that the two of them
+// need, as Go halves one with less. What fn uses comes after that and is wiped.
+//
+//go:noinline
+func steady(fn func()) {
+	var b [80 << 10]byte
+	wipeStack()
+	fn()
+	wipeStack()
+	runtime.KeepAlive(&b)
+}
+
+// derive makes a key from a passphrase, apart: the hash has the passphrase on
+// its stack, and Go keeps the stacks of what has ended as they were.
+func derive(pass string, salt []byte, time, memory uint32, threads uint8) (key []byte) {
+	apart(func() {
+		p := []byte(pass)
+		key = argon2.IDKey(p, salt, time, memory, threads, 32)
+		clear(p)
+	})
+	return key
 }
 
 //go:noinline
@@ -73,8 +96,15 @@ func wipeStack() {
 
 // Scrub wipes what freed objects have left in memory. Go does not do that when
 // it frees something, only when it hands out the same place again. So this
-// takes all free places and drops them.
+// takes all free places and drops them. While other threads are busy, some free
+// places belong to another processor and are out of reach. Most of them are not
+// the second time. This lowers the odds and guarantees nothing.
 func Scrub() {
+	scrub()
+	scrub()
+}
+
+func scrub() {
 	debug.FreeOSMemory() // collects, and gives large blocks back to the system
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)

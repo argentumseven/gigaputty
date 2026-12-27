@@ -161,6 +161,9 @@ func TestPasteGoesWrong(t *testing.T) {
 			w.wait("the prompt", func() bool { return strings.Contains(w.text(id), "sw-01#") })
 			a.Paste(id, strings.Join(config, "\n")+"\n", false, "")
 			j := w.finished("Paste")
+			if how != "stop" { // the last line can still be on its way
+				w.wait("the last line", func() bool { return len(c.lines()) == len(config) })
+			}
 			got := c.lines()
 			at := slices.IndexFunc(config, func(l string) bool { return !slices.Contains(got, l) })
 			switch how {

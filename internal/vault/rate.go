@@ -2,6 +2,7 @@ package vault
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"math"
 	"unicode/utf8"
@@ -22,24 +23,37 @@ const (
 	leastGuesses        = 14 // as a power of ten; with fewer there is a hint
 )
 
-// Rate is used for both the live guidance and the final check on a new
-// passphrase: a length and four kinds of characters. A passphrase that is easy
-// to guess only gets a hint. Neither text has any part of it.
-func Rate(pass string) Rating {
+// meets is the check on a new passphrase: a length and four kinds of characters.
+// Unlike the estimate it makes no copies. The text has no part of the passphrase.
+func meets(pass string) error {
 	if !utf8.ValidString(pass) {
-		return Rating{Text: "Invalid text. Retype the passphrase or paste it as UTF-8."}
+		return errors.New("Invalid text. Retype the passphrase or paste it as UTF-8.")
 	}
 	if pass == "" {
-		return Rating{Text: fmt.Sprintf("Enter a passphrase of at least %d characters with an uppercase letter, a lowercase letter, a number and a symbol.", MinPassphraseLength)}
+		return fmt.Errorf("Enter a passphrase of at least %d characters with an uppercase letter, a lowercase letter, a number and a symbol.", MinPassphraseLength)
 	}
-	m := MakeupOf(pass)
-	if why := m.lacks(); why != "" {
-		return Rating{Share: .495 * (min(1, float64(m.Length)/MinPassphraseLength) + float64(m.kinds())/4), Text: why}
+	if why := MakeupOf(pass).lacks(); why != "" {
+		return errors.New(why)
+	}
+	return nil
+}
+
+// Rate is the guidance while typing. It has the same rules, and a hint about a
+// passphrase that is easy to guess.
+func Rate(pass string) Rating {
+	if err := meets(pass); err != nil {
+		m := MakeupOf(pass)
+		if !utf8.ValidString(pass) {
+			m = Makeup{}
+		}
+		return Rating{Share: .495 * (min(1, float64(m.Length)/MinPassphraseLength) + float64(m.kinds())/4), Text: err.Error()}
 	}
 	r := Rating{OK: true, Share: 1, Text: "Length and character requirements met."}
-	if ok, why := hardToGuess(pass); !ok {
-		r.Hint = why
-	}
+	apart(func() { // the estimate makes copies of parts of it
+		if ok, why := hardToGuess(pass); !ok {
+			r.Hint = why
+		}
+	})
 	return r
 }
 

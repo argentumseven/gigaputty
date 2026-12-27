@@ -80,7 +80,8 @@ start() {
 secure="$tmp/protected"
 mkdir -m 700 "$secure"
 echo '{"items":[],"test":"stored-canary-90327"}' > "$secure/snippets.json"
-pass=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+# All kinds of characters, as a new passphrase needs.
+pass=$(python3 -c 'import secrets; print("Aa1-" + secrets.token_hex(16))')
 for mode in setup unlock; do
   echo "Encrypted profile $mode: waiting for the startup window."
   env -u LD_LIBRARY_PATH LIBGL_ALWAYS_SOFTWARE=1 "$folder/gigaputty" -dir "$secure" >> window.log 2>&1 &
