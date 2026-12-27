@@ -187,7 +187,9 @@ func TestRenameProfileInPlace(t *testing.T) {
 			}
 			must(t, p.Rename(root, "  Cafe\u0301 crew  ", confirm))
 			const want = "Café crew"
-			if p.UserName() != want || p.Directory() != dir || p.PortableID() != id || p.Automatic() != (mode == "automatic") || !maps.Equal(r.m, held) {
+			keys := maps.Clone(r.m)
+			delete(keys, rememberedAs(id)) // a name for the list, not a key
+			if p.UserName() != want || p.Directory() != dir || p.PortableID() != id || p.Automatic() != (mode == "automatic") || !maps.Equal(keys, held) {
 				t.Fatal("identity, mode, or local key changed")
 			}
 			after, err := os.ReadFile(keyPath)
@@ -204,7 +206,7 @@ func TestRenameProfileInPlace(t *testing.T) {
 			}
 			users, err := Users(root, r)
 			must(t, err)
-			if len(users) != 1 || !users[0].Matches(p) || p.Portable() && users[0].Name != "Portable · "+id || !p.Portable() && users[0].Name != want {
+			if len(users) != 1 || !users[0].Matches(p) || users[0].Name != want {
 				t.Fatal("wrong picker label", users)
 			}
 			if pass != "" {
@@ -318,13 +320,60 @@ func TestPresetInUserList(t *testing.T) {
 	if preset("NOC") != "stig" {
 		t.Fatal("lost after a sign-in")
 	}
+}
 
-	// A portable profile keeps its name and preset to itself.
-	u, err := CreatePortableUser(root, "Stick", good, r)
+// A computer where a portable profile was open lists it by name, another one by
+// its ID.
+func TestPortableNameInUserList(t *testing.T) {
+	root, here := t.TempDir(), ring()
+	lists := func(r Keyring, name, preset string) {
+		t.Helper()
+		users, err := Users(root, r)
+		must(t, err)
+		if len(users) != 1 || !users[0].Portable || users[0].Problem != "" || users[0].Name != name || users[0].Preset != preset {
+			t.Fatalf("%+v, not %q with %q", users, name, preset)
+		}
+	}
+	p, err := CreatePortableUser(root, "Stick", good, here)
 	must(t, err)
-	defer u.Close()
-	must(t, u.ShowPreset("stig"))
-	if preset("Portable · "+u.PortableID()) != "" {
-		t.Fatal("shows the preset of a portable profile")
+	id := p.PortableID()
+	lists(here, "Portable · "+id, "")
+	must(t, p.ShowPreset("stig"))
+	lists(here, "Stick", "stig")
+	lists(noRing{}, "Portable · "+id, "")
+	must(t, p.Rename(root, "Road kit", good))
+	lists(here, "Road kit", "stig")
+	must(t, p.ChangePassphrase(good, better))
+	lists(here, "Road kit", "stig")
+	if len(here.m) != 1 || p.PortableID() == id {
+		t.Fatal("kept the entry of the previous ID", here.m)
+	}
+	raw, err := os.ReadFile(filepath.Join(p.Directory(), profileFile))
+	must(t, err)
+	if bytes.Contains(raw, []byte("Road kit")) || bytes.Contains(raw, []byte("stig")) {
+		t.Fatal("readable in the folder")
+	}
+	if _, err := CreateUser(root, "road kit", good, here); err == nil {
+		t.Fatal("two profiles with one name in the list")
+	}
+	users, err := Users(root, here)
+	must(t, err)
+	if !users[0].Matches(p) {
+		t.Fatal("not the profile that was selected")
+	}
+	p.Close()
+
+	// What is no name is not shown.
+	for at := range here.m {
+		for _, bad := range []string{"", "Road kit", `{"name":""}`, `{"name":"two\nlines"}`} {
+			here.m[at] = bad
+			lists(here, "Portable · "+p.PortableID(), "")
+		}
+	}
+	plan, err := PlanReset(p.Directory())
+	must(t, err)
+	must(t, plan.ResetWithKeyring(here))
+	if len(here.m) != 0 {
+		t.Fatal("remembers an erased profile", here.m)
 	}
 }

@@ -100,7 +100,11 @@ func (u *UI) PrepareUsers(root, preferred string, force bool) error {
 			f.sideKeys(d.side, &pass)
 			f.text("Master passphrase", &pass, opt{secret: true, focus: true})
 			if selected.Portable {
-				f.note("Portable profile. Its name and preset are encrypted until you sign in.")
+				if selected.Preset == "" {
+					f.note("Portable profile. Its name and preset are encrypted until you sign in.")
+				} else {
+					f.note("Portable profile · " + selected.ID + ". This computer remembers its name and preset.")
+				}
 				f.note(selected.Dir)
 			}
 			if legacy {
@@ -171,10 +175,15 @@ func (u *UI) profileList(users []vault.User, at int, pick func(int)) *side {
 		case v.Problem != "":
 			i.note, i.icon, i.tone = "Cannot be opened", "x", func(c canvas) ink { return c.bad }
 		case v.Preset == app.StrictSecurity:
+			if v.Portable {
+				i.note += " · portable"
+			}
 			i.icon, i.tone = "shield", func(c canvas) ink { return c.up }
 		case v.Automatic:
 			i.note += firstIf(v.Dir == u.startDir, " · opens at the start", " · no passphrase")
 			i.icon, i.tone = "unlock", func(c canvas) ink { return c.warn }
+		case v.Portable && v.Preset != "":
+			i.note += " · portable"
 		}
 		return i
 	}}
@@ -374,7 +383,7 @@ func (u *UI) createUser(users []vault.User) {
 			d.next()
 		})
 		if portable {
-			f.note("Take the whole user folder with you. Select its short ID at sign-in. Your name stays encrypted until you enter your passphrase.")
+			f.note("Take the whole user folder with you. Nothing in it can be read without your passphrase. A computer that has not opened it yet lists only a short ID.")
 		} else {
 			f.note("This computer only. Your name appears at sign-in. A folder copy alone cannot be opened elsewhere.")
 		}
@@ -479,7 +488,7 @@ func (u *UI) renameProfile() {
 		if profile.Portable() {
 			f.profileNameField("Profile name", old, &name, &pass)
 			f.text("Current master passphrase", &pass, opt{secret: true})
-			f.note("Your passphrase protects the name. At sign-in you’ll still see Portable · " + profile.PortableID() + " until you unlock it.")
+			f.note("Your passphrase protects the name. A computer that has not opened this profile yet lists it as Portable · " + profile.PortableID() + ".")
 		} else {
 			f.profileNameField("Profile name", old, &name, nil)
 			f.note("The new name will appear at sign-in.")

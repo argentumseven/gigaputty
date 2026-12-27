@@ -175,6 +175,9 @@ func (p *ResetPlan) ResetWithKeyring(ring Keyring) error {
 		if ring == nil {
 			ring = osKeyring{}
 		}
+		if portableFormat(p.key) {
+			forget(portableID(p.key), ring)
+		}
 		b, err := instanceRef(p.dir, p.key, ring)
 		if err != nil {
 			return err

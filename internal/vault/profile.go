@@ -365,7 +365,9 @@ func (p *Profile) ChangePassphrase(now, next string) error {
 	}
 	p.keyVersion = sha256.Sum256(data)
 	if b.portable() {
+		forget(p.PortableID(), p.ring)
 		p.portableID.Store(new(portableID(data)))
+		p.remember()
 	}
 	p.automatic.Store(false)
 	p.strong.Store(StrongEnough(next))

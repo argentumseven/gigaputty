@@ -236,7 +236,7 @@ func (u *UI) profileSettings(f *form) {
 	if u.userRoot != "" {
 		f.head("User · "+first(u.profileKey.UserName(), "Temporary workspace"), "Settings, sessions, credentials and the security preset belong to this user.")
 		if u.profileKey.Portable() {
-			f.head("Portable · "+u.profileKey.PortableID(), "Use this ID at sign-in. Close GigaPuTTY before moving the entire user folder.")
+			f.head("Portable · "+u.profileKey.PortableID(), "A computer that has not opened this profile yet lists it by this ID. Close GigaPuTTY before moving the entire user folder.")
 			f.note(u.state.Dir)
 		}
 		actions := []btn{{name: "Switch user…", icon: "user", fn: u.switchUser}}

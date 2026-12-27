@@ -391,8 +391,9 @@ From then on the sign-in window lists all profiles of this computer at the left,
 each with its name and security preset. A shield marks STIG hardening and an
 open lock a profile without a passphrase. Click one or move with the arrow
 keys, then sign in. **New user…** below the list adds another local user. A
-portable profile shows its ID instead, as its name and preset are encrypted
-until you sign in.
+portable profile has its name and preset there once you have opened it on this
+computer. Before that the list shows its ID, as nothing else can be read
+without the passphrase.
 
 Each user has their own settings, idle timeout, connections, saved
 credentials, buttons, scripts, automation, security preset, workspaces,
@@ -405,7 +406,7 @@ To change your display name in place, sign in and choose **Settings →
 Profile security → Rename profile…** or find **Rename profile** with
 **Alt+X**. Any name works that no other profile has. Local profiles show the
 new name at the next sign-in. For a portable profile, confirm your current
-passphrase to update the encrypted name. Its sign-in ID stays the same.
+passphrase to update the encrypted name. Its portable ID stays the same.
 Renaming leaves the folder, saved credentials, settings and live sessions
 in place.
 
@@ -452,8 +453,13 @@ manual lock too.
 **Run directly from a drive.** Turn on **Portable profile** when creating
 a user and choose a strong master passphrase. Use a private writable drive.
 Sign in once, open **Settings → Profile security** and note the short
-portable ID and folder. The sign-in picker shows the ID because your name
-is encrypted. The ID is public and changes with the passphrase.
+portable ID and folder. A computer that has not opened the profile yet lists
+it by this ID, because your name is encrypted. After the first sign-in it lists
+the name and security preset. It keeps them in the key storage of your account
+on that computer, not in the folder. After using a computer that is not yours,
+delete that entry there. Its service is `GigaPuTTY` and its account is
+`portable-` followed by the ID, for example `portable-664333A3`. The ID is
+public and changes with the passphrase.
 
 Quit GigaPuTTY before unplugging, moving or copying the folder. Carry the
 program and `gigaputty-data` together, or put just the selected user's
@@ -512,7 +518,7 @@ file for encrypted sync. They are not checked when you open something.
 
 | Data | Handling |
 | --- | --- |
-| Display names and the name of the security preset | Sealed on disk. Shown at sign-in for local users. Portable users appear by ID until signed in. |
+| Display names and the name of the security preset | Sealed on disk. Shown at sign-in for local users. For a portable user, a computer where it was opened keeps them in the key storage of the account. Another one shows the ID. |
 | Session usernames, notes, addresses, button commands, macros, snippets, automation definitions and login steps | Encrypted in the selected user's profile. Literal secrets in commands remain visible to that user. |
 | Saved login, enable and proxy passwords, one-time code seeds and automation tokens | Encrypted vault entries under a separate random key protected by this user's profile key |
 | Prompted credentials used once, temporary login caches and unsaved edits | Held in memory while needed. Lock, tab closure or sign-out clears temporary logins. No guarantee of immediate removal from all process memory. |

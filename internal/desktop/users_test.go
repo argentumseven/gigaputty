@@ -372,6 +372,14 @@ func TestProfileList(t *testing.T) {
 		t.Fatal(err)
 	}
 	stick.Close()
+	kit, err := vault.CreatePortableUser(dir, "Road kit", pass, r)
+	if err == nil {
+		err = kit.ShowPreset(app.DefaultSecurity) // as when it was opened here
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	kit.Close()
 
 	p = usersWindow(t, dir, "", r)
 	// note is what is below a name in the list.
@@ -389,6 +397,7 @@ func TestProfileList(t *testing.T) {
 		t.Helper()
 		for name, want := range map[string]string{
 			"Core": "STIG hardening", "Lab": "Default · no passphrase", "NOC": "Custom", "Portable · " + stick.PortableID(): "Preset unknown until sign-in",
+			"Road kit": "Default · portable",
 		} {
 			if got := note(name); got != want {
 				t.Errorf("%s: %q, not %q", name, got, want)
@@ -606,8 +615,13 @@ func TestPortableUserDesktop(t *testing.T) {
 	p.fill("Repeat master passphrase", pass)
 	p.click("Create user")
 	attachUser(t, p)
-	if !p.ProfileKey().Portable() || len(r) != 0 {
-		t.Fatal("unexpected local key")
+	if !p.ProfileKey().Portable() {
+		t.Fatal("not portable")
+	}
+	for at, v := range r { // the name for the list, and no key
+		if len(r) != 1 || v != `{"name":"Road kit","preset":"default"}` {
+			t.Fatal("unexpected local key", at, v)
+		}
 	}
 	p.setting("Profile security")
 	p.expect("Portable · " + p.ProfileKey().PortableID())
@@ -702,13 +716,14 @@ func TestRenameProfileDesktop(t *testing.T) {
 			p.a.Shutdown()
 			p.ProfileKey().Close()
 			q := usersWindow(t, root, dir, r)
+			q.expect("After")
 			if mode == "portable" {
+				q.expect(id)
+				q = usersWindow(t, root, dir, profileRing{}) // another computer
 				q.expect("Portable · " + id)
 				if q.reads("After") {
 					t.Fatal("revealed private name before sign-in")
 				}
-			} else {
-				q.expect("After")
 			}
 		})
 	}

@@ -25,6 +25,7 @@ const originalUser = "Original profile"
 type User struct {
 	Dir, Name           string
 	Automatic, Portable bool
+	ID                  string // of a portable profile
 	Preset              string // of security, empty while it is not known
 	Problem             string
 }
@@ -36,7 +37,7 @@ func (u User) Matches(p *Profile) bool {
 		return false
 	}
 	if u.Portable {
-		return u.Name == "Portable · "+p.PortableID()
+		return u.ID == p.PortableID() // the name may be another one by now
 	}
 	return u.Name == p.UserName()
 }
@@ -153,18 +154,26 @@ func (p *Profile) Rename(root, name, portablePass string) error {
 	if name == p.UserName() {
 		return errors.New("this is already the name of the profile")
 	}
-	return p.relabel(name, p.preset, portablePass)
+	if err := p.relabel(name, p.preset, portablePass); err != nil {
+		return err
+	}
+	p.remember()
+	return nil
 }
 
 // ShowPreset puts the security preset next to the name, for the sign-in list.
-// The setting itself is inside the profile. A portable profile shows neither
-// before it is open.
+// The setting itself is inside the profile.
 func (p *Profile) ShowPreset(preset string) error {
-	if p == nil || p.Temporary() || p.ring == nil || p.Portable() {
+	if p == nil || p.Temporary() || p.ring == nil {
 		return nil
 	}
 	p.auth.Lock()
 	defer p.auth.Unlock()
+	if p.Portable() {
+		p.preset = preset
+		p.remember()
+		return nil
+	}
 	if preset == p.preset {
 		return nil
 	}
@@ -313,7 +322,9 @@ func Users(root string, ring Keyring) ([]User, error) {
 			raw, err = disk.Read(filepath.Join(dir, profileFile))
 			if err == nil && portableFormat(raw) {
 				// Portable names have no independently accessible local key.
-				u.Portable, u.Name = true, "Portable · "+portableID(raw)
+				u.Portable, u.ID = true, portableID(raw)
+				u.Name = "Portable · " + u.ID
+				u.recall(ring)
 			} else if err == nil && !bytes.HasPrefix(raw, []byte(keyMagic)) {
 				var b *instance
 				b, err = identify(dir, raw, ring, "")

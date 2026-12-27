@@ -21,7 +21,11 @@ would open as well.
 
 A portable user can sign in on another computer with just the folder and
 master passphrase. The sign-in screen shows a public ID until the name and the
-preset can be decrypted. The portable envelope uses the same Argon2id cost as local
+preset can be decrypted. A computer where the profile was opened then keeps
+both in the key storage of the account, for the list only. They are found by
+the public ID, are not authenticated and unlock nothing. Resetting the profile
+there removes them, and so does a new passphrase for the old ID. Without key
+storage the list stays with the ID. The portable envelope uses the same Argon2id cost as local
 passphrases with a new random 256-bit salt. The mode, ID and encrypted name
 are authenticated. No local credential service is needed. The passphrase
 is the sole defense if the folder is stolen. Choose a long, unique one.

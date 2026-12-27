@@ -47,8 +47,14 @@ Click a profile, or use the arrow keys while the passphrase field is empty.
 **New user…** below the list creates another one.
 
 Anyone who can start GigaPuTTY under your account on this computer sees this
-list. On the disk, names and presets are encrypted. A **portable** profile shows
-only an ID, because nothing in it can be read without its passphrase.
+list. On the disk, names and presets are encrypted.
+
+A **portable** profile is listed by name once you have opened it on this
+computer. Before that the list shows only an ID, because nothing in the folder
+can be read without its passphrase. The name and preset are kept in the key
+storage of your account, such as Windows Credential Manager. The
+[README](../README.md#portable-profiles) says how to remove them from a
+computer that is not yours.
 
 ## Open without a passphrase
 
