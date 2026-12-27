@@ -448,11 +448,19 @@ func TestFixedPaste(t *testing.T) {
 	w.wait("the word about keys", func() bool { return w.said("keys do not get through") })
 	a.Input(id, "\x03")
 	j := w.finished("Paste")
-	got := c.lines()
-	if j.State != "stopped" || j.Submitted != len(got) || len(got) >= len(text) || !slices.Equal(got, text[:len(got)]) {
-		t.Errorf("%s, %d submitted, %q", j.State, j.Submitted, got)
+	// The sender can stop before the console processes the last line.
+	// Wait for the next command on the same connection before counting.
+	if err := a.Input(id, "show clock\r"); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	w.wait("keys afterwards", func() bool {
+		got = c.lines()
+		return len(got) > 0 && got[len(got)-1] == "show clock"
+	})
+	got = got[:len(got)-1]
+	if j.State != "stopped" || j.Submitted != len(got) || len(got) < 4 || len(got) >= len(text) || !slices.Equal(got, text[:len(got)]) {
+		t.Fatalf("%s, %d submitted, %q", j.State, j.Submitted, got)
 	}
 	w.wait("the word about stopping", func() bool { return w.said(fmt.Sprintf("Stopped after %d of %d lines", len(got), len(text))) })
-	a.Input(id, "show clock\r")
-	w.wait("keys afterwards", func() bool { l := c.lines(); return l[len(l)-1] == "show clock" })
 }
