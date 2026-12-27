@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"regexp"
 	"slices"
+	"strings"
 
 	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -58,6 +59,60 @@ func (s *screen) forget() {
 func (s *screen) ClearScrollback() {
 	s.forget()
 	s.Emulator.ClearScrollback()
+}
+
+// leave goes back from a pager or an editor, and out of a sequence that broke
+// off.
+func (s *screen) leave() {
+	s.Write([]byte("\x18\x1b[?2026l\x1b[?1049l\x1b[?1047l\x1b[?47l"))
+}
+
+// carry takes over what another screen shows and remembers. All that a remote
+// program has set, as colors, margins and modes, is left behind. The lines keep
+// their numbers. It tells whether there was anything.
+func (s *screen) carry(old *screen) bool {
+	if old.Width() != s.Width() || old.Height() != s.Height() {
+		old.Resize(s.Width(), s.Height())
+	}
+	back := old.Emulator.Scrollback()
+	n := back.Len()
+	s.past, s.gone = slices.Clone(old.past), old.gone
+	for i := range n {
+		s.past = append(s.past, packRow(back.Line(i), old.goesOn(i-n)))
+	}
+	s.offset = min(old.offset, len(s.past))
+	var b strings.Builder
+	last := -1
+	for y := range old.Height() {
+		l := make(uv.Line, old.Width())
+		for x := range l {
+			if c := old.CellAt(x, y); c != nil {
+				l[x] = *c
+			}
+		}
+		on := y+1 < old.Height() && old.goesOn(y)
+		if end := len(l) - 1; on && l[end].Equal(&uv.EmptyCell) {
+			if c := old.CellAt(0, y+1); c != nil && c.Width > 1 {
+				l = l[:end] // had no room for a wide character
+			}
+		}
+		for !on && len(l) > 0 && (l[len(l)-1].IsZero() || l[len(l)-1].Equal(&uv.EmptyCell)) {
+			l = l[:len(l)-1]
+		}
+		if len(l) > 0 {
+			last = y
+		}
+		b.WriteString(l.Render())
+		if !on {
+			b.WriteByte('\n')
+		}
+	}
+	if last >= 0 {
+		text := strings.TrimRight(b.String(), "\n") + "\n"
+		s.Write([]byte(strings.ReplaceAll(text, "\n", "\r\n")))
+	}
+	s.pack()
+	return last >= 0 || len(s.past) > 0
 }
 
 func (s *screen) ScrollbackLen() int { return len(s.past) + s.Emulator.ScrollbackLen() }

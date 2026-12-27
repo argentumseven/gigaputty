@@ -29,7 +29,7 @@ func Rate(pass string) Rating {
 	}
 	n := utf8.RuneCountInString(pass)
 	if n == 0 {
-		return Rating{Text: fmt.Sprintf("Use at least %d characters. Try four or five unrelated words.", MinPassphraseLength)}
+		return Rating{Text: fmt.Sprintf("Enter a passphrase of at least %d characters. Try four or five unrelated words.", MinPassphraseLength)}
 	}
 	if n < MinPassphraseLength {
 		more := MinPassphraseLength - n
@@ -39,7 +39,7 @@ func Rate(pass string) Rating {
 		}
 		return Rating{
 			Share: float64(n) / MinPassphraseLength * .5,
-			Text:  fmt.Sprintf("Add %d more %s to reach the %d-character minimum.", more, unit, MinPassphraseLength),
+			Text:  fmt.Sprintf("Add %d more %s to the passphrase. The minimum is %d.", more, unit, MinPassphraseLength),
 		}
 	}
 

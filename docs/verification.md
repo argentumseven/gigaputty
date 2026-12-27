@@ -54,7 +54,12 @@ passphrase and another with insecure sign-in. Give each a distinct theme,
 button and idle timeout. Search the raw files for both names and the
 synthetic credentials. Switch users and check that the correct settings
 return. A wrong passphrase must leave the workspace closed. Let the
-shorter timeout expire, then sign in as the other user.
+shorter timeout expire, watch the countdown, then sign in as the other user.
+
+Turn on **Open this profile when GigaPuTTY starts** for the insecure user.
+Restart and check that its workspace opens without a question. **Switch
+user…** must show the sign-in window. Set a master passphrase for that user,
+restart and check that the sign-in window is back.
 
 In a STIG profile check that Files offers SFTP and SCP. Test that both
 TFTP operations, all servers, terminal file transfers, broadcast, CSV export

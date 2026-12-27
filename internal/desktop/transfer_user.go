@@ -17,11 +17,14 @@ func (u *UI) importButton(start *dialog, users []vault.User) btn {
 		}
 		d := u.show("Import a portable profile")
 		d.width = 610
-		var dir, name, pass string
+		proposed := proposedName(users)
+		name := proposed
+		var dir, pass string
+		profileName := func() (string, error) { return vault.UserName(first(strings.TrimSpace(name), proposed), users) }
 		d.body = func(f *form) {
-			f.plain("Make a new local user on this computer. The portable folder stays unchanged. Choose a unique name and use the portable passphrase to sign in.")
+			f.plain("Make a new local user on this computer. The portable folder stays unchanged. Use the portable passphrase to sign in.")
 			f.path("Portable folder", &dir, "Choose the folder containing profile.key", pathDir)
-			f.text("New user name", &name, opt{focus: true})
+			f.text("Profile name", &name, opt{focus: true, hint: proposed})
 			f.text("Portable passphrase", &pass, opt{secret: true})
 			f.warns("Import only your own trusted profile. It can include saved login and enable passwords, scripts, buttons, automation and trusted host keys.")
 			f.note(profileLimits)
@@ -33,7 +36,7 @@ func (u *UI) importButton(start *dialog, users []vault.User) btn {
 			if !filepath.IsAbs(strings.TrimSpace(dir)) {
 				return "Choose the portable folder containing profile.key."
 			}
-			if _, err := vault.UserName(name, users); err != nil {
+			if _, err := profileName(); err != nil {
 				return sentence(err.Error())
 			}
 			if pass == "" {
@@ -43,7 +46,11 @@ func (u *UI) importButton(start *dialog, users []vault.User) btn {
 		}
 		d.click = "Click Import user to make a new local copy."
 		d.ok("Import user", func() error {
-			folder, user, password := strings.TrimSpace(dir), name, pass
+			folder, password := strings.TrimSpace(dir), pass
+			user, err := profileName()
+			if err != nil {
+				return err
+			}
 			pass = ""
 			d.k.clear()
 			d.k = newKeep()

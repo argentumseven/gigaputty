@@ -3,6 +3,7 @@ package desktop
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,6 +40,98 @@ func attachUser(t *testing.T, p *person) {
 	}
 	p.Attach(a)
 	p.look()
+}
+
+// atStart is the first window of the program.
+func atStart(t *testing.T, root string, r profileRing) *person {
+	t.Helper()
+	u := New(func() {}, testCache())
+	u.instanceRing = r
+	if err := u.OpenAtStart(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		u.Stop()
+		if u.a != nil {
+			u.a.Shutdown()
+		}
+		u.ProfileKey().Close()
+	})
+	return at(t, u)
+}
+
+func TestProfileOpensAtStart(t *testing.T) {
+	dir, r := t.TempDir(), profileRing{}
+	leave := func(p *person) {
+		p.a.Shutdown()
+		p.ProfileKey().Close()
+	}
+	p := atStart(t, dir, r)
+	p.expect("Create a local user")
+	p.fill("Profile name", "NOC")
+	p.click("Create user")
+	p.expect(startName)
+	p.click("Create without passphrase")
+	attachUser(t, p)
+	noc := p.ProfileKey().Directory()
+	leave(p)
+
+	p = atStart(t, dir, r)
+	if p.ProfilePending() || p.ProfileKey().Directory() != noc || p.top() != nil {
+		t.Fatal("the first profile, without a passphrase, was not opened")
+	}
+	attachUser(t, p)
+	p.setting("Profile security")
+	p.click("Switch user…")
+	p.click("Sign out")
+	leave(p)
+
+	// Signing out leads to the list, whatever opens at the start.
+	p = usersWindow(t, dir, noc, r)
+	p.expect("Sign in to GigaPuTTY")
+	p.expect("No question at the start.")
+	p.click("New user…")
+	p.fill("Profile name", "Lab")
+	p.click("Create user")
+	p.click("Create without passphrase") // the second one is not opened unasked
+	attachUser(t, p)
+	lab := p.ProfileKey().Directory()
+	p.setting("Profile security")
+	p.expect("Another profile opens at the start now.")
+	p.click(startName)
+	p.saveSettings()
+	leave(p)
+
+	p = atStart(t, dir, r)
+	if p.ProfilePending() || p.ProfileKey().Directory() != lab {
+		t.Fatal("the other profile does not take the place")
+	}
+	attachUser(t, p)
+	p.setting("Profile security")
+	p.click("Set master passphrase…")
+	pass := "X5+9vmRW2#kD8wZx"
+	p.fill("New master passphrase", pass)
+	p.fill("Repeat new master passphrase", pass)
+	p.click("Set passphrase")
+	p.waitFor(90*time.Second, "a passphrase", func() bool { return !p.ProfileKey().Automatic() })
+	p.waitFor(90*time.Second, "no profile at the start", func() bool { return p.startDir == "" })
+	leave(p)
+
+	p = atStart(t, dir, r)
+	if !p.ProfilePending() || p.ProfileKey() != nil {
+		t.Fatal("opened a profile that has a passphrase")
+	}
+	p.expect("Sign in to GigaPuTTY")
+
+	// A key that is gone leads to the list, with the reason.
+	if err := vault.SetOpensAtStart(dir, noc); err != nil {
+		t.Fatal(err)
+	}
+	p = atStart(t, dir, profileRing{})
+	if !p.ProfilePending() || p.ProfileKey() != nil {
+		t.Fatal("opened a profile without its key")
+	}
+	p.expect("Sign in to GigaPuTTY")
 }
 
 func TestLocalUserSignIn(t *testing.T) {
@@ -148,6 +241,49 @@ func TestLocalUserSignIn(t *testing.T) {
 	attachUser(t, reset)
 }
 
+// A name is proposed and a passphrase is a choice, so that a first start takes
+// a click and a confirmation.
+func TestCreateUserWithoutTyping(t *testing.T) {
+	dir, r := t.TempDir(), profileRing{}
+	p := usersWindow(t, dir, "", r)
+	want := proposedName(nil)
+	if want == "" || p.top().ready() != "" {
+		t.Fatal("something is missing at the start: ", p.top().ready())
+	}
+	p.write("x")
+	p.key(key.NameDeleteBackward, 0)
+	p.click("Create user")
+	p.expect("Allow anyone to open " + want + "?")
+	p.click("Go back")
+	if !p.ProfilePending() || !p.reads("Create a local user") {
+		t.Fatal("going back closed the setup")
+	}
+	p.fill("Master passphrase", "short")
+	p.click("Create user")
+	p.expect("Add 7 more characters to the passphrase")
+	p.fill("Master passphrase", "")
+	p.click("Portable profile")
+	if why := p.top().ready(); !strings.Contains(why, "Enter a passphrase") {
+		t.Fatal("a portable profile needs a passphrase: ", why)
+	}
+	p.click("Portable profile")
+	p.click("Create user")
+	p.click("Create without passphrase")
+	attachUser(t, p)
+	if !p.ProfileKey().Automatic() || p.ProfileKey().UserName() != want {
+		t.Fatal("wrong profile", p.ProfileKey().UserName())
+	}
+	q := usersWindow(t, dir, "", r)
+	q.click("New user…")
+	q.fill("Profile name", strings.ToUpper(want))
+	if why := q.top().ready(); why != "Another profile already has this name" {
+		t.Fatal("no word about the other profile: ", why)
+	}
+	q.fill("Profile name", " Night\tshift ")
+	q.click("Create user")
+	q.expect("Allow anyone to open Night shift?")
+}
+
 func TestPerUserSecurity(t *testing.T) {
 	dir, r := t.TempDir(), profileRing{}
 	a, err := vault.CreateUser(dir, "Operator", "X5+9vmRW2#kD8wZx", r)
@@ -251,7 +387,7 @@ func TestPortableUserDesktop(t *testing.T) {
 	if p.sees("Insecure sign-in…") {
 		t.Fatal("offered portable auto unlock")
 	}
-	p.fill("User name", "Road kit")
+	p.fill("Profile name", "Road kit")
 	p.fill("Master passphrase", pass)
 	p.fill("Repeat master passphrase", pass)
 	p.click("Create user")
@@ -282,7 +418,7 @@ func TestPortableUserDesktop(t *testing.T) {
 	q.expect("Choose the folder containing profile.key")
 	q.cancel()
 	q.fill("Portable folder", dir)
-	q.fill("New user name", "Imported")
+	q.fill("Profile name", "Imported")
 	q.fill("Portable passphrase", pass)
 	q.click("Import user")
 	q.waitFor(90*time.Second, "imported user selected", func() bool { return q.reads("Sign in to GigaPuTTY") && q.reads("Imported") })

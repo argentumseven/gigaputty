@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"image"
+	"net"
 	"path"
 	"slices"
 	"strings"
@@ -457,12 +458,26 @@ func (c canvas) sidebar() {
 	}
 	// What Enter in the field opens. It is marked in the list.
 	hit := -1
-	if len(words) > 0 && !(addr != nil && strings.ContainsAny(s.find, "@:")) {
-		hit = slices.IndexFunc(rows, func(r treeRow) bool { return r.s != nil })
+	var same []model.Session
+	if addr != nil {
+		same = c.savedAs(*addr)
+	}
+	switch {
+	case len(words) == 0:
+	case len(same) > 0:
+		hit = slices.IndexFunc(rows, func(r treeRow) bool { return r.s != nil && r.s.ID == same[0].ID })
+	case addr == nil || !strings.ContainsAny(s.find, "@:") && net.ParseIP(addr.Host) == nil:
+		if hit = slices.IndexFunc(rows, func(r treeRow) bool { return r.s != nil && calls(*r.s, s.find) }); hit < 0 {
+			hit = slices.IndexFunc(rows, func(r treeRow) bool { return r.s != nil })
+		}
+	default: // 10.0.0.1 does not mean 10.0.0.12
 	}
 	open := func() {
 		switch {
 		case len(words) == 0:
+		case len(same) > 0: // may not be in the list, as that has no word with the user
+			c.launch(same[0], false)
+			s.find = ""
 		case hit >= 0:
 			c.launch(*rows[hit].s, false)
 			s.find = ""
@@ -986,7 +1001,13 @@ func (u *UI) looseMenu(l *loose) {
 		items = append(items, entry{name: "Connect", icon: "chevr", keys: "Enter", run: func() { u.launch(s, false) }})
 	}
 	items = append(items, u.tabItems(l.tabs)...)
-	items = append(items, ruleLine, entry{name: "Save as a session…", icon: "plus", run: func() { u.session(s) }})
+	items = append(items, ruleLine, entry{name: "Save as a session…", icon: "plus", run: func() {
+		if t := front(l.tabs); t != nil {
+			u.session(t.toSave())
+			return
+		}
+		u.session(s)
+	}})
 	if s.Host != "" {
 		items = append(items, entry{name: "Copy the address", run: func() { u.copy(s.Host) }})
 		if model.UsesSSH(s.Protocol) {

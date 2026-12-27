@@ -388,6 +388,17 @@ func TestIsPrompt(t *testing.T) {
 	}
 }
 
+func TestHostOf(t *testing.T) {
+	for line, want := range map[string]string{
+		"sw-01#": "sw-01", "sw-01(config-if)# ": "sw-01", "admin@fw-01> ": "fw-01", "ops@web-01:~$ ": "web-01", "<core-01>": "core-01",
+		"RP/0/RP0/CPU0:pe-01#": "pe-01", "[admin@gw] > ": "gw", "[~core-01-GE1/0/1]": "", "sw-01#show run": "", "Password: ": "", "PS C:\\> ": "", "": "",
+	} {
+		if got := HostOf(line); got != want {
+			t.Errorf("%q is of %q, not of %q", line, got, want)
+		}
+	}
+}
+
 func BenchmarkWindow(b *testing.B) {
 	var lines []Line
 	for range 1000 {

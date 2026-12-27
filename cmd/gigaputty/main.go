@@ -85,9 +85,9 @@ func run(dir string, setup bool) error {
 	defer release()
 	cache := backend.CacheFolder(dir)
 	driverCache(cache)
-	var selected string
-	for {
-		again, force, err := runProfile(dir, cache, setup, &selected)
+	var selected, why string
+	for first := true; ; first = false {
+		again, force, err := runProfile(dir, cache, setup, first && !setup, &selected, &why)
 		if err != nil || !again {
 			return err
 		}
@@ -95,14 +95,19 @@ func run(dir string, setup bool) error {
 	}
 }
 
-func runProfile(dir, cache string, setup bool, selected *string) (bool, bool, error) {
+func runProfile(dir, cache string, setup, first bool, selected, why *string) (bool, bool, error) {
 	var current atomic.Pointer[app.Window]
 	ui := desktop.New(func() {
 		if w := current.Load(); w != nil {
 			w.Invalidate()
 		}
 	}, cache)
-	if err := ui.PrepareUsers(dir, *selected, setup); err != nil {
+	ui.Greet(*why)
+	prepare := func() error { return ui.PrepareUsers(dir, *selected, setup) }
+	if first {
+		prepare = func() error { return ui.OpenAtStart(dir) }
+	}
+	if err := prepare(); err != nil {
 		return false, false, err
 	}
 	var a *backend.App
@@ -135,8 +140,10 @@ func runProfile(dir, cache string, setup bool, selected *string) (bool, bool, er
 		return nil
 	}
 	if !ui.ProfilePending() {
+		// Without the sign-in window nobody could choose another profile.
 		if err := start(); err != nil {
-			return false, false, err
+			*why = "This profile could not be opened by itself. " + err.Error()
+			return true, false, nil
 		}
 	}
 	for {
@@ -210,6 +217,7 @@ func runProfile(dir, cache string, setup bool, selected *string) (bool, bool, er
 			if a != nil && !ui.ProfileKey().ScreenLocked() {
 				backend.SaveWindowFrame(a, size)
 			}
+			*why = ui.SignedOut()
 			return ui.RestartForProfile() || ui.RestartForSecurity(), ui.RestartForProfile(), nil
 		}
 		ui.AskQuit()

@@ -36,8 +36,11 @@ import (
 
 type UI struct {
 	userRoot                       string
+	startDir                       string // the user that is opened when the program starts
 	waitingProfile, restartProfile bool
 	restartSecurity                bool
+	signedOut, greeting            string    // why, for the next sign-in, and from the last one
+	idleAt                         time.Time // when the idle timer runs out
 	security                       app.Security
 	profileKey                     *vault.Profile
 	instanceRing                   vault.Keyring // nil uses protected local storage
@@ -520,9 +523,12 @@ func (u *UI) Emit(name string, data any) {
 			}
 			if info.Generation != t.info.Generation {
 				u.uncast(t)
-				t.reset(info)
+				t.renew(info)
 			}
 			before := t.info
+			if before.State == "open" && info.State == "closed" {
+				t.ended = time.Now()
+			}
 			t.info = info
 			if before.Detected != info.Detected || before.Session.ID != info.Session.ID {
 				t.restyle()
@@ -930,6 +936,7 @@ func (u *UI) drawAll(gtx layout.Context) {
 	c.messages()
 	c.popover()
 	c.tooltip()
+	c.idleWarning()
 }
 
 func (u *UI) Layout(gtx layout.Context) {
@@ -940,6 +947,9 @@ func (u *UI) Layout(gtx layout.Context) {
 		locked, deadline := u.profileKey.ScreenState()
 		if locked || u.gate != nil {
 			if locked && (u.security.Strict() || u.profileKey.IdleSignOut()) {
+				if u.profileKey.IdleSignOut() {
+					u.signedOut = u.idleReason(time.Now())
+				}
 				app.LockWorkspace(u.a)
 				u.quitting, u.restartSecurity = true, true
 				u.wake()
@@ -949,7 +959,7 @@ func (u *UI) Layout(gtx layout.Context) {
 			u.flushChanges(gtx)
 			return
 		}
-		if !deadline.IsZero() {
+		if u.idleAt = deadline; !deadline.IsZero() {
 			gtx.Execute(op.InvalidateCmd{At: deadline})
 		}
 	}

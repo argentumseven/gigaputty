@@ -162,5 +162,21 @@ func IsPrompt(line string) bool {
 	return ok && p.command == ""
 }
 
+// HostOf is the name that a device has in its prompt, or empty when the line is
+// none, or has more in it than the name.
+func HostOf(line string) string {
+	if !IsPrompt(line) {
+		return ""
+	}
+	p, ok := read(line)
+	if !ok {
+		p, _ = read(strings.TrimRight(line, " ") + " ")
+	}
+	if p.kind == vrp && p.sign == "]" { // with the view behind it
+		return ""
+	}
+	return p.host
+}
+
 // Asks tells whether the line is a question that Enter would answer.
 func Asks(line string) bool { return question.MatchString(strings.TrimRight(line, " ")) }

@@ -51,7 +51,16 @@ func TestQuickAddress(t *testing.T) {
 			t.Errorf("%q port=%d err=%v", text, s.Port, err)
 		}
 	}
-	for _, text := range []string{"", "bad host", "host:0", "host:65536", "user:pwd@host", "ssh://x/path", "local://cmd", "ops%0A@host"} {
+	for text, want := range map[string]string{
+		"ssh ops@sw1": "ssh ops@sw1 22", "ssh -p 2222 ops@sw1": "ssh ops@sw1 2222", "ssh sw1 -l ops -p2222": "ssh ops@sw1 2222", "SSH.exe sw1": "ssh @sw1 22",
+		"telnet 10.0.0.1": "telnet @10.0.0.1 23", "telnet 10.0.0.1 2001": "telnet @10.0.0.1 2001", "telnet 10.0.0.1:2001": "telnet @10.0.0.1 2001",
+		"putty -telnet sw1 2001": "telnet @sw1 2001", "putty.exe -ssh ops@sw1 -P 2222": "ssh ops@sw1 2222", "sftp -P 2222 ops@host": "sftp ops@host 2222", "ssh ssh://ops@sw1:24": "ssh ops@sw1 24",
+	} {
+		if s, err := address("ssh", text); err != nil || addressOf(s) != want {
+			t.Errorf("%q leads to %q, %v", text, addressOf(s), err)
+		}
+	}
+	for _, text := range []string{"ssh sw1 reload", "ssh -o ProxyJump=a sw1", "ssh -p", "ssh -p x sw1", "ssh -p 70000 sw1", "telnet sw1 2001 7", "ssh -l ops", "putty -pw secret sw1", "", "bad host", "host:0", "host:65536", "user:pwd@host", "ssh://x/path", "local://cmd", "ops%0A@host"} {
 		if _, err := address("ssh", text); err == nil {
 			t.Errorf("accepted %q", text)
 		}

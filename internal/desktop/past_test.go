@@ -123,6 +123,68 @@ func compareScrollback(t *testing.T, seed uint64) {
 	}
 }
 
+// A new connection goes on below what the last one has shown.
+func TestCarriedOver(t *testing.T) {
+	for seed := range uint64(40) {
+		r := rand.New(rand.NewPCG(seed, 7))
+		cols, rows, most := 20+r.IntN(120), 3+r.IntN(50), 500+r.IntN(3000)
+		a := newScreen(cols, rows, most)
+		a.Write([]byte(scramble(r, r.IntN([]int{4, 60, 2500}[seed%3]+1))))
+		a.Write([]byte("switch#"))
+		if seed%4 == 0 {
+			a.Write([]byte("\x1b[5;10r\x1b[?1049h\x1b[31mpager\x1b[?2026h more \x1b]0;broken"))
+		}
+		a.leave()
+		b := newScreen(cols, rows, most)
+		if !b.carry(a) {
+			t.Fatal("nothing was carried over")
+		}
+		text := func(s *screen) string {
+			return strings.TrimRight(s.Text(uv.Pos(0, -s.ScrollbackLen()), uv.Pos(cols-1, rows-1)), "\n")
+		}
+		x, y := text(a), text(b)
+		if a.gone == b.gone && x != y || !strings.HasSuffix(x, y) || !strings.HasSuffix(y, "switch#") {
+			t.Fatalf("seed %d: the text is different:\n%q\n%q", seed, x[max(0, len(x)-300):], y[max(0, len(y)-300):])
+		}
+		// The same line has the same number, and the same look.
+		for line := b.gone; line < b.gone+b.ScrollbackLen()+rows-1; line++ {
+			row, was := line-b.gone-b.ScrollbackLen(), line-a.gone-a.ScrollbackLen()
+			for col := range cols {
+				at := func(s *screen, y int) uv.Cell {
+					c := s.CellAt(col, max(y, 0))
+					if y < 0 {
+						c = s.ScrollbackCellAt(col, s.ScrollbackLen()+y)
+					}
+					if c == nil || c.Content == "" && c.Width == 1 {
+						return uv.EmptyCell
+					}
+					return *c
+				}
+				if p, q := at(a, was), at(b, row); !p.Equal(&q) {
+					t.Fatalf("seed %d: cell %d of line %d is %+v, not %+v", seed, col, line, q, p)
+				}
+			}
+		}
+		if pos := b.CursorPosition(); pos.X != 0 || b.IsAltScreen() || b.ScrollbackLen() > most {
+			t.Fatal("the new connection does not begin on a line of its own", pos, b.ScrollbackLen())
+		}
+		n := b.ScrollbackLen()
+		c := newScreen(cols, rows, most)
+		if c.carry(b); text(c) != y || c.ScrollbackLen() != n || c.CursorPosition() != b.CursorPosition() {
+			t.Fatal("it changes when it is carried over again")
+		}
+		// A line that was wrapped is still one line.
+		c.Resize(cols*2, rows)
+		c.Resize(cols, rows)
+		if z := text(c); !strings.HasSuffix(z, "switch#") {
+			t.Fatal("lost after another width")
+		}
+	}
+	if newScreen(80, 24, 100).carry(newScreen(80, 24, 100)) {
+		t.Fatal("there was nothing")
+	}
+}
+
 func TestScrollbackMemory(t *testing.T) {
 	heap := func() float64 {
 		var m runtime.MemStats

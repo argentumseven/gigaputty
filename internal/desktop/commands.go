@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"image"
 	"runtime"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"gioui.org/io/key"
 
 	"github.com/argentumseven/gigaputty/internal/app"
+	"github.com/argentumseven/gigaputty/internal/history"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/transport"
 )
@@ -58,7 +60,7 @@ func init() {
 		command{id: "disconnect", name: "Disconnect", icon: "x", when: func(u *UI, t *tab) bool { return t != nil && t.connected() }, run: func(u *UI, t *tab) { go u.a.Disconnect(t.info.ID) }},
 		command{id: "close", name: "Close the tab", icon: "x", keys: "Alt+W", when: func(u *UI, _ *tab) bool { return u.front() != nil }, run: func(u *UI, _ *tab) { u.closeTab(u.front()) }},
 		command{id: "close-others", name: "Close all other tabs of the workspace…", when: func(u *UI, _ *tab) bool { return len(u.ws().root.all()) > 1 }, run: func(u *UI, _ *tab) { u.closeOthers() }},
-		command{id: "session-settings", name: "Settings of this session…", icon: "gear", when: any1, run: func(u *UI, t *tab) { u.session(t.settings()) }},
+		command{id: "session-settings", name: "Settings of this session…", icon: "gear", when: any1, run: func(u *UI, t *tab) { u.session(t.toSave()) }},
 		command{id: "criticality", name: "Set the criticality of this device…", icon: "gauge", when: func(u *UI, t *tab) bool {
 			return t != nil && t.info.Session.Protocol != "local" && u.sessionByID(t.info.Session.ID) != nil
 		}, run: func(u *UI, t *tab) { u.askCriticality([]model.Session{t.info.Session}, t.title()) }},
@@ -182,7 +184,7 @@ func init() {
 var otherWords = map[string]string{
 	"tunnels": "tunnel port forwarding forward socks proxy reach", "files": "sftp scp ftp ftps tftp upload download copy", "transfer": "xmodem ymodem zmodem tftp scp upload download", "servers": "tftp ftp syslog http https server",
 	"open": "private quick connect address serial telnet console com port ssh rlogin", "broadcast": "send to all sessions multi exec cluster synchronize broadcast several multiple devices chat group", "break": "rommon password recovery ctrl+break", "log": "capture record session log", "log-start": "capture record", "find": "search grep",
-	"config": "backup running-config save", "compare": "diff", "record": "macro", "buttons": "macro toolbar", "rules": "keyword regex colors syntax", "highlighting": "keyword regex colors syntax",
+	"config": "backup running-config save", "session-settings": "save bookmark edit properties", "compare": "diff", "record": "macro", "buttons": "macro toolbar", "rules": "keyword regex colors syntax", "highlighting": "keyword regex colors syntax",
 	"appearance": "theme color palette skin", "mode": "dark light theme", "import": "putty openssh csv registry xml ini", "export": "csv backup", "exchange": "import export move", "clear": "cls clear screen scrollback",
 	"history": "commands typed shell history", "quiet": "notify silence done alert", "play": "replay recording asciinema", "settings": "preferences options about version", "guide": "help manual documentation", "scripts": "python javascript js", "libraries": "script scripts library packages modules pip wheel whl install python version", "automation": "ansible terraform netbox aws proxmox api awx vault",
 	"bigger": "zoom in font size", "smaller": "zoom out font size", "fill": "maximize zoom restore full screen fullscreen", "sidebar": "hosts tree", "split-right": "vertical tile pane", "split-below": "horizontal tile pane", "purge": "delete history forget", "vault-lock": "passwords",
@@ -195,7 +197,7 @@ var settingsWords = map[string]string{
 	"License":  "about apache 2.0 licence copyright legal terms",
 	"Terminal": "font size cursor bell scrollback lines encoding charset backspace utf-8 colors size emulation", "Layout and tools": "panes toolbar hide preset restore tabs start window font motion", "Mouse and paste": "right click copy select middle clipboard", "Connections": "timeout keepalive ciphers algorithms legacy protocol ssh idle proxy jump host kex cipher",
 	"Shortcuts": "keyboard keys hotkeys keymap", "Logs": "logging folder timestamps", "Storage": "disk clean space retention", "Passwords": "unlock lock protect vault credential passphrase keyring master password saved", "Logins": "credentials user accounts", "SSH keys": "private public key generate ed25519 rsa agent ssh-keygen yubikey fido security key",
-	"Profile security": "stig hardening security preset custom memory disk master passphrase password profile encryption protect disk lock idle timeout inactivity reset erase start fresh", "Known hosts": "host keys fingerprints", "Certificates": "x.509 ca authority smart card piv cac", "Triggers": "automatic alert expect wait", "Snippets": "text templates",
+	"Profile security": "auto login automatic sign-in startup default stig hardening security preset custom memory disk master passphrase password profile encryption protect disk lock idle timeout inactivity reset erase start fresh", "Known hosts": "host keys fingerprints", "Certificates": "x.509 ca authority smart card piv cac", "Triggers": "automatic alert expect wait", "Snippets": "text templates",
 }
 
 func paged(u *UI, _ *tab) bool { return !u.hideBar && u.barPages > 1 }
@@ -215,6 +217,23 @@ func (t *tab) settings() model.Session {
 		return *t.info.Pending
 	}
 	return t.info.Session
+}
+
+// toSave is the session with the name that the device has given itself, when it
+// was opened by its address only.
+func (t *tab) toSave() model.Session {
+	s := t.settings()
+	if s.ID == "" && s.Host != "" && s.Name == s.Host && t.vt != nil && !t.vt.IsAltScreen() {
+		y := t.vt.CursorPosition().Y
+		s.Name = first(history.HostOf(t.vt.Text(image.Pt(0, y), image.Pt(t.vt.Width()-1, y))), s.Name)
+	}
+	return s
+}
+
+// settingsItem opens the settings of a session, or saves one that is not.
+func (u *UI) settingsItem(t *tab) entry {
+	s := t.settings()
+	return u.item("session-settings", firstIf(s.ID == "" && s.Protocol != model.ProtoLocal, "Save as a session…", ""))
 }
 
 func (u *UI) usable(c *command) bool {

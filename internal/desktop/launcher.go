@@ -85,13 +85,22 @@ func (u *UI) addressIn(l *launcher) *model.Session {
 	return &s
 }
 
+// typedTarget is where a typed address leads, without the command before it.
+func typedTarget(text string, s model.Session) string {
+	if _, ok := typedCommand(text); ok {
+		return target(s)
+	}
+	return strings.TrimSpace(text)
+}
+
 type launchHit struct {
 	s    model.Session
 	addr bool
 }
 
-// launchRows prefers an explicit address when the user chose a file protocol.
-// A matching saved SSH terminal is still selectable in the results.
+// launchRows puts the saved session of an address first, and then the address
+// itself if it is one or if the user chose a file protocol. Other sessions that
+// match a part of it are still selectable below.
 func (u *UI) launchRows(l *launcher, words []string, recent []model.Session) []launchHit {
 	var rows []launchHit
 	if l.protocol != "serial" {
@@ -121,12 +130,22 @@ func (u *UI) launchRows(l *launcher, words []string, recent []model.Session) []l
 				}
 			}
 		}
+		slices.SortStableFunc(rows, func(a, b launchHit) int {
+			return firstInt(calls(a.s, l.text), 0, 1) - firstInt(calls(b.s, l.text), 0, 1)
+		})
 		rows = rows[:min(8, len(rows))]
 		if a := u.addressIn(l); a != nil {
+			same := u.savedAs(*a)
+			rows = slices.DeleteFunc(rows, func(r launchHit) bool {
+				return slices.ContainsFunc(same, func(s model.Session) bool { return s.ID == r.s.ID })
+			})
 			if len(rows) == 0 || looksLikeAddress(l.text) || model.FilesOnly(l.protocol) {
 				rows = append([]launchHit{{*a, true}}, rows...)
 			} else {
 				rows = append(rows, launchHit{*a, true})
+			}
+			for i, s := range same {
+				rows = slices.Insert(rows, i, launchHit{s: s})
 			}
 		}
 	}
@@ -288,7 +307,7 @@ func (f *form) launch(l *launcher, where func() string) {
 			}
 			if r.addr {
 				f.icon("plus", f.x+2, y+9, 12, f.fg)
-				f.canvas.text(f.x+24, y, f.w-24, 30, f.fg, "Connect to "+strings.TrimSpace(l.text)+" with "+protocolName(r.s.Protocol))
+				f.canvas.text(f.x+24, y, f.w-24, 30, f.fg, "Connect to "+typedTarget(l.text, r.s)+" with "+protocolName(r.s.Protocol))
 				continue
 			}
 			f.led(f.x+8, y+15, u.openTab(r.s))
@@ -301,7 +320,11 @@ func (f *form) launch(l *launcher, where func() string) {
 		}
 		f.gap = 14
 	} else if !serial && len(words) > 0 {
-		f.note("No session fits, and this is no address.")
+		why := "No session fits, and this is no address."
+		if _, err := address(l.protocol, l.text); err != nil {
+			why += " " + err.Error() + "."
+		}
+		f.note(why)
 	}
 	f.space(2)
 	if u.security.Strict() && l.protocol == model.ProtoSSH && !slices.Contains(app.MachineRestrictions(u.a), "oldEncryption") {
@@ -411,6 +434,7 @@ func (u *UI) quickConnect() {
 
 type found struct {
 	icon, name, note, keys string
+	session                string // its ID
 	run                    func()
 	points                 int
 	words                  string // others that it can be found with, in small letters
@@ -460,6 +484,9 @@ func (r *found) rate(query string) int {
 	if r.sends && !named {
 		return 0
 	}
+	if name == strings.Join(words, " ") {
+		total += 100 // sw1 comes before sw10
+	}
 	return total
 }
 
@@ -496,11 +523,15 @@ func isWord(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_' || b >= 0x80
 }
 
+func (u *UI) foundSession(s model.Session) found {
+	return found{icon: "folder", name: first(s.Name, s.Host), note: strings.TrimSpace(s.Folder + "  " + summary(s)), session: s.ID, run: func() { u.launch(s, false) }}
+}
+
 func (u *UI) everything(scripts []found) []found {
 	var out []found
 	t := u.current()
 	for _, s := range u.state.Sessions {
-		out = append(out, found{icon: "folder", name: first(s.Name, s.Host), note: strings.TrimSpace(s.Folder + "  " + summary(s)), run: func() { u.launch(s, false) }})
+		out = append(out, u.foundSession(s))
 	}
 	for i := range commands {
 		if c := &commands[i]; c.id != "palette" && u.usable(c) {
@@ -591,8 +622,14 @@ func (u *UI) palette1() {
 			}
 		}
 		rows = rows[:min(60, len(rows))]
-		if a, err := address("ssh", q); err == nil && looksLikeAddress(q) {
-			rows = append([]found{{icon: "plus", name: "Connect to " + q, run: func() { u.launch(a, false) }}}, rows...)
+		_, command := typedCommand(q)
+		if a, err := address("ssh", q); err == nil && (looksLikeAddress(q) || command && len(rows) == 0) {
+			var top []found
+			for _, s := range u.savedAs(a) {
+				top = append(top, u.foundSession(s))
+				rows = slices.DeleteFunc(rows, func(r found) bool { return r.session == s.ID })
+			}
+			rows = append(append(top, found{icon: "plus", name: "Connect to " + typedTarget(q, a) + firstIf(command, " with "+protocolName(a.Protocol), ""), run: func() { u.launch(a, false) }}), rows...)
 		}
 		cursor = 0
 		list := d.k.scroll("rows")

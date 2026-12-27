@@ -347,7 +347,7 @@ func (u *UI) terminalMenu(t *tab) {
 	if u.usable(commandByID["tunnels"]) {
 		items = append(items, u.item("tunnels"))
 	}
-	items = append(items, u.item("transfer"), u.item("break"), u.item(firstIf(t.connected(), "disconnect", "connect")), u.item("session-settings"),
+	items = append(items, u.item("transfer"), u.item("break"), u.item(firstIf(t.connected(), "disconnect", "connect")), u.settingsItem(t),
 		ruleLine, u.item("split-right"), u.item("split-below"), ruleLine,
 		entry{name: "Right click pastes at once", note: firstIf(pastes, "Ctrl for this menu", ""), kind: 't', on: pastes, run: func() {
 			u.set(func(s *model.Settings) { s.RightClick = firstIf(pastes, "menu", "paste") })

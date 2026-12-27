@@ -69,6 +69,7 @@ type tab struct {
 	lines                           []string
 	raw                             strings.Builder
 	firstText                       time.Time
+	ended                           time.Time // when the last connection was lost
 	shown, cursorSet                bool
 }
 
@@ -141,6 +142,31 @@ func (t *tab) reset(info app.TabInfo) {
 			}
 		}
 	}()
+}
+
+// renew is reset for another connection. What the last one has shown stays, as
+// it often tells why that ended.
+func (t *tab) renew(info app.TabInfo) {
+	old, marks := t.vt, t.marks
+	news, other := !t.firstText.IsZero(), old.IsAltScreen()
+	from, to, selected := t.from, t.to, t.selected
+	old.leave()
+	before := t.lineOf(0)
+	t.reset(info)
+	if !t.vt.carry(old) {
+		return
+	}
+	if news {
+		at := t.ended
+		if at.IsZero() {
+			at = time.Now()
+		}
+		text := "── Disconnected " + at.Format(time.DateTime) + " ──"
+		t.vt.Write([]byte("\x1b[2m" + ansi.Truncate(text, t.vt.Width()-1, "") + "\x1b[0m\r\n"))
+	}
+	t.shown, t.marks = true, marks
+	t.from, t.to, t.selected = from, to, selected
+	t.scrolledBy(t.lineOf(0)-before, other)
 }
 
 func drainReplies(v *screen, out chan<- string, overflow func()) {
@@ -655,7 +681,7 @@ func (t *tab) waits(now time.Time) (until time.Time, ok bool) {
 func (t *tab) grid(c canvas) grid {
 	size := max(8, min(42, t.info.Terminal.FontSize+float64(t.zoom)))
 	if t.info.Terminal.FontSize == 0 {
-		size = max(8, min(42, 14+float64(t.zoom)))
+		size = max(8, min(42, 13+float64(t.zoom)))
 	}
 	c.letters.use(c.theme.Shaper)
 	m := c.gtx.Metric

@@ -268,6 +268,68 @@ func TestKeyboardAfterSignIn(t *testing.T) {
 	}
 }
 
+// Enter has to open the device that was typed, not one that looks like it, and
+// with what is known about it.
+func TestTypedAddressIsTheSavedSession(t *testing.T) {
+	p := sit(t)
+	add := func(name, host, user string, port int) model.Session {
+		s, err := p.a.SaveSession(model.Session{Protocol: "ssh", Name: name, Host: host, Port: port, Username: user, Production: true}, app.Passwords{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	add("a-dist", "192.0.2.10", "ops", 22)
+	add("edge10", "edge10.test", "ops", 22)
+	core := add("core", "192.0.2.1", "ops", 0)
+	edge := add("edge1", "edge1.test", "ops", 22)
+	p.changed()
+	p.wait("the sessions", func() bool { return len(p.state.Sessions) == 4 })
+	for text, want := range map[string]model.Session{
+		"192.0.2.1": core, "ops@192.0.2.1": core, "192.0.2.1:22": core, "edge1": edge, "EDGE1.test": edge,
+		"192.0.2.1:2222": {Host: "192.0.2.1", Port: 2222}, "me@192.0.2.1": {Host: "192.0.2.1", Port: 22, Username: "me"},
+		"192.0.2.100": {Host: "192.0.2.100", Port: 22}, "192.0.2": {}, // no address yet
+	} {
+		check := func(way string, s model.Session) {
+			t.Helper()
+			if want.Host == "" {
+				if s.ID == "" {
+					t.Errorf("%s: %q opens %q, not a session with it", way, text, s.Host)
+				}
+			} else if s.ID != want.ID || s.Host != want.Host || want.ID == "" && (s.Port != want.Port || s.Username != want.Username) {
+				t.Errorf("%s: %q opens %s, %s@%s:%d", way, text, first(s.Name, "a new one"), s.Username, s.Host, s.Port)
+			}
+		}
+		l := newLauncher()
+		l.text = text
+		rows := p.launchRows(l, strings.Fields(strings.ToLower(text)), nil)
+		seen := map[string]bool{}
+		for _, r := range rows {
+			if k := r.s.ID + r.s.Host; seen[k] {
+				t.Errorf("%q: twice in the list", text)
+			} else {
+				seen[k] = true
+			}
+		}
+		check("quick connect", rows[0].s)
+		if want.Host == "" {
+			continue
+		}
+		before := len(p.tabs)
+		p.tree.k.eds[&p.tree.find].ed.SetText(text)
+		p.focus = p.tree.k.eds[&p.tree.find].ed
+		p.look()
+		p.key(key.NameReturn, 0)
+		p.look()
+		if len(p.tabs) != before+1 {
+			t.Fatalf("%q opened nothing", text)
+		}
+		check("the list", p.current().info.Session)
+		p.a.CloseTab(p.current().info.ID)
+		p.wait("closed", func() bool { return len(p.tabs) == before })
+	}
+}
+
 // Windows without a field can be used from the keyboard too.
 func TestTabToButtons(t *testing.T) {
 	p := sit(t)
@@ -459,4 +521,27 @@ func TestEarlierCommands(t *testing.T) {
 	p.click("This session")
 	p.click("Earlier")
 	p.expect("Nothing was saved of earlier sessions yet.")
+}
+
+// Saving a connection that was opened by its address takes the name from the
+// prompt, and the open tab goes by it at once.
+func TestSaveOpenConnection(t *testing.T) {
+	session, _ := simulatedSwitch(t, switchConfig{})
+	session.Name = session.Host
+	p := sit(t)
+	v := p.launch(session, false)
+	p.signIn(v)
+	p.wait("a prompt", func() bool { return strings.HasSuffix(strings.TrimSpace(v.all()), "lab-switch#") })
+	p.terminalMenu(v)
+	p.look()
+	p.click("Save as a session…")
+	p.expect("New session")
+	p.click("Create")
+	p.wait("the tab has its name", func() bool { return v.title() == "lab-switch" && v.info.Session.ID != "" })
+	if p.look(); p.reads("Reconnect to apply") || v.info.Pending != nil {
+		t.Fatal("a name needs no new connection: ", p.all())
+	}
+	p.terminalMenu(v)
+	p.look()
+	p.expect("Settings of this session…")
 }

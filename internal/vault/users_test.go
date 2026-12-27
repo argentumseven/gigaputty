@@ -17,9 +17,9 @@ func TestSeparateUsers(t *testing.T) {
 	two, err := CreateUser(dir, "Tenant B", better, r)
 	must(t, err)
 	defer two.Close()
-	for _, name := range []string{"", "   ", "TENANT b", "new\nname"} {
+	for _, name := range []string{"", "   ", "\n\x00", "TENANT b", " tenant  B\n", "Original profile", "Portable · ABC", strings.Repeat("x", nameSize+1)} {
 		if _, err := CreateUser(dir, name, "", r); err == nil {
-			t.Fatal("accepted duplicate or bad name", name)
+			t.Fatal("accepted duplicate or missing name", name)
 		}
 	}
 	if len(r.m) != 2 {
@@ -55,6 +55,39 @@ func TestSeparateUsers(t *testing.T) {
 		if u.Problem == "" || u.Name == "Tenant A" || u.Name == "Tenant B" {
 			t.Fatal("exposed user without key")
 		}
+	}
+}
+
+// A name is only a label. Whatever can be shown and stored is fine.
+func TestAnyProfileName(t *testing.T) {
+	for in, want := range map[string]string{
+		"s": "s", " sam ": "sam", "NOC 2nd shift (nights) – core, access & firewalls": "NOC 2nd shift (nights) – core, access & firewalls",
+		"new\nname": "new name", "a\tb\x00\x1b[31m": "a b[31m", "👩\u200d💻": "👩\u200d💻", "\u200esam\u200f": "sam", "sam\xff": "sam",
+		strings.Repeat("界", 53): strings.Repeat("界", 53),
+	} {
+		got, err := UserName(in, []User{{Name: "Someone"}})
+		if err != nil || got != want {
+			t.Errorf("%q became %q, not %q: %v", in, got, want, err)
+		}
+	}
+	taken := []User{{Name: "Sam"}, {Name: "sam 2"}}
+	for in, want := range map[string]string{"sam": "sam 3", "root": "root", "": "My profile", "original profile": "My profile", strings.Repeat("x", 500): "My profile"} {
+		if got := FreeName(in, taken); got != want {
+			t.Errorf("%q: proposed %q, not %q", in, got, want)
+		}
+	}
+	long := strings.Repeat("x", nameSize)
+	if got := FreeName(long, []User{{Name: long}, {Name: "My profile"}}); got != "My profile 2" {
+		t.Error(got)
+	}
+	dir, r := t.TempDir(), ring()
+	p, err := CreateUser(dir, long, "", r)
+	must(t, err)
+	p.Close()
+	users, err := Users(dir, r)
+	must(t, err)
+	if len(users) != 1 || users[0].Name != long {
+		t.Fatal("lost the longest name", users)
 	}
 }
 
@@ -220,7 +253,7 @@ func TestRenameProfileValidation(t *testing.T) {
 	defer other.Close()
 	must(t, one.Rename(root, "Operator", ""))
 	must(t, one.Rename(root, "OPERATOR", ""))
-	for _, bad := range []string{"", "   ", "OPERATOR", " guest ", "GueST", "Original profile", "Portable · 123", "invalid\nname", strings.Repeat("n", 41)} {
+	for _, bad := range []string{"", "   ", "OPERATOR", " guest ", "GueST", "Original profile", "Portable · 123", "\n\t", strings.Repeat("n", nameSize+1)} {
 		if one.Rename(root, bad, "") == nil {
 			t.Fatal("accepted", bad)
 		}

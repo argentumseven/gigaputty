@@ -7,6 +7,12 @@ opening the per-user data key. A protected local user needs both a
 computer-held secret and a master passphrase. Insecure sign-in uses the
 local secret alone. Local keys are scoped to the original location.
 
+One user with insecure sign-in can be opened when the program starts. The
+file `local-users/start` holds the name of that user's folder. It is compared
+with the folders that exist and has no effect for a user with a passphrase or
+a portable user. Changing it can only open a user that the sign-in window
+would open as well.
+
 A portable user can sign in on another computer with just the folder and
 master passphrase. The sign-in screen shows a public ID until the name can
 be decrypted. The portable envelope uses the same Argon2id cost as local

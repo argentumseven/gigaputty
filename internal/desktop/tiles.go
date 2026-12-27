@@ -664,7 +664,7 @@ func (u *UI) tileMenu(t *tab) {
 	others := len(w.root.all()) > 1
 	var items []entry
 	if !t.blank {
-		items = append(items, u.item(firstIf(t.connected(), "disconnect", "connect"), firstIf(t.info.State == "connecting", "Stop connecting", "")), u.item("connection"), u.item("duplicate"), u.item("session-settings"))
+		items = append(items, u.item(firstIf(t.connected(), "disconnect", "connect"), firstIf(t.info.State == "connecting", "Stop connecting", "")), u.item("connection"), u.item("duplicate"), u.settingsItem(t))
 		for _, id := range []string{"config", "log-start", "log-to", "log-stop", "tunnels", "transfer"} {
 			if u.usable(commandByID[id]) {
 				items = append(items, u.item(id))
@@ -698,6 +698,14 @@ func (u *UI) tileMenu(t *tab) {
 	u.openMenu(items...)
 }
 
+// clock is a time of today, or one with its date.
+func clock(at, now time.Time) string {
+	if at.Format(time.DateOnly) == now.Format(time.DateOnly) {
+		return at.Format(time.TimeOnly)
+	}
+	return at.Format(time.DateTime)
+}
+
 // status tells why a tile has no connection, and what can be done about it.
 func (c canvas) status(t *tab, w, h int) {
 	id := "status" + t.info.ID
@@ -713,6 +721,9 @@ func (c canvas) status(t *tab, w, h int) {
 		return
 	}
 	text := first(sentence(t.info.Error), t.info.Status, firstIf(busy, "Connecting…", firstIf(t.info.Ended, "The session has ended", "Not connected")))
+	if !busy && !t.ended.IsZero() {
+		text += "\nOffline since " + clock(t.ended, time.Now())
+	}
 	bw := min(w-24, 460)
 	tw, th := c.measure(text, 13, false, bw-26)
 	bw = min(bw, max(tw+28, 262))

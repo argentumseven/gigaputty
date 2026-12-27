@@ -316,6 +316,8 @@ echo "sw1 : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescu
 			t.Fatal(err)
 		}
 		w.wait("output", func() bool { return strings.Contains(w.runs[id].Add, "PLAY [Backup]") })
+		// dash loses an interrupt that comes while it is starting a program.
+		time.Sleep(200 * time.Millisecond)
 		a.StopJob(id)
 		w.wait("the end", func() bool { return w.runs[id].State == "stopped" })
 		if d := time.Since(begin); d > 9*time.Second {

@@ -182,7 +182,7 @@ func (p *player) draw(f *form) {
 	f.outline(f.x, y, f.w, h, min(f.radius, 7), bg, f.border)
 	// As large as it fits.
 	o := &p.t.info.Terminal
-	most := firstFloat(f.UI.state.Settings.Terminal.FontSize > 0, f.UI.state.Settings.Terminal.FontSize, 14)
+	most := firstFloat(f.UI.state.Settings.Terminal.FontSize > 0, f.UI.state.Settings.Terminal.FontSize, 13)
 	var size grid
 	for o.FontSize = max(most, 16); ; o.FontSize -= .5 {
 		size = p.t.grid(f.canvas)

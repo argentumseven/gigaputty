@@ -79,6 +79,19 @@ func address(proto, input string) (model.Session, error) {
 		}
 		return s, nil
 	}
+	if c, ok := typedCommand(input); ok {
+		a, err := address(c.proto, c.to)
+		if err == nil {
+			a.Username = first(a.Username, c.user)
+			if c.port != "" {
+				a.Port, err = strconv.Atoi(c.port)
+				if err != nil || a.Port <= 0 || a.Port > 65535 {
+					return a, errors.New("The port must be between 1 and 65535")
+				}
+			}
+		}
+		return a, err
+	}
 	if input == "" || strings.ContainsAny(input, " \r\n\t") {
 		return s, errors.New("Enter a host, user@host or user@host:port")
 	}
@@ -125,6 +138,60 @@ func address(proto, input string) (model.Session, error) {
 		return s, errors.New("Include the destination port after the host")
 	}
 	return s, nil
+}
+
+// clientProtocols are the programs that people type before an address.
+var clientProtocols = map[string]string{"ssh": "ssh", "telnet": "telnet", "sftp": "sftp", "rlogin": "rlogin", "ftp": "ftp", "putty": "ssh", "plink": "ssh"}
+
+type clientCommand struct{ proto, to, user, port string }
+
+// typedCommand reads what is typed or pasted from habit: ssh -p 2222 ops@sw1,
+// telnet sw1 2001, putty -telnet sw1. An option that it does not know could
+// matter, and a command to run there does, so it leaves such a line alone.
+func typedCommand(input string) (c clientCommand, ok bool) {
+	words := strings.Fields(input)
+	if len(words) < 2 {
+		return c, false
+	}
+	name := strings.TrimSuffix(strings.ToLower(words[0]), ".exe")
+	if c.proto, ok = clientProtocols[name]; !ok {
+		return c, false
+	}
+	putty := name == "putty" || name == "plink"
+	for i := 1; i < len(words); i++ {
+		w := words[i]
+		if !strings.HasPrefix(w, "-") {
+			switch {
+			case c.to == "":
+				c.to = w
+			case c.port == "" && (putty || c.proto == "telnet") && strings.Trim(w, "0123456789") == "":
+				c.port = w
+			default:
+				return c, false
+			}
+			continue
+		}
+		if p := strings.ToLower(w[1:]); putty && slices.Contains([]string{"ssh", "telnet", "rlogin", "raw"}, p) {
+			c.proto = p
+			continue
+		}
+		var into *string
+		switch {
+		case strings.HasPrefix(w, "-l"):
+			into = &c.user
+		case strings.HasPrefix(w, "-p") && !putty && c.proto != "sftp" || strings.HasPrefix(w, "-P") && (putty || c.proto == "sftp"):
+			into = &c.port
+		default:
+			return c, false
+		}
+		if *into = w[2:]; *into == "" {
+			if i++; i == len(words) {
+				return c, false
+			}
+			*into = words[i]
+		}
+	}
+	return c, c.to != ""
 }
 
 func known(proto string) bool {
@@ -225,7 +292,31 @@ func fits(s *model.Session, words []string) bool {
 
 // looksLikeAddress tells an address from the name of a session.
 func looksLikeAddress(s string) bool {
+	if s = strings.TrimSpace(s); strings.Trim(s, "0123456789.") == "" {
+		return net.ParseIP(s) != nil // not the start of one
+	}
 	return strings.ContainsAny(s, "@:.") && !slices.ContainsFunc(strings.Fields(strings.ToLower(s)), levelWord.MatchString)
+}
+
+// savedAs are the saved sessions that a typed address stands for: the same
+// host, port and protocol, and the same user if one was typed. They know the
+// login, and that a device is in production.
+func (u *UI) savedAs(a model.Session) []model.Session {
+	port := func(s model.Session) int { return firstInt(s.Port != 0, s.Port, model.DefaultPort(s.Protocol)) }
+	var out []model.Session
+	for _, s := range u.state.Sessions {
+		if s.Protocol == a.Protocol && sameName(s.Host, a.Host) && port(s) == port(a) && (a.Username == "" || a.Username == s.Username) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// calls tells whether a text is the whole name or host of a session. sw1 is not
+// meant for sw10.
+func calls(s model.Session, text string) bool {
+	text = strings.TrimSpace(text)
+	return sameName(s.Name, text) || sameName(s.Host, text)
 }
 
 // plainly is a command for a shell that makes the same connection.

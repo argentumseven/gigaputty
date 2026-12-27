@@ -6,7 +6,10 @@ import (
 	"time"
 
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+
 	"github.com/argentumseven/gigaputty/internal/app"
+	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
@@ -94,6 +97,66 @@ func TestProfileAppLock(t *testing.T) {
 	if p.top() != d || accepted {
 		t.Fatal("unlock submitted the underlying dialog")
 	}
+}
+
+// Nobody should lose a console because the timer ran out unseen.
+func TestIdleWarning(t *testing.T) {
+	dir, r := t.TempDir(), profileRing{}
+	one, err := vault.CreateUser(dir, "Operator", vault.Suggest(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := one.Directory()
+	one.Close()
+	other, err := vault.CreateUser(dir, "Automatic", "", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.Close()
+	p := usersWindow(t, dir, other.Directory(), r)
+	if p.reads("Signed out at") {
+		t.Fatal("a reason without a cause")
+	}
+	p.click("Open profile")
+	attachUser(t, p)
+	p.set(func(s *model.Settings) { s.VaultLockMin = 15 })
+	session, _ := simulatedSwitch(t, switchConfig{})
+	p.signIn(p.launch(session, false))
+	left := func(d time.Duration) {
+		p.profileKey.Activity(time.Now(), 0) // the clock cannot go back while the timer runs
+		p.profileKey.Activity(time.Now().Add(d-15*time.Minute), 15)
+		p.look()
+	}
+	if left(70 * time.Second); p.reads("Signing out in") {
+		t.Fatal("too early")
+	}
+	left(40500 * time.Millisecond)
+	if !p.reads("Signing out in 41 seconds") || !p.reads("One connection ends with it") {
+		t.Fatal("no warning: ", p.all())
+	}
+	p.point(pointer.Move, 0, 400, 300, 0)
+	p.point(pointer.Move, 0, 420, 310, 0)
+	if p.look(); p.reads("Signing out in") || p.Quitting() {
+		t.Fatal("the mouse did not count")
+	}
+	left(20 * time.Second)
+	p.key(key.NameLeftArrow, 0)
+	if p.look(); p.reads("Signing out in") || p.Quitting() {
+		t.Fatal("a key did not count")
+	}
+	// Terminal output is not a person.
+	left(0)
+	if !p.Quitting() || !p.RestartForSecurity() || !strings.Contains(p.SignedOut(), "after 15 minutes without input. One open connection was ended.") {
+		t.Fatal("no reason: ", p.SignedOut())
+	}
+	u := New(func() {}, testCache())
+	u.instanceRing = r
+	u.Greet(p.SignedOut())
+	if err := u.PrepareUsers(dir, home, false); err != nil {
+		t.Fatal(err)
+	}
+	defer u.Stop()
+	at(t, u).expect("without input. One open connection was ended.")
 }
 
 func TestOptionalProfileLock(t *testing.T) {

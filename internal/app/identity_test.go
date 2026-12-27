@@ -66,6 +66,36 @@ func TestLiveInventoryIdentity(t *testing.T) {
 	}
 }
 
+func TestLiveLabels(t *testing.T) {
+	a, w := open(t)
+	s := deviceTerminal(t)
+	id := connect(t, a, w, s)
+	tab, _ := a.tab(id)
+	s.Name = "core-sw-01"
+	s, err := a.SaveSession(s, Passwords{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tab.info(); got.Session.ID != s.ID || got.Session.Name != "core-sw-01" || got.Pending != nil {
+		t.Fatalf("saved a live connection: %+v", got)
+	}
+	level, marked := 8, true
+	if err := a.EditSessions([]string{s.ID}, SessionPatch{Criticality: &level, Production: &marked}); err != nil {
+		t.Fatal(err)
+	}
+	if got := tab.info(); got.Session.Criticality != 8 || !got.Session.Production || got.Pending != nil {
+		t.Fatalf("marked a live connection: %+v", got)
+	}
+	// Another device keeps its labels to itself until it is connected to.
+	s.Name, s.Host, s.Production, s.Criticality = "lab", "localhost", false, 0
+	if _, err := a.SaveSession(s, Passwords{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := tab.info(); got.Session.Name != "core-sw-01" || !got.Session.Production || got.Pending == nil {
+		t.Fatalf("took the labels of another device: %+v", got)
+	}
+}
+
 func TestEndpoint(t *testing.T) {
 	if got := endpoint(model.Session{Protocol: "ssh", Host: "::1"}); got != "[::1]:22" {
 		t.Fatal(got)

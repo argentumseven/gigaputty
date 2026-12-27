@@ -121,8 +121,12 @@ limits.
 ## Working in a terminal
 
 - Press **Alt+Q** to focus quick connect. Enter `ops@switch:2222` or
-  `ssh://ops@[2001:db8::1]:22`. Press Enter to connect. Enter passwords
-  only at a credential prompt.
+  `ssh://ops@[2001:db8::1]:22`. Press Enter to connect. Lines such as
+  `ssh -p 2222 ops@switch` and `telnet 10.0.0.1 2001` work too. An address
+  that you have saved opens the saved session. Enter passwords only at a
+  credential prompt.
+- **Save as a session…** in the menu of an open connection keeps it. The name
+  that the device shows in its prompt is filled in.
 - **Alt+X** searches the palette for commands, button bars, sessions, snippets and
   workspaces. **Alt+A** opens another connection. A duplicate of a private
   tab stays private and may ask for credentials again.
@@ -147,7 +151,13 @@ limits.
   a narrow tile, use **Alt+X → Connection details**.
   Through a jump host, proxy or tunnel the peer may be an intermediate address.
   Editing a saved destination leaves a live tab on its original connection.
-  A pending change needs a manual reconnect. Check its details first.
+  A pending change needs a manual reconnect. Check its details first. The
+  name, folder, tags, notes, production mark and criticality of your own
+  sessions apply to an open tab right away while its address stays the same.
+- A reconnect keeps the output of the tab and marks with a line when the old
+  connection ended. **Connect again by itself when the connection breaks** in
+  the session settings covers lost SSH, Telnet and raw connections. It leaves
+  a session alone that you ended with `exit`, `logout` or a similar command.
 - Click the lock in a session header or choose **Alt+X → Connection security**
   to inspect the negotiated key exchange, traffic cipher, integrity protection
   and server fingerprint. **Post-quantum key exchange** describes how SSH
@@ -353,9 +363,10 @@ a time. The active user's folder appears in Settings.
 
 ### Local users
 
-On first launch enter a display name and a master passphrase twice, then
-choose **Create user**. At subsequent launches select **User profile** and
-sign in. Choose **New user…** to add another local user. Each has their own
+On first launch choose **Create user**. The name is a label for the sign-in
+list and can be anything. Your account name is filled in. Enter a master
+passphrase twice, or leave it empty to open the profile without one after a
+confirmation. At subsequent launches select **User profile** and sign in. Choose **New user…** to add another local user. Each has their own
 settings, idle timeout, connections, saved credentials, buttons, scripts,
 automation, security preset, workspaces, theme, host trust and history.
 The top bar identifies the active user when space permits. Click the shield
@@ -364,7 +375,7 @@ through **Alt+X** to end the current workspace and return to sign-in.
 
 To change your display name in place, sign in and choose **Settings →
 Profile security → Rename profile…** or find **Rename profile** with
-**Alt+X**. Enter up to 40 printable characters. Local profiles show the
+**Alt+X**. Any name works that no other profile has. Local profiles show the
 new name at the next sign-in. For a portable profile, confirm your current
 passphrase to update the encrypted name. Its sign-in ID stays the same.
 Renaming leaves the folder, saved credentials, settings and live sessions
@@ -377,14 +388,24 @@ in place.
 | Insecure sign-in | Select the user and choose **Open profile**. Anyone who can do that can use its saved credentials. | Never by default |
 | STIG hardening in a protected profile | The selected user must have a qualifying passphrase. | 10 minutes, enforced |
 
+**Open a profile at the start.** A profile without a passphrase can open
+without the sign-in window. Turn on **Open this profile when GigaPuTTY
+starts** when you create it, at sign-in or in **Profile security**. It starts
+turned on for your first profile. One profile at a time can have it. **Switch
+user…** and idle sign-out still lead to the sign-in window, and so does
+starting GigaPuTTY with `-profile-setup`. Setting a master passphrase turns
+it off.
+
 All sign-in choices encrypt saved data. To add a passphrase to an insecure
 user, choose **Set master passphrase…** in **Profile security**. Each user
 can set **Sign out after inactivity** to 1, 5, 15, 30 or 60 minutes or
 **Never**, subject to their security preset.
 
 **Idle sign-out** ends connections, transfers, servers and jobs, releases
-the user's key and returns to sign-in with that user selected. Choose another
-user or sign back in. Unsaved edits may be lost. Terminal output does not
+the user's key and returns to sign-in with that user selected. A countdown
+appears during the last minute, or the last 15 seconds with a timeout of one
+minute. Move the mouse or press a key to stay. The sign-in window then says
+when and why you were signed out. Choose another user or sign back in. Unsaved edits may be lost. Terminal output does not
 extend the timer. An insecure user's timeout ends the workspace but anyone
 can open it again.
 
@@ -424,7 +445,7 @@ changes back to the drive.
 3. Move the entire exported folder. To keep it portable, use the drive
    instructions above. To bind it to the destination computer, choose
    **Import profile…** at sign-in, select the folder, choose a new local
-   user name and enter the portable passphrase. Sign in with that same
+   profile name and enter the portable passphrase. Sign in with that same
    passphrase. Check the new user before deleting any copy.
 
 Export and import create fresh encryption keys for the profile, vault and

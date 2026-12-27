@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -59,23 +60,66 @@ func (p *Profile) UserName() string {
 	return p.name
 }
 
+// UserName takes any name. It is a label in the sign-in list, not a
+// credential: what cannot be shown is left out instead of refused. Only a
+// name that the list could mistake for another entry is turned down.
 func UserName(name string, existing []User) (string, error) {
-	name = norm.NFC.String(strings.TrimSpace(name))
+	name = label(name)
 	if name == "" {
-		return "", errors.New("enter a user name")
+		return "", errors.New("enter a profile name")
 	}
-	if utf8.RuneCountInString(name) > 40 || !utf8.ValidString(name) || strings.IndexFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
-		return "", errors.New("use 1 to 40 printable characters for the user name")
+	if len(name) > nameSize {
+		return "", errors.New("this profile name is too long to store. Shorten it a little")
 	}
-	if strings.EqualFold(name, originalUser) || strings.HasPrefix(strings.ToLower(name), "portable · ") || strings.HasPrefix(strings.ToLower(name), "unavailable · ") {
-		return "", errors.New("choose a different name. This name is reserved by GigaPuTTY")
+	lower := strings.ToLower(name)
+	if strings.EqualFold(name, originalUser) || strings.HasPrefix(lower, "portable · ") || strings.HasPrefix(lower, "unavailable · ") {
+		return "", errors.New("GigaPuTTY uses this name for its own entries. Choose another profile name")
 	}
 	for _, u := range existing {
 		if strings.EqualFold(name, u.Name) {
-			return "", errors.New("this user name is already in use")
+			return "", errors.New("another profile already has this name")
 		}
 	}
 	return name, nil
+}
+
+// label is a name on one line, without anything invisible.
+func label(name string) string {
+	name = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case r == '\u200d' || r == '\u200c': // joiners in emoji and some scripts
+			return r
+		case r == utf8.RuneError || !unicode.IsPrint(r):
+			return -1
+		}
+		return r
+	}, name)
+	name = strings.Join(strings.Fields(norm.NFC.String(name)), " ")
+	if strings.Trim(name, "\u200c\u200d") == "" {
+		return ""
+	}
+	return name
+}
+
+// FreeName is a name that nobody has yet, close to the wanted one.
+func FreeName(want string, existing []User) string {
+	want = label(want)
+	if _, err := UserName(want, nil); err != nil {
+		want = "My profile"
+	}
+	name := want
+	for i := 2; ; i++ {
+		if _, err := UserName(name, existing); err == nil {
+			return name
+		}
+		if i > len(existing)+2 { // only a name at the limit gets here
+			want, name, i = "My profile", "My profile", 1
+			continue
+		}
+		name = fmt.Sprintf("%s %d", want, i)
+	}
 }
 
 // Rename changes the signed-in user's encrypted display name. A local
@@ -106,7 +150,7 @@ func (p *Profile) Rename(root, name, portablePass string) error {
 		return err
 	}
 	if name == p.UserName() {
-		return errors.New("choose a different profile name")
+		return errors.New("this is already the name of the profile")
 	}
 
 	raw, err := p.currentKey()
@@ -172,13 +216,21 @@ func createUser(root, name, pass string, ring Keyring, portable bool) (*Profile,
 	return p, err
 }
 
-func newUserDir(root string) (string, error) {
-	base := filepath.Join(root, userSpace)
+// userBase makes the folder of the users, unless it is there.
+func userBase(base string) error {
 	if err := os.Mkdir(base, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return "", err
+		return err
 	}
 	if info, err := os.Lstat(base); err != nil || !info.IsDir() {
-		return "", errors.New("local user storage must be a regular folder")
+		return errors.New("local user storage must be a regular folder")
+	}
+	return nil
+}
+
+func newUserDir(root string) (string, error) {
+	base := filepath.Join(root, userSpace)
+	if err := userBase(base); err != nil {
+		return "", err
 	}
 	dir := filepath.Join(base, rand.Text())
 	if err := os.Mkdir(dir, 0700); err != nil {

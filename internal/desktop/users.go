@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"errors"
+	"os/user"
 	"strings"
 
 	"gioui.org/io/key"
@@ -18,6 +19,7 @@ func (u *UI) PrepareUsers(root, preferred string, force bool) error {
 	if err != nil {
 		return err
 	}
+	u.readStart(users)
 	if len(users) == 0 {
 		u.createUser(users)
 		return nil
@@ -72,6 +74,9 @@ func (u *UI) PrepareUsers(root, preferred string, force bool) error {
 		}
 	}
 	d.body = func(f *form) {
+		if u.greeting != "" {
+			f.warns(u.greeting)
+		}
 		f.choose("User profile", selected.Dir, choices, func(dir string) {
 			if d.busy {
 				return
@@ -94,6 +99,8 @@ func (u *UI) PrepareUsers(root, preferred string, force bool) error {
 			f.warns("Insecure sign-in · Anyone can open this user’s saved data. No passphrase is required.")
 			if !protected {
 				f.note("Opening upgrades this profile to encrypted storage. " + profileLimits)
+			} else {
+				u.startToggle(f, selected.Dir)
 			}
 		default:
 			f.text("Master passphrase", &pass, opt{secret: true, focus: true})
@@ -149,6 +156,54 @@ func (u *UI) PrepareUsers(root, preferred string, force bool) error {
 	return nil
 }
 
+// OpenAtStart signs in the user that was chosen for the start of the program.
+// It is for the first window only: after a sign-out there is a choice to make.
+func (u *UI) OpenAtStart(root string) error {
+	if users, err := vault.Users(root, u.instanceRing); err == nil {
+		if v, ok := vault.OpensAtStart(root, users); ok {
+			p, err := vault.OpenInstance(v.Dir, "", false, u.instanceRing)
+			if err == nil && v.Matches(p) {
+				u.userRoot, u.profileKey = root, p
+				u.readStart(users)
+				u.applyLook()
+				return nil
+			}
+			p.Close()
+			u.greeting = firstIf(err == nil, "The profile that opens at the start has changed.", v.Name+" could not be opened by itself.")
+			if err != nil {
+				u.greeting += " " + sentence(err.Error())
+			}
+			return u.PrepareUsers(root, v.Dir, false)
+		}
+	}
+	return u.PrepareUsers(root, "", false)
+}
+
+func (u *UI) readStart(users []vault.User) {
+	v, _ := vault.OpensAtStart(u.userRoot, users)
+	u.startDir = v.Dir
+}
+
+func (u *UI) setStart(dir string) {
+	if err := vault.SetOpensAtStart(u.userRoot, dir); err != nil {
+		u.problem(err)
+		return
+	}
+	u.startDir = dir
+}
+
+const startName = "Open this profile when GigaPuTTY starts"
+
+func (u *UI) startToggle(f *form, dir string) {
+	f.toggled(startName, u.startDir == dir, func(on bool) { u.setStart(firstIf(on, dir, "")) })
+	switch {
+	case u.startDir == dir:
+		f.note("No question at the start. Switch user… still leads to the other profiles.")
+	case u.startDir != "":
+		f.note("Another profile opens at the start now. This one would take its place.")
+	}
+}
+
 func (u *UI) enterUser(d *dialog, p *vault.Profile) {
 	u.profileKey, u.waitingProfile = p, false
 	u.finish(d)
@@ -172,9 +227,9 @@ func (u *UI) temporaryButton(f *form, d *dialog) {
 }
 
 // Keep Enter and Tab on the sign-in fields before the dialog actions.
-func (f *form) profileNameField(label string, name, pass *string) {
+func (f *form) profileNameField(label, hint string, name, pass *string) {
 	if pass == nil {
-		f.text(label, name, opt{focus: true})
+		f.text(label, name, opt{focus: true, hint: hint})
 		return
 	}
 	next := func() {
@@ -183,7 +238,7 @@ func (f *form) profileNameField(label string, name, pass *string) {
 			f.wake()
 		}
 	}
-	f.text(label, name, opt{focus: true, submit: next})
+	f.text(label, name, opt{focus: true, hint: hint, submit: next})
 	for {
 		e, ok := f.gtx.Event(key.Filter{Focus: f.k.eds[name].ed, Name: key.NameTab})
 		if !ok {
@@ -193,6 +248,15 @@ func (f *form) profileNameField(label string, name, pass *string) {
 			next()
 		}
 	}
+}
+
+// proposedName saves typing one: the account on this computer will do.
+func proposedName(users []vault.User) string {
+	name := ""
+	if me, err := user.Current(); err == nil {
+		name = me.Username[strings.LastIndexByte(me.Username, '\\')+1:] // without the domain of Windows
+	}
+	return vault.FreeName(name, users)
 }
 
 func (u *UI) createUser(users []vault.User) {
@@ -207,11 +271,15 @@ func (u *UI) createUser(users []vault.User) {
 			}
 		}
 	}
-	var name, pass, again string
+	proposed := proposedName(users)
+	name := proposed
+	var pass, again string
 	var portable bool
 	rating := vault.Rate("")
+	profileName := func() (string, error) { return vault.UserName(first(strings.TrimSpace(name), proposed), users) }
+	atStart := len(users) == 0
 	create := func(password string) error {
-		valid, err := vault.UserName(name, users)
+		valid, err := profileName()
 		if err != nil {
 			return err
 		}
@@ -224,7 +292,12 @@ func (u *UI) createUser(users []vault.User) {
 			var e error
 			p, e = makeUser(u.userRoot, valid, password, u.instanceRing)
 			return e
-		}, func() { u.enterUser(d, p) })
+		}, func() {
+			if password == "" && atStart {
+				u.setStart(p.Directory())
+			}
+			u.enterUser(d, p)
+		})
 		return nil
 	}
 	var insecure btn
@@ -248,14 +321,19 @@ func (u *UI) createUser(users []vault.User) {
 		} else {
 			f.note("This computer only. Your name appears at sign-in. A folder copy alone cannot be opened elsewhere.")
 		}
-		f.profileNameField("User name", &name, &pass)
+		f.profileNameField("Profile name", proposed, &name, &pass)
+		f.note("Any name you like. It only tells profiles apart and is never sent to a device.")
+		if portable {
+			f.head("Passphrase", "Protects the folder wherever you take it.")
+		} else {
+			f.head("Passphrase · Optional", "Asked for at sign-in. Leave it empty to open this profile without one.")
+		}
 		f.passFields(&rating, []string{"Master passphrase", "Repeat master passphrase"}, &pass, &again)
 		if portable {
 			f.warns(portableLimits)
 			f.note("Portable users sign out after 15 idle minutes by default. Change this in Profile security.")
 		} else {
 			f.note(profileLimits)
-			f.note("Set the idle timeout in Profile security. Insecure sign-in starts with the timeout set to Never.")
 		}
 		if d.busy {
 			f.note("Creating profile…")
@@ -264,8 +342,11 @@ func (u *UI) createUser(users []vault.User) {
 		}
 	}
 	d.ready = func() string {
-		if _, err := vault.UserName(name, users); err != nil {
+		if _, err := profileName(); err != nil {
 			return sentence(err.Error())
+		}
+		if pass == "" && again == "" && !portable {
+			return "" // asks first
 		}
 		return passphraseProblem(rating, pass, again)
 	}
@@ -273,7 +354,7 @@ func (u *UI) createUser(users []vault.User) {
 		if d.busy || portable {
 			return
 		}
-		n, err := vault.UserName(name, users)
+		n, err := profileName()
 		if err != nil {
 			d.problem, d.missing = sentence(err.Error()), true
 			return
@@ -287,10 +368,22 @@ func (u *UI) createUser(users []vault.User) {
 				d.problem = err.Error()
 			}
 		})
+		warn := q.body
+		q.body = func(f *form) {
+			warn(f)
+			f.toggle(startName, &atStart)
+		}
 		q.safe, q.width, q.no = true, 580, "Go back"
 	}}
 	d.left = []btn{u.importButton(d, users), insecure}
-	d.ok("Create user", func() error { return create(pass) })
+	d.stay = true
+	d.ok("Create user", func() error {
+		if pass == "" {
+			insecure.fn()
+			return nil
+		}
+		return create(pass)
+	})
 }
 
 func (u *UI) canRenameProfile() bool {
@@ -313,11 +406,11 @@ func (u *UI) renameProfile() {
 		}
 		before := name
 		if profile.Portable() {
-			f.profileNameField("Profile name", &name, &pass)
+			f.profileNameField("Profile name", old, &name, &pass)
 			f.text("Current master passphrase", &pass, opt{secret: true})
 			f.note("Your passphrase protects the name. At sign-in you’ll still see Portable · " + profile.PortableID() + " until you unlock it.")
 		} else {
-			f.profileNameField("Profile name", &name, nil)
+			f.profileNameField("Profile name", old, &name, nil)
 			f.note("The new name will appear at sign-in.")
 		}
 		if before != name {
@@ -331,7 +424,7 @@ func (u *UI) renameProfile() {
 			return sentence(err.Error())
 		}
 		if valid == old {
-			return "Choose a different profile name."
+			return "This is already the name of the profile."
 		}
 		if profile.Portable() && pass == "" {
 			return "Enter your current master passphrase."

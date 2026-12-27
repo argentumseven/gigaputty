@@ -229,6 +229,44 @@ func TestRestrictedFiles(t *testing.T) {
 	p.wait("the terminal still answers", func() bool { return strings.Contains(terminal.all(), "still-here") })
 }
 
+// What a device said last often tells why it went away. A new connection goes
+// on below it.
+func TestOutputAfterReconnect(t *testing.T) {
+	session, _ := simulatedSwitch(t, switchConfig{})
+	p := sit(t)
+	v := p.launch(session, false)
+	p.signIn(v)
+	v.vt.SendText("\r\nreload reason: power\r\n")
+	p.wait("an answer", func() bool { return strings.Contains(v.all(), "power") })
+	v.mark()
+	marks := len(v.marks)
+	p.a.Disconnect(v.info.ID)
+	p.wait("disconnected", func() bool { return v.info.State == "closed" })
+	p.expect("Offline since ")
+	if v.start(); true {
+		p.wait("connected again", func() bool { return v.info.State == "open" && strings.Count(v.all(), "lab-switch#") == 2 })
+	}
+	text := v.all()
+	cause, gap, prompt := strings.Index(text, "power"), strings.Index(text, "── Disconnected "), strings.LastIndex(text, "lab-switch#")
+	if cause < 0 || gap < cause || prompt < gap || len(v.marks) != marks {
+		t.Fatalf("lost what was there: %q, %d marks", text, len(v.marks))
+	}
+	if p.look(); p.reads("Offline since") {
+		t.Fatal("still offline: ", p.all())
+	}
+	// Attempts that bring nothing add nothing.
+	v.renew(v.info)
+	v.renew(v.info)
+	if n := strings.Count(v.all(), "── Disconnected "); n != 2 {
+		t.Fatal(n, "lines between the connections")
+	}
+	v.wipe()
+	v.renew(v.info)
+	if text := strings.TrimSpace(v.all()); text != "" {
+		t.Fatalf("cleared output came back: %q", text)
+	}
+}
+
 func TestSFTPUnavailable(t *testing.T) {
 	session, attempts := simulatedSwitch(t, switchConfig{noSFTP: true})
 	p := sit(t)

@@ -268,6 +268,9 @@ func (u *UI) profileSettings(f *form) {
 		if u.profileKey.Automatic() {
 			f.head("Encrypted storage · No passphrase", "Selecting this user opens the profile without authentication.")
 			f.warns(profileRisks)
+			if u.userRoot != "" {
+				u.startToggle(f, u.profileKey.Directory())
+			}
 			f.lockTimeout("Sign out after inactivity")
 			f.button(btn{name: "Set master passphrase…", icon: "lock", pri: true, fn: u.changeProfilePass})
 		} else {
@@ -369,7 +372,15 @@ func (u *UI) changeProfilePass() {
 	d.ok(firstIf(adding, "Set passphrase", "Change passphrase"), func() error {
 		a, b := now, next
 		u.saveSettings()
-		u.work(d, func() error { return u.profileKey.ChangePassphrase(a, b) }, func() { u.finish(d); u.changed(); u.activeNow(); u.toast("Master passphrase saved.") })
+		u.work(d, func() error { return u.profileKey.ChangePassphrase(a, b) }, func() {
+			if adding && u.userRoot != "" && u.startDir == u.profileKey.Directory() {
+				u.setStart("")
+			}
+			u.finish(d)
+			u.changed()
+			u.activeNow()
+			u.toast("Master passphrase saved.")
+		})
 		return nil
 	})
 }

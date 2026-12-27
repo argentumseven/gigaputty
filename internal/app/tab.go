@@ -340,6 +340,17 @@ func endpoint(s model.Session) string {
 	return net.JoinHostPort(strings.Trim(s.Host, "[]"), itoa(port))
 }
 
+// relabel gives a live connection what the user calls its device and how it is
+// marked, which needs no new connection. It must still be the same device. The
+// labels of an inventory wait: it can name another device at that address.
+func relabel(live, saved *model.Session) {
+	if saved.Source != "" || live.Source != "" || !store.Covers(saved, live) || !same(live.SSH.Jump, saved.SSH.Jump) || !same(live.Proxy, saved.Proxy) {
+		return
+	}
+	live.Name, live.Folder, live.Tags, live.Notes = saved.Name, saved.Folder, saved.Tags, saved.Notes
+	live.Production, live.Criticality = saved.Production, saved.Criticality
+}
+
 // refresh reloads options after a change in the settings or the session.
 func (a *App) refresh() {
 	a.refreshMu.Lock()
@@ -368,6 +379,7 @@ func (a *App) refresh() {
 					display.Encoding = t.session.Terminal.Encoding
 					t.session.Terminal, t.session.Logging, t.session.KeepAlive = display, x.Logging, x.KeepAlive
 					t.session.AutoReconnect = x.AutoReconnect
+					relabel(&t.session, x)
 					if !same(t.session, *x) {
 						t.pending = x
 					}
@@ -666,6 +678,7 @@ func (t *Tab) connect(tries, expected int) {
 	t.mu.Unlock()
 	cancel()
 	t.stream.Flush()
+	left := leaves(t.stream.Tail(40))
 	t.harvest(true)
 	t.save()
 	t.flush()
@@ -682,14 +695,23 @@ func (t *Tab) connect(tries, expected int) {
 		t.log.Note("connection closed")
 	}
 	lasted := time.Since(t.since)
-	clean := t.err == ""
-	if c, ok := conn.(transport.Exiter); ok && c.ExitStatus() < 0 {
-		clean = false // the server went away without ending the shell
+	if left { // some devices then reset the connection
+		t.err = ""
+	}
+	lost := t.err != ""
+	c, quits := conn.(transport.Exiter)
+	switch {
+	case left:
+	case quits:
+		lost = lost || c.ExitStatus() < 0 // the server went away without ending the shell
+	case !model.FilesOnly(made.Protocol):
+		// Telnet has no word for the end. A login prompt that gives up closes
+		// the connection soon, and is not to come back forever.
+		lost = lost || lasted > time.Minute
 	}
 	// What ends right after its start has a message that must stay to be read.
-	_, quits := conn.(transport.Exiter)
-	t.ended = clean && quits && !t.closed && !stopped && lasted > 2*time.Second
-	again := !t.app.security.Strict() && t.app.requireOpen() == nil && t.session.AutoReconnect && !clean && !stopped && !t.closed && t.app.ctx.Err() == nil
+	t.ended = !lost && (quits || left) && !t.closed && !stopped && lasted > 2*time.Second
+	again := !t.app.security.Strict() && t.app.requireOpen() == nil && t.session.AutoReconnect && lost && !stopped && !t.closed && t.app.ctx.Err() == nil
 	t.mu.Unlock()
 	t.emit()
 	if again {
@@ -698,6 +720,32 @@ func (t *Tab) connect(tries, expected int) {
 		}
 		t.retry(tries, gen)
 	}
+}
+
+var (
+	exits       = regexp.MustCompile(`(?i)[#>$%\]]\s*/?(ex|exi|exit|logo|logou|logout|logoff|quit|bye)\s*$`)
+	goodbye     = regexp.MustCompile(`(?i)^\s*(exit|logout|logoff|(good)?bye)\W*$`)
+	promptAgain = regexp.MustCompile(`^[^\s#>$%]*\s?[#>$%]`)
+)
+
+// leaves tells whether the last lines of a device show that somebody signed
+// out. After leaving a mode only, or a shell in a shell, there is a prompt again.
+func leaves(text string) bool {
+	lines := strings.Split(text, "\n")
+	for n := 0; len(lines) > 0 && n < 8; lines = lines[:len(lines)-1] {
+		s := lines[len(lines)-1]
+		if strings.TrimSpace(s) == "" {
+			continue
+		}
+		if exits.MatchString(s) || goodbye.MatchString(s) {
+			return true
+		}
+		if promptAgain.MatchString(s) {
+			return false
+		}
+		n++
+	}
+	return false
 }
 
 // retry connects again after a growing pause.
