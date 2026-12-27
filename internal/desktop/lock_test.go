@@ -57,7 +57,10 @@ func TestProfileAppLock(t *testing.T) {
 	p.click("Cancel")
 	p.fill("Master passphrase", pass)
 	p.key(key.NameReturn, 0)
-	p.wait("resume", func() bool { return p.gate == nil })
+	// The lock screen finishes its frame before the workspace takes input.
+	p.wait("terminal focus after unlock", func() bool {
+		return p.gate == nil && p.router.Source().Focused(terminal)
+	})
 	p.write("continued")
 	p.wait("typing after unlock", func() bool { return strings.Contains(terminal.all(), "continued") })
 	if attempts.Load() != 1 || p.current() != terminal || terminal.info.State != "open" {

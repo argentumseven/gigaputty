@@ -819,6 +819,16 @@ func shellQuote(s string) string {
 
 func scp(ctx context.Context, c *transport.SSHClient, cmd string, fn func(r *bufio.Reader, w io.Writer) error) error {
 	s, err := fileSession(c)
+	// With MaxSessions 1, sshd can still be releasing the previous session
+	// when it receives the next channel open. Retry only that request, once,
+	// before sending any command or file data.
+	var refusal *ssh.OpenChannelError
+	if errors.As(err, &refusal) && refusal.Reason == ssh.ConnectionFailed {
+		if err := wait(ctx, 100*time.Millisecond); err != nil {
+			return err
+		}
+		s, err = fileSession(c)
+	}
 	if err != nil {
 		return err
 	}

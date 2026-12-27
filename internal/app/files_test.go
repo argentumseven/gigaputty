@@ -2,6 +2,8 @@ package app
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"maps"
 	"net"
 	"os"
@@ -13,6 +15,8 @@ import (
 
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/serve"
+	"github.com/argentumseven/gigaputty/internal/transport"
+	ssh "github.com/argentumseven/gigaputty/internal/xssh"
 )
 
 // exercise uses the file browser of a tab. The server sees the same disk when
@@ -223,6 +227,47 @@ func TestModeText(t *testing.T) {
 	} {
 		if got := modeText(m); got != want {
 			t.Errorf("%s, not %s", got, want)
+		}
+	}
+}
+
+type refusingChannel struct {
+	ssh.Conn
+	reason ssh.RejectionReason
+	opens  int
+	cancel context.CancelFunc
+}
+
+func (c *refusingChannel) OpenChannel(string, []byte) (ssh.Channel, <-chan *ssh.Request, error) {
+	c.opens++
+	if c.cancel != nil {
+		c.cancel()
+	}
+	return nil, nil, &ssh.OpenChannelError{Reason: c.reason}
+}
+
+func TestSCPChannelRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		reason ssh.RejectionReason
+		cancel bool
+		want   int
+	}{
+		{ssh.ConnectionFailed, false, 2},
+		{ssh.ConnectionFailed, true, 1},
+		{ssh.Prohibited, false, 1},
+		{ssh.ResourceShortage, false, 1},
+		{ssh.UnknownChannelType, false, 1},
+	} {
+		ctx, cancel := context.WithCancel(t.Context())
+		conn := &refusingChannel{reason: tc.reason}
+		if tc.cancel {
+			conn.cancel = cancel
+		}
+		c := &transport.SSHClient{Client: &ssh.Client{Conn: conn}}
+		err := scp(ctx, c, "scp -f test", nil)
+		cancel()
+		if err == nil || errors.Is(err, context.Canceled) != tc.cancel || conn.opens != tc.want {
+			t.Errorf("%+v: %d opens, error %v", tc, conn.opens, err)
 		}
 	}
 }
