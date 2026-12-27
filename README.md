@@ -348,6 +348,20 @@ before conversion. Choose **Encrypt profile** with a long, unique passphrase
 of at least 12 characters. Enter it once each time GigaPuTTY starts. This
 works offline, including on a portable drive. Close the app to lock it.
 
+**Choosing a new passphrase.** The profile and password vault check length,
+strength and confirmation while you type. Spaces count. Uppercase letters,
+numbers and symbols are optional. Try four or five unrelated words or use a
+password manager to generate a unique password.
+
+The offline strength checker recognizes common passwords, names, networking
+terms, dates, keyboard patterns, sequences and repeated text. An entry with
+no detected pattern can pass at 12 characters if the checker gives it its
+highest rating. When it detects a pattern, it requires an estimate of at least
+100 trillion guesses. For entries over 100 UTF-8 bytes it checks the beginning
+and, if necessary, the end. Encryption uses the entire passphrase. The check
+applies when setting or changing a passphrase. It never blocks an existing
+passphrase from unlocking your data.
+
 The **Profile encrypted** shield in the top bar means the master passphrase
 protects your profile on disk. On smaller windows only the shield appears.
 Click it to open **Profile security**. The lock in each session header
@@ -695,7 +709,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.2-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.3-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.

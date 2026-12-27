@@ -18,13 +18,16 @@ function useProtection() {
   useEffect(() => void api.VaultStore().then(setStore, (e) => setStore({ name: 'credential store', works: false, problem: e.message })), []);
   useEffect(() => {
     let old = false;
-    const t = setTimeout(() => void api.RatePassphrase(pass).then((r) => old || setRating(r), () => {}), pass ? 120 : 0);
+    setRating(undefined);
+    const t = setTimeout(() => void api.RatePassphrase(pass).then((r) => old || setRating(r), () => {
+      if (!old) setRating({ ok: false, share: 0, text: 'Could not check this passphrase. Try again.' });
+    }), pass ? 120 : 0);
     return () => { old = true; clearTimeout(t); };
   }, [pass]);
   const clear = () => (setKind('passphrase'), setPass(''), setAgain(''), setMade(false), setBound(false));
   const suggest = () => void api.SuggestPassphrase().then((s) => (setPass(s), setAgain(''), setMade(true)));
   const ok = kind === 'keyring' ? !!store?.works : !!pass && !!rating?.ok && pass === again;
-  const missing = !ok && (kind === 'keyring' ? 'The credential store does not work here.' : !pass ? 'Enter a passphrase first, or let one be made.' : !rating?.ok ? 'The passphrase is not strong enough yet.' : 'Type the same passphrase once more.');
+  const missing = !ok && (kind === 'keyring' ? 'The credential store does not work here.' : !pass ? 'Enter a passphrase first, or let one be made.' : !rating?.ok ? (rating?.text ?? 'Checking strength…') : again ? 'The two passphrases do not match.' : 'Repeat the passphrase to confirm it.');
   const value: Protection = kind === 'keyring' ? { passphrase: '', bound: false } : { passphrase: pass, bound: bound && !!store?.works };
   return { kind, setKind, pass, setPass, again, setAgain, made, setMade, bound, setBound, store, rating, clear, suggest, ok, missing, value };
 }
@@ -47,10 +50,11 @@ function Choice({ c }: { c: ReturnType<typeof useProtection> }) {
           <Field label="New passphrase" style={{ flex: 1 }}><Text mono={c.made} type={c.made ? 'text' : 'password'} value={c.pass} onChange={(v) => (c.setPass(v), c.setMade(false))} /></Field>
           <Btn onClick={c.suggest}>Make one</Btn>
         </div>
+        <span className="g">Use at least 12 characters, pass the strength check and repeat the passphrase exactly. Spaces are allowed. No specific mix of character types is required.</span>
         <div className="strength" role="meter" aria-label="Strength" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}><i style={{ width: `${share * 100}%`, background: c.rating?.ok ? 'var(--good)' : 'var(--warn)' }} /></div>
-        <span className="g" aria-live="polite">{c.made ? 'Write it down or put it into your password manager, then type it once more.' : c.rating?.text}</span>
+        <span className={c.pass && c.rating && !c.rating.ok ? 'warn' : 'g'} aria-live="polite">{c.made ? 'Save the suggestion in your password manager, then type it again.' : c.rating?.text}</span>
         <Field label="The same again"><Text type="password" value={c.again} onChange={c.setAgain} /></Field>
-        {c.again && !c.pass.startsWith(c.again) && <span className="warn">They differ.</span>}
+        {c.again && <span className={c.pass === c.again ? 'good' : 'warn'} aria-live="polite">{c.pass === c.again ? 'Entries match.' : 'The two passphrases do not match.'}</span>}
         {c.store?.works && <Switch on={c.bound} onChange={c.setBound}>{bothNeeded}</Switch>}
         {c.bound && c.store?.works && <span className="g">A copy of the vault is of no use elsewhere, even with the passphrase. If this computer or your account on it is lost, the saved passwords are lost as well.</span>}
         <span className="g">There is no way to get the passwords back when you forget the passphrase.</span>

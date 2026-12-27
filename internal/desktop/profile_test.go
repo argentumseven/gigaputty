@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"image"
+	"strings"
 	"testing"
 
 	"gioui.org/io/key"
@@ -51,10 +52,38 @@ func TestProfilePromptAndReminder(t *testing.T) {
 		t.Fatal("did not reopen settings")
 	}
 	p = at(t, start(true))
-	pass := vault.Suggest()
-	p.write(pass)
+	// A new passphrase must meet the same requirements on screen and at
+	// commit time. Feedback must not reveal its contents.
+	if !p.reads("At least 12 characters") || !p.reads("Strength check") || !p.reads("Repeat exactly") {
+		t.Fatal("missing setup requirements")
+	}
+	p.write("short")
+	p.expect("Add 7 more characters")
+	p.fill("Master passphrase", "passwordpassword")
+	p.expect("Repeated text")
+	if p.reads("passwordpassword") || !strings.Contains(p.top().ready(), "Repeated text") {
+		t.Fatal("expected private, actionable feedback")
+	}
+	p.click("How strength works")
+	p.expect("Offline strength check")
+	p.click("Done")
+	p.expect("Repeated text")
+	p.fill("Repeat master passphrase", "passwordpassword")
+	p.key(key.NameReturn, 0)
+	if !p.ProfilePending() || p.top().busy || p.ProfileKey() != nil {
+		t.Fatal("weak passphrase started conversion")
+	}
+	pass := "vmZ!93d?qT*5"
+	p.fill("Master passphrase", pass)
+	p.expect("Strength passed")
+	p.expect("Entries differ")
 	p.tab()
+	p.key("A", key.ModShortcut)
 	p.write(pass)
+	p.expect("All requirements met.")
+	if p.reads(pass) || p.top().ready() != "" {
+		t.Fatal("valid input leaked or could not be submitted")
+	}
 	p.key(key.NameReturn, 0)
 	p.wait("profile created", func() bool { return !p.ProfilePending() })
 	if p.ProfileKey() == nil {
@@ -62,7 +91,7 @@ func TestProfilePromptAndReminder(t *testing.T) {
 	}
 	p.ProfileKey().Close()
 	p = at(t, start(false))
-	if !p.ProfilePending() || p.reads("Continue without") {
+	if !p.ProfilePending() || p.reads("Continue without") || p.reads("How strength works") {
 		t.Fatal("no unlock prompt")
 	}
 	p.write("incorrect")
@@ -96,4 +125,41 @@ func TestProfilePromptAndReminder(t *testing.T) {
 	}
 	p.press(332, 31, pointer.ButtonPrimary, 0)
 	p.expect("Change master passphrase…")
+	p.click("Change master passphrase…")
+	p.expect("At least 12 characters")
+	p.write(pass)
+	p.tab()
+	p.write("gigaputty vault")
+	p.expect("networking term")
+	p.fill("New master passphrase", "tMw!49d?rB*8x")
+	p.tab()
+	p.write("tMw!49d?rB*8x")
+	p.expect("All requirements met.")
+	p.click("Change passphrase")
+	p.wait("change saved", func() bool { return !p.reads("Current master passphrase") })
+	check, err := vault.OpenProfile(dir, "tMw!49d?rB*8x", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check.Close()
+}
+
+func TestVaultPassphraseFeedback(t *testing.T) {
+	p := sit(t)
+	p.setting("Passwords")
+	p.click("Set it up…")
+	p.expect("At least 12 characters")
+	p.fill("New passphrase", "passwordpassword")
+	p.expect("Repeated text")
+	p.click("Make one")
+	p.expect("Strength passed")
+	p.expect("Save the suggestion")
+	p.fill("New passphrase", "short")
+	p.expect("Add 7 more characters")
+	if p.reads("Save the suggestion") || p.reads("Strength passed") {
+		t.Fatal("stale guidance after changing a generated passphrase")
+	}
+	p.fill("New passphrase", "vmZ!93d?qT*5")
+	p.fill("The same again", "vmZ!93d?qT*5")
+	p.expect("All requirements met.")
 }

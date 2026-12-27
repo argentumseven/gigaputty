@@ -481,6 +481,36 @@ func TestRateAndSuggest(t *testing.T) {
 	}
 }
 
+func TestPassphraseGuidance(t *testing.T) {
+	for _, test := range []struct {
+		pass    string
+		ok      bool
+		message string
+	}{
+		{"", false, "at least 12"},
+		{"vmZ!93d?qT*", false, "1 more character "},
+		{"1234567890界", false, "1 more character "},
+		{"vmZ!93d?qT*5", true, "requirements met"},
+		{"tMw!49d?rB*8x", true, "requirements met"},
+		{"river shark pelican island", true, "requirements met"},
+		{"passwordpassword", false, "Repeated"},
+		{"gigaputty vault", false, "networking term"},
+		{"Password123!", false, "common password"},
+		{strings.Repeat("ab", 250), false, "Repeated"},
+		{strings.Repeat("a", 128) + "river shark pelican island", true, "requirements met"},
+		// The 100th byte is in the middle of a Unicode character.
+		{"river shark pelican island" + strings.Repeat("界", 40), true, "requirements met"},
+	} {
+		r := Rate(test.pass)
+		if r.OK != test.ok || !strings.Contains(r.Text, test.message) || r.OK != (r.Share == 1) {
+			t.Errorf("expected %q, got %+v", test.message, r)
+		}
+		if test.pass != "" && strings.Contains(r.Text, test.pass) {
+			t.Error("rating disclosed the passphrase")
+		}
+	}
+}
+
 // The real store of the system, where one is at hand.
 func TestSystemStore(t *testing.T) {
 	if os.Getenv("GP_KEYRING") == "" {

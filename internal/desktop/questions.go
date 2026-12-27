@@ -390,11 +390,10 @@ type protect struct {
 	made, bound bool
 	store       *app.CredentialStore // nil until it was tested
 	testing     bool
-	rated       string
 	rating      vault.Rating
 }
 
-func (u *UI) protection() *protect { return &protect{u: u, kind: "passphrase"} }
+func (u *UI) protection() *protect { return &protect{u: u, kind: "passphrase", rating: vault.Rate("")} }
 
 // test tries the credential store. The system may ask for its password, so it
 // only happens when someone wants to use the store.
@@ -417,10 +416,8 @@ func (p *protect) missing() string {
 		return firstIf(p.works(), "", firstIf(p.testing, "The credential store is being tested.", "The credential store does not work here."))
 	case p.pass == "":
 		return "Enter a passphrase first, or let one be made."
-	case !p.rating.OK:
-		return "The passphrase is not strong enough yet."
-	case p.pass != p.again:
-		return "Type the same passphrase once more."
+	case !p.rating.OK || p.pass != p.again:
+		return passphraseProblem(p.rating, p.pass, p.again)
 	case p.bound && !p.works():
 		return "The credential store is being tested."
 	}
@@ -435,9 +432,6 @@ func (p *protect) value() vault.Protection {
 }
 
 func (p *protect) draw(f *form) {
-	if p.pass != p.rated {
-		p.rated, p.rating = p.pass, p.u.a.RatePassphrase(p.pass)
-	}
 	f.card("A passphrase", "Recommended. Nobody can open the vault without it, not even with a copy of your disk. You enter it once each time the program starts and after it has locked itself.", p.kind == "passphrase", func() { p.kind = "passphrase" })
 	f.card("The "+app.StoreName(), "Nothing to enter: the key lies there, and your sign-in to this computer opens it. But every program that you start can read it as well, so it does not protect against malicious software.", p.kind == "keyring", func() {
 		p.kind = "keyring"
@@ -458,25 +452,21 @@ func (p *protect) draw(f *form) {
 		flex(1, 180, func(f *form) {
 			before := p.pass
 			f.text("New passphrase", &p.pass, opt{secret: !p.made, mono: p.made, focus: true})
-			p.made = p.made && p.pass == before
+			if p.pass != before {
+				p.made = false
+				p.rating = vault.Rate(p.pass)
+			}
 		}),
 		fix(94, func(f *form) {
 			f.space(22)
-			f.press(btn{name: "Make one", fn: func() { p.pass, p.again, p.made = p.u.a.SuggestPassphrase(), "", true }}, f.x, f.next(31), f.w, 31)
+			f.press(btn{name: "Make one", fn: func() {
+				p.pass, p.again, p.made = p.u.a.SuggestPassphrase(), "", true
+				p.rating = vault.Rate(p.pass)
+			}}, f.x, f.next(31), f.w, 31)
 		}),
 	)
-	y := f.next(5)
-	f.canvas.box(f.x, y, f.w, 5, 2, blend(f.panel, f.fg, .15))
-	col := f.warn
-	if p.rating.OK {
-		col = f.up
-	}
-	f.canvas.box(f.x, y, int(float64(f.w)*p.rating.Share), 5, 2, col)
-	f.note(firstIf(p.made, "Write it down or put it into your password manager, then type it once more.", p.rating.Text))
+	f.passphraseFeedback(p.rating, p.pass, p.again, p.made)
 	f.text("The same again", &p.again, opt{secret: true})
-	if p.again != "" && !strings.HasPrefix(p.pass, p.again) {
-		f.warns("They differ.")
-	}
 	f.toggled("Also tie it to this computer", p.bound, func(on bool) {
 		if p.bound = on; on && !p.works() {
 			p.test()

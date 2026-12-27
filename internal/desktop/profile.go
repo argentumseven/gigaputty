@@ -33,6 +33,7 @@ func (u *UI) PrepareProfile(dir string, force bool) error {
 	d.no = "Quit"
 	d.cancel = func() { u.quitting = true }
 	var pass, again string
+	rating := vault.Rate("")
 	ready := func(p *vault.Profile) {
 		pass, again = "", ""
 		u.profileKey = p
@@ -44,7 +45,7 @@ func (u *UI) PrepareProfile(dir string, force bool) error {
 		f.note(dir)
 		if setup {
 			f.plain("Choose a master passphrase to unlock this profile at startup. Encryption works offline and converts existing files, including logs, configurations and scripts in this profile. Back up the folder first.")
-			f.passFields([]string{"Master passphrase", "Repeat master passphrase"}, &pass, &again)
+			f.passFields(&rating, []string{"Master passphrase", "Repeat master passphrase"}, &pass, &again)
 			f.head("If you continue without encryption", "")
 			f.warns(profileRisks)
 			f.note(profileLimits)
@@ -57,6 +58,7 @@ func (u *UI) PrepareProfile(dir string, force bool) error {
 		}
 	}
 	if setup {
+		d.ready = func() string { return passphraseProblem(rating, pass, again) }
 		d.left = []btn{{name: "Continue without encryption…", fn: func() {
 			if d.busy {
 				return
@@ -76,9 +78,6 @@ func (u *UI) PrepareProfile(dir string, force bool) error {
 		if pass == "" {
 			return errors.New("enter your master passphrase")
 		}
-		if setup && pass != again {
-			return errors.New("the master passphrases do not match")
-		}
 		value, create := pass, setup
 		d.busy, d.problem = true, ""
 		go func() {
@@ -93,7 +92,7 @@ func (u *UI) PrepareProfile(dir string, force bool) error {
 				d.problem = err.Error()
 				if on || statusErr != nil {
 					setup = false
-					d.title, d.accept, d.left = "Unlock GigaPuTTY", "Unlock", nil
+					d.title, d.accept, d.left, d.ready = "Unlock GigaPuTTY", "Unlock", nil, nil
 					pass, again = "", ""
 					d.k.clear()
 					d.k = newKeep()
@@ -161,14 +160,19 @@ func (u *UI) setupProfile() {
 func (u *UI) changeProfilePass() {
 	d := u.show("Change master passphrase")
 	var now, next, repeat string
+	rating := vault.Rate("")
+	d.width = 610
+	d.ready = func() string {
+		if now == "" {
+			return "Enter your current master passphrase."
+		}
+		return passphraseProblem(rating, next, repeat)
+	}
 	d.body = func(f *form) {
-		f.passFields([]string{"Current master passphrase", "New master passphrase", "Repeat new master passphrase"}, &now, &next, &repeat)
+		f.passFields(&rating, []string{"Current master passphrase", "New master passphrase", "Repeat new master passphrase"}, &now, &next, &repeat)
 		f.note("This changes how the profile key is locked. Earlier backups still need the old passphrase. Anyone with an old copy of profile.key and its passphrase can still decrypt files from this profile.")
 	}
 	d.ok("Change passphrase", func() error {
-		if next != repeat {
-			return errors.New("the new master passphrases do not match")
-		}
 		a, b := now, next
 		u.work(d, func() error { return u.profileKey.ChangePassphrase(a, b) }, func() { u.finish(d); u.toast("Master passphrase changed.") })
 		return nil
@@ -183,7 +187,7 @@ func (f *form) profileWarning(what string) {
 }
 
 // Keep Tab and Enter in field order even when the dialog scrolls.
-func (f *form) passFields(labels []string, fields ...*string) {
+func (f *form) passFields(rating *vault.Rating, labels []string, fields ...*string) {
 	for i, field := range fields {
 		focus := func(j int) {
 			if e := f.k.eds[fields[j]]; e != nil {
@@ -192,9 +196,6 @@ func (f *form) passFields(labels []string, fields ...*string) {
 			}
 		}
 		opts := opt{secret: true, focus: i == 0}
-		if i == len(fields)-2 {
-			opts.hint = "At least 12 characters. Try several unrelated words."
-		}
 		if i+1 < len(fields) {
 			opts.submit = func() { focus(i + 1) }
 		}
@@ -217,6 +218,18 @@ func (f *form) passFields(labels []string, fields ...*string) {
 				}
 			}
 		}
+		before := *field
 		f.text(labels[i], field, opts)
+		if before != *field {
+			if i == len(fields)-2 {
+				*rating = vault.Rate(*field)
+			}
+			if d := f.top(); d != nil && !d.missing {
+				d.problem = ""
+			}
+		}
+		if i == len(fields)-2 {
+			f.passphraseFeedback(*rating, *field, *fields[i+1], false)
+		}
 	}
 }
