@@ -487,29 +487,43 @@ func (c canvas) book(d *dialog, x, y, w, h int) {
 	}
 	c.gradient(x, y, nav, h, 0, surface{blend(c.panel, c.base, .35), blend(c.panel, c.base, .35)})
 	c.box(x+nav, y, 1, h, 0, c.border)
-	c.list(d.k.scroll("nav"), x, y, nav, h, 1, func(c canvas, _ int) int {
+	at, group := 9, ""
+	top := make([]int, len(d.pages))
+	for i, p := range d.pages {
+		if p.off {
+			continue
+		}
+		if p.group != group {
+			group = p.group
+			at += firstInt(at > 9, 10, 0)
+			if group != "" {
+				at += 25
+			}
+		}
+		top[i] = at
+		at += 32
+	}
+	// A shortcut can open a page below the fold. Reveal it on entry and
+	// resize, then leave the list free to scroll independently of selection.
+	s := d.k.scroll("nav")
+	if !d.placed || s.view != c.p(h) {
+		s.total = c.p(at + 9)
+		start := top[d.page]
+		s.off = max(float32(c.p(start+32+9)-c.p(h)), min(s.off, float32(c.p(start-9))))
+	}
+	c.list(s, x, y, nav, h, 1, func(c canvas, _ int) int {
 		c.reach = true
-		at, group := 9, ""
-		top := map[int]int{}
+		c.box(8, c.slidePage(d, top[d.page]), nav-16, 31, min(c.radius, 7), c.active)
+		group := ""
 		for i, p := range d.pages {
 			if p.off {
 				continue
 			}
 			if p.group != group {
 				group = p.group
-				at += firstInt(at > 9, 10, 0)
 				if group != "" {
-					c.small(18, at, nav-24, 24, c.sub, group)
-					at += 25
+					c.small(18, top[i]-25, nav-24, 24, c.sub, group)
 				}
-			}
-			top[i] = at
-			at += 32
-		}
-		c.box(8, c.slidePage(d, top[d.page]), nav-16, 31, min(c.radius, 7), c.active)
-		for i, p := range d.pages {
-			if p.off {
-				continue
 			}
 			if c.hit(d.k.id+".page"+digits(i), 8, top[i], nav-16, 31, "", func() { c.turn(d, i) }) && i != d.page {
 				c.box(8, top[i], nav-16, 31, min(c.radius, 7), c.hover)
@@ -541,6 +555,7 @@ func (u *UI) turnTo(d *dialog, name string) {
 	for i, p := range d.pages {
 		if p.name == name && !p.off {
 			d.page = i
+			d.placed = false
 		}
 	}
 }
