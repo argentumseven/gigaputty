@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  BUILD_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.6' }}
+  BUILD_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.7' }}
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -109,7 +109,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxfixes-dev libwayland-dev libegl-dev libgles-dev \
             libgles2 libegl1 libgl1 libglx0 libglvnd0 libgl1-mesa-dri \
-            patchelf libfido2-1 xvfb xauth xdotool dbus-x11 gnome-keyring strace rpm rpm2cpio cpio desktop-file-utils
+            patchelf libfido2-1 xvfb xauth xdotool dbus-x11 libglib2.0-bin gnome-keyring strace rpm rpm2cpio cpio desktop-file-utils
       - run: go run ./internal/pack -os ${{ matrix.os }} -arch ${{ matrix.arch }} -version "$BUILD_VERSION"
       - if: matrix.os == 'linux'
         name: Exercise sign-in and relocate the portable program
