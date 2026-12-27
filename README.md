@@ -89,6 +89,20 @@ also supports **FTP over TLS** and **FTP**.
 See [Files on a device](#files-on-a-device) for transfer options. To run
 a local file server, open **Servers**.
 
+### Profiles and sign-in
+
+A profile keeps connections, passwords and settings apart. Give it any name. A
+passphrase is optional: without one it can open by itself at the start.
+
+![The settings for profile security: user, preset, idle time, lock and passphrase](docs/images/profile-security.png)
+
+Before an idle sign-out ends a connection, a countdown says so.
+
+![A countdown above the terminal: signing out in 8 seconds, one connection ends with it](docs/images/profile-idle.png)
+
+The [profile guide](docs/profiles.md) shows every step with pictures, from the
+first start to the STIG hardening preset, and explains the passphrase rules.
+
 ### Light and dark
 
 ![The same three connections in the light theme](docs/images/light.png)
@@ -362,6 +376,10 @@ dedicated, writable folder. One desktop window owns the storage area at
 a time. The active user's folder appears in Settings.
 
 ### Local users
+
+<!-- web -->
+The [profile guide](docs/profiles.md) shows these steps with pictures.
+<!-- /web -->
 
 On first launch choose **Create user**. The name is a label for the sign-in
 list and can be anything. Your account name is filled in. Enter a master

@@ -1,5 +1,8 @@
 # Local user security
 
+The [profile guide](profiles.md) shows the dialogs. These notes are about the
+design and its limits.
+
 Each GigaPuTTY user owns a separate data folder, hybrid encryption key,
 vault, preferences and security preset. Switching users shuts down the
 previous backend. The picker authenticates local display names without
@@ -102,6 +105,32 @@ no certification or authorization claim.
 | V-222536 through V-222541, V-222544 through V-222546 | Length, character classes, password changes, lifetime and history | Enforces at least 15 characters with uppercase, lowercase, a digit and a symbol. Words and names are allowed. Common or compromised passwords get a hint and are not refused. Does not enforce an eight-character change, one-day minimum, 60-day maximum or five-generation history. |
 | V-222542, V-222543 | Cryptographic representations of application passwords and protected transmission | GigaPuTTY stores no copy of the user's master passphrase. It uses Argon2id for key protection. The restriction on stored outbound client credentials is a conservative local choice. Serial links and remote equipment need separate assessment. |
 | V-222570 through V-222572, V-222588 | Validated cryptographic modules and approved integrity protection at rest | Hybrid HPKE and authenticated records protect data. FIPS validation of the deployed modules, signing, approval and rollback protection remain unresolved. |
+
+### Passphrase rules and their sources
+
+The rule for a new master passphrase is a length and four kinds of
+characters. Words and names are allowed. The sources do not agree on this:
+
+| Source | What it asks for | What GigaPuTTY does |
+| --- | --- | --- |
+| Application Security and Development STIG, [V-222536](https://www.stigviewer.com/stigs/application_security_and_development/2025-09-09/finding/V-222536) to V-222540 | 15 characters with an uppercase letter, a lowercase letter, a number and a special character | Enforced with STIG hardening. 12 characters with the same kinds otherwise |
+| The same STIG, [V-222541](https://www.stigviewer.com/stigs/application_security_and_development/2025-09-09/finding/V-222541) and [V-222546](https://www.stigviewer.com/stigs/application_security_and_development/2025-09-09/finding/V-222546) | Eight changed characters, no reuse of the last five | Not enforced. No old passphrase or its hash is kept to compare with |
+| Red Hat Enterprise Linux 9 STIG, [V-258110](https://www.stigviewer.com/stigs/red_hat_enterprise_linux_9/2025-05-14/finding/V-258110) | No dictionary words | A hint. This rule is for the accounts of that system |
+| Web Server SRG, [V-264348](https://www.stigviewer.com/stigs/web_server_security_requirements_guide/2025-09-10/finding/V-264348) | New passwords are checked against a list of common, expected or compromised ones | A hint |
+| [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/passwords) | A list of blocked passwords and no rules about kinds of characters | The opposite choice, in favor of the STIG |
+
+The rules found in the application STIG do not mention dictionary words. The
+complete checklist was not available for a search, so this is no proof that
+none of its rules does. If an assessor asks for a list of blocked passwords,
+the hint does not meet that.
+
+Rules about characters are easy to check and say little about guessing. The
+hint comes from an offline estimate of the guesses that a passphrase takes. It
+never contains any part of the passphrase. Argon2id slows down every guess,
+and the key of a local profile also needs the secret that this computer keeps.
+A portable profile has no such secret. Choose a long passphrase for it.
+
+### What remains outside
 
 A deployment review must also cover identity provisioning, least privilege,
 audit generation and retention, remote device configuration, clipboard,
