@@ -342,8 +342,8 @@ on macOS. Protect the whole profile like a backup.
 
 ### Protecting your profile
 
-**Development builds after v0.1.1** offer a master passphrase the first
-time you open a new or existing profile. Back up an existing profile securely
+Starting with **v0.1.2**, GigaPuTTY offers a master passphrase the first time
+you open a new or existing profile. Back up an existing profile securely
 before conversion. Choose **Encrypt profile** with a long, unique passphrase
 of at least 12 characters. Enter it once each time GigaPuTTY starts. This
 works offline, including on a portable drive. Close the app to lock it.
@@ -695,7 +695,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.1-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.2-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.
