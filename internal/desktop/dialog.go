@@ -27,15 +27,16 @@ type dialog struct {
 	// ready says what is still missing before it can be accepted.
 	ready func() string
 	// stay closes by itself, not after commit.
-	stay   bool
-	danger bool
-	foot   []btn                      // beside the usual buttons
-	left   []btn                      // at the left edge
-	says   func() (text, more string) // at the left of the buttons
-	no     string
-	safe   bool   // not to accept is the better answer
-	click  string // says why Enter alone does not accept
-	cancel func()
+	stay     bool
+	danger   bool
+	foot     []btn                      // beside the usual buttons
+	left     []btn                      // at the left edge
+	says     func() (text, more string) // at the left of the buttons
+	no       string
+	required bool   // cannot dismiss without successful authentication
+	safe     bool   // not to accept is the better answer
+	click    string // says why Enter alone does not accept
+	cancel   func()
 	// leave can keep the window open, because of changes that are not saved.
 	leave   func() bool
 	unsaved func() bool
@@ -132,7 +133,7 @@ func (u *UI) cancel() {
 		d.halt()
 		return
 	}
-	if d == nil || d.busy || d.leave != nil && !d.leave() {
+	if d == nil || d.required || d.busy || d.leave != nil && !d.leave() {
 		return
 	}
 	u.dismiss(d)
@@ -387,7 +388,7 @@ func (c canvas) dialog(d *dialog) {
 
 func (c canvas) footerButtons(d *dialog) []btn {
 	no := d.no
-	if no == "" {
+	if no == "" && !d.required {
 		no = firstIf(d.commit != nil || d.accept == "" && len(d.foot) > 0, "Cancel", "")
 	}
 	if d.busy && d.halt != nil {

@@ -327,10 +327,10 @@ to the profile so they still open after a move.
 
 **Moving or upgrading.** Close all windows and back up the profile. Move
 the whole folder to another compatible computer, or copy `gigaputty-data`
-into a fresh build for its platform. Keep a passphrase-only vault if you
-need it to travel. A vault bound to a system key needs that key on the
-original computer. Change its protection there before moving. Review key
-files, explicit paths, agents and trust settings on the new machine.
+into a fresh build for its platform. New passwords saved in an encrypted
+profile move with it. A standalone vault bound to a system key needs that
+key on the original computer. Review key files, explicit paths, agents and
+trust settings on the new machine.
 Absolute paths, exports and system credentials stay external.
 
 **Earlier versions.** The new default leaves previous profiles untouched.
@@ -345,10 +345,29 @@ on macOS. Protect the whole profile like a backup.
 Starting with **v0.1.2**, GigaPuTTY offers a master passphrase the first time
 you open a new or existing profile. Back up an existing profile securely
 before conversion. Choose **Encrypt profile** with a long, unique passphrase
-of at least 12 characters. Enter it once each time GigaPuTTY starts. This
-works offline, including on a portable drive. Close the app to lock it.
+of at least 12 characters. This works offline, including on a portable drive.
 
-**Choosing a new passphrase.** The profile and password vault check length,
+**One unlock.** Your master passphrase opens the workspace and saved passwords
+together. Choose **Save password** when connecting. There is no second setup
+prompt in an encrypted profile.
+
+| How you want to open GigaPuTTY | What to choose |
+| --- | --- |
+| No startup passphrase or workspace timeout | **Continue without encryption…**, then **Use unencrypted profile**. GigaPuTTY remembers the choice. |
+| Master passphrase at startup, no automatic lock | **Encrypt profile**, then **Settings → Profile security → Lock GigaPuTTY after inactivity → Never**. |
+| Master passphrase at startup and after inactivity | **Encrypt profile**. The default is 15 minutes. Choose 1, 5, 15, 30 or 60 minutes in **Profile security**. |
+
+**Lock now.** Press **Ctrl+Shift+L** (**Cmd+Shift+L** on macOS) or click the
+shield in the top bar and choose **Lock now**. This works even with **Never** selected. The lock hides
+all tabs and dialogs, blocks saved password lookups and rejects new local
+API requests. Enter the current master passphrase to resume. Terminal output
+doesn't reset the timer. Existing SSH sessions, transfers, servers and
+running jobs can continue. A job that needs a new credential may have to wait
+or fail. GigaPuTTY retains the profile key in memory to keep working. Quit
+the app to close the profile and release the key. Use your operating system's
+screen lock to protect other windows and the system clipboard.
+
+**Choosing a new passphrase.** The profile and standalone vault check length,
 strength and confirmation while you type. Spaces count. Uppercase letters,
 numbers and symbols are optional. Try four or five unrelated words or use a
 password manager to generate a unique password.
@@ -420,11 +439,51 @@ with their own passphrases. Use full-disk encryption as well. Prefer credential
 references or prompts to embedding passwords in commands. A terminal or
 remote device may record what you send.
 
-**Password vault.** GigaPuTTY saves credentials in `vault.json` only when
-requested. The vault has its own passphrase, an operating system credential
-store key, or both. Profile encryption adds a second layer. Locking the
-password vault leaves your workspace and button commands accessible until
-you exit. A system-bound vault still needs the original system key.
+**Saved passwords.** When you choose to keep a credential, GigaPuTTY seals
+it in `vault.json`. In an encrypted profile, the profile key protects the
+random vault key. GigaPuTTY never stores the master passphrase. The new
+vault format needs this version or later. If you opt out of profile
+encryption, passwords still require a standalone vault protected by a
+passphrase, an operating system credential store key, or both.
+
+**Separate password vaults.** In an unencrypted profile, a standalone vault
+can still use the system credential store without a vault passphrase. If
+you choose a vault passphrase, its timeout is under **Settings → Passwords**
+and can be set to **Never**. It only affects the vault.
+
+If you have a separate vault, back up the full profile and keep any system
+key it uses. Before enabling profile encryption, move the standalone
+`vault.json` out of the folder with the app closed. An older encrypted
+profile with a separate vault keeps the file intact. Use the original
+version with a backup if you need those credentials or the command history
+they protect. Once you have what you need, use **Settings → Passwords →
+Delete all passwords…** to clear that vault, its saved command history and
+any associated system key. Backups that need that system key will lose access
+to those passwords. Save credentials again to protect them with the master
+passphrase.
+
+**Factory reset.** At the encrypted profile's startup prompt, choose
+**Start fresh…**. From an open workspace, use **Settings → Profile security
+→ Start fresh…** to return to startup first. Review the folder and contents,
+enter the current master passphrase, type `RESET` and click **Erase profile**.
+You'll return to first-run setup. Choosing encryption creates a new key.
+
+**Starting over without a passphrase.** If you forgot the passphrase, lost
+`profile.key` or use an unencrypted profile, close GigaPuTTY and rename
+the profile folder, or launch it with `-dir` pointing to a new empty folder.
+This leaves the old files intact. The `-profile-setup` flag shows setup again
+after opting out. It cannot bypass a passphrase or authorize deletion.
+
+**This cannot be undone.** Reset deletes the profile key, saved passwords,
+sessions, buttons, settings, host trust records, local server keys and the
+contents of the listed folders, including scripts, logs, configurations,
+command history, the local Python environment and files in `shared/`.
+Other files at the top level, external folders, backups and operating system
+credentials stay in place. Encrypted files outside the profile still need
+the original key and passphrase. Back up the whole profile first if you need
+any of that data. Reset uses ordinary file deletion and cannot guarantee
+forensic erasure. If interrupted, choose **Start fresh…** again with the
+same master passphrase. If the key is already gone, use a new folder.
 
 **Settings → Storage** shows what is kept, how large it is, and empties it.
 To remove the local profile, close the program and delete its folder.
@@ -541,9 +600,9 @@ opened. Retention depends on the session and application settings.
   memory (XChaCha20-Poly1305) with a key for each session. The app skips saving
   this history to disk. A reconnect keeps it. Closing the tab drops the key.
 - **Between sessions.** They are also saved on disk, encrypted with ML-KEM-1024
-  and P-384 together, HKDF-SHA384 and AES-256-GCM (RFC 9180). The key is in the vault, so reading them
-  needs the vault. This is for saved sessions, and asks for a vault if there is
-  none.
+  and P-384 together, HKDF-SHA384 and AES-256-GCM (RFC 9180). This option
+  is for saved sessions. The history key unlocks with your encrypted profile.
+  Unencrypted profiles use the standalone password vault for that key.
 - **Not at all.** The app skips collecting command history for that tab.
 
 The trash button of the pane purges the commands of a session, and **Settings →
@@ -709,7 +768,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.3-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.4-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.

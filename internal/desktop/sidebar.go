@@ -703,6 +703,8 @@ func (c canvas) vaultLine(w, h int) {
 		text, tip = "No saved passwords", "Settings of the vault"
 	case v.Locked:
 		text, tip = "Vault locked", "Click to unlock it"
+	case c.profileKey != nil && v.Mode == "profile":
+		text, tip = "Saved passwords", "Passwords unlock with this profile. Click to manage them."
 	case own:
 		text, tip = "Vault unlocked", plural(v.Items, "One saved password", "saved passwords")+". Click to lock"
 	default:

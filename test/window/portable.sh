@@ -88,24 +88,50 @@ mkdir -m 700 "$secure"
 echo '{"items":[],"test":"stored-canary-90327"}' > "$secure/snippets.json"
 pass=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
 for mode in setup unlock; do
+  echo "Encrypted profile $mode: waiting for the startup window."
   env -u LD_LIBRARY_PATH LIBGL_ALWAYS_SOFTWARE=1 "$folder/gigaputty" -dir "$secure" >> window.log 2>&1 &
   pid=$!
   wid=$(timeout 30 xdotool search --sync --onlyvisible --name '^GigaPuTTY$' | head -1)
   test -n "$wid"
   xdotool windowfocus --sync "$wid"
   sleep 2
+  # Under Xvfb the startup window stays at its initial size until the
+  # backend attaches and restores the workspace frame.
+  geometry=$(xdotool getwindowgeometry --shell "$wid" | grep -E '^(WIDTH|HEIGHT)=')
   if [ "$mode" = setup ]; then
     xdotool type --delay 25 "$pass"
+    sleep .3
     xdotool key Tab
     sleep .3
   else
     cp "$secure/state.json" "$tmp/before"
   fi
   xdotool type --delay 25 "$pass"
+  sleep .3
   xdotool key Return
+  echo "Encrypted profile $mode: checking the protected files."
   timeout 30 sh -c 'until test -s "$1/profile.key" && ! grep -aq stored-canary-90327 "$1/snippets.json"; do sleep .2; done' sh "$secure"
-  # Wait for the main window, then change the sidebar and check an encrypted write.
-  sleep 3
+  # The key and converted files already exist on the second launch.
+  # Wait for the actual transition before sending workspace shortcuts.
+  echo "Encrypted profile $mode: waiting for the workspace."
+  timeout 30 sh -c 'while [ "$(xdotool getwindowgeometry --shell "$1" | grep -E "^(WIDTH|HEIGHT)=")" = "$2" ]; do sleep .2; done' sh "$wid" "$geometry"
+  xdotool windowfocus --sync "$wid"
+  sleep .3
+  if [ "$mode" = unlock ]; then
+    echo "Checking the workspace lock and resume shortcut."
+    xdotool key --clearmodifiers ctrl+shift+l
+    sleep 1
+    cp "$secure/state.json" "$tmp/locked"
+    xdotool key Escape
+    xdotool key --clearmodifiers alt+s
+    sleep 1
+    cmp "$secure/state.json" "$tmp/locked"
+    xdotool type --delay 25 "$pass"
+    xdotool key Return
+    sleep 3
+    cp "$secure/state.json" "$tmp/before"
+  fi
+  echo "Encrypted profile $mode: checking encrypted settings."
   xdotool key --clearmodifiers alt+s
   timeout 20 sh -c 'until test -s "$1/state.json" && ! cmp -s "$1/state.json" "$2/before"; do sleep .2; done' sh "$secure" "$tmp"
   grep -aq "^GigaPuTTY sealed file " "$secure/state.json"

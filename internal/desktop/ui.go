@@ -37,6 +37,7 @@ import (
 type UI struct {
 	waitingProfile, restartProfile bool
 	profileKey                     *vault.Profile
+	gate                           *UI // isolated controls while the workspace is locked
 	a                              *app.App
 	state                          app.State
 	rules                          app.RuleSets
@@ -179,10 +180,14 @@ type job struct {
 
 // New makes a window. What it can make again at any time is kept in cache.
 func New(wake func(), cache string) *UI {
-	t := material.NewTheme()
+	u := newWindow(wake, material.NewTheme())
+	u.loadFonts(cache)
+	return u
+}
+
+func newWindow(wake func(), t *material.Theme) *UI {
 	u := &UI{theme: t, wake: wake, done: make(chan struct{}), buttons: map[string]*hit{}, look: "faceplate", sideWidth: 214, paneWidth: 300, barLines: 1, collapsed: map[string]bool{},
 		tabs: map[string]*tab{}, spaces: []*space{{name: "Workspace 1"}}, jobs: map[string]job{}, jobSince: map[string]time.Time{}, answers: map[string]app.Answered{}, panes: map[string]*paneState{}, sizes: map[sizeOf]image.Point{}, barPage: map[string]int{}, barDrag: -1}
-	u.loadFonts(cache)
 	u.start = newLauncher()
 	u.tree.k = newKeep()
 	return u
@@ -191,6 +196,7 @@ func New(wake func(), cache string) *UI {
 func (u *UI) Attach(a *app.App) {
 	u.a = a
 	u.state = a.State()
+	u.activeNow()
 	u.rules = a.RuleSets()
 	u.empty.ui = u
 	u.loadAutomation()
@@ -278,6 +284,9 @@ func (u *UI) drain() {
 
 func (u *UI) Stop() {
 	close(u.done)
+	if u.gate != nil {
+		u.gate.Stop()
+	}
 	if u.a == nil {
 		return
 	}
@@ -293,6 +302,9 @@ func (u *UI) Stop() {
 
 func (u *UI) Quitting() bool { return u.quitting }
 func (u *UI) CanClose() bool {
+	if u.profileKey.ScreenLocked() || u.gate != nil {
+		return u.quitting
+	}
 	if d := u.top(); d != nil && d.busy && u.waitingProfile {
 		return false
 	}
@@ -326,6 +338,10 @@ func (u *UI) ends() []string {
 }
 
 func (u *UI) AskQuit() {
+	if u.profileKey.ScreenLocked() || u.gate != nil {
+		u.quitLocked()
+		return
+	}
 	if u.a == nil {
 		return
 	}
@@ -433,7 +449,7 @@ func (u *UI) changed() {
 		u.state.Settings = now
 	}
 	u.rev++
-	if !wasLocked && u.state.Vault.Locked {
+	if u.profileKey == nil && !wasLocked && u.state.Vault.Locked {
 		// Password entries, pending confirmations and broadcast selection
 		// belong to the unlocked session. Explicitly cancel outstanding asks.
 		u.cast, u.clipRead, u.clipWrite = nil, nil, ""
@@ -472,7 +488,10 @@ func (u *UI) pointed(e pointer.Event) bool {
 }
 
 func (u *UI) activeNow() {
-	if u.a != nil && time.Since(u.lastActive) > time.Second {
+	if u.profileKey != nil {
+		u.lastActive = time.Now()
+		u.profileKey.Activity(u.lastActive, u.state.Settings.VaultLockMin)
+	} else if u.a != nil && time.Since(u.lastActive) > time.Second {
 		u.a.Active()
 		u.lastActive = time.Now()
 	}
@@ -902,6 +921,18 @@ func (u *UI) drawAll(gtx layout.Context) {
 func (u *UI) Layout(gtx layout.Context) {
 	u.frame++
 	u.drain()
+	if u.profileKey != nil {
+		// Check before dispatching input, including on the first frame after sleep.
+		locked, deadline := u.profileKey.ScreenState()
+		if locked || u.gate != nil {
+			u.lockWindow().Layout(gtx)
+			u.flushChanges(gtx)
+			return
+		}
+		if !deadline.IsZero() {
+			gtx.Execute(op.InvalidateCmd{At: deadline})
+		}
+	}
 	u.clipboard(gtx)
 	u.tryDraw(gtx, func() { u.drawAll(gtx) })
 	if u.focus != nil {
@@ -922,6 +953,10 @@ func (u *UI) Layout(gtx layout.Context) {
 	if len(todo) > 0 {
 		gtx.Execute(op.InvalidateCmd{})
 	}
+	u.flushChanges(gtx)
+}
+
+func (u *UI) flushChanges(gtx layout.Context) {
 	if !u.saveAt.IsZero() {
 		if time.Now().After(u.saveAt) {
 			u.try(u.save)
@@ -986,15 +1021,26 @@ func (u *UI) clipboard(gtx layout.Context) {
 }
 
 func (u *UI) copy(s string) {
-	if s != "" {
+	if s != "" && !u.profileKey.ScreenLocked() && u.gate == nil {
 		u.clipWrite = s
 		u.toast("Copied to clipboard")
 		u.wake()
 	}
 }
 
-func (u *UI) read(cb func(string)) { u.clipRead = cb; u.clipPending = true; u.wake() }
+func (u *UI) read(cb func(string)) {
+	if u.gate != nil || u.profileKey.ScreenLocked() {
+		return
+	}
+	u.clipRead = cb
+	u.clipPending = true
+	u.wake()
+}
+
 func (u *UI) Clipboard() (string, error) {
+	if u.profileKey.ScreenLocked() {
+		return "", errors.New("GigaPuTTY is locked")
+	}
 	reply := make(chan string, 1)
 	u.post(func() { u.read(func(s string) { reply <- s }) })
 	select {

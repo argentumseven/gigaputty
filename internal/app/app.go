@@ -121,8 +121,10 @@ func New(shell Shell, o Options) (*App, error) {
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	a.loadTriggers()
 	a.startLinks()
-	a.touch()
-	go a.lockWhenIdle()
+	if o.Profile == nil {
+		a.touch()
+		go a.lockWhenIdle()
+	}
 	go a.keepTidy()
 	go a.saveCommands()
 	return a, nil
@@ -152,6 +154,7 @@ func (a *App) Shutdown() {
 		s.Close()
 	}
 	a.stopLinks()
+	a.vault.Lock()
 }
 
 // State is everything the user interface needs to start.

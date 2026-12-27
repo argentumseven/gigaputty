@@ -2,16 +2,22 @@ package app
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/termlog"
+	"github.com/argentumseven/gigaputty/internal/transport"
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
@@ -60,12 +66,10 @@ func TestProfileAppData(t *testing.T) {
 		l.Close()
 		t.Fatal("log overwrote profile key")
 	}
-	inner := vault.Suggest()
-	check(a.vault.Protect("", vault.Protection{Passphrase: inner}))
-	check(a.vault.Set("demo", canary))
+	check(a.keep(a.ctx, "", "demo", canary))
 	a.vault.Lock()
-	if !a.vault.Status().Locked {
-		t.Fatal("password vault failed to lock")
+	if a.vault.Status().Locked {
+		t.Fatal("saved passwords locked separately")
 	}
 	bar, err := a.SaveBar(model.ButtonBar{Name: "Test button bar", Buttons: []model.Button{{Label: "Test", Action: "send", Value: canary}}})
 	check(err)
@@ -86,7 +90,6 @@ func TestProfileAppData(t *testing.T) {
 		t.Fatal("missing button")
 	}
 	scan()
-	check(a.vault.Unlock(inner))
 	if got, ok := a.vault.Get("demo"); !ok || got != canary {
 		t.Fatal("missing vaulted password")
 	}
@@ -185,4 +188,97 @@ func TestProfileAppData(t *testing.T) {
 	_, err = a.ReadRecording(castPath)
 	check(err)
 	scan()
+}
+
+func TestOneProfileUnlock(t *testing.T) {
+	dir := t.TempDir()
+	pass := vault.Suggest()
+	p, err := vault.OpenProfile(dir, pass, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	w := &window{t: t, reply: map[string]any{}}
+	a, err := New(w, Options{Dir: dir, Profile: p, Keyring: noKeyring{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.app = a
+	defer a.Shutdown()
+	if a.VaultStatus().Mode != "" {
+		t.Fatal("created vault before first save")
+	}
+	const value = "one-unlock-test"
+	if err := a.keep(a.ctx, "", "example", value); err != nil {
+		t.Fatal(err)
+	}
+	if s := a.VaultStatus(); s.Mode != vault.ModeProfile || s.Items != 1 || s.Locked {
+		t.Fatal(s)
+	}
+	a.lockIfIdle(wallClock() + 3600)
+	if got, ok := a.vault.Get("example"); !ok || got != value {
+		t.Fatal("password unavailable after idle")
+	}
+	if err := a.VaultReset(); err != nil {
+		t.Fatal(err)
+	}
+	session, err := a.SaveSession(model.Session{Name: "test", Protocol: model.ProtoSSH, Host: "localhost"}, Passwords{Login: ptr(value)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := a.vault.Get(transport.PasswordKey(&session)); !ok || got != value {
+		t.Fatal("session password missing")
+	}
+	if len(w.questions()) != 0 {
+		t.Fatal("unexpected second prompt", w.questions())
+	}
+	if err := a.vault.Protect("", protection); err == nil {
+		t.Fatal("allowed a second passphrase")
+	}
+	if err := a.keep(a.ctx, "", "other", "second"); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := a.vault.Get(transport.PasswordKey(&session)); !ok || got != value {
+		t.Fatal("lost older credentials")
+	}
+	if s := a.VaultStatus(); s.Mode != vault.ModeProfile || s.Items != 2 || s.Locked {
+		t.Fatal(s)
+	}
+}
+
+func TestLockedLocalAPI(t *testing.T) {
+	dir, pass := t.TempDir(), vault.Suggest()
+	p, err := vault.OpenProfile(dir, pass, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	a, err := New(&window{t: t}, Options{Dir: dir, Profile: p, Keyring: noKeyring{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Shutdown()
+	const token = "local-test-token"
+	hash := sha256.Sum256([]byte(token))
+	handler := a.apiHandler(model.LocalAPI{Hash: hex.EncodeToString(hash[:])}, 9000)
+	check := func(status int) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "http://127.0.0.1:9000/v1/", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("got %d, want %d", w.Code, status)
+		}
+	}
+	check(http.StatusOK)
+	p.Activity(time.Now().Add(-2*time.Minute), 1)
+	check(http.StatusLocked) // minimized with no frame to trigger the lock
+	a.Active()
+	p.Activity(time.Now(), 0)
+	check(http.StatusLocked)
+	if err := p.UnlockScreen(pass); err != nil {
+		t.Fatal(err)
+	}
+	check(http.StatusOK)
 }

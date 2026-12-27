@@ -50,6 +50,7 @@ func profile(dir string) (string, error) {
 
 func main() {
 	dir := flag.String("dir", "", "configuration directory")
+	setup := flag.Bool("profile-setup", false, "show profile setup even if encryption was previously declined")
 	version := flag.Bool("version", false, "print the version")
 	flag.Parse()
 	if *version {
@@ -58,7 +59,7 @@ func main() {
 	}
 	vault.Harden()
 	go func() {
-		if err := run(*dir); err != nil {
+		if err := run(*dir, *setup); err != nil {
 			fail(err)
 			os.Exit(1)
 		}
@@ -67,7 +68,7 @@ func main() {
 	app.Main()
 }
 
-func run(dir string) error {
+func run(dir string, setup bool) error {
 	dir, err := profile(dir)
 	if err != nil {
 		return err
@@ -84,7 +85,6 @@ func run(dir string) error {
 	defer release()
 	cache := backend.CacheFolder(dir)
 	driverCache(cache)
-	setup := false
 	for {
 		again, err := runProfile(dir, cache, setup)
 		if err != nil || !again {

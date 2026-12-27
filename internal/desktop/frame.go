@@ -299,7 +299,12 @@ func (c canvas) topbar() {
 		right -= width
 		bg := blend(c.base, c.up, .09)
 		border := blend(c.border, c.up, .25)
-		if c.hit("profile-security", right, 8, width, 31, "Your master passphrase protects this profile on disk.\nUnlocked until you quit. Open Profile security.", func() { c.settings("Profile security") }) {
+		tip := "Automatic lock is off."
+		if n := c.state.Settings.VaultLockMin; n > 0 {
+			tip = "Locks after " + plural(n, "one minute", "minutes") + " of inactivity."
+		}
+		tip += "\nOpen Profile security to lock now or change the timeout."
+		if c.hit("profile-security", right, 8, width, 31, tip, func() { c.settings("Profile security") }) {
 			bg = blend(c.base, c.up, .17)
 			border = c.up
 		}

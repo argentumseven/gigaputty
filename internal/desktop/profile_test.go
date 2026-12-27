@@ -2,6 +2,8 @@ package desktop
 
 import (
 	"image"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -162,4 +164,106 @@ func TestVaultPassphraseFeedback(t *testing.T) {
 	p.fill("New passphrase", "vmZ!93d?qT*5")
 	p.fill("The same again", "vmZ!93d?qT*5")
 	p.expect("All requirements met.")
+}
+
+func TestStartFresh(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "profile.key")
+	old := vault.Suggest()
+	before, err := vault.OpenProfile(dir, old, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before.Close()
+	u := New(func() {}, testCache())
+	t.Cleanup(func() {
+		u.Stop()
+		if u.a != nil {
+			u.a.Shutdown()
+		}
+		u.ProfileKey().Close()
+	})
+	if err := u.PrepareProfile(dir, false); err != nil {
+		t.Fatal(err)
+	}
+	p := at(t, u)
+	p.write("incorrect")
+	p.key(key.NameReturn, 0)
+	p.wait("failure", func() bool { return p.reads("incorrect master passphrase") })
+	p.click("Start fresh…")
+	p.expect("Type RESET to confirm")
+	p.write(old)
+	p.fill("Type RESET to confirm", "reset")
+	p.click("Erase profile")
+	p.key(key.NameReturn, 0)
+	p.expect("Type RESET to confirm")
+	p.click("Cancel")
+	p.expect("Unlock GigaPuTTY")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal("erased before confirmation")
+	}
+	p.click("Start fresh…")
+	p.write("incorrect")
+	p.fill("Type RESET to confirm", "RESET")
+	p.click("Erase profile")
+	p.wait("master passphrase required", func() bool { return !p.top().busy && p.reads("master passphrase or damaged") })
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal("erased using wrong passphrase")
+	}
+	p.fill("Current master passphrase", old)
+	p.fill("Type RESET to confirm", "RESET")
+	p.key(key.NameReturn, 0)
+	if p.top().busy {
+		t.Fatal("erase accepted on Enter")
+	}
+	p.click("Erase profile")
+	p.wait("clean setup", func() bool { return p.reads("Protect your GigaPuTTY profile") })
+	if !p.ProfilePending() || p.a != nil || p.ProfileKey() != nil {
+		t.Fatal("opened the old profile")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("key still exists")
+	}
+	pass := "vmZ!93d?qT*5"
+	p.write(pass)
+	p.tab()
+	p.write(pass)
+	p.click("Encrypt profile")
+	p.wait("new profile", func() bool { return !p.ProfilePending() })
+	a, err := app.New(u, app.Options{Dir: dir, Profile: p.ProfileKey()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Attach(a)
+	p.look()
+	p.setting("Passwords")
+	p.expect("Protected by your master passphrase")
+	if p.reads("Set it up…") || p.reads("Change the protection…") || p.reads("Lock it now") {
+		t.Fatal("standalone vault controls in encrypted profile")
+	}
+}
+
+func TestPlainProfileReset(t *testing.T) {
+	dir := t.TempDir()
+	if err := vault.ChoosePlain(dir); err != nil {
+		t.Fatal(err)
+	}
+	u := New(func() {}, testCache())
+	t.Cleanup(u.Stop)
+	if err := u.PrepareProfile(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	p := at(t, u)
+	if p.reads("Start fresh…") || p.reads("Erase profile") {
+		t.Fatal("offered unauthenticated erasure")
+	}
+	p.expect("Encrypt profile")
+	p.click("Continue without encryption…")
+	p.click("Use unencrypted profile")
+	if u.ProfilePending() || u.ProfileKey() != nil {
+		t.Fatal("opt-out failed")
+	}
+	if err := u.PrepareProfile(dir, false); err != nil || u.ProfilePending() {
+		t.Fatal("unexpected startup prompt", err)
+	}
 }

@@ -249,6 +249,10 @@ func (a *App) apiHandler(may model.LocalAPI, port int) http.Handler {
 			http.Error(w, `{"error":"the token is missing or wrong"}`, http.StatusUnauthorized)
 			return
 		}
+		if a.vault.Profile.ScreenLocked() {
+			http.Error(w, `{"error":"GigaPuTTY is locked"}`, http.StatusLocked)
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
 		mux.ServeHTTP(w, r)
 	})

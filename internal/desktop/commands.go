@@ -161,7 +161,10 @@ func init() {
 		command{id: "layout", name: "Workspace layout and tools…", run: func(u *UI, _ *tab) { u.settings("Layout and tools") }},
 		command{id: "guide", name: "Connection and privacy guide…", icon: "help", run: func(u *UI, _ *tab) { u.settings("Quick guide") }},
 		command{id: "settings", name: "Settings…", icon: "gear", keys: "Ctrl+,", run: func(u *UI, _ *tab) { u.settings("") }},
-		command{id: "vault-lock", name: "Lock the vault", icon: "lock", when: func(u *UI, _ *tab) bool { return u.state.Vault.Mode == "passphrase" && !u.state.Vault.Locked }, run: func(u *UI, _ *tab) { u.problem(u.a.VaultLock()) }},
+		command{id: "profile-lock", name: "Lock GigaPuTTY", icon: "lock", keys: shortcut("Ctrl+Shift+L"), when: func(u *UI, _ *tab) bool { return u.profileKey != nil }, run: func(u *UI, _ *tab) { u.lockNow() }},
+		command{id: "vault-lock", name: "Lock the vault", icon: "lock", when: func(u *UI, _ *tab) bool {
+			return u.profileKey == nil && u.state.Vault.Mode == "passphrase" && !u.state.Vault.Locked
+		}, run: func(u *UI, _ *tab) { u.problem(u.a.VaultLock()) }},
 		command{id: "quit", name: "Close GigaPuTTY", icon: "x", keys: "Alt+F4", run: func(u *UI, _ *tab) { u.AskQuit() }},
 	)
 	for i := range commands {
@@ -185,7 +188,7 @@ var otherWords = map[string]string{
 var settingsWords = map[string]string{
 	"Terminal": "font size cursor bell scrollback lines encoding charset backspace utf-8 colors size emulation", "Layout and tools": "panes toolbar hide preset restore tabs start window font motion", "Mouse and paste": "right click copy select middle clipboard", "Connections": "timeout keepalive ciphers algorithms legacy protocol ssh idle proxy jump host kex cipher",
 	"Shortcuts": "keyboard keys hotkeys keymap", "Logs": "logging folder timestamps", "Storage": "disk clean space retention", "Passwords": "unlock lock protect vault credential passphrase keyring master password saved", "Logins": "credentials user accounts", "SSH keys": "private public key generate ed25519 rsa agent ssh-keygen yubikey fido security key",
-	"Profile security": "master passphrase password profile encryption protect disk", "Known hosts": "host keys fingerprints", "Certificates": "x.509 ca authority smart card piv cac", "Triggers": "automatic alert expect wait", "Snippets": "text templates",
+	"Profile security": "master passphrase password profile encryption protect disk lock idle timeout inactivity reset erase start fresh", "Known hosts": "host keys fingerprints", "Certificates": "x.509 ca authority smart card piv cac", "Triggers": "automatic alert expect wait", "Snippets": "text templates",
 }
 
 func paged(u *UI, _ *tab) bool { return !u.hideBar && u.barPages > 1 }
@@ -359,6 +362,17 @@ var repeats = []string{"bigger", "smaller", "next-tab", "previous-tab", "next-ti
 func (c canvas) shortcuts() {
 	g := c.gtx
 	if d := c.top(); d != nil {
+		if k, ok := parseChord(c.keysFor("profile-lock")); c.profileKey != nil && ok && c.catching == "" {
+			for {
+				e, ok := g.Event(key.Filter{Required: k.mods, Name: k.name})
+				if !ok {
+					break
+				}
+				if ev, ok := e.(key.Event); ok && ev.State == key.Press {
+					c.later(c.lockNow)
+				}
+			}
+		}
 		for {
 			ev, ok := g.Event(key.Filter{Name: key.NameEscape})
 			if !ok {

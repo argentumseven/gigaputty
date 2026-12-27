@@ -92,7 +92,11 @@ func (a *App) openVaultFor(ctx context.Context, tab, why string) error {
 			return errors.New(s.Error)
 		}
 		var err error
-		if s.Mode == vault.ModeNone {
+		if s.Mode == vault.ModeNone && a.vault.Profile != nil {
+			if err := a.vault.InitProfile(); err != nil {
+				return err
+			}
+		} else if s.Mode == vault.ModeNone {
 			var p struct {
 				vault.Protection
 				No bool `json:"no"` // do not save it
@@ -170,6 +174,10 @@ func (a *App) lockWhenIdle() {
 const idleCheck = 5 * time.Second
 
 func (a *App) lockIfIdle(now int64) {
+	// The desktop locks the workspace and saved passwords together.
+	if a.vault.Profile != nil {
+		return
+	}
 	idle := now - a.active.Load()
 	if idle >= 0 && idle < 60 {
 		return

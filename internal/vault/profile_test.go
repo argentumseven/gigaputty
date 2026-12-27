@@ -30,7 +30,7 @@ func TestProfileConversionAndRecovery(t *testing.T) {
 		}
 		return b
 	}
-	files := []string{"buttons.json", "snippets.json", "triggers.json", "automation.json", "credentials.json", "settings.json", "sessions.json", "found.json", "configs.json", "logs.json", "state.json", "known_hosts", "server_ed25519", "server_rsa", "vault.json", "scripts/one/a.py", "scripts/b.js", "logs/out.log", "logs/one/session.cast", "configurations/router.cfg", "highlight/keywords/abc.ini", "highlight/highlight.json", "activity.log", "activity.log.1", "pending-plans/test", "authorities/test.pem", "crash.log", "crash-2025.log", "sessions.json.2345.tmp"}
+	files := []string{"buttons.json", "snippets.json", "triggers.json", "automation.json", "credentials.json", "settings.json", "sessions.json", "found.json", "configs.json", "logs.json", "state.json", "known_hosts", "server_ed25519", "server_rsa", "vault.json.123.tmp", "scripts/one/a.py", "scripts/b.js", "logs/out.log", "logs/one/session.cast", "configurations/router.cfg", "highlight/keywords/abc.ini", "highlight/highlight.json", "activity.log", "activity.log.1", "pending-plans/test", "authorities/test.pem", "crash.log", "crash-2025.log", "sessions.json.2345.tmp"}
 	canary := []byte("local-private-material-83651")
 	for _, name := range files {
 		write(name, canary)

@@ -123,7 +123,7 @@ func (u *UI) ask(m map[string]any) {
 			}
 			f.text(firstIf(v.Prompt == d.title, "", first(v.Prompt, "Password")), &value, opt{secret: true})
 			if v.CanSave {
-				f.toggle("Keep it in the vault", &save)
+				f.toggle(firstIf(u.profileKey != nil, "Save in this encrypted profile", "Keep it in the vault"), &save)
 			}
 		}
 		d.ok("OK", func() error { return reply(map[string]any{"value": value, "save": save}) })
@@ -144,7 +144,7 @@ func (u *UI) ask(m map[string]any) {
 				f.toggle("Save the user name in this session", &a.SaveName)
 			}
 			if v.Password && a.Password != "" {
-				f.toggle("Keep the password in the vault", &a.SavePassword)
+				f.toggle(firstIf(u.profileKey != nil, "Save password in this encrypted profile", "Keep the password in the vault"), &a.SavePassword)
 			}
 		}
 		d.ready = func() string { return firstIf(strings.TrimSpace(a.Username) == "", "Enter a user name first.", "") }

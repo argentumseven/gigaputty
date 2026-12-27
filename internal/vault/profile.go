@@ -1,8 +1,8 @@
 package vault
 
-// Profile encryption is independent of the password vault. The credential
-// vault can time out or be reset without making the rest of the profile
-// unavailable. A nil Profile is the explicit, unprotected mode.
+// The master passphrase unlocks the profile and its saved passwords together.
+// A nil Profile is the explicit, unprotected mode.
+
 import (
 	"bytes"
 	"crypto/hpke"
@@ -35,6 +35,8 @@ var (
 
 type Profile struct {
 	dir     string
+	auth    sync.Mutex // passphrase changes and screen unlocks
+	screen  screenLock
 	mu      sync.RWMutex
 	private *hidden
 	public  hpke.PublicKey
@@ -43,6 +45,11 @@ type Profile struct {
 // ProfileState runs before the backend reads any configuration. An encrypted
 // profile can never be opened by choosing the plaintext option.
 func ProfileState(dir string) (protected, asked bool, err error) {
+	if _, err := os.Lstat(filepath.Join(dir, resetMarker)); err == nil {
+		return false, false, errors.New("profile reset was interrupted. Choose Start fresh to finish it")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, false, err
+	}
 	for i, name := range []string{profileFile, plainChoice} {
 		st, e := os.Lstat(filepath.Join(dir, name))
 		if errors.Is(e, os.ErrNotExist) {
@@ -216,23 +223,13 @@ func (p *Profile) ChangePassphrase(now, next string) error {
 	if r := Rate(next); !r.OK {
 		return errors.New(r.Text)
 	}
-	path := filepath.Join(p.dir, profileFile)
-	raw, err := disk.Read(path)
-	if err != nil {
-		return err
-	}
-	secret, key, err := unwrapProfile(raw, now)
+	p.auth.Lock()
+	defer p.auth.Unlock()
+	raw, secret, err := p.verify(now)
 	if err != nil {
 		return err
 	}
 	defer clear(secret)
-	clear(key)
-	p.mu.RLock()
-	ok := p.private != nil && bytes.Equal(p.private.bytes(), secret)
-	p.mu.RUnlock()
-	if !ok || raw[len(keyMagic)] != 'R' {
-		return errProfile
-	}
 	salt := random()
 	k := profileWrap(next, salt)
 	defer clear(k)
@@ -240,7 +237,27 @@ func (p *Profile) ChangePassphrase(now, next string) error {
 	if err != nil {
 		return err
 	}
-	return disk.ReplaceIf(path, raw, data)
+	return disk.ReplaceIf(filepath.Join(p.dir, profileFile), raw, data)
+}
+
+// verify is called with auth held. The caller must clear secret.
+func (p *Profile) verify(pass string) (raw, secret []byte, err error) {
+	raw, err = disk.Read(filepath.Join(p.dir, profileFile))
+	if err != nil {
+		return nil, nil, errProfile
+	}
+	secret, key, err := unwrapProfile(raw, pass)
+	clear(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if p.private == nil || !bytes.Equal(p.private.bytes(), secret) || raw[len(keyMagic)] != 'R' {
+		clear(secret)
+		return nil, nil, errProfile
+	}
+	return raw, secret, nil
 }
 
 // CheckOutput protects the one file whose loss would make every profile

@@ -247,7 +247,7 @@ func (c canvas) windowFrame(d *dialog, width, height int) (x, y, w, h int) {
 	c.gradient(x, y, w, 44, 0, bar)
 	c.box(x, y+43, w, 1, 0, c.edge)
 	edge := x + w - 41
-	if !d.busy {
+	if !d.busy && !d.required {
 		c.toolOn(d.k.id+".x", edge, y+6, 31, "x", "Close  Esc", color, c.cancel)
 	}
 	if expandable {

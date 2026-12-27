@@ -2,15 +2,17 @@
 //
 // What protects them, from the outside in:
 //
-//   - The user's passphrase goes through Argon2id, a slow function that needs
-//     much memory. Or a random secret in the credential store of the system
+//   - In an encrypted profile, the profile key wraps the random vault key.
+//     No copy of the master passphrase is kept, and no system key is needed.
+//   - For standalone vaults, the user's passphrase goes through Argon2id,
+//     a slow function that needs much memory. Or a random secret in the credential store of the system
 //     takes its place, or both are needed together.
 //   - The result opens the key of the vault, 32 random bytes.
 //   - That one encrypts the list of entries, so that not even their names can
 //     be read, and each entry in it. Reading one password does not decrypt
 //     the others.
 //
-// Everything is sealed with XChaCha20-Poly1305 and a random nonce of 192
+// Entries and their list use XChaCha20-Poly1305 and a random nonce of 192
 // bits, long enough to use one key for any number of things. Each is labeled
 // with what it is, so that none can take the place of another. The
 // parameters in the file are part of what is sealed, so nobody can weaken or
@@ -33,6 +35,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 
@@ -45,6 +48,7 @@ import (
 // Modes.
 const (
 	ModeNone       = "" // nothing stored yet
+	ModeProfile    = "profile"
 	ModeKeyring    = "keyring"
 	ModePassphrase = "passphrase"
 )
@@ -57,6 +61,7 @@ var (
 	// ErrPassphrase is returned for a wrong passphrase.
 	ErrPassphrase = errors.New("this is not the passphrase")
 	errDamaged    = errors.New("vault.json is damaged, or someone has changed it")
+	errSeparate   = errors.New("this profile contains a separate password vault. Back up the folder and use the original version to retrieve those passwords before clearing them in Settings → Passwords")
 	errNoStore    = errors.New("the credential store of this system cannot be used")
 )
 
@@ -87,6 +92,13 @@ const (
 )
 
 const version = 2
+
+// Older readers should report an unsupported version, not a damaged vault.
+// Keep the existing format for standalone vaults.
+const profileVaultVersion = 3
+
+// A NUL separates this purpose from every possible profile document path.
+const vaultKeyLabel = "\x00vault key"
 
 type file struct {
 	Version int    `json:"version"`
@@ -148,6 +160,9 @@ type Status struct {
 }
 
 func (v *Vault) load() (*file, error) {
+	if v.Profile.ScreenLocked() {
+		return nil, errScreenLocked
+	}
 	data, err := v.Profile.Read(v.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return parse(nil)
@@ -166,12 +181,16 @@ func parse(data []byte) (*file, error) {
 	if err := json.Unmarshal(data, f); err != nil {
 		return nil, fmt.Errorf("vault.json cannot be read: %w", err)
 	}
-	if f.Version > version {
+	if f.Version > version && !(f.Version == profileVaultVersion && f.Mode == ModeProfile) {
 		return nil, errors.New("vault.json was written by a newer version")
 	}
 	switch f.Mode {
 	case ModeNone:
 		if len(f.Data) > 0 {
+			return nil, errDamaged
+		}
+	case ModeProfile:
+		if f.Version != profileVaultVersion || f.Bound || f.ID != "" || f.Time != 0 || f.Memory != 0 || f.Threads != 0 || len(f.Salt) != 0 {
 			return nil, errDamaged
 		}
 	case ModeKeyring:
@@ -315,6 +334,18 @@ func (v *Vault) outer(f *file, pass string, fn func(key []byte) error) error {
 
 // open gets the key of the vault.
 func (v *Vault) open(f *file, pass string) error {
+	if f.Mode == ModeProfile {
+		if v.Profile == nil {
+			return errors.New("unlock the encrypted profile to use saved passwords")
+		}
+		key, err := v.Profile.decrypt(vaultKeyLabel, f.Wrapped)
+		if err != nil || len(key) != 32 {
+			clear(key)
+			return errDamaged
+		}
+		v.setKey(key)
+		return nil
+	}
 	if f.Version < version {
 		if v.writing { // the file would be locked twice
 			return errors.New("an older version of this program is using the vault")
@@ -353,7 +384,9 @@ func (v *Vault) setKey(key []byte) {
 // access makes the key available without asking the user.
 func (v *Vault) access(f *file) error {
 	switch {
-	case v.key != nil && f.Version == version:
+	case v.Profile != nil && f.Mode != ModeNone && f.Mode != ModeProfile:
+		return errSeparate
+	case v.key != nil && f.Version >= version:
 		return nil
 	case f.Mode == ModeNone:
 		return ErrSetup
@@ -401,6 +434,9 @@ func (v *Vault) Status() Status {
 
 // Unlock opens a vault that has a passphrase.
 func (v *Vault) Unlock(pass string) error {
+	if v.Profile != nil {
+		return errors.New("saved passwords unlock with the profile")
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	f, err := v.load()
@@ -452,7 +488,7 @@ func (v *Vault) update(fn func(f *file) error) error {
 
 // Protection is what the user chooses to protect the vault with.
 type Protection struct {
-	Passphrase string `json:"passphrase"` // empty = the credential store of the system alone
+	Passphrase string `json:"passphrase"` // empty = the credential store alone
 	Bound      bool   `json:"bound"`      // the credential store as well, so that a copy of the file is of no use elsewhere
 }
 
@@ -491,9 +527,36 @@ func (v *Vault) Names() ([]string, error) {
 	return slices.Sorted(maps.Keys(m)), nil
 }
 
+// InitProfile creates the vault on the first requested save. Check again
+// under the file lock so setup cannot replace an existing protection choice.
+func (v *Vault) InitProfile() error {
+	if v.Profile == nil {
+		return ErrSetup
+	}
+	if v.Profile.ScreenLocked() {
+		return errScreenLocked
+	}
+	if v.forbidden != nil {
+		return v.forbidden
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	key := random()
+	defer clear(key)
+	return v.swap(Protection{}, false, key, func(f *file) (map[string][]byte, error) {
+		if f.Mode != ModeNone {
+			return nil, errors.New("the vault has already been set up")
+		}
+		return map[string][]byte{}, nil
+	})
+}
+
 // Protect chooses what protects the vault. When a passphrase protects it now
 // that one is needed, also while the vault is open.
 func (v *Vault) Protect(now string, p Protection) error {
+	if v.Profile != nil {
+		return errors.New("saved passwords are protected by the master passphrase")
+	}
 	if r := Rate(p.Passphrase); p.Passphrase != "" && !r.OK {
 		return errors.New(r.Text)
 	}
@@ -544,6 +607,11 @@ func (v *Vault) protect(p Protection, weak bool) error {
 // swap writes a vault with a new key. The old one stays as it is when
 // anything goes wrong.
 func (v *Vault) swap(p Protection, weak bool, key []byte, entries func(f *file) (map[string][]byte, error)) error {
+	if v.Profile != nil {
+		if err := v.Profile.CheckDir(filepath.Dir(v.path)); err != nil {
+			return err
+		}
+	}
 	var before, after file
 	err := v.update(func(f *file) error {
 		list, err := entries(f)
@@ -551,9 +619,17 @@ func (v *Vault) swap(p Protection, weak bool, key []byte, entries func(f *file) 
 			return err
 		}
 		before = *f
-		after = file{Version: version, Mode: ModePassphrase, Bound: p.Bound, Time: costTime, Memory: costMemory, Threads: costThreads, Salt: random()}
-		if p.Passphrase == "" {
+		switch {
+		case v.Profile != nil:
+			after = file{Version: profileVaultVersion, Mode: ModeProfile}
+			after.Wrapped, err = v.Profile.encrypt(vaultKeyLabel, key)
+			if err != nil {
+				return err
+			}
+		case p.Passphrase == "":
 			after = file{Version: version, Mode: ModeKeyring}
+		default:
+			after = file{Version: version, Mode: ModePassphrase, Bound: p.Bound, Time: costTime, Memory: costMemory, Threads: costThreads, Salt: random()}
 		}
 		if after.Bound || after.Mode == ModeKeyring {
 			after.ID = rand.Text()
@@ -567,11 +643,13 @@ func (v *Vault) swap(p Protection, weak bool, key []byte, entries func(f *file) 
 				return errNoStore
 			}
 		}
-		if err := v.outer(&after, p.Passphrase, func(k []byte) (err error) {
-			after.Wrapped, err = seal(k, key, after.header("key"))
-			return err
-		}); err != nil {
-			return err
+		if v.Profile == nil {
+			if err := v.outer(&after, p.Passphrase, func(k []byte) (err error) {
+				after.Wrapped, err = seal(k, key, after.header("key"))
+				return err
+			}); err != nil {
+				return err
+			}
 		}
 		if err := after.setList(key, list); err != nil {
 			return err
@@ -634,6 +712,9 @@ func (v *Vault) Get(key string) (string, bool) {
 func (v *Vault) Lookup(key string) (string, bool, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.Profile.ScreenLocked() {
+		return "", false, errScreenLocked
+	}
 	if data, ok := v.memory[key]; ok && v.once != nil {
 		s, err := openEntry(v.once.bytes(), key, data)
 		return s, err == nil, err
@@ -654,6 +735,9 @@ func (v *Vault) Lookup(key string) (string, bool, error) {
 func (v *Vault) Has(key string) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.Profile.ScreenLocked() {
+		return false
+	}
 	if v.memory[key] != nil {
 		return true
 	}

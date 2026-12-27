@@ -13,6 +13,7 @@ import (
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/store"
 	"github.com/argentumseven/gigaputty/internal/transport"
+	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
 // Pages of the settings about passwords, keys and what stays on this computer.
@@ -39,6 +40,47 @@ func (f *form) state(title string, fn func(*form)) {
 }
 
 func (p *vaultPage) draw(f *form) {
+	u := f.UI
+	v := u.state.Vault
+	if u.profileKey != nil {
+		switch {
+		case v.Error != "":
+			f.fails(sentence(v.Error))
+		case u.isOff("savedPasswords"):
+			f.note("Saving passwords is disabled by your administrator.")
+		default:
+			f.head("Protected by your master passphrase", "Saved passwords unlock with this profile. Manage the app lock in Profile security.")
+			if v.Mode == vault.ModeNone || v.Items == 0 {
+				f.note("No saved passwords yet. Choose Save password when connecting to keep one here.")
+			}
+		}
+	} else {
+		p.standalone(f)
+	}
+	if v.Mode != "" && !v.Locked {
+		p.saved(f, v.Items)
+	}
+	if v.Mode != "" {
+		f.space(4)
+		f.button(btn{name: "Delete all passwords…", danger: true, fn: func() {
+			u.confirmDanger("Delete all saved passwords?", "They cannot be brought back. Sessions stay.", "Delete", func() { u.task(u.a.VaultReset) })
+		}})
+	}
+}
+
+// There is one timeout, for the whole app in protected profiles and
+// for the standalone password vault in unencrypted profiles.
+func (f *form) lockTimeout(label string) {
+	u := f.UI
+	f.row(fix(270, func(f *form) {
+		f.choose(label, digits(u.state.Settings.VaultLockMin), options("1", "After 1 minute", "5", "After 5 minutes", "15", "After 15 minutes", "30", "After 30 minutes", "60", "After an hour", "0", "Never"), func(n string) {
+			u.set(func(s *model.Settings) { s.VaultLockMin, _ = strconv.Atoi(n) })
+			u.activeNow()
+		})
+	}))
+}
+
+func (p *vaultPage) standalone(f *form) {
 	f.profileWarning("Outside the password vault, buttons and notes are")
 	u := f.UI
 	if p.p == nil {
@@ -105,12 +147,7 @@ func (p *vaultPage) draw(f *form) {
 		}}, btn{name: "Cancel", fn: done})
 	}
 	if v.Mode == "passphrase" {
-		f.row(fix(260, func(f *form) {
-			minutes := digits(u.state.Settings.VaultLockMin)
-			f.choose("Lock it when the program is not used", minutes, options("1", "After 1 minute", "5", "After 5 minutes", "15", "After 15 minutes", "30", "After 30 minutes", "60", "After an hour", "0", "Never"), func(n string) {
-				u.set(func(s *model.Settings) { s.VaultLockMin, _ = strconv.Atoi(n) })
-			})
-		}))
+		f.lockTimeout("Lock the vault after inactivity")
 	}
 	if !p.open && !(off && v.Mode == "") {
 		s := p.p.store
@@ -137,15 +174,6 @@ func (p *vaultPage) draw(f *form) {
 				f.buttons(btn{right: true, name: firstIf(s == nil, "Test it", "Test again"), tip: "Writes, reads and deletes a test entry. The system may ask you to unlock the store.", off: p.p.testing, fn: p.p.test})
 			}))
 		})
-	}
-	if v.Mode != "" && !v.Locked {
-		p.saved(f, v.Items)
-	}
-	if v.Mode != "" {
-		f.space(4)
-		f.button(btn{name: "Delete all passwords…", danger: true, fn: func() {
-			u.confirmDanger("Delete all saved passwords?", "They cannot be brought back. Sessions stay.", "Delete", func() { u.task(u.a.VaultReset) })
-		}})
 	}
 }
 

@@ -18,6 +18,8 @@ import (
 // hold the previous plaintext long after the main file has been converted.
 var profileTemp = regexp.MustCompile(`\.\d+\.tmp$`)
 
+const profileDocuments = "settings.json sessions.json credentials.json buttons.json snippets.json triggers.json state.json automation.json found.json configs.json logs.json vault.json known_hosts server_ed25519 server_rsa activity.log activity.log.1 crash.log"
+
 // Only visit GigaPuTTY-owned paths. Leave Python environments, the file
 // server share, graphics caches and arbitrary export folders alone.
 func profilePaths(dir string, visit func(path string, log bool) error) error {
@@ -29,7 +31,7 @@ func profilePaths(dir string, visit func(path string, log bool) error) error {
 		return errors.New("choose a regular profile folder")
 	}
 	known := map[string]bool{}
-	for _, s := range strings.Fields("settings.json sessions.json credentials.json buttons.json snippets.json triggers.json state.json automation.json found.json configs.json logs.json vault.json known_hosts server_ed25519 server_rsa activity.log activity.log.1 crash.log") {
+	for _, s := range strings.Fields(profileDocuments) {
 		known[s] = true
 	}
 	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -89,6 +91,9 @@ func checkUnsealed(dir string, converting bool) error {
 			return err
 		}
 		defer f.Close()
+		if converting && path == filepath.Join(dir, "vault.json") {
+			return errors.New("this folder has a separate password vault. Back up the folder and move vault.json out of it before enabling profile encryption. You will need to save your passwords again")
+		}
 		if converting && !log {
 			if st, err := f.Stat(); err != nil {
 				return err
