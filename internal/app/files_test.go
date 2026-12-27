@@ -90,6 +90,17 @@ func freePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
+// Windows can reserve a UDP port even when the same TCP port is free.
+func freeUDPPort(t *testing.T) int {
+	t.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	return pc.LocalAddr().(*net.UDPAddr).Port
+}
+
 // The FTP client talks to our own server, which other clients are tested
 // against in package serve.
 func TestFTPClient(t *testing.T) {
@@ -118,7 +129,7 @@ func TestTFTPClient(t *testing.T) {
 	t.Parallel()
 	a, w := open(t)
 	dir, here := t.TempDir(), t.TempDir()
-	port := freePort(t)
+	port := freeUDPPort(t)
 	if err := a.StartServer(serve.Options{Kind: serve.TFTP, Dir: dir, Host: "127.0.0.1", Port: port, Write: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +154,7 @@ func TestTFTPClient(t *testing.T) {
 func TestTFTPWithoutAnswer(t *testing.T) {
 	a, w := open(t)
 	dir, here := t.TempDir(), t.TempDir()
-	port := freePort(t)
+	port := freeUDPPort(t)
 	if err := a.StartServer(serve.Options{Kind: serve.TFTP, Dir: dir, Host: "127.0.0.1", Port: port}); err != nil {
 		t.Fatal(err)
 	}

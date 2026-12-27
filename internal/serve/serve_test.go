@@ -39,15 +39,25 @@ func start(t *testing.T, o Options) (s *Server, dir, port string, log *rec) {
 	os.WriteFile(filepath.Join(dir, "image.bin"), data, 0o644)
 	os.Symlink(filepath.Join(base, "secret"), filepath.Join(dir, "link"))
 	log = &rec{}
-	// A free port, found by asking for one.
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	// Probe the transport the server actually uses. Windows reserves
+	// separate port ranges for TCP and UDP.
+	if o.Kind == TFTP || o.Kind == Syslog {
+		pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.Port = pc.LocalAddr().(*net.UDPAddr).Port
+		pc.Close()
+	} else {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.Port = l.Addr().(*net.TCPAddr).Port
+		l.Close()
 	}
-	o.Port = l.Addr().(*net.TCPAddr).Port
-	l.Close()
 	o.Dir, o.Host, o.KeyDir = dir, "127.0.0.1", base
-	s, err = Start(o, log.add)
+	s, err := Start(o, log.add)
 	if err != nil {
 		t.Fatal(err)
 	}
