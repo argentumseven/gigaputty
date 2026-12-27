@@ -80,7 +80,7 @@ func TestVault(t *testing.T) {
 	if _, err := os.Stat(path); err == nil {
 		t.Error("there is a file already")
 	}
-	for _, p := range []string{"short", "Sh0rt!", "password1234", "PASSWORD123!", "Password12345", "Password!!!!", "only words in here"} {
+	for _, p := range []string{"short", "Sh0rt!", "Password1234!", "password1234567!", "PASSWORD1234567!", "Password12345678", "Password!!!!!!!!", "only words in here"} {
 		if err := v.Protect("", Protection{Passphrase: p}); err == nil {
 			t.Errorf("%q was accepted", p)
 		}
@@ -487,20 +487,20 @@ func TestPassphraseGuidance(t *testing.T) {
 		ok            bool
 		message, hint string
 	}{
-		{"", false, "at least 12", ""},
-		{"vmZ!93d?qT*", false, "needs 1 more character.", ""},
-		{"Ab1!567890界", false, "needs 1 more character.", ""},
-		{"short", false, "needs 7 more characters, an uppercase letter, a number and a symbol.", ""},
+		{"", false, "at least 15", ""},
+		{"vmZ!93d?qT*5rB", false, "needs 1 more character.", ""},
+		{"Ab1!567890123界", false, "needs 1 more character.", ""},
+		{"short", false, "needs 10 more characters, an uppercase letter, a number and a symbol.", ""},
 		{"river shark pelican island", false, "needs an uppercase letter, a number and a symbol.", ""},
-		{"RIVER SHARK 7!", false, "needs a lowercase letter.", ""},
+		{"RIVER SHARK 77!", false, "needs a lowercase letter.", ""},
 		{"River shark pelican 7", false, "needs a symbol.", ""}, // a space is none
-		{"vmZ!93d?qT*5", true, "requirements met", ""},
-		{"tMw!49d?rB*8x", true, "requirements met", ""},
+		{"vmZ!93d?qT*5rBx", true, "requirements met", ""},
+		{"tMw!49d?rB*8xQ2z", true, "requirements met", ""},
 		{"River shark pelican island 7!", true, "requirements met", ""},
 		// Words, names, dates and patterns are no reason to refuse one.
-		{"Password123!", true, "requirements met", "a common password"},
-		{"Jennifer2026!", true, "requirements met", "Allowed"},
-		{"Cisco-Switch-1", true, "requirements met", "Allowed"},
+		{"Password123456!", true, "requirements met", "a common password"},
+		{"Jennifer-2026-!", true, "requirements met", "Allowed"},
+		{"Cisco-Switch-01", true, "requirements met", "Allowed"},
 		{strings.Repeat("Ab1!", 60), true, "requirements met", "repeated text"},
 		{strings.Repeat("a", 128) + "River shark pelican island 7!", true, "requirements met", ""},
 		// The 100th byte is in the middle of a Unicode character.
@@ -515,15 +515,10 @@ func TestPassphraseGuidance(t *testing.T) {
 			t.Error("rating disclosed the passphrase")
 		}
 	}
+	// STIG hardening asks for nothing that a new passphrase does not have.
 	for pass, ok := range map[string]bool{"Password123!": false, "Password12345!": false, "Password123456!": true, "password123456!": false, "Password abcdef!": false, "Password1234567": false} {
-		if StrongEnough(pass) != ok || RateFor(pass, StrictLength).OK != ok {
-			t.Errorf("%q: %+v", pass, RateFor(pass, StrictLength))
-		}
-	}
-	// One from before the rules is only weak when it can be guessed.
-	for pass, weak := range map[string]bool{"purple otter climbs 47 fjords": false, "Password123!": false, "open sesame": true, "passwordpassword": true, "x7#Kq!2": true} {
-		if poor(pass) != weak {
-			t.Errorf("%q", pass)
+		if StrongEnough(pass) != ok || Rate(pass).OK != ok {
+			t.Errorf("%q: %+v", pass, Rate(pass))
 		}
 	}
 }

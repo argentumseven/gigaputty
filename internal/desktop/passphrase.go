@@ -22,19 +22,11 @@ func passphraseProblem(r vault.Rating, pass, again string) string {
 	}
 }
 
-// Rate a new passphrase by the rules in force. STIG hardening needs a longer one.
-func (u *UI) rate(pass string) vault.Rating { return vault.RateFor(pass, u.leastPassphrase()) }
-func (u *UI) leastPassphrase() int {
-	if u.security.Strict() {
-		return vault.StrictLength
-	}
-	return vault.MinPassphraseLength
-}
-
 // Keep the requirements visible while typing. Neither the guidance nor
 // the disabled button's tooltip includes any part of the user's input.
 func (f *form) passphraseFeedback(r vault.Rating, pass, again string, made bool) {
-	has, least := vault.MakeupOf(pass), f.UI.leastPassphrase()
+	const least = vault.MinPassphraseLength
+	has := vault.MakeupOf(pass)
 	match := pass != "" && pass == again
 	mismatch := again != "" && !strings.HasPrefix(pass, again)
 	f.box(func(f *form) {

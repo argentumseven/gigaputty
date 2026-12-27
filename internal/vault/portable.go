@@ -3,7 +3,6 @@ package vault
 import (
 	"bytes"
 	"errors"
-	"fmt"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -13,8 +12,8 @@ import (
 const portableHeader = "GigaPuTTY portable 1\n"
 
 func SealPortable(pass string, plain []byte) ([]byte, error) {
-	if len(pass) < MinPassphraseLength {
-		return nil, fmt.Errorf("use a passphrase of at least %d characters", MinPassphraseLength)
+	if r := Rate(pass); !r.OK {
+		return nil, errors.New(r.Text)
 	}
 	salt := random()
 	key := argon2.IDKey([]byte(pass), salt, 3, 64*1024, 4, 32)

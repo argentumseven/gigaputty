@@ -18,42 +18,29 @@ type Rating struct {
 }
 
 const (
-	MinPassphraseLength = 12
+	MinPassphraseLength = 15 // as STIG hardening needs, which comes after the passphrase
 	leastGuesses        = 14 // as a power of ten; with fewer there is a hint
 )
 
 // Rate is used for both the live guidance and the final check on a new
 // passphrase: a length and four kinds of characters. A passphrase that is easy
 // to guess only gets a hint. Neither text has any part of it.
-func Rate(pass string) Rating { return RateFor(pass, MinPassphraseLength) }
-
-// RateFor is Rate with another length.
-func RateFor(pass string, least int) Rating {
+func Rate(pass string) Rating {
 	if !utf8.ValidString(pass) {
 		return Rating{Text: "Invalid text. Retype the passphrase or paste it as UTF-8."}
 	}
 	if pass == "" {
-		return Rating{Text: fmt.Sprintf("Enter a passphrase of at least %d characters with an uppercase letter, a lowercase letter, a number and a symbol.", least)}
+		return Rating{Text: fmt.Sprintf("Enter a passphrase of at least %d characters with an uppercase letter, a lowercase letter, a number and a symbol.", MinPassphraseLength)}
 	}
 	m := MakeupOf(pass)
-	if why := m.lacks(least); why != "" {
-		return Rating{Share: .495 * (min(1, float64(m.Length)/float64(least)) + float64(m.kinds())/4), Text: why}
+	if why := m.lacks(); why != "" {
+		return Rating{Share: .495 * (min(1, float64(m.Length)/MinPassphraseLength) + float64(m.kinds())/4), Text: why}
 	}
 	r := Rating{OK: true, Share: 1, Text: "Length and character requirements met."}
 	if ok, why := hardToGuess(pass); !ok {
 		r.Hint = why
 	}
 	return r
-}
-
-// poor is for a passphrase from before the rules: one that was good enough
-// without a symbol still is.
-func poor(pass string) bool {
-	if Rate(pass).OK {
-		return false
-	}
-	ok, _ := hardToGuess(pass)
-	return !ok || utf8.RuneCountInString(pass) < MinPassphraseLength
 }
 
 // hardToGuess is an estimate, for advice. It says what makes a passphrase

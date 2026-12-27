@@ -50,7 +50,7 @@ function Choice({ c }: { c: ReturnType<typeof useProtection> }) {
           <Field label="New passphrase" style={{ flex: 1 }}><Text mono={c.made} type={c.made ? 'text' : 'password'} value={c.pass} onChange={(v) => (c.setPass(v), c.setMade(false))} /></Field>
           <Btn onClick={c.suggest}>Make one</Btn>
         </div>
-        <span className="g">Use at least 12 characters with an uppercase letter, a lowercase letter, a number and a symbol. Words, names and spaces are allowed. A space does not count as a symbol.</span>
+        <span className="g">Use at least 15 characters with an uppercase letter, a lowercase letter, a number and a symbol. Words, names and spaces are allowed. A space does not count as a symbol.</span>
         <div className="strength" role="meter" aria-label="Strength" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}><i style={{ width: `${share * 100}%`, background: c.rating?.ok ? 'var(--good)' : 'var(--warn)' }} /></div>
         <span className={c.pass && c.rating && !c.rating.ok ? 'warn' : 'g'} aria-live="polite">{c.made ? 'Save the suggestion in your password manager, then type it again.' : c.rating?.hint ?? c.rating?.text}</span>
         <Field label="The same again"><Text type="password" value={c.again} onChange={c.setAgain} /></Field>
@@ -162,7 +162,7 @@ export function Passwords({ minutes, setMinutes }: { minutes: number; setMinutes
         <strong>{v.error ? 'The vault has a problem' : v.mode === '' ? 'No vault yet' : v.locked ? 'The vault is locked' : plural(v.items, 'password is saved', 'passwords are saved')}</strong>
         <span className="g">{v.mode === '' && off ? 'The administrator of this computer does not allow saving passwords. What you type is kept until the program ends.' : v.mode === '' ? 'It is made when you save the first password. You can also set it up now.' : kept}</span>
         {v.error && <span className="bad">{v.error}</span>}
-        {v.weak && <span className="warn">Your passphrase is easy to guess. Choose a stronger one.</span>}
+        {v.weak && <span className="warn">Your passphrase does not meet the rules for a new one. Choose another.</span>}
         <span style={{ display: 'flex', gap: 8, paddingTop: 5 }}>
           {v.mode === 'passphrase' && (v.locked ? <Btn pri onClick={() => set({ popup: { kind: 'unlock' } })}>Unlock…</Btn> : <Btn icon="lock" onClick={() => void attempt(api.VaultLock())}>Lock it now</Btn>)}
           {!open && !v.error && !(off && v.mode === '') && <Btn pri={v.mode === ''} onClick={() => setOpen(true)}>{v.mode === '' ? 'Set it up…' : 'Change the protection…'}</Btn>}

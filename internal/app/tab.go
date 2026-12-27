@@ -1863,7 +1863,10 @@ func (t *Tab) prompter() *prompter {
 
 func (p *prompter) HostKey(ctx context.Context, q transport.HostKeyQuestion) (d transport.Decision, err error) {
 	if p.a.security.Strict() {
-		return d, errors.New("STIG hardening requires a trusted host key or certificate. Verify the endpoint and provision trust before connecting")
+		if q.Changed {
+			return d, errors.New("the host key is not the trusted one, and STIG hardening does not let you accept another. Find out why it changed first")
+		}
+		return d, errors.New("STIG hardening connects only to devices with a trusted host key. Verify the key, then add it to .ssh/known_hosts in your home folder or trust its authority in Settings, Known hosts")
 	}
 	err = p.a.ask(ctx, p.tab, "hostkey", q, &d)
 	return d, err

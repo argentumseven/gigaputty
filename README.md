@@ -382,9 +382,12 @@ The [profile guide](docs/profiles.md) shows these steps with pictures.
 <!-- /web -->
 
 On first launch choose **Create user**. The name is a label for the sign-in
-list and can be anything. Your account name is filled in. Enter a master
+list and can be anything. Your account name is filled in. Choose a
+[security preset](#internal-security-presets) next to it. Enter a master
 passphrase twice, or leave it empty to open the profile without one after a
-confirmation. At subsequent launches select **User profile** and sign in. Choose **New user…** to add another local user. Each has their own
+confirmation. STIG hardening needs a passphrase. At subsequent launches select
+**User profile** and sign in. Choose **New user…** to add another local user.
+Each has their own
 settings, idle timeout, connections, saved credentials, buttons, scripts,
 automation, security preset, workspaces, theme, host trust and history.
 The top bar identifies the active user when space permits. Click the shield
@@ -486,17 +489,17 @@ No recovery service exists. Protect the drive, the passphrase and backups.
 
 ### Protecting your profile
 
-**Choosing a new passphrase.** A new passphrase needs at least 12 characters
-with an uppercase letter, a lowercase letter, a number and a symbol. STIG
-hardening needs 15. The dialogs show what is still missing while you type.
+**Choosing a new passphrase.** A new passphrase needs at least 15 characters
+with an uppercase letter, a lowercase letter, a number and a symbol. That is
+also enough for STIG hardening, so you can turn it on later without changing
+the passphrase. The dialogs show what is still missing while you type.
 
 Words, names, dates and spaces are allowed. A space does not count as a
 symbol. When a passphrase looks easy to guess, the dialog says why and lets
 you use it. This check works offline and never shows any part of the text.
 
-These rules apply when setting or changing a passphrase and to a new file for
-encrypted sync. They never block an existing passphrase from unlocking your
-data.
+These rules apply when you set or change a passphrase and when you write a
+file for encrypted sync. They are not checked when you open something.
 
 **What stays encrypted or temporary**
 
@@ -589,26 +592,28 @@ backups, snapshots or old blocks on storage media.
 
 ### Internal security presets
 
-Choose **Profile security → Change security preset…** and apply the change.
-The workspace closes before the new restrictions take effect. Administrator
-rules always apply to every user.
+Choose a preset when you create a user. It applies from the first workspace on.
+To change it later, choose **Profile security → Change security preset…**. The
+workspace closes before the new restrictions take effect. Administrator rules
+always apply to every user.
 
 - **Default** uses the user's normal settings.
 - **Custom** lets that user disable features. **Temporary credentials only**
   blocks stored credentials and command history while retaining existing
   encrypted records for when the user switches back.
-- **STIG hardening** enforces stricter interactive use. It requires at least
-  15 characters including uppercase, lowercase, a digit and a symbol. It
-  limits connections to SSH-2, SCP, SFTP and serial, requires trusted hosts
-  for SSH and uses modern algorithms by default. TFTP, FTP, FTPS, Telnet,
-  SSH-1, raw TCP, rlogin and X/Y/ZMODEM are blocked. Use SFTP or SCP on
-  a modern SSH connection for file transfers. Serial consoles remain
-  available for hands-on recovery. Use a trusted cable and console.
-  The preset also blocks proxies, jump hosts, SSH agent use and forwarding,
-  local shells and servers, saved credentials, automatic login steps, command
-  buttons, scripts, automation, the API, broadcasting input, terminal links,
-  session CSV export, settings sync, command history, tab restoration, logging
-  and recording. Pasting requires confirmation.
+- **STIG hardening** enforces stricter interactive use. It requires a master
+  passphrase that meets the rules above. It limits connections to SSH-2, SCP,
+  SFTP and serial, requires trusted hosts for SSH (known in advance through
+  `.ssh/known_hosts` in your home folder or an SSH authority) and uses modern
+  algorithms by default. TFTP, FTP, FTPS, Telnet, SSH-1, raw TCP, rlogin and
+  X/Y/ZMODEM are blocked. Use SFTP or SCP on a modern SSH connection for file
+  transfers. Serial consoles remain available for hands-on recovery. Use a
+  trusted cable and console. The preset also blocks proxies, jump hosts, SSH
+  agent use and forwarding, local shells and servers, saved credentials,
+  automatic login steps, command buttons, scripts, automation, the API,
+  broadcasting input, terminal links, session CSV export, settings sync,
+  command history, tab restoration, logging and recording. Pasting requires
+  confirmation.
 
 **Maintaining an older device.** For an upgrade or replacement, open
 **Quick connect** with **Alt+Q**, choose **SSH** and enable **Request a

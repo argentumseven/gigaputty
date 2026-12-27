@@ -114,7 +114,14 @@ func SaveSecurity(a *App, s Security) error {
 	if err := a.requireOpen(); err != nil {
 		return err
 	}
-	s, err := s.normalized(a.store.Profile)
+	return s.save(a.store.Profile, a.store.Dir)
+}
+
+// StartSecurity gives a new profile its preset, before anything uses it.
+func StartSecurity(p *vault.Profile, s Security) error { return s.save(p, p.Directory()) }
+
+func (s Security) save(p *vault.Profile, dir string) error {
+	s, err := s.normalized(p)
 	if err != nil {
 		return err
 	}
@@ -122,7 +129,7 @@ func SaveSecurity(a *App, s Security) error {
 	if err != nil {
 		return err
 	}
-	return a.store.Profile.Write(filepath.Join(a.store.Dir, "security.json"), raw)
+	return p.Write(filepath.Join(dir, "security.json"), raw)
 }
 
 func (s Security) check(id string) error {
@@ -142,7 +149,13 @@ func (a *App) effectivePolicy() policy.Policy {
 	return p
 }
 
-func MachineRestrictions(a *App) []string { return slices.Clone(a.admin.Off) }
+// MachineRestrictions also answers before a profile is open.
+func MachineRestrictions(a *App) []string {
+	if a == nil {
+		return policy.Load().Off
+	}
+	return slices.Clone(a.admin.Off)
+}
 
 func copyStrictFields(to *model.Settings, from model.Settings) {
 	to.VaultLockMin, to.RestoreTabs, to.PasteGuard = from.VaultLockMin, from.RestoreTabs, from.PasteGuard

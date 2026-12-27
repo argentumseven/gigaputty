@@ -2,11 +2,13 @@ package desktop
 
 import (
 	"errors"
+	"os"
 	"os/user"
 	"strings"
 
 	"gioui.org/io/key"
 
+	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
@@ -259,6 +261,20 @@ func proposedName(users []vault.User) string {
 	return vault.FreeName(name, users)
 }
 
+// dropUser takes back a profile that was only just created.
+func dropUser(p *vault.Profile, ring vault.Keyring) error {
+	dir := p.Directory()
+	p.Close()
+	plan, err := vault.PlanReset(dir)
+	if err != nil {
+		return err
+	}
+	if err := plan.ResetWithKeyring(ring); err != nil {
+		return err
+	}
+	return os.Remove(dir)
+}
+
 func (u *UI) createUser(users []vault.User) {
 	d := u.show("Create a local user")
 	d.width, d.no = 640, "Quit"
@@ -275,6 +291,7 @@ func (u *UI) createUser(users []vault.User) {
 	name := proposed
 	var pass, again string
 	var portable bool
+	preset := newPresetChoice(nil)
 	rating := vault.Rate("")
 	profileName := func() (string, error) { return vault.UserName(first(strings.TrimSpace(name), proposed), users) }
 	atStart := len(users) == 0
@@ -288,9 +305,15 @@ func (u *UI) createUser(users []vault.User) {
 		if portable {
 			makeUser = vault.CreatePortableUser
 		}
+		v := preset.security()
 		u.work(d, func() error {
 			var e error
-			p, e = makeUser(u.userRoot, valid, password, u.instanceRing)
+			if p, e = makeUser(u.userRoot, valid, password, u.instanceRing); e != nil || v.Mode == app.DefaultSecurity {
+				return e
+			}
+			if e = app.StartSecurity(p, v); e != nil { // never open it without what was asked for
+				e = errors.Join(e, dropUser(p, u.instanceRing))
+			}
 			return e
 		}, func() {
 			if password == "" && atStart {
@@ -301,8 +324,13 @@ func (u *UI) createUser(users []vault.User) {
 		return nil
 	}
 	var insecure btn
+	buttons := func() {
+		d.left = []btn{u.importButton(d, users)}
+		if !portable && !preset.strict() {
+			d.left = append(d.left, insecure)
+		}
+	}
 	d.body = func(f *form) {
-		f.plain("Each user has separate encrypted sessions, credentials, buttons and settings.")
 		f.toggled("Portable profile", portable, func(on bool) {
 			if d.busy {
 				return
@@ -310,10 +338,7 @@ func (u *UI) createUser(users []vault.User) {
 			portable = on
 			d.problem = ""
 			d.title = firstIf(portable, "Create a portable user", "Create a local user")
-			d.left = []btn{u.importButton(d, users)}
-			if !portable {
-				d.left = append(d.left, insecure)
-			}
+			buttons()
 			d.next()
 		})
 		if portable {
@@ -321,10 +346,24 @@ func (u *UI) createUser(users []vault.User) {
 		} else {
 			f.note("This computer only. Your name appears at sign-in. A folder copy alone cannot be opened elsewhere.")
 		}
-		f.profileNameField("Profile name", proposed, &name, &pass)
+		f.row(
+			flex(1, 260, func(f *form) { f.profileNameField("Profile name", proposed, &name, &pass) }),
+			fix(f.segWidth(presets), func(f *form) {
+				y := f.named("Security preset", 31)
+				f.switchAt("Security preset", f.x, y, 0, preset.mode, presets, func(v string) {
+					if !d.busy {
+						preset.mode, d.problem = v, ""
+						buttons()
+					}
+				})
+			}),
+		)
 		f.note("Any name you like. It only tells profiles apart and is never sent to a device.")
+		u.startPreset(f, preset)
 		if portable {
 			f.head("Passphrase", "Protects the folder wherever you take it.")
+		} else if preset.strict() {
+			f.head("Passphrase", "Asked for at sign-in. STIG hardening needs one.")
 		} else {
 			f.head("Passphrase · Optional", "Asked for at sign-in. Leave it empty to open this profile without one.")
 		}
@@ -345,13 +384,13 @@ func (u *UI) createUser(users []vault.User) {
 		if _, err := profileName(); err != nil {
 			return sentence(err.Error())
 		}
-		if pass == "" && again == "" && !portable {
+		if pass == "" && again == "" && !portable && !preset.strict() {
 			return "" // asks first
 		}
 		return passphraseProblem(rating, pass, again)
 	}
 	insecure = btn{name: "Insecure sign-in…", icon: "unlock", fn: func() {
-		if d.busy || portable {
+		if d.busy || portable || preset.strict() {
 			return
 		}
 		n, err := profileName()
@@ -375,7 +414,7 @@ func (u *UI) createUser(users []vault.User) {
 		}
 		q.safe, q.width, q.no = true, 580, "Go back"
 	}}
-	d.left = []btn{u.importButton(d, users), insecure}
+	buttons()
 	d.stay = true
 	d.ok("Create user", func() error {
 		if pass == "" {

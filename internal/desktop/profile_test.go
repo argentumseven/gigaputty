@@ -83,11 +83,11 @@ func TestProfilePromptAndReminder(t *testing.T) {
 	p = at(t, start(true))
 	// A new passphrase must meet the same requirements on screen and at
 	// commit time. Feedback must not reveal its contents.
-	if !p.reads("At least 12 characters") || !p.reads("Uppercase letter") || !p.reads("Lowercase letter") || !p.reads("Number") || !p.reads("Symbol") || !p.reads("Repeat exactly") {
+	if !p.reads("At least 15 characters") || !p.reads("Uppercase letter") || !p.reads("Lowercase letter") || !p.reads("Number") || !p.reads("Symbol") || !p.reads("Repeat exactly") {
 		t.Fatal("missing setup requirements")
 	}
 	p.write("short")
-	p.expect("needs 7 more characters")
+	p.expect("needs 10 more characters")
 	p.fill("Master passphrase", "passwordpassword")
 	p.expect("needs an uppercase letter, a number and a symbol")
 	if p.reads("passwordpassword") || !strings.Contains(p.top().ready(), "a symbol") {
@@ -98,7 +98,7 @@ func TestProfilePromptAndReminder(t *testing.T) {
 	if !p.ProfilePending() || p.top().busy || p.ProfileKey() != nil {
 		t.Fatal("weak passphrase started conversion")
 	}
-	pass := "vmZ!93d?qT*5"
+	pass := "vmZ!93d?qT*5rBx"
 	p.fill("Master passphrase", pass)
 	p.expect("Entries differ")
 	p.tab()
@@ -150,20 +150,20 @@ func TestProfilePromptAndReminder(t *testing.T) {
 	p.press(332, 31, pointer.ButtonPrimary, 0)
 	p.expect("Change master passphrase…")
 	p.click("Change master passphrase…")
-	p.expect("At least 12 characters")
+	p.expect("At least 15 characters")
 	p.write(pass)
 	p.tab()
 	p.write("gigaputty vault")
 	p.expect("needs an uppercase letter, a number and a symbol")
 	p.fill("New master passphrase", "Gigaputty-Vault1")
 	p.expect("Allowed, but")
-	p.fill("New master passphrase", "tMw!49d?rB*8x")
+	p.fill("New master passphrase", "tMw!49d?rB*8xQ2z")
 	p.tab()
-	p.write("tMw!49d?rB*8x")
+	p.write("tMw!49d?rB*8xQ2z")
 	p.expect("All requirements met.")
 	p.click("Change passphrase")
 	p.wait("change saved", func() bool { return !p.reads("Current master passphrase") })
-	check, err := vault.OpenInstance(dir, "tMw!49d?rB*8x", false, ring)
+	check, err := vault.OpenInstance(dir, "tMw!49d?rB*8xQ2z", false, ring)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,19 +174,19 @@ func TestVaultPassphraseFeedback(t *testing.T) {
 	p := sit(t)
 	p.setting("Passwords")
 	p.click("Set it up…")
-	p.expect("At least 12 characters")
+	p.expect("At least 15 characters")
 	p.fill("New passphrase", "passwordpassword")
 	p.expect("needs an uppercase letter, a number and a symbol")
 	p.click("Make one")
-	p.expect("23 characters (min. 12)")
+	p.expect("23 characters (min. 15)")
 	p.expect("Save the suggestion")
 	p.fill("New passphrase", "short")
-	p.expect("needs 7 more characters")
+	p.expect("needs 10 more characters")
 	if p.reads("Save the suggestion") {
 		t.Fatal("stale guidance after changing a generated passphrase")
 	}
-	p.fill("New passphrase", "vmZ!93d?qT*5")
-	p.fill("The same again", "vmZ!93d?qT*5")
+	p.fill("New passphrase", "vmZ!93d?qT*5rBx")
+	p.fill("The same again", "vmZ!93d?qT*5rBx")
 	p.expect("All requirements met.")
 }
 
@@ -257,7 +257,7 @@ func TestStartFresh(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, ".arbitrary")); !os.IsNotExist(err) {
 		t.Fatal("hidden file left behind")
 	}
-	pass := "vmZ!93d?qT*5"
+	pass := "vmZ!93d?qT*5rBx"
 	p.write(pass)
 	p.tab()
 	p.write(pass)

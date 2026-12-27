@@ -86,7 +86,7 @@ export function Exchange() {
       {commands && <span className="warn">Macros can contain passwords and commands. Only exchange files with people you trust. Review imported buttons before use.</span>}
       <Field label="File passphrase"><Text type="password" value={pass} onChange={setPass} /></Field>
       {writing && <Field label="Repeat passphrase"><Text type="password" value={repeat} onChange={confirm} /></Field>}
-      <span className="g">{writing ? 'A new file needs at least 12 characters with an uppercase letter, a lowercase letter, a number and a symbol. To replace a file, use its present passphrase. It cannot be recovered.' : 'Existing definitions are kept when IDs conflict. Importing can change display preferences.'}</span>
+      <span className="g">{writing ? 'Use at least 15 characters with an uppercase letter, a lowercase letter, a number and a symbol. The passphrase cannot be recovered.' : 'Existing definitions are kept when IDs conflict. Importing can change display preferences.'}</span>
       <div><Btn pri disabled={busy || !pass || (writing && (pass.length < 12 || pass !== repeat))} onClick={() => void choose()}>Choose file and preview…</Btn></div>
     </> : <>
       <strong>{applied ? 'Applied' : 'Review changes'}</strong>

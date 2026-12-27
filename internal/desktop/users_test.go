@@ -3,6 +3,7 @@ package desktop
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/policy"
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
@@ -241,6 +243,107 @@ func TestLocalUserSignIn(t *testing.T) {
 	attachUser(t, reset)
 }
 
+// The preset is a setting of the profile and comes after the passphrase. What
+// a new profile accepts has to be good enough for it.
+func TestNewProfileCanBeHardened(t *testing.T) {
+	p := usersWindow(t, t.TempDir(), "", profileRing{})
+	const almost, pass = "Core-Switch-14", "Core-Switch-145"
+	p.fill("Master passphrase", almost)
+	p.fill("Repeat master passphrase", almost)
+	p.click("Create user")
+	p.expect("The passphrase needs 1 more character.")
+	p.fill("Master passphrase", pass)
+	p.fill("Repeat master passphrase", pass)
+	p.click("Create user")
+	attachUser(t, p)
+	p.setting("Profile security")
+	p.click("Change security preset…")
+	p.click("STIG hardening")
+	if why := p.top().ready(); why != "" || p.reads("needs an encrypted profile") {
+		t.Fatal("the passphrase of a new profile is not enough: ", why)
+	}
+	p.click("Apply and reopen")
+	if !p.RestartForSecurity() {
+		t.Fatal("not applied")
+	}
+}
+
+// The preset is chosen with the profile, and the first workspace has it.
+func TestPresetOfNewProfile(t *testing.T) {
+	dir, r := t.TempDir(), profileRing{}
+	const pass = "Core-Switch-145"
+	leave := func(p *person) {
+		p.a.Shutdown()
+		p.ProfileKey().Close()
+	}
+	p := usersWindow(t, dir, "", r)
+	p.fill("Profile name", "NOC")
+	p.expect("Insecure sign-in…")
+	p.click("STIG hardening")
+	p.expect("STIG hardening needs one.")
+	if p.reads("Insecure sign-in…") || p.top().ready() == "" {
+		t.Fatal("hardening without a passphrase is offered")
+	}
+	p.fill("Master passphrase", pass)
+	p.fill("Repeat master passphrase", pass)
+	p.click("Create user")
+	attachUser(t, p)
+	if !p.security.Strict() || p.state.Settings.VaultLockMin != 10 || p.ProfileKey().UserName() != "NOC" {
+		t.Fatal("the new profile is not hardened")
+	}
+	leave(p)
+
+	p = usersWindow(t, dir, "", r)
+	p.click("New user…")
+	p.fill("Profile name", "Lab")
+	p.click("Custom")
+	p.click("Choose features to turn off…")
+	p.click(policy.Names["scripts"])
+	p.click("Cancel")
+	p.click("Choose features to turn off…")
+	p.click(policy.Names["scripts"])
+	p.click("Use these")
+	p.expect("One feature is off. Change…")
+	p.click("Create user")
+	p.click("Create without passphrase")
+	attachUser(t, p)
+	if p.security.Mode != app.CustomSecurity || !slices.Equal(p.security.Off, []string{"scripts"}) || !p.ProfileKey().Automatic() {
+		t.Fatalf("wrong preset: %+v", p.security)
+	}
+	leave(p)
+
+	p = usersWindow(t, dir, "", r)
+	p.click("New user…")
+	p.fill("Profile name", "Stick")
+	p.click("STIG hardening")
+	p.click("Portable profile")
+	p.fill("Master passphrase", pass)
+	p.fill("Repeat master passphrase", pass)
+	p.click("Create user")
+	attachUser(t, p)
+	if !p.security.Strict() || !p.ProfileKey().Portable() {
+		t.Fatal("the portable profile is not hardened")
+	}
+	leave(p)
+
+	// One that did not get its preset leaves nothing behind.
+	users, err := vault.Users(dir, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := len(r)
+	n, err := vault.CreateUser(dir, "Half", pass, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dropUser(n, r); err != nil {
+		t.Fatal(err)
+	}
+	if now, err := vault.Users(dir, r); err != nil || len(now) != len(users) || len(r) != keys {
+		t.Fatal("the profile is still there: ", len(now), len(users), len(r), keys, err)
+	}
+}
+
 // A name is proposed and a passphrase is a choice, so that a first start takes
 // a click and a confirmation.
 func TestCreateUserWithoutTyping(t *testing.T) {
@@ -260,7 +363,7 @@ func TestCreateUserWithoutTyping(t *testing.T) {
 	}
 	p.fill("Master passphrase", "short")
 	p.click("Create user")
-	p.expect("The passphrase needs 7 more characters, an uppercase letter, a number and a symbol.")
+	p.expect("The passphrase needs 10 more characters, an uppercase letter, a number and a symbol.")
 	p.fill("Master passphrase", "")
 	p.click("Portable profile")
 	if why := p.top().ready(); !strings.Contains(why, "Enter a passphrase") {

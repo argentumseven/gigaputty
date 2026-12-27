@@ -8,7 +8,6 @@ import (
 
 	"gioui.org/io/key"
 
-	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
@@ -343,7 +342,7 @@ func (u *UI) changeProfilePass() {
 	adding := u.profileKey.Automatic()
 	d := u.show(firstIf(adding, "Set master passphrase", "Change master passphrase"))
 	var now, next, repeat string
-	rating := u.rate("")
+	rating := vault.Rate("")
 	d.width = 610
 	d.ready = func() string {
 		if !adding && now == "" {
@@ -352,9 +351,6 @@ func (u *UI) changeProfilePass() {
 		return passphraseProblem(rating, next, repeat)
 	}
 	d.body = func(f *form) {
-		if u.security.Strict() {
-			f.note(app.StrictRequirements)
-		}
 		if adding {
 			f.passFields(&rating, []string{"New master passphrase", "Repeat new master passphrase"}, &next, &repeat)
 		} else {
@@ -427,7 +423,7 @@ func (f *form) passFields(rating *vault.Rating, labels []string, fields ...*stri
 		f.text(labels[i], field, opts)
 		if before != *field {
 			if i == len(fields)-2 {
-				*rating = f.UI.rate(*field)
+				*rating = vault.Rate(*field)
 			}
 			if d := f.top(); d != nil && !d.missing {
 				d.problem = ""

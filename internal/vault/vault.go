@@ -138,7 +138,7 @@ type Vault struct {
 	mu      sync.Mutex
 	writing bool
 	key     *hidden           // of the open vault
-	weak    bool              // the passphrase is easy to guess
+	weak    bool              // the passphrase does not meet the rules for a new one
 	once    *hidden           // key for what is remembered during this run only
 	memory  map[string][]byte // sealed with it
 }
@@ -456,7 +456,7 @@ func (v *Vault) Unlock(pass string) error {
 		v.setKey(nil)
 		return err
 	}
-	v.weak = f.Mode == ModePassphrase && poor(pass)
+	v.weak = f.Mode == ModePassphrase && !Rate(pass).OK
 	if f.Mode == ModePassphrase && f.Memory < costMemory {
 		return v.protect(Protection{Passphrase: pass, Bound: f.Bound}, v.weak)
 	}

@@ -123,7 +123,7 @@ func (p *vaultPage) standalone(f *form) {
 		f.note(text)
 		f.fails(sentence(v.Error))
 		if v.Weak {
-			f.warns("Your passphrase is easy to guess. Choose a stronger one.")
+			f.warns("Your passphrase does not meet the rules for a new one. Choose another.")
 		}
 		var list []btn
 		if v.Mode == "passphrase" && v.Locked {
@@ -600,12 +600,7 @@ func (p *syncPage) draw(f *form) {
 			}
 		}))
 		if out {
-			f.note("A new file needs at least 12 characters with an uppercase letter, a lowercase letter, a number and a symbol. To replace a file, use its present passphrase. There is no way to get it back.")
-			if p.pass != "" {
-				if r := vault.Rate(p.pass); !r.OK {
-					f.plain("For a new file: " + r.Text)
-				}
-			}
+			f.note("At least 15 characters with an uppercase letter, a lowercase letter, a number and a symbol. There is no way to get it back.")
 		} else {
 			f.note("What you have stays when both have the same entry. An import can change how the window looks.")
 		}
@@ -613,10 +608,8 @@ func (p *syncPage) draw(f *form) {
 		switch {
 		case p.pass == "":
 			why = "Enter the passphrase of the file first."
-		case out && len(p.pass) < vault.MinPassphraseLength:
-			why = "The passphrase needs at least 12 characters."
-		case out && p.pass != p.again:
-			why = "The two passphrases are not the same."
+		case out:
+			why = passphraseProblem(vault.Rate(p.pass), p.pass, p.again)
 		}
 		f.fails(p.problem)
 		f.buttons(btn{name: "Choose the file and look at the changes…", pri: true, off: p.busy, why: why, fn: func() {

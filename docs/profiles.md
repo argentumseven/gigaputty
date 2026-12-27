@@ -21,12 +21,14 @@ production and an open one for the lab.
 
 ## Create a profile
 
-<img src="images/profile-create.png" width="640" alt="The dialog for a new profile: a name, an optional passphrase with a list of what it needs, and a hint that a networking term is easier to guess">
+<img src="images/profile-create.png" width="640" alt="The dialog for a new profile: a name, a security preset, an optional passphrase with a list of what it needs, and a hint that a networking term is easier to guess">
 
 1. Enter a name. Any name works. It is a label for the sign-in list and is
    never sent to a device. Your account name is filled in.
-2. Enter a master passphrase twice, or leave both fields empty.
-3. Click **Create user**.
+2. Choose a [security preset](#security-presets). **Default** changes nothing.
+3. Enter a master passphrase twice, or leave both fields empty. STIG hardening
+   needs a passphrase.
+4. Click **Create user**.
 
 ## Open without a passphrase
 
@@ -46,21 +48,18 @@ security** or in the command palette (**Alt+X**), or start the program with
 
 ## What a new passphrase needs
 
-| | Normal | STIG hardening |
-| --- | --- | --- |
-| Length | 12 characters | 15 characters |
-| Uppercase letter | yes | yes |
-| Lowercase letter | yes | yes |
-| Number | yes | yes |
-| Symbol, a space is none | yes | yes |
-| Words, names, dates | allowed | allowed |
+- At least 15 characters
+- An uppercase letter and a lowercase letter
+- A number
+- A symbol. A space is allowed, but does not count as one
+
+Words, names and dates are allowed. The rule is the same for every profile, so
+a new passphrase is always good enough for STIG hardening.
 
 The dialog marks each point while you type. If the passphrase looks easy to
 guess, it says why. That is a hint and blocks nothing.
 
-- **Existing passphrases keep working.** The rules apply when you set or
-  change one.
-- **The rules do not make a passphrase strong.** `Password123!` meets them.
+- **The rules do not make a passphrase strong.** `Password123456!` meets them.
   For a portable profile, a few unrelated words with a number and a symbol
   are a much better choice: anyone who has the files can guess without limit.
 - **There is no way to recover a forgotten one.**
@@ -94,11 +93,25 @@ idle time and the passphrase.
 **Default** changes nothing. **Custom** lets you turn off single features.
 **STIG hardening** applies a fixed set of restrictions.
 
-<img src="images/profile-stig.png" width="680" alt="The STIG hardening preset with its restrictions, and the note that the passphrase is too short for it">
+Choose one when you create the profile. It is in force from the first moment:
 
-In this picture the passphrase has 14 characters, so the preset cannot be
-applied yet. Choose **Change master passphrase…** first. Applying a preset
-reopens the workspace and ends its connections.
+<img src="images/profile-create-stig.png" width="640" alt="The dialog for a new profile with STIG hardening: what it restricts, and a passphrase that is not optional">
+
+Or change it later with **Profile security → Change security preset…**.
+Applying a preset reopens the workspace and ends its connections.
+
+<img src="images/profile-stig.png" width="680" alt="The STIG hardening preset with its restrictions">
+
+A profile without a master passphrase needs one before STIG hardening: choose
+**Set master passphrase…** in **Profile security**.
+
+**Host keys with STIG hardening.** An unknown device is refused, and there is no
+question to accept its key. Before the first connection, verify the key and do
+one of these:
+
+- Add it to `.ssh/known_hosts` in your home folder, the file that OpenSSH uses.
+- Trust the authority that signs the keys of your devices: **Settings → Known
+  hosts → Authority**.
 
 The preset does not make a system compliant. The
 [control mapping](security.md#disa-references-and-limits) lists what it covers
@@ -106,8 +119,8 @@ and what is left to you.
 
 ## Why these passphrase rules
 
-Up to v0.1.7, GigaPuTTY refused a passphrase when common words, names, dates or
-patterns made it easy to guess by its own estimate, and did not ask for kinds
-of characters. Now it asks for those, and the estimate is only a hint. The
+The length and the kinds of characters are those of the DISA application STIG.
+They are the same for every preset, so a profile can change to STIG hardening
+later without a new passphrase. The
 [security notes](security.md#passphrase-rules-and-their-sources) explain what
 DISA and NIST documents say about this and where they disagree.

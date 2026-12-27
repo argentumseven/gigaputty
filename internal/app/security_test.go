@@ -286,6 +286,37 @@ func TestStrictTimeoutWhileMinimized(t *testing.T) {
 	}
 }
 
+// A new profile has its preset from its first workspace on.
+func TestPresetBeforeFirstWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	p, err := vault.OpenProfile(dir, securePass, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Close)
+	if err := StartSecurity(p, Security{Mode: "bogus"}); err == nil {
+		t.Fatal("unknown preset")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "security.json")); !os.IsNotExist(err) {
+		t.Fatal("stored a preset that was refused")
+	}
+	if err := StartSecurity(p, Security{Mode: StrictSecurity}); err != nil {
+		t.Fatal(err)
+	}
+	a := securityApp(t, dir, p, policy.Policy{})
+	if v := SecurityProfile(a); !v.Strict() || !v.Volatile || a.allowed("scripts") == nil {
+		t.Fatalf("not hardened: %+v", v)
+	}
+	// Nobody can accept a key there, so it has to say what to do.
+	ask := &prompter{a: a}
+	if _, err := ask.HostKey(t.Context(), transport.HostKeyQuestion{}); err == nil || !strings.Contains(err.Error(), "known_hosts") {
+		t.Fatal(err)
+	}
+	if _, err := ask.HostKey(t.Context(), transport.HostKeyQuestion{Changed: true}); err == nil || !strings.Contains(err.Error(), "why it changed") {
+		t.Fatal(err)
+	}
+}
+
 func TestLocalLabelsAndPlainSecurity(t *testing.T) {
 	a, _ := open(t)
 	if SaveSecurity(a, Security{Mode: StrictSecurity}) == nil {

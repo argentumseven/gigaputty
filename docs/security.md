@@ -113,7 +113,7 @@ characters. Words and names are allowed. The sources do not agree on this:
 
 | Source | What it asks for | What GigaPuTTY does |
 | --- | --- | --- |
-| Application Security and Development STIG, [V-222536](https://www.stigviewer.com/stigs/application_security_and_development/2025-09-09/finding/V-222536) to V-222540 | 15 characters with an uppercase letter, a lowercase letter, a number and a special character | Enforced with STIG hardening. 12 characters with the same kinds otherwise |
+| Application Security and Development STIG, [V-222536](https://www.stigviewer.com/stigs/application_security_and_development/2025-09-09/finding/V-222536) to V-222540 | 15 characters with an uppercase letter, a lowercase letter, a number and a special character | Enforced for every new passphrase, whatever the preset |
 | The same STIG, [V-222541](https://www.stigviewer.com/stigs/application_security_and_development/2025-09-09/finding/V-222541) and [V-222546](https://www.stigviewer.com/stigs/application_security_and_development/2025-09-09/finding/V-222546) | Eight changed characters, no reuse of the last five | Not enforced. No old passphrase or its hash is kept to compare with |
 | Red Hat Enterprise Linux 9 STIG, [V-258110](https://www.stigviewer.com/stigs/red_hat_enterprise_linux_9/2025-05-14/finding/V-258110) | No dictionary words | A hint. This rule is for the accounts of that system |
 | Web Server SRG, [V-264348](https://www.stigviewer.com/stigs/web_server_security_requirements_guide/2025-09-10/finding/V-264348) | New passwords are checked against a list of common, expected or compromised ones | A hint |

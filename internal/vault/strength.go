@@ -6,9 +6,6 @@ import (
 	"unicode"
 )
 
-// StrictLength is for the stricter preset. The kinds of characters are the same.
-const StrictLength = 15
-
 // Makeup is what the rules for a new passphrase go by. Words and names are not
 // among them.
 type Makeup struct {
@@ -43,9 +40,9 @@ func (m Makeup) kinds() (n int) {
 }
 
 // lacks tells what is missing, or nothing.
-func (m Makeup) lacks(least int) string {
+func (m Makeup) lacks() string {
 	var list []string
-	switch n := least - m.Length; {
+	switch n := MinPassphraseLength - m.Length; {
 	case n == 1:
 		list = append(list, "1 more character")
 	case n > 1:
@@ -69,7 +66,7 @@ func (m Makeup) lacks(least int) string {
 	return "The passphrase needs " + text + "."
 }
 
-// Check composition only for the stricter preset. Do not retain a password
-// verifier, the actual length or individual character classes.
-func StrongEnough(pass string) bool       { return MakeupOf(pass).lacks(StrictLength) == "" }
+// StrongEnough tells if the stricter preset can be used. Do not retain a
+// password verifier, the actual length or individual character classes.
+func StrongEnough(pass string) bool       { return MakeupOf(pass).lacks() == "" }
 func (p *Profile) StrongPassphrase() bool { return p.HasPassphrase() && p.strong.Load() }
