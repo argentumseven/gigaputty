@@ -158,3 +158,50 @@ func TestProfilePreflight(t *testing.T) {
 		t.Fatal("created key before preflight", err)
 	}
 }
+
+func TestProfileExportLocations(t *testing.T) {
+	parent := t.TempDir()
+	t.Chdir(parent)
+	dir := filepath.Join(parent, "profile")
+	src := filepath.Join(dir, "configurations", "switch.cfg")
+	if err := disk.Write(src, []byte("test configuration")); err != nil {
+		t.Fatal(err)
+	}
+	pass := Suggest()
+	p, err := OpenProfile(dir, pass, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+
+	reject := func(t *testing.T, p *Profile, dst string) {
+		t.Helper()
+		src := filepath.Join(p.dir, "configurations", "switch.cfg")
+		if err := p.ExportCopy(src, dst); err == nil {
+			t.Errorf("exported inside protected profile at %q", dst)
+		}
+		if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+			t.Errorf("export left a file at %q: %v", dst, err)
+		}
+	}
+	reject(t, p, filepath.Join("profile", "clear.cfg"))
+	reject(t, p, filepath.Join("profile", "configurations", "copy.cfg"))
+	reject(t, p, filepath.Join(dir, "configurations", "absolute.cfg"))
+	if err := p.ExportCopy(src, "profile-backup.cfg"); err != nil {
+		t.Fatal("export to a sibling file", err)
+	}
+	t.Run("alias", func(t *testing.T) {
+		alias := filepath.Join(parent, "alias")
+		if err := os.Symlink(parent, alias); err != nil {
+			t.Skip(err)
+		}
+		reject(t, p, filepath.Join(alias, "profile", "configurations", "via-alias.cfg"))
+		// The profile can also have been opened through an alias of its parent.
+		other, err := OpenProfile(filepath.Join(alias, "profile"), pass, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer other.Close()
+		reject(t, other, filepath.Join(dir, "configurations", "via-real-path.cfg"))
+	})
+}

@@ -157,19 +157,53 @@ func (p *Profile) ReadSelected(path string) ([]byte, error) {
 	return raw, nil
 }
 
+// Compare directory identities, since Windows short names and links in a
+// profile's parent can give the same directory several different paths.
+func (p *Profile) exportDir(parent string) (*os.Root, error) {
+	profile, err := os.Stat(p.dir)
+	if err != nil {
+		return nil, err
+	}
+	if parent == "" {
+		parent = "."
+	}
+	dir, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		return nil, err
+	}
+	dir, err = filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	for d := dir; ; {
+		st, err := os.Stat(d)
+		if err != nil {
+			return nil, err
+		}
+		if os.SameFile(profile, st) {
+			return nil, errors.New("choose a location outside the protected profile")
+		}
+		up := filepath.Dir(d)
+		if up == d {
+			break
+		}
+		d = up
+	}
+	return os.OpenRoot(dir)
+}
+
 // ExportCopy only creates new files outside the profile. The native UI must
 // first confirm that the user wants a readable copy. Stream large recordings.
 func (p *Profile) ExportCopy(src, dst string) error {
 	if p == nil {
 		return ErrLocked
 	}
-	dir, err := filepath.EvalSymlinks(filepath.Dir(dst))
+	parent, name := filepath.Split(dst)
+	dir, err := p.exportDir(parent)
 	if err != nil {
 		return err
 	}
-	if rel, err := filepath.Rel(p.dir, dir); err == nil && filepath.IsLocal(rel) {
-		return errors.New("choose a location outside the protected profile")
-	}
+	defer dir.Close()
 	f, err := os.Open(src)
 	if err != nil {
 		return err
@@ -210,12 +244,12 @@ func (p *Profile) ExportCopy(src, dst string) error {
 		defer clear(plain)
 		write = func(w io.Writer) error { _, err := w.Write(plain); return err }
 	}
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	out, err := dir.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
 	if err = errors.Join(write(out), out.Sync(), out.Close()); err != nil {
-		return errors.Join(err, os.Remove(dst))
+		return errors.Join(err, dir.Remove(name))
 	}
 	return nil
 }
