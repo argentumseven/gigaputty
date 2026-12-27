@@ -21,8 +21,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/argentumseven/gigaputty/internal/disk"
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/vault"
 	ssh "github.com/argentumseven/gigaputty/internal/xssh"
 	"github.com/argentumseven/gigaputty/internal/xssh/knownhosts"
 )
@@ -30,6 +30,7 @@ import (
 // HostStore remembers server identities in OpenSSH known_hosts format. The
 // user's own ~/.ssh/known_hosts is consulted but never written.
 type HostStore struct {
+	Profile     *vault.Profile
 	Path        string
 	System      string
 	Authorities string // folder of the X.509 authorities that the user added
@@ -111,25 +112,27 @@ func (h *HostStore) lookup(addr string, key ssh.PublicKey) (trusted bool, known 
 }
 
 func (h *HostStore) callback(file string) (ssh.HostKeyCallback, error) {
-	if cb, err := knownhosts.New(file); err == nil {
+	read := os.ReadFile
+	if file == h.Path {
+		read = h.Profile.Read
+	}
+	data, err := read(file)
+	if err != nil {
+		return nil, err
+	}
+	if cb, err := knownhosts.NewReader(bytes.NewReader(data), file); err == nil {
 		return cb, nil
 	}
-	data, err := disk.Read(file)
-	if err != nil {
-		return nil, err
-	}
-	tmp, err := os.CreateTemp("", "gp-known-hosts")
-	if err != nil {
-		return nil, err
-	}
-	defer os.Remove(tmp.Name())
-	defer tmp.Close()
-	for _, line := range bytes.Split(data, []byte("\n")) {
+	// Preserve support for OpenSSH files containing unsupported key types,
+	// without materializing a decrypted copy in the system temp directory.
+	var valid bytes.Buffer
+	for line := range bytes.SplitSeq(data, []byte("\n")) {
 		if _, _, _, _, _, err := ssh.ParseKnownHosts(line); err == nil {
-			tmp.Write(append(line, '\n'))
+			valid.Write(line)
+			valid.WriteByte('\n')
 		}
 	}
-	return knownhosts.New(tmp.Name())
+	return knownhosts.NewReader(&valid, file)
 }
 
 type placeholderKey struct{}
@@ -145,7 +148,7 @@ func (h *HostStore) append(addr string, key ssh.PublicKey) error {
 }
 
 func (h *HostStore) appendLine(line string) error {
-	return disk.Update(h.Path, func(old []byte) ([]byte, error) {
+	return h.Profile.Update(h.Path, func(old []byte) ([]byte, error) {
 		// A file that was edited by hand may lack the last line break.
 		if len(old) > 0 && old[len(old)-1] != '\n' {
 			old = append(old, '\n')
@@ -195,7 +198,7 @@ func (h *HostStore) rewrite(keep func(line int, hosts []string) bool) error {
 	if _, err := os.Stat(h.Path); os.IsNotExist(err) {
 		return nil
 	}
-	return disk.Update(h.Path, func(old []byte) ([]byte, error) {
+	return h.Profile.Update(h.Path, func(old []byte) ([]byte, error) {
 		var out bytes.Buffer
 		for i, line := range strings.SplitAfter(string(old), "\n") {
 			if _, hosts, _, _, _, err := ssh.ParseKnownHosts([]byte(line)); err == nil && !keep(i+1, hosts) {
@@ -209,7 +212,7 @@ func (h *HostStore) rewrite(keep func(line int, hosts []string) bool) error {
 
 // List returns our own entries.
 func (h *HostStore) List() ([]KnownHost, error) {
-	data, err := disk.Read(h.Path)
+	data, err := h.Profile.Read(h.Path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return []KnownHost{}, nil
@@ -307,7 +310,11 @@ func (h *HostStore) AddAuthority(patterns, key string) error {
 // hasAuthority reports whether any authority is trusted.
 func (h *HostStore) hasAuthority() bool {
 	for _, f := range h.files() {
-		if data, err := os.ReadFile(f); err == nil && bytes.Contains(data, []byte("@cert-authority")) {
+		read := os.ReadFile
+		if f == h.Path {
+			read = h.Profile.Read
+		}
+		if data, err := read(f); err == nil && bytes.Contains(data, []byte("@cert-authority")) {
 			return true
 		}
 	}

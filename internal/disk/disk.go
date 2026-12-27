@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -123,4 +124,33 @@ func ReplaceIf(path string, before, after []byte) error {
 		}
 		return after, nil
 	})
+}
+
+// Convert streams an existing file into an atomic replacement. A false
+// result means the file was already in the requested format.
+func Convert(path string, convert func(io.Reader, io.Writer) (bool, error)) error {
+	unlock, err := lock(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	src, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(dst.Name())
+	defer dst.Close()
+	replace, err := convert(src, dst)
+	if err != nil || !replace {
+		return err
+	}
+	if err := errors.Join(src.Close(), dst.Sync(), dst.Close()); err != nil {
+		return err
+	}
+	return patient(func() error { return os.Rename(dst.Name(), path) })
 }

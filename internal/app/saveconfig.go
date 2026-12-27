@@ -236,7 +236,7 @@ func (a *App) writeConfig(t *Tab, p ConfigPlan, text string) (*ConfigSaved, erro
 		return nil, err
 	} else if last != nil && last.Commands == p.Commands {
 		if i, err := os.Stat(last.Path); err == nil && i.Mode().IsRegular() && i.Size() <= maxCompare {
-			if data, err := os.ReadFile(last.Path); err == nil {
+			if data, err := a.store.Profile.ReadSelected(last.Path); err == nil {
 				at := i.ModTime()
 				out.Before, out.BeforePath, out.BeforeAt = string(data), last.Path, &at
 			}
@@ -245,7 +245,7 @@ func (a *App) writeConfig(t *Tab, p ConfigPlan, text string) (*ConfigSaved, erro
 	if err := os.MkdirAll(filepath.Dir(p.Path), 0o700); err != nil {
 		return nil, err
 	}
-	path, err := writeNew(p.Path, p.Exists, text)
+	path, err := a.writeNew(p.Path, p.Exists, text)
 	if err != nil {
 		return nil, err
 	}
@@ -255,7 +255,31 @@ func (a *App) writeConfig(t *Tab, p ConfigPlan, text string) (*ConfigSaved, erro
 
 // writeNew writes a file that only this account can read. A file that is there
 // is only touched when that was the choice.
-func writeNew(path, exists, text string) (string, error) {
+func (a *App) writeNew(path, exists, text string) (string, error) {
+	if p := a.store.Profile; p != nil {
+		data := []byte(text)
+		switch exists {
+		case "replace":
+			return path, p.Write(path, data)
+		case "add":
+			return path, p.Update(path, func(old []byte) ([]byte, error) { return append(old, data...), nil })
+		}
+		ext := filepath.Ext(path)
+		name := strings.TrimSuffix(path, ext)
+		for n := 2; ; n++ {
+			err := p.Update(path, func(old []byte) ([]byte, error) {
+				if old != nil {
+					return nil, os.ErrExist
+				}
+				return data, nil
+			})
+			if errors.Is(err, os.ErrExist) && n < 10000 {
+				path = fmt.Sprintf("%s (%d)%s", name, n, ext)
+				continue
+			}
+			return path, err
+		}
+	}
 	switch exists {
 	case "replace":
 		return path, disk.Write(path, []byte(text))

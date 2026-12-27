@@ -22,6 +22,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
 // Kinds of servers.
@@ -57,7 +59,8 @@ type Options struct {
 	CertFile string `json:"certFile,omitempty"`
 	KeyFile  string `json:"keyFile,omitempty"`
 	// KeyDir holds the host key of the SCP server.
-	KeyDir string `json:"-"`
+	KeyDir  string         `json:"-"`
+	Profile *vault.Profile `json:"-"`
 }
 
 // Event is something a server did.

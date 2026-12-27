@@ -319,6 +319,7 @@ func (e *sessionEditor) main(f *form) {
 	f.toggle("Production: mark it, and ask before buttons and before pastes with a line break", &x.Production)
 	f.toggle("Connect again by itself when the connection breaks", &x.AutoReconnect)
 	f.area("Notes", &x.Notes, 76)
+	f.profileWarning("Session details and notes are")
 }
 
 func (e *sessionEditor) serial(f *form, kind cell) {
@@ -541,8 +542,8 @@ func (f *form) algorithms(name string, all []transport.AlgorithmInfo, use []stri
 		} else if len(use) > 1 {
 			fn = func() { change(slices.Delete(slices.Clone(use), at, at+1)) }
 		}
-		tip := firstIf(info[n].Weak, "Obsolete, for old devices only", firstIf(info[n].PQ, "Also safe against quantum computers", ""))
-		note := firstIf(info[n].Weak, "weak", firstIf(info[n].PQ, "quantum-safe", ""))
+		tip := firstIf(info[n].Weak, "Obsolete, for old devices only", firstIf(info[n].PQ, "Includes a post-quantum algorithm", ""))
+		note := firstIf(info[n].Weak, "weak", firstIf(info[n].PQ, "post-quantum", ""))
 		nw, _ := c.measure(note, 12, false, 0)
 		if tw, _ := c.measure(n, 12, true, 0); tw > f.w-77-nw {
 			tip = strings.TrimSpace(n + "\n" + tip)
@@ -743,6 +744,7 @@ func (e *sessionEditor) look(f *form) {
 		}))
 	}
 	f.head("Log", "")
+	f.profileWarning("Session logs and recordings are")
 	l := &x.Logging
 	f.row(flex(1, 130, func(f *form) {
 		f.pick("Log to a file", &l.Auto, inherited(options("on", "Always", "off", "Never by itself")))
@@ -756,8 +758,9 @@ var pagingSteps = [][2]string{{"Cisco IOS", "terminal length 0"}, {"Junos", "set
 const reattach = "tmux new -A -s main"
 
 func (e *sessionEditor) steps(f *form) {
+	f.profileWarning("Login steps are")
 	x := &e.x
-	f.head("Steps", "Each one waits for output and then sends a macro. Passwords do not belong here: these fields are not encrypted.")
+	f.head("Steps", "Each step waits for output and sends a macro. Use a password prompt instead of a literal secret.")
 	for i := range x.LoginSteps {
 		s := &x.LoginSteps[i]
 		f.row(flex(1, 170, func(f *form) { f.stepField("Wait for, a pattern", i, &s.Expect) }),

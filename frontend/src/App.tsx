@@ -101,7 +101,7 @@ function Toasts() {
     </div>
   );
 }
-const panes = [['eye', 'eye', 'Highlighting'], ['history', 'history', 'Command history'], ['files', 'files', 'Files'], ['tunnels', 'tunnel', 'Tunnels'], ['servers', 'server', 'Servers on this computer']] as const;
+const panes = [['eye', 'eye', 'Highlighting'], ['history', 'history', 'Command history'], ['files', 'files', 'Files'], ['tunnels', 'tunnel', 'SSH tunneling'], ['servers', 'server', 'Servers on this computer']] as const;
 const paneKeys = (k: string, s: AppState) => keysFor(k === 'eye' ? 'highlighting' : k, s);
 const foot = { display: 'flex', gap: 6, alignItems: 'center' } as const;
 

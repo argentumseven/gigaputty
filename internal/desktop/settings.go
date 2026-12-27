@@ -122,6 +122,7 @@ func (u *UI) settings(name string) {
 	add("", "Connections", u.pageConnections, true)
 	add("", "Shortcuts", keys.draw, true)
 	add("", "Logs", (&logsPage{}).draw, true)
+	add("", "Profile security", u.profileSettings, true)
 	add("", "Storage", (&storagePage{}).draw, true)
 	add("", "Encrypted sync", (&syncPage{}).draw, true)
 	add("Access", "Passwords", (&vaultPage{}).draw, true)
@@ -481,6 +482,11 @@ type logsPage struct {
 }
 
 func (p *logsPage) draw(f *form) {
+	f.profileWarning("New session logs and recordings are")
+	if f.profileKey != nil {
+		f.note("New logs and recordings are encrypted. Older logs outside this profile may still be readable.")
+		f.button(btn{name: "Export readable copy…", fn: f.UI.exportProfileCopy})
+	}
 	u := f.UI
 	v := u.state.Settings
 	log := func(change func(*model.LogOptions)) { u.set(func(s *model.Settings) { change(&s.Logging) }) }
@@ -622,6 +628,7 @@ type triggersPage struct {
 }
 
 func (p *triggersPage) draw(f *form) {
+	f.profileWarning("Triggers and replies are")
 	u := f.UI
 	list := u.state.Triggers
 	if t := p.t; t != nil {
@@ -685,6 +692,7 @@ func (p *triggersPage) draw(f *form) {
 type snippetsPage struct{ s *model.Snippet }
 
 func (p *snippetsPage) draw(f *form) {
+	f.profileWarning("Snippets are")
 	u := f.UI
 	list := u.state.Snippets
 	if s := p.s; s != nil {

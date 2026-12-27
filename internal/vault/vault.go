@@ -40,8 +40,6 @@ import (
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/text/unicode/norm"
-
-	"github.com/argentumseven/gigaputty/internal/disk"
 )
 
 // Modes.
@@ -118,6 +116,7 @@ func (f *file) header(what string) []byte {
 
 // Vault implements transport.Secrets.
 type Vault struct {
+	Profile   *Profile
 	path      string
 	ring      Keyring
 	forbidden error // why nothing may be stored, set once at the start
@@ -149,7 +148,7 @@ type Status struct {
 }
 
 func (v *Vault) load() (*file, error) {
-	data, err := disk.Read(v.path)
+	data, err := v.Profile.Read(v.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return parse(nil)
 	}
@@ -439,7 +438,7 @@ func (v *Vault) forget() {
 func (v *Vault) update(fn func(f *file) error) error {
 	v.writing = true
 	defer func() { v.writing = false }()
-	return disk.Update(v.path, func(old []byte) ([]byte, error) {
+	return v.Profile.Update(v.path, func(old []byte) ([]byte, error) {
 		f, err := parse(old)
 		if err != nil {
 			return nil, err

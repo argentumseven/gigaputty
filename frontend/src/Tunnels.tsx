@@ -25,9 +25,9 @@ export function TunnelsPane() {
   }, [t?.id, ssh]);
   const idle = (t?.session.ssh.forwards ?? []).filter((x) => !list.some((y) => y.id === x.id));
   return (
-    <aside className="tile" aria-label="Tunnels" style={{ width: Math.max(panels.paneWidth, 340), flex: 'none' }}>
+    <aside className="tile" aria-label="SSH tunneling" style={{ width: Math.max(panels.paneWidth, 340), flex: 'none' }}>
       <div className="hd" style={{ height: 40, paddingRight: 6 }}>
-        <strong style={{ fontWeight: 600, fontSize: 15 }}>Tunnels</strong>
+        <strong style={{ fontWeight: 600, fontSize: 15 }}>SSH tunneling</strong>
         <span className="g" style={{ flex: 1 }}>{t?.session.name}</span>
         <IconBtn icon="right" label="Hide this pane" onClick={() => set({ panels: { ...panels, pane: null } })} />
       </div>

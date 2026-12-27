@@ -399,7 +399,7 @@ function LayoutSettings() {
         layout: layout as typeof p.layout, side: true, bar: layout !== 'admin', pane: null, hideAutomation: layout === 'network', hideServers: layout !== 'full',
       })} />
     </Field>
-    <span className="g">{p.layout === 'network' ? 'Keeps the button bar and device history close. Tunnels remain available from the palette.' : p.layout === 'admin' ? 'Makes room for shells, files and tunnels. The palette still offers command history.' : 'Shows the full toolbar and button bar.'}</span>
+    <span className="g">{p.layout === 'network' ? 'Keeps the button bar and device history close. SSH tunneling is available from the palette.' : p.layout === 'admin' ? 'Makes room for shells, files and tunnels. The palette still offers command history.' : 'Shows the full toolbar and button bar.'}</span>
     <Head note="Hiding a tool leaves its services and refresh schedules unchanged. Administrator policy still applies.">Optional tools</Head>
     <Switch on={!p.hideAutomation} onChange={(on) => edit({ hideAutomation: !on })}>Show automation</Switch>
     <Switch on={!p.hideServers} onChange={(on) => edit({ hideServers: !on, pane: !on && p.pane === 'servers' ? null : p.pane })}>Show built-in servers</Switch>

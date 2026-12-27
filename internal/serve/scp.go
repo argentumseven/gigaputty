@@ -24,8 +24,8 @@ import (
 )
 
 // hostKey loads or creates a key of the server.
-func hostKey(file string, make func() (any, error)) (ssh.Signer, error) {
-	data, err := os.ReadFile(file)
+func (s *Server) hostKey(file string, make func() (any, error)) (ssh.Signer, error) {
+	data, err := s.Profile.Read(file)
 	if errors.Is(err, os.ErrNotExist) {
 		k, err := make()
 		if err != nil {
@@ -36,7 +36,7 @@ func hostKey(file string, make func() (any, error)) (ssh.Signer, error) {
 			return nil, err
 		}
 		data = pem.EncodeToMemory(block)
-		if err := os.WriteFile(file, data, 0o600); err != nil {
+		if err := s.Profile.Write(file, data); err != nil {
 			return nil, err
 		}
 	} else if err != nil {
@@ -63,14 +63,14 @@ func (s *Server) scp(addr string) error {
 	cfg.KeyExchanges = append(good.KeyExchanges, old.KeyExchanges...)
 	cfg.Ciphers = append(good.Ciphers, old.Ciphers...)
 	cfg.MACs = append(good.MACs, old.MACs...)
-	ed, err := hostKey(filepath.Join(s.KeyDir, "server_ed25519"), func() (any, error) {
+	ed, err := s.hostKey(filepath.Join(s.KeyDir, "server_ed25519"), func() (any, error) {
 		_, k, err := ed25519.GenerateKey(rand.Reader)
 		return k, err
 	})
 	if err != nil {
 		return err
 	}
-	rs, err := hostKey(filepath.Join(s.KeyDir, "server_rsa"), func() (any, error) { return rsa.GenerateKey(rand.Reader, 2048) })
+	rs, err := s.hostKey(filepath.Join(s.KeyDir, "server_rsa"), func() (any, error) { return rsa.GenerateKey(rand.Reader, 2048) })
 	if err != nil {
 		return err
 	}

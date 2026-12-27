@@ -1,4 +1,4 @@
-// Package store keeps the configuration in human readable JSON files.
+// Package store manages profile data, optionally sealed before it reaches disk.
 package store
 
 import (
@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/argentumseven/gigaputty/internal/disk"
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
 const (
@@ -33,7 +33,10 @@ const (
 )
 
 // Store is the configuration directory.
-type Store struct{ Dir string }
+type Store struct {
+	Dir     string
+	Profile *vault.Profile
+}
 
 // DefaultDir keeps a profile with the application. Never silently switch to
 // a different profile (including a different trust store) on a read-only disk.
@@ -60,11 +63,16 @@ func beside(exe, platform string) string {
 }
 
 // Open prepares the directory.
-func Open(dir string) (*Store, error) {
+func Open(dir string) (*Store, error) { return OpenProfile(dir, nil) }
+
+func OpenProfile(dir string, p *vault.Profile) (*Store, error) {
+	if err := p.CheckDir(dir); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return &Store{Dir: dir}, nil
+	return &Store{Dir: dir, Profile: p}, nil
 }
 
 // Only paths managed inside the profile move with it. Preserve absolute
@@ -96,7 +104,7 @@ func NewID() string {
 }
 
 func read[T any](s *Store, name string, v *T) error {
-	data, err := disk.Read(filepath.Join(s.Dir, name))
+	data, err := s.Profile.Read(filepath.Join(s.Dir, name))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -110,7 +118,7 @@ func read[T any](s *Store, name string, v *T) error {
 }
 
 func update[T any](s *Store, name string, v *T, fn func() error) error {
-	return disk.Update(filepath.Join(s.Dir, name), func(old []byte) ([]byte, error) {
+	return s.Profile.Update(filepath.Join(s.Dir, name), func(old []byte) ([]byte, error) {
 		if old != nil {
 			// A damaged file is kept for inspection, never overwritten silently.
 			if err := json.Unmarshal(bytes.TrimPrefix(old, []byte("\xef\xbb\xbf")), v); err != nil {

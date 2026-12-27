@@ -186,8 +186,8 @@ func TestTFTPWithoutAnswer(t *testing.T) {
 func TestDeviceCommands(t *testing.T) {
 	o := serve.Options{Kind: serve.FTP, Port: 2121, User: "u", Password: "p", Write: true}
 	for set, want := range map[string]string{
-		"cisco-ios": "copy ftp://u:p@10.0.0.5:2121/ios.bin flash:ios.bin; copy running-config ftp://u:p@10.0.0.5:2121/core-sw-01.cfg",
-		"juniper":   "file copy ftp://u:p@10.0.0.5:2121/ios.bin /var/tmp/ios.bin; show configuration | save ftp://u:p@10.0.0.5:2121/core-sw-01.cfg",
+		"cisco-ios": "copy ftp://u@10.0.0.5:2121/ios.bin flash:ios.bin; copy running-config ftp://u@10.0.0.5:2121/core-sw-01.cfg",
+		"juniper":   "file copy ftp://u@10.0.0.5:2121/ios.bin /var/tmp/ios.bin; show configuration | save ftp://u@10.0.0.5:2121/core-sw-01.cfg",
 	} {
 		var got []string
 		for _, c := range deviceCommands(o, set, "core sw/01", "10.0.0.5", "ios.bin") {
@@ -195,6 +195,19 @@ func TestDeviceCommands(t *testing.T) {
 		}
 		if g := strings.Join(got, "; "); g != want {
 			t.Errorf("%s: %s", set, g)
+		}
+	}
+}
+
+func TestTransferCommandsOmitPasswords(t *testing.T) {
+	for _, kind := range []string{serve.FTP, serve.HTTP, serve.HTTPS, serve.SCP} {
+		o := serve.Options{Kind: kind, User: "files", Password: "private-secret-7834", Write: true}
+		for _, set := range []string{"cisco-ios", "juniper", "linux", "windows"} {
+			for _, c := range deviceCommands(o, set, "sw", "10.0.0.5", "image.bin") {
+				if strings.Contains(c.Text, o.Password) {
+					t.Errorf("%s %s command exposed the server password", set, kind)
+				}
+			}
 		}
 	}
 }

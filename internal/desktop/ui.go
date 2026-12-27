@@ -31,21 +31,24 @@ import (
 
 	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
 type UI struct {
-	a            *app.App
-	state        app.State
-	rules        app.RuleSets
-	wake         func()
-	mu           sync.Mutex
-	queue        []func()
-	done         chan struct{}
-	theme        *material.Theme
-	dots         dotTexture
-	reduceMotion bool
-	dim          uint8
-	fade         time.Time
+	waitingProfile, restartProfile bool
+	profileKey                     *vault.Profile
+	a                              *app.App
+	state                          app.State
+	rules                          app.RuleSets
+	wake                           func()
+	mu                             sync.Mutex
+	queue                          []func()
+	done                           chan struct{}
+	theme                          *material.Theme
+	dots                           dotTexture
+	reduceMotion                   bool
+	dim                            uint8
+	fade                           time.Time
 	palette
 	look, fontName string
 	uiFont         font.Typeface
@@ -275,6 +278,9 @@ func (u *UI) drain() {
 
 func (u *UI) Stop() {
 	close(u.done)
+	if u.a == nil {
+		return
+	}
 	u.save()
 	u.saveSettings()
 	if d := u.barDraft; d != nil {
@@ -286,7 +292,12 @@ func (u *UI) Stop() {
 }
 
 func (u *UI) Quitting() bool { return u.quitting }
-func (u *UI) CanClose() bool { return u.quitting || len(u.ends()) == 0 }
+func (u *UI) CanClose() bool {
+	if d := u.top(); d != nil && d.busy && u.waitingProfile {
+		return false
+	}
+	return u.quitting || u.a == nil || len(u.ends()) == 0
+}
 
 // ends says what would be lost or cut off if the program closed now.
 func (u *UI) ends() []string {
@@ -315,6 +326,9 @@ func (u *UI) ends() []string {
 }
 
 func (u *UI) AskQuit() {
+	if u.a == nil {
+		return
+	}
 	list := u.ends()
 	if u.quitting || len(list) == 0 {
 		u.quitting = true
@@ -458,7 +472,7 @@ func (u *UI) pointed(e pointer.Event) bool {
 }
 
 func (u *UI) activeNow() {
-	if time.Since(u.lastActive) > time.Second {
+	if u.a != nil && time.Since(u.lastActive) > time.Second {
 		u.a.Active()
 		u.lastActive = time.Now()
 	}
@@ -853,6 +867,16 @@ func (u *UI) closeTab(t *tab) {
 func (u *UI) drawAll(gtx layout.Context) {
 	c := canvas{UI: u, gtx: gtx}
 	c.seen = image.Rect(0, 0, c.width(), c.height())
+	if u.a == nil {
+		c.box(0, 0, c.width(), c.height(), 0, c.base)
+		if u.top() != nil {
+			c.shortcuts()
+			c.overlays()
+			c.messages()
+			c.tooltip()
+		}
+		return
+	}
 	under := c
 	if u.pop == nil && u.top() == nil {
 		u.held = nil

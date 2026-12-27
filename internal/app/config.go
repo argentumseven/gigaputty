@@ -797,7 +797,12 @@ func (a *App) ImportRuleSets(paths []string, collection string) ([]string, error
 	return ids, errors.Join(errs...)
 }
 
-func (a *App) ExportRuleSet(id, path, format string) error { return a.rules.Export(id, path, format) }
+func (a *App) ExportRuleSet(id, path, format string) error {
+	if err := a.store.Profile.CheckOutput(path); err != nil {
+		return err
+	}
+	return a.rules.Export(id, path, format)
+}
 
 // Import and export of sessions.
 
@@ -973,6 +978,9 @@ func (a *App) ExportSessions(path string, ids []string) error {
 }
 
 func (a *App) ExportCSV(path string, ids []string, notes bool) error {
+	if err := a.store.Profile.CheckOutput(path); err != nil {
+		return err
+	}
 	tree, err := a.store.Sessions()
 	if err != nil {
 		return err

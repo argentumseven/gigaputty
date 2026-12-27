@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-
-	"github.com/argentumseven/gigaputty/internal/disk"
 )
 
 // A marker contains only the location of one locally owned, random plan.
@@ -39,7 +37,7 @@ func (a *App) trackPlan(dir string) func(string, bool) error {
 		if err := planDirectory(full); err != nil {
 			return err
 		}
-		return disk.Write(marker, []byte(fmt.Sprintf("pid=%d\n%s", os.Getpid(), full)))
+		return a.store.Profile.Write(marker, []byte(fmt.Sprintf("pid=%d\n%s", os.Getpid(), full)))
 	}
 }
 
@@ -89,7 +87,7 @@ func (a *App) recoverPlans() {
 			continue
 		}
 		marker := filepath.Join(dir, name)
-		data, e := os.ReadFile(marker)
+		data, e := a.store.Profile.Read(marker)
 		if e == nil {
 			file := string(data)
 			if strings.HasPrefix(file, "pid=") {

@@ -291,6 +291,27 @@ func (c canvas) topbar() {
 		}
 		right -= 169
 	}
+	if c.profileKey != nil {
+		const label = "Profile encrypted"
+		tw, _ := c.measure(label, 12, false, 0)
+		wide := right-107 >= tw+330
+		width := firstInt(wide, tw+41, 31)
+		right -= width
+		bg := blend(c.base, c.up, .09)
+		border := blend(c.border, c.up, .25)
+		if c.hit("profile-security", right, 8, width, 31, "Your master passphrase protects this profile on disk.\nUnlocked until you quit. Open Profile security.", func() { c.settings("Profile security") }) {
+			bg = blend(c.base, c.up, .17)
+			border = c.up
+		}
+		c.outline(right, 8, width, 31, min(c.radius, 9), bg, border)
+		col := legibleOn(c.up, bg, c.fg)
+		c.icon("shield", right+6, 14, 19, col)
+		c.icon("check", right+11, 19, 9, col)
+		if wide {
+			c.small(right+30, 8, tw+4, 31, c.fg, label)
+		}
+		right -= 8
+	}
 	c.workspaces(107, right)
 }
 
@@ -346,7 +367,7 @@ func (c canvas) workspaces(x, right int) {
 		})
 	}
 	for i := from; i < to; i++ {
-		s, w := c.spaces[i], min(widths[i], max(40, right-x-plus))
+		s, w := c.spaces[i], min(widths[i], max(40, room))
 		on := i == c.space
 		closes := s.root != nil || len(c.spaces) > 1
 		id := "space" + digits(i)
@@ -474,6 +495,9 @@ func (c canvas) footer() {
 		piece("job"+j.ID, "", name, j.File, c.sub, nil)
 		x -= 6
 		piece("stop"+j.ID, "", "Stop", "", c.fg, func() { c.a.StopJob(j.ID) })
+	}
+	if c.profileKey == nil {
+		piece("unencrypted", "unlock", "Profile unencrypted", "Buttons, notes, scripts and logs can be read from disk. Open profile security.", c.warn, func() { c.settings("Profile security") })
 	}
 	// Hints fill what is left, the most useful at the right edge.
 	edge := w - 6

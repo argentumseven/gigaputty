@@ -515,25 +515,47 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 	if t.info.Deleted {
 		word("Removed", "The saved session was deleted", legibleOn(blend(fg, c.palette.bad, .75), face.top, fg), true, nil)
 	}
-	if text, tip := t.security(); text != "" && w > 400 {
-		tw, _ := c.measure(text, 12, false, 0)
-		show := w > 520 && x+tw+64 < edge
-		width := 20 + firstInt(show, tw+4, 0)
-		if x+width+40 < edge {
-			at := edge - width
-			col := sub
-			if !t.info.Info.Encrypted || len(t.info.Info.Weak) > 0 {
-				col = legibleOn(blend(fg, c.warn, .8), face.top, fg)
-			}
-			if c.hit(id+"secure", at-4, 5, width+6, 22, text+"\n"+tip+"\nClick to copy", func() { c.copy(tip) }) {
-				col = fg
-			}
-			c.icon(firstIf(t.info.Info.Encrypted, "lock", "unlock"), at, 10, 12, col)
-			if show {
-				c.small(at+18, 0, tw+4, headHigh, col, text)
-			}
-			edge = at - 10
+	if t.hasSecurity() && edge-x >= 40 {
+		i := t.info.Info
+		title := securityTitle(i)
+		label := title
+		tip := title
+		if i.KeyExchange != "" {
+			tip += "\nKey exchange: " + i.KeyExchange
 		}
+		if i.CipherOut != "" {
+			tip += "\nOutgoing cipher: " + i.CipherOut
+		}
+		tip += "\nOpen connection security"
+		detail := i.CipherOut
+		if i.PostQuantum {
+			detail = hybridName(i.KeyExchange)
+		}
+		if detail != "" && len(i.Weak) == 0 {
+			long := title + " · " + detail
+			if tw, _ := c.measure(long, 12, false, 0); tw+210 <= edge-x {
+				label = long
+			}
+		}
+		tw, _ := c.measure(label, 12, false, 0)
+		show := tw+120 <= edge-x
+		width := firstInt(show, tw+49, 28)
+		at := edge - width
+		col := sub
+		warning := !i.Encrypted || len(i.Weak) > 0
+		if c.hit(id+"secure", at, 4, width, 24, tip, func() { c.securityDetails(t) }) {
+			c.box(at, 4, width, 24, min(c.radius, 6), blend(face.top, fg, .12))
+			col = fg
+		}
+		if warning {
+			col = legibleOn(blend(fg, c.warn, .8), face.top, fg)
+		}
+		c.icon(firstIf(i.Encrypted, "lock", "unlock"), at+7, 9, 14, col)
+		if show {
+			c.small(at+26, 0, tw+4, headHigh, col, label)
+			c.icon("chevr", edge-16, 11, 10, col)
+		}
+		edge = at - 6
 	}
 	address := t.address()
 	aw, _ := c.measure(address, 12, false, 0)
@@ -564,40 +586,6 @@ func (t *tab) address() string {
 		to += " · " + i.Peer
 	}
 	return proto + " " + to
-}
-
-// security says how a connection is protected, in a word and in detail.
-func (t *tab) security() (word, more string) {
-	i := t.info.Info
-	if t.info.State != "open" || i.Protocol == "" {
-		return "", ""
-	}
-	switch {
-	case !i.Encrypted:
-		if i.Protocol == "local" || i.Protocol == "serial" {
-			return "", ""
-		}
-		word = "not encrypted"
-	case len(i.Weak) > 0:
-		word = i.CipherOut + ", weak"
-	case i.PostQuantum:
-		word = "post-quantum"
-	default:
-		word = i.CipherOut
-	}
-	var lines []string
-	add := func(name, v string) {
-		if v != "" {
-			lines = append(lines, name+v)
-		}
-	}
-	add("", i.ServerVersion)
-	add("Key exchange ", i.KeyExchange)
-	add("Host key ", strings.TrimSpace(i.HostKeyAlgo+" "+i.HostKeySHA256))
-	add("Cipher ", i.CipherOut)
-	add("MAC ", i.MACOut)
-	add("Weak: ", strings.Join(i.Weak, ", "))
-	return word, strings.Join(lines, "\n")
 }
 
 // tabStrip draws the tabs of a tile and returns where it ends.

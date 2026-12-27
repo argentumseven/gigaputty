@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -779,12 +778,17 @@ func (a *App) note(e Activity) {
 	if i, err := os.Stat(a.logFile()); err == nil && i.Size() > maxLog {
 		os.Rename(a.logFile(), a.logFile()+".1")
 	}
-	f, err := os.OpenFile(a.logFile(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return
+	if a.store.Profile == nil {
+		var f *os.File
+		f, err = os.OpenFile(a.logFile(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if err == nil {
+			_, err = f.Write(append(b, '\n'))
+			err = errors.Join(err, f.Close())
+		}
+	} else {
+		err = a.store.Profile.Update(a.logFile(), func(old []byte) ([]byte, error) { return append(append(old, b...), '\n'), nil })
 	}
-	_, err = f.Write(append(b, '\n'))
-	if err = errors.Join(err, f.Close()); err != nil {
+	if err != nil {
 		a.shell.Emit("notice", map[string]any{"text": "Activity could not be saved: " + err.Error()})
 		return
 	}
@@ -797,15 +801,10 @@ func (a *App) ActivityLog(n int) ([]Activity, error) {
 	defer a.links.logMu.Unlock()
 	out := []Activity{}
 	for _, name := range []string{a.logFile(), a.logFile() + ".1"} {
-		f, err := os.Open(name)
+		b, err := a.store.Profile.Read(name)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		} else if err != nil {
-			return nil, err
-		}
-		b, err := io.ReadAll(f)
-		f.Close()
-		if err != nil {
 			return nil, err
 		}
 		lines := bytes.Split(bytes.TrimSpace(b), []byte("\n"))

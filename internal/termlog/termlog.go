@@ -14,6 +14,7 @@ import (
 
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/textstream"
+	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
 // Formats.
@@ -61,6 +62,7 @@ func Expand(tmpl string, s *model.Session, now time.Time) string {
 
 // Options control a log.
 type Options struct {
+	Profile    *vault.Profile
 	Path       string
 	Format     string
 	Timestamps bool
@@ -102,6 +104,7 @@ type Log struct {
 	size   int64 // of the file
 	seen   int64 // its size when the disk was last looked at
 	f      *os.File
+	sealed *vault.LogWriter
 	w      *bufio.Writer
 	stream *textstream.Stream
 	start  time.Time
@@ -133,6 +136,7 @@ func Open(o Options) (*Log, error) {
 	if l.size >= largest {
 		if err := l.next(); err != nil {
 			l.f.Close()
+			l.sealed.Close()
 			return nil, err
 		}
 	}
@@ -157,17 +161,37 @@ func Open(o Options) (*Log, error) {
 
 // open begins with a file. A recording never goes on with an old one.
 func (l *Log) open(path string, add bool) error {
+	if err := l.o.Profile.CheckOutput(path); err != nil {
+		return err
+	}
 	mode := os.O_CREATE | os.O_WRONLY | os.O_APPEND
 	if !add || l.Format == Cast {
 		mode = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	}
+	if l.o.Profile != nil {
+		mode = mode&^os.O_WRONLY | os.O_RDWR
 	}
 	f, err := os.OpenFile(path, mode, 0o600)
 	if err != nil {
 		return err
 	}
-	l.f, l.path, l.size = f, path, 0
-	if i, err := f.Stat(); err == nil {
-		l.size = i.Size()
+	i, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return err
+	}
+	var sealed *vault.LogWriter
+	if l.o.Profile != nil {
+		sealed, err = l.o.Profile.Log(f, i.Size())
+		if err != nil {
+			f.Close()
+			return err
+		}
+	}
+	l.sealed.Close()
+	l.f, l.path, l.size, l.sealed = f, path, i.Size(), sealed
+	if sealed != nil {
+		l.size = sealed.Size()
 	}
 	l.seen = l.size
 	l.w = bufio.NewWriterSize(counted{l}, 32<<10)
@@ -189,6 +213,11 @@ func (c counted) Write(b []byte) (int, error) {
 			return 0, err
 		}
 		l.seen = l.size
+	}
+	if l.sealed != nil {
+		n, err := l.sealed.Write(b)
+		l.size = l.sealed.Size()
+		return n, err
 	}
 	n, err := l.f.Write(b)
 	l.size += int64(n)
@@ -325,6 +354,7 @@ func (l *Log) Close() error {
 	close(l.stop)
 	l.fail(l.w.Flush())
 	l.fail(l.f.Close())
+	l.sealed.Close()
 	l.f = nil
 	return l.err
 }

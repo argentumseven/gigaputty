@@ -19,6 +19,7 @@ for those devices.
 | Automation | Terraform 1.12.2 using local built-in resources, Ansible Core 2.18.20 with two local inventory aliases, simulated runners and HTTP responses | Real controllers, provider accounts, remote filesystem permissions and cleanup after network loss |
 | File transfers and HTTPS | OpenSSH SCP round trip, a simulated single-channel switch, TFTP upload and download through the Files pane and loopback HTTPS with authentication, GET, PUT and certificate checks | Device-specific SCP paths, boot loader TFTP and certificate trust on actual switches |
 | Scripts | First runs of Python and JavaScript templates against a simulated switch, output without a trailing newline, stderr and confirmed deletion in the native interface | Timing of production login banners and prompts, locally installed Python interpreters on Windows and macOS |
+| Profile encryption | Native setup, opt-out, settings shortcut, wrong passphrase, interrupted conversion, file tampering, key rewrap, relocation, button and note persistence, protected sync undo, scripts, log append, playback and export | Independent security review, native Windows and macOS operation, power loss during conversion and cleanup of external copies |
 | Files and storage | Temporary profiles, test credential stores, locked vault, rollback, stale writes, damaged files, sync preview, conflict and undo | OS store failures on user machines, shared drive semantics, full disk and real power loss between files |
 | Scale | Synthetic 4,000-row refresh with 200 tab objects and 3,000-row inventory edits. Native layout tests cover all eight themes, small windows and fractional scaling. The older xterm tests exercise the development fixture | Interactive latency on target machines, sustained input from real equipment and hundreds of live network peers |
 
@@ -45,6 +46,20 @@ Repeat on a remote connection with delayed echo. Switch **Light** and
 **Dark**, then change themes and verify the native title bar on Windows.
 Move and resize **New session**, open **Protocol**, and press **Esc**.
 Check that the draft and position are unchanged.
+
+## Profile security checks
+
+Use a disposable folder and synthetic secrets. On first launch, try both
+choices. Verify that **Profile unencrypted** opens the setup controls in
+Settings. Save a test button, enable protection and search the profile for
+the synthetic value. Reopen after moving the entire folder, reject a wrong
+passphrase, then unlock and inspect the original button. Confirm that the
+password vault locks independently. Never use a production profile as a
+downgrade or recovery fixture.
+
+```sh
+go test -tags novulkan -count=1 -run '^TestProfile' ./internal/vault ./internal/app ./internal/desktop
+```
 
 ## Repeat the checks
 

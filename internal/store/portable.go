@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/argentumseven/gigaputty/internal/disk"
 	"github.com/argentumseven/gigaputty/internal/keywords"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/vault"
@@ -48,6 +47,7 @@ type change struct {
 	before, after []byte
 }
 type Exchange struct {
+	profile *vault.Profile
 	Preview
 	check   *change
 	changes []change
@@ -71,14 +71,14 @@ func (x *Exchange) Apply(undo bool) error {
 		if undo {
 			before, after = after, before
 		}
-		if err := disk.ReplaceIf(c.path, before, after); err != nil {
+		if err := x.profile.ReplaceIf(c.path, before, after); err != nil {
 			for j := i - 1; j >= 0; j-- {
 				r := x.changes[j]
 				b, a := r.before, r.after
 				if undo {
 					b, a = a, b
 				}
-				if rollback := disk.ReplaceIf(r.path, a, b); rollback != nil {
+				if rollback := x.profile.ReplaceIf(r.path, a, b); rollback != nil {
 					err = errors.Join(err, fmt.Errorf("could not restore %s: %w", filepath.Base(r.path), rollback))
 				}
 			}
@@ -290,6 +290,7 @@ func (s *Store) PrepareExchange(lib *keywords.Library, path, pass string, export
 		return x, nil
 	}
 	x.check = &change{path: path, before: raw}
+	x.profile = s.Profile
 	if err := s.mergePortable(x, lib, p, commands); err != nil {
 		return nil, err
 	}
@@ -298,7 +299,7 @@ func (s *Store) PrepareExchange(lib *keywords.Library, path, pass string, export
 
 // stage preserves the original bytes, including missing files, for rollback.
 func stage[T any](x *Exchange, path string, v T, edit func(*T) error) error {
-	old, err := disk.Read(path)
+	old, err := x.profile.Read(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -426,7 +427,7 @@ func (s *Store) mergePortable(x *Exchange, lib *keywords.Library, p portable, co
 		if _, err := keywords.Parse(r.ID, data); err != nil {
 			return err
 		}
-		old, err := disk.Read(path)
+		old, err := x.profile.Read(path)
 		if err == nil {
 			if !bytes.Equal(data, old) {
 				conflict("highlighting", r.Name)

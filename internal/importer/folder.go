@@ -343,7 +343,7 @@ func (a *archive) session(folder, name string, list []entry) {
 			if f, ok := folderForward(kind, line); ok {
 				s.SSH.Forwards = append(s.SSH.Forwards, f)
 			} else {
-				a.note(name, "cannot read port forwarding %s", line)
+				a.note(name, "cannot read SSH tunnel %s", line)
 			}
 		}
 	}

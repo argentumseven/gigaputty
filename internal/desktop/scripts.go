@@ -245,6 +245,18 @@ func (s *scriptsWindow) why() string {
 }
 
 func (s *scriptsWindow) draw(f *form, d *dialog) {
+	f.profileWarning("Scripts are")
+	target := s.name
+	if s.path != "" && s.name == s.was {
+		target = s.path
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(s.list.Dir, target)
+	}
+	rel, err := filepath.Rel(filepath.Join(s.u.state.Dir, "scripts"), target)
+	if s.u.profileKey != nil && (err != nil || !filepath.IsLocal(rel)) {
+		f.warns("Scripts saved outside the profile’s scripts folder are plain text.")
+	}
 	u := s.u
 	d.left = nil
 	for _, x := range s.list.Files {

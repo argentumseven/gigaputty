@@ -139,6 +139,11 @@ limits.
   Through a jump host, proxy or tunnel the peer may be an intermediate address.
   Editing a saved destination leaves a live tab on its original connection.
   A pending change needs a manual reconnect. Check its details first.
+- Click the lock in a session header or choose **Alt+X → Connection security**
+  to inspect the negotiated key exchange, traffic cipher, integrity protection
+  and server fingerprint. **Post-quantum key exchange** describes how SSH
+  established the session keys. The host key and traffic cipher are listed
+  separately. Choose **Copy details** or **Copy fingerprint** to copy anything.
 - In a session's steps, choose a paging command for Cisco IOS, Junos or Huawei
   VRP. Review the expected prompt before saving. On an SSH server with tmux
   installed, enable the reattach option to run `tmux new -A -s main` instead
@@ -167,6 +172,38 @@ there, or to its middle to stack them as tabs. The layouts in the toolbar
 arrange all tiles at once. The palette also has the editor for themes and
 colors, the comparison of outputs and the replay of recorded sessions.
 
+## SSH tunneling
+
+An SSH tunnel carries TCP connections while an SSH session stays open. Your
+browser or other client keeps running on your computer. The SSH server must
+allow tunneling. Many switches only offer a command shell.
+
+Suppose a jump host can reach a device web interface that your computer
+cannot reach directly.
+
+1. Connect to the jump host over SSH. In its tab, choose **Alt+X → SSH tunneling**.
+2. Choose **Local tunnel**. Enter `10.0.0.5` as the destination, `443` as the
+   service port and `8443` as the local port. Keep **Only this computer**
+   selected and choose **Start tunnel**.
+3. Connect your client to `127.0.0.1:8443`. For HTTPS, use a client or local
+   hostname mapping that preserves the device's certificate name. Keep
+   certificate verification enabled. SSH protects the hop to the jump host.
+   HTTPS protects the connection through to the web service.
+4. Choose **Stop** or disconnect. Saving a tunnel with a session starts it
+   again on future connections.
+
+| Type | Who listens | Who connects to the destination |
+| --- | --- | --- |
+| Local tunnel | Your computer | SSH server |
+| Remote tunnel | SSH server | Your computer |
+| SOCKS proxy | Your computer | SSH server, for each destination requested by a client configured to use the proxy |
+
+The default listener uses loopback (`127.0.0.1`). Other processes on that
+machine can use the port. Opening it to everyone can give other machines
+access through your session. A remote listener also depends on the SSH
+server's binding policy. For SOCKS, configure the intended client explicitly
+and enable proxy DNS there if needed.
+
 ## Files on a device
 
 Open **Files** (Ctrl+F1). **This computer** shows your local folders at the
@@ -190,6 +227,11 @@ Selecting a method sends nothing to the device. The terminal stays open.
 
 Plain FTP exposes credentials and data. TFTP has no encryption or authentication.
 Use them only on a trusted network.
+
+**Server passwords.** Generated transfer commands leave passwords out of
+URLs so terminal history and macros do not capture them. Copy the password
+separately from the running server and supply it at the client's password
+prompt. A client that cannot prompt may need separate credential setup.
 
 ## HTTPS file server
 
@@ -298,11 +340,81 @@ into an empty `gigaputty-data` folder, or point `-dir` at it. Check
 (or the configured XDG directory), and `~/Library/Application Support/GigaPuTTY`
 on macOS. Protect the whole profile like a backup.
 
-Passwords are only saved when you say so, in `vault.json`. It is encrypted with
-a passphrase, with a key in the credential store of the system, or with both.
+### Protecting your profile
+
+**Development builds after v0.1.1** offer a master passphrase the first
+time you open a new or existing profile. Back up an existing profile securely
+before conversion. Choose **Encrypt profile** with a long, unique passphrase
+of at least 12 characters. Enter it once each time GigaPuTTY starts. This
+works offline, including on a portable drive. Close the app to lock it.
+
+The **Profile encrypted** shield in the top bar means the master passphrase
+protects your profile on disk. On smaller windows only the shield appears.
+Click it to open **Profile security**. The lock in each session header
+describes that connection's network protection.
+
+If you choose **Continue without encryption**, read the warnings and confirm.
+GigaPuTTY remembers that choice. To enable protection later, click **Profile
+unencrypted** in the bottom bar or open **Settings → Profile security → Set
+master passphrase**. Save any edits first. The workspace closes and setup
+reopens. The same settings page lets you change a master passphrase.
+
+**What someone with a copy of an unprotected profile can read**
+
+- Button labels, commands and macros, snippets, triggers, scripts, login steps
+  and automation settings can contain passwords or tokens.
+- Sessions, usernames, notes, recent addresses, inventory, host records and
+  highlighting rules can reveal network and customer information.
+- Logs, recordings, configuration captures and activity logs can reveal
+  commands, output and credentials. Local SCP server keys can be copied.
+- A shared folder, a backup, an old disk image or a lost USB drive can expose
+  the same data. The separate password vault protects only entries saved in it.
+
+**What encryption covers.** GigaPuTTY converts its existing profile records,
+including the items above, then protects new writes. This includes files
+under `logs/` and `configurations/` and `.py` and `.js` files under `scripts/`.
+Keep unrelated files outside those folders. New session logs, recordings
+and configuration captures are encrypted even when saved elsewhere. Earlier
+external files are left alone. Choose a new name for any readable log you
+previously appended to. Use the player, Compare and the script editor while
+unlocked. **Settings → Profile security → Export readable copy** makes a new
+unencrypted log, recording, configuration or script outside the profile.
+
+The app uses Go's hybrid HPKE implementation with ML-KEM-1024 and P-384,
+HKDF-SHA384 and AES-256-GCM. Session logs use a wrapped random key and
+authenticated XChaCha20-Poly1305 records. Argon2id (256 MiB, three passes,
+four lanes) derives the key that protects the profile private key with
+XChaCha20-Poly1305. The post-quantum component cannot compensate for a weak
+passphrase. Authentication detects altered records. It cannot detect a full
+rollback to a previous copy or removal of complete trailing log records.
+
+**Backups and recovery.** Keep the passphrase separately and back up the
+whole closed profile, including `profile.key`. Neither can be recovered from
+the other. If conversion stops, keep the folder intact, fix the reported
+problem and unlock with the same passphrase to resume. Move the whole folder
+together. Keep the names and locations of individual encrypted files. Older
+builds cannot open the converted profile. Changing the passphrase rewraps the
+same key. Someone with an earlier key file and its old passphrase can still
+read data encrypted under that key.
+
+**Limits.** File names, sizes and timestamps remain visible. Encryption cannot
+erase old copies, filesystem snapshots or backups, protect the unlocked
+process, or cover clipboard history, swap, crash dumps, shell history, CSV
+and other deliberate exports, downloads, file shares, external scripts, Python
+environments or files written by other tools. Protect private SSH key files
+with their own passphrases. Use full-disk encryption as well. Prefer credential
+references or prompts to embedding passwords in commands. A terminal or
+remote device may record what you send.
+
+**Password vault.** GigaPuTTY saves credentials in `vault.json` only when
+requested. The vault has its own passphrase, an operating system credential
+store key, or both. Profile encryption adds a second layer. Locking the
+password vault leaves your workspace and button commands accessible until
+you exit. A system-bound vault still needs the original system key.
 
 **Settings → Storage** shows what is kept, how large it is, and empties it.
-To remove every trace, close the program and delete the profile.
+To remove the local profile, close the program and delete its folder.
+Backups and earlier copies can remain.
 
 | What | Limit |
 | --- | --- |
@@ -316,10 +428,7 @@ To remove every trace, close the program and delete the profile.
 | Commands of devices | in memory until close, or encrypted on disk until purged when enabled |
 | Command history of a device | not kept: it is asked from the device, and gone when the pane closes |
 
-**Trust and recovery.** The vault protects passwords. Ordinary session JSON,
-inventory caches, login steps, snippets, buttons, SSH configuration and notes
-can be read by anyone who can read the profile. Use credential references and keep
-literal passwords out of those fields. Activity logs contain action type, time,
+**Trust and recovery.** Activity logs contain action type, time,
 general source, failure status and limited result metadata such as counts.
 Old activity files and legacy state can still contain sensitive data.
 Review and clear them before sharing a profile. Saved workspaces use saved
@@ -327,7 +436,7 @@ IDs or a limited address and serial description for eligible unsaved tabs.
 Saved session IDs resolve the saved configuration on restore.
 
 If settings conflict, review the reloaded values before editing again. Damaged
-JSON is kept on read or update failure. Close other windows, back up the
+Profile data is kept on read or update failure. Close other windows, back up the
 directory, then repair the named file or move it aside and restore a known
 good copy. A passphrase cannot recover a missing system key from a bound
 vault. Do not delete the vault to resolve a lock. Unlock it to remove or
@@ -378,7 +487,7 @@ Use a private working directory and appropriate Windows ACLs.
    ```
 
 2. Inspect the preview and warnings. Recheck host fingerprints, paths,
-   forwarded ports, jump hosts, production flags and login steps. Supply
+   SSH tunnels, jump hosts, production flags and login steps. Supply
    credentials separately. CSV is plain text. Export omits notes by default.
    Open untrusted CSV as text to avoid spreadsheet formula evaluation.
 3. For an offline exchange, use **Settings → Encrypted sync → Export**.
@@ -526,6 +635,11 @@ The Output pane shows printed text and the latest run status. Choose
 **Delete script…** in the footer or right-click a script in the list to
 permanently remove it from the scripts folder. Check buttons and triggers
 that use it before confirming.
+
+Use the built-in editor to save scripts in a protected library. Python source
+and local imports there travel through a pipe to the interpreter. No readable
+source file or Python bytecode cache is needed. Scripts saved to a custom
+folder outside the profile remain available to external editors in plain text.
 
 Scripts in JavaScript need nothing else. Scripts in Python use the Python of the
 computer, and libraries that you add from a folder of `.whl` files. The window

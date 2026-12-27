@@ -1,7 +1,8 @@
 import { Automation } from './automation/Automation';
 import { useEffect, useState } from 'react';
 import { api, type LogStart, type Question } from './api';
-import type { Ask } from './bridge';
+import { copy, type Ask } from './bridge';
+import { securityRows } from './security';
 import { ButtonEditor } from './Buttons';
 import { ImportDialog } from './Import';
 import { QuickConnect } from './Launcher';
@@ -27,6 +28,8 @@ function ConnectionDetails({ tab }: { tab: string }) {
   const t = useApp((s) => s.tabs[tab]);
   const sharing = useApp((s) => s.broadcast.includes(tab));
   const close = () => set({ dialog: null });
+  const security = t?.state === 'open' ? securityRows(t.info) : [];
+  const fingerprint = security.length ? t?.info.hostKeySha256 : undefined;
   const rows = t ? [
     ['Session', t.session.name],
     ['Status', t.state + ' · connection ' + t.generation],
@@ -34,6 +37,7 @@ function ConnectionDetails({ tab }: { tab: string }) {
     ['Destination', t.endpoint],
     ['Connected peer', t.info.peer],
     ['Remote', t.info.remote !== t.info.peer && t.info.remote !== t.endpoint && t.info.remote],
+    ...security,
     ['Classification', t.session.production ? 'Production' : 'Not marked production'],
     ['Privacy', t.private ? 'Private' : t.temporary ? 'Connect without saving' : 'Standard'],
     ['Logging', t.logging || 'Off'],
@@ -41,8 +45,12 @@ function ConnectionDetails({ tab }: { tab: string }) {
     ['Broadcast', sharing ? 'Sharing keys' : 'Off'],
   ] : [];
   return (
-    <Modal title="Connection details" width={520} onClose={close} onSubmit={close}
-      foot={<Btn pri type="submit">Done</Btn>}>
+    <Modal title="Connection details" width={620} onClose={close} onSubmit={close}
+      foot={<>
+        {security.length > 0 && <Btn icon="copy" onClick={() => void copy(security.map(([k, v]) => k + ': ' + v).join('\n'))}>Copy security details</Btn>}
+        {fingerprint && <Btn icon="key" onClick={() => void copy(fingerprint)}>Copy fingerprint</Btn>}
+        <Btn pri type="submit">Done</Btn>
+      </>}>
       {t ? <>
         <dl style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '8px 16px', margin: 0 }}>
           {rows.map(([label, value]) => value && <div key={String(label)} style={{ display: 'contents' }}>

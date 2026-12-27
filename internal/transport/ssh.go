@@ -250,7 +250,7 @@ func openSSH(ctx context.Context, o *Options) (Conn, error) {
 	for _, f := range o.Session.SSH.Forwards {
 		if !f.Manual {
 			if err := client.Forwards.Start(f); err != nil {
-				o.Prompter.Status(fmt.Sprintf("Port forward %s: %v", describeForward(f), err))
+				o.Prompter.Status(fmt.Sprintf("SSH tunnel %s: %v", describeForward(f), err))
 			}
 		}
 	}

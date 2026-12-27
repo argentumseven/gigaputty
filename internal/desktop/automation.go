@@ -211,6 +211,7 @@ func (w *automationWindow) add(kind string) {
 }
 
 func (w *automationWindow) draw(f *form) {
+	f.profileWarning("Automation settings and requests are")
 	h := f.rest(320)
 	y := f.next(h)
 	nav := firstInt(f.w > 900, 250, 200)

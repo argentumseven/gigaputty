@@ -88,7 +88,7 @@ func BenchmarkFind(b *testing.B) {
 // With Enter the palette runs its first row, so nothing may be found by chance.
 func TestPaletteFindsWords(t *testing.T) {
 	kernels := found{name: "Kernels", note: "The one that runs, then those installed, latest first", sends: true}
-	tunnel := found{name: "Reach something behind this host…", note: "Terminal", words: otherWords["tunnels"]}
+	tunnel := found{name: "SSH tunneling…", note: "Terminal", words: otherWords["tunnels"]}
 	if n := kernels.rate("tunnel"); n != -1 {
 		t.Errorf("a button is found by scattered letters: %d", n)
 	}

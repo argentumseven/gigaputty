@@ -80,6 +80,7 @@ func (a *App) StartServer(o serve.Options) error {
 		return errors.New("this server is already running")
 	}
 	o.KeyDir = a.store.Dir
+	o.Profile = a.store.Profile
 	if o.Dir == filepath.Join(a.store.Dir, "shared") {
 		if err := os.MkdirAll(o.Dir, 0o700); err != nil {
 			return err
@@ -177,11 +178,10 @@ func deviceCommands(o serve.Options, set, name, host, file string) []DeviceComma
 		port = ":" + strconv.Itoa(o.Port)
 	}
 	auth := ""
-	if o.Kind == serve.HTTPS && o.User != "" {
-		// A command may be saved in terminal history. Prompt for the password.
+	if o.User != "" && o.Kind != serve.TFTP {
+		// Commands may end up in a shell, device history, logs or macros.
+		// Leave the password to the client's credential prompt.
 		auth = url.User(o.User).String() + "@"
-	} else if o.User != "" && o.Kind != serve.TFTP {
-		auth = o.User + ":" + o.Password + "@"
 	}
 	url := func(f string) string { return o.Kind + "://" + auth + host + port + "/" + f }
 	file = or(file, "image.bin")

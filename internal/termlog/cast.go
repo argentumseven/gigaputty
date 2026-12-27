@@ -42,6 +42,9 @@ type Player struct {
 	last          float64
 }
 
+// OpenData plays a decrypted recording without writing it back to disk.
+func OpenData(data []byte) (*Player, error) { return newPlayer(bytes.NewReader(data)) }
+
 // OpenCast opens an asciicast v2 recording.
 func OpenCast(path string) (*Player, error) {
 	f, err := os.Open(path)

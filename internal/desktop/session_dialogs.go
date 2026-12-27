@@ -43,9 +43,7 @@ func (u *UI) details(t *tab) {
 				return
 			}
 			fmt.Fprintf(&all, "%s: %s\n", name, value)
-			y := f.next(0)
-			f.text1(f.x, y, 150, 18, f.sub, name)
-			f.y = y + max(18, f.para(f.x+154, y, f.w-154, 13, f.fg, value, false))
+			f.detailRow(name, value)
 		}
 		state := map[string]string{"new": "Not connected yet", "connecting": "Connecting", "open": "Connected", "closed": "Disconnected"}[i.State]
 		if i.State == "open" && i.Since > 0 {
@@ -71,20 +69,10 @@ func (u *UI) details(t *tab) {
 		}
 		row("From", x.Local)
 		row("Software", x.ServerVersion)
-		if x.KeyExchange != "" || x.CipherOut != "" {
+		if x.Encrypted || x.KeyExchange != "" || x.CipherOut != "" || x.CipherIn != "" {
 			f.gap = 12
-			part("Encryption")
-			row("Key exchange", x.KeyExchange+firstIf(x.PostQuantum, " (post-quantum)", ""))
-			both := func(out, in string) string {
-				if in == "" || in == out {
-					return out
-				}
-				return out + ", back " + in
-			}
-			row("Cipher", both(x.CipherOut, x.CipherIn))
-			row("Integrity", both(x.MACOut, x.MACIn))
-			row("Host key", x.HostKeyAlgo)
-			row("Fingerprint", x.HostKeySHA256)
+			part(securityTitle(x))
+			securityRows(x, row)
 		}
 		if i.State == "open" && !x.Encrypted && x.Protocol != "" && i.Session.Protocol != "serial" && i.Session.Protocol != "local" {
 			f.gap = 12
@@ -125,6 +113,10 @@ func (u *UI) logTo(t *tab) {
 			f.pick("Content", &p.Format, logFormats)
 			if p.Format != "cast" {
 				f.toggled("Time before every line", p.Timestamps == "on", func(on bool) { p.Timestamps = firstIf(on, "on", "off") })
+			}
+			f.profileWarning("Logs and recordings are")
+			if u.profileKey != nil {
+				f.note("Log contents are encrypted. To use another viewer, export a readable copy in Settings → Logs.")
 			}
 			f.note("It holds what comes from now on, passwords that a device shows included." + firstIf(p.Format == "cast", " A file that exists is replaced.", "") + " What the log button uses without a question is in Settings, Logs.")
 		}
@@ -175,7 +167,11 @@ func (u *UI) capture(t *tab) {
 			f.area("Command that shows it, or several, one in each line", &p.Commands, 22+19*min(5, 1+strings.Count(p.Commands, "\n")))
 			f.path("File", &p.Path, "Save the configuration", pathSave)
 			f.seg("When the file exists", &p.Exists, options("both", "Keep both", "replace", "Replace it", "add", "Add to it"))
-			f.note("The command is typed into this session, as you would do it. Nothing else is connected, and no password is used. Configurations hold passwords and keys, and the file is not encrypted.")
+			f.note("This sends the commands through the open session. Configurations can include passwords and private keys.")
+			f.profileWarning("Configuration captures are")
+			if u.profileKey != nil {
+				f.note("GigaPuTTY encrypts this file. Open it in Compare with this profile unlocked.")
+			}
 		}
 		d.ready = func() string {
 			switch {

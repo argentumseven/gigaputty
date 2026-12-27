@@ -21,6 +21,7 @@ Assert-NativeBinary $ArmExe 0xaa64
 
 $testProfile = Join-Path ([IO.Path]::GetTempPath()) ('gp-native-' + [Guid]::NewGuid())
 New-Item -ItemType Directory $testProfile | Out-Null
+New-Item -ItemType File (Join-Path $testProfile '.profile-unprotected') | Out-Null
 $state = Join-Path $testProfile 'state.json'
 # The file icon alone does not tell us whether Gio found the resource
 # when registering the native window class. The live test runs on x64.

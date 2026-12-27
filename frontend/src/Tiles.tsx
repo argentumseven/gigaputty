@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { TabInfo } from './api';
-import { copy } from './bridge';
+import { securityTitle } from './security';
 import { askCriticality, commands, gets, keysOf, newMenu, share, usable } from './commands';
 import { colorOf } from './colors';
 import { Files, filesOnly } from './Files';
@@ -280,11 +280,13 @@ function Find({ tab }: { tab: string }) {
 
 function Security({ t }: { t: TabInfo }) {
   const i = t.info;
-  const text = !i.encrypted ? (i.protocol === 'local' || i.protocol === 'serial' ? '' : 'not encrypted') : i.weak?.length ? `${i.cipherOut}, weak` : i.postQuantum ? 'post-quantum' : (i.cipherOut ?? '');
+  const text = securityTitle(i);
   if (!text) return null;
-  const more = [i.serverVersion, i.kex && `Key exchange ${i.kex}`, i.hostKeyAlgo && `Host key ${i.hostKeyAlgo} ${i.hostKeySha256}`, i.cipherOut && `Cipher ${i.cipherOut}`, i.macOut && `MAC ${i.macOut}`, i.weak?.length && `Weak: ${i.weak.join(', ')}`].filter(Boolean).join('\n');
+  const tip = [text, i.kex, 'Open connection details'].filter(Boolean).join('\n');
   return (
-    <button type="button" className="secure" title={`${text}\n${more}`} onClick={() => void copy(more)} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12.5, flex: 'none' }}>
+    <button type="button" className="secure" title={tip} aria-label={text + ', open connection details'}
+      onClick={() => set({ dialog: { kind: 'connection', tab: t.id } })}
+      style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12.5, flex: 'none' }}>
       <Ic n={i.encrypted ? 'lock' : 'unlock'} s={12} />
       <span>{text}</span>
     </button>

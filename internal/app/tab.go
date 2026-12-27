@@ -1623,7 +1623,8 @@ func (t *Tab) startLog(c LogStart) (string, error) {
 	c = t.logStart(c)
 	name := t.session.Name
 	l, err := termlog.Open(termlog.Options{
-		Path: c.Path, Format: c.Format, Timestamps: c.Timestamps == "on", Overwrite: c.Exists == "replace", Cols: t.cols, Rows: t.rows, Title: name,
+		Profile: t.app.store.Profile,
+		Path:    c.Path, Format: c.Format, Timestamps: c.Timestamps == "on", Overwrite: c.Exists == "replace", Cols: t.cols, Rows: t.rows, Title: name,
 		Moved: func(path string) {
 			go func() { // the terminal does not wait for it
 				t.app.store.AddLogFile(path, name)
@@ -1682,6 +1683,23 @@ func (a *App) StopLog(tab string) {
 	}
 }
 
+// OpenRecording opens a managed recording after authenticating it.
+func OpenRecording(a *App, path string) (*termlog.Player, error) {
+	if a.store.Profile == nil {
+		return termlog.OpenCast(path)
+	}
+	if info, err := os.Stat(path); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() || info.Size() > 128<<20 {
+		return nil, errors.New("choose a recording up to 128 MiB")
+	}
+	b, err := a.store.Profile.ReadSelected(path)
+	if err != nil {
+		return nil, err
+	}
+	return termlog.OpenData(b)
+}
+
 // ReadRecording loads an asciicast file for playback.
 func (a *App) ReadRecording(path string) (*termlog.Recording, error) {
 	f, err := os.Open(path)
@@ -1693,6 +1711,13 @@ func (a *App) ReadRecording(path string) (*termlog.Recording, error) {
 		return nil, err
 	} else if i.Size() > 32<<20 {
 		return nil, errors.New("this recording is too large to be shown here")
+	}
+	if a.store.Profile != nil {
+		b, err := a.store.Profile.ReadSelected(path)
+		if err != nil {
+			return nil, err
+		}
+		return termlog.ReadCast(bytes.NewReader(b))
 	}
 	return termlog.ReadCast(f)
 }

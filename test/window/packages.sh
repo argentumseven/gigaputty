@@ -30,6 +30,8 @@ for type in deb rpm; do
     test "$(env -u LD_LIBRARY_PATH "$usr/bin/gigaputty" -version)" = "${version%-1}"
     if [[ $type == rpm ]]; then export XDG_CONFIG_HOME="$tmp/custom settings"; fi
     profile="${XDG_CONFIG_HOME:-$HOME/.config}/gigaputty"
+    mkdir -p "$profile"
+    touch "$profile/.profile-unprotected"
     env -u LD_LIBRARY_PATH "$usr/bin/gigaputty" > "$tmp/window.log" 2>&1 &
     pid=$!
     wid=$(timeout 30 xdotool search --sync --onlyvisible --name '^GigaPuTTY$' | head -1)

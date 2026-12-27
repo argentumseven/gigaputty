@@ -41,6 +41,7 @@ type scriptAPI struct {
 	t       *Tab // the tab the script talks to; changes with session.open
 	pos     textstream.Pos
 	file    string
+	source  []byte
 	args    []string
 	own     []string // tabs opened by the script
 	ran     bool     // an implicit prompt was already used on this tab
@@ -236,11 +237,29 @@ func (s *scriptAPI) call(ctx context.Context, name string, raw []json.RawMessage
 			return nil, err
 		}
 		return p, err
+	case "python.source":
+		p := s.path(str(0))
+		if !s.a.managedScript(p) || !strings.EqualFold(filepath.Ext(p), ".py") {
+			return nil, errors.New("choose a Python module in the profile scripts folder")
+		}
+		return s.a.scriptSource(p)
 	case "fs.read":
-		b, err := os.ReadFile(s.path(str(0)))
+		p := s.path(str(0))
+		if s.a.managedScript(p) {
+			return s.a.ReadScript(p)
+		}
+		b, err := os.ReadFile(p)
 		return string(b), err
 	case "fs.write", "fs.append":
 		p := s.path(str(0))
+		if s.a.managedScript(p) {
+			return nil, s.a.store.Profile.Update(p, func(before []byte) ([]byte, error) {
+				if name == "fs.write" {
+					before = nil
+				}
+				return append(before, str(1)...), nil
+			})
+		}
 		if name == "fs.write" {
 			return nil, disk.Write(p, []byte(str(1)))
 		}
@@ -362,7 +381,7 @@ func (a *App) Scripts() (ScriptList, error) {
 	dir := a.scriptDir()
 	out := []ScriptFile{}
 	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || len(out) > 2000 {
+		if err != nil || !d.Type().IsRegular() || len(out) > 2000 {
 			return nil
 		}
 		f := ScriptFile{Path: p}
@@ -375,11 +394,12 @@ func (a *App) Scripts() (ScriptList, error) {
 			return nil
 		}
 		f.Name, _ = filepath.Rel(dir, p)
-		if r, err := os.Open(p); err == nil {
-			l, _ := bufio.NewReader(io.LimitReader(r, 300)).ReadString('\n')
-			r.Close()
-			if l = strings.TrimSpace(l); strings.HasPrefix(l, "//") || strings.HasPrefix(l, "#") && !strings.HasPrefix(l, "#!") {
-				f.About = strings.TrimSpace(strings.TrimLeft(l, "/#"))
+		if info, err := d.Info(); err == nil && info.Size() <= 1<<20 {
+			if text, err := a.ReadScript(p); err == nil {
+				l, _, _ := strings.Cut(text[:min(300, len(text))], "\n")
+				if l = strings.TrimSpace(l); strings.HasPrefix(l, "//") || strings.HasPrefix(l, "#") && !strings.HasPrefix(l, "#!") {
+					f.About = strings.TrimSpace(strings.TrimLeft(l, "/#"))
+				}
 			}
 		}
 		out = append(out, f)
@@ -388,8 +408,23 @@ func (a *App) Scripts() (ScriptList, error) {
 	return ScriptList{dir, out}, err
 }
 
+func (a *App) managedScript(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	rel, err := filepath.Rel(filepath.Join(a.store.Dir, "scripts"), path)
+	return (ext == ".py" || ext == ".js") && err == nil && filepath.IsLocal(rel)
+}
+
+// Load scripts managed by this profile only if their authentication succeeds.
+// Explicit external files remain usable with other editors.
+func (a *App) scriptSource(path string) ([]byte, error) {
+	if a.managedScript(path) {
+		return a.store.Profile.Read(path)
+	}
+	return a.store.Profile.ReadSelected(path)
+}
+
 func (a *App) ReadScript(path string) (string, error) {
-	b, err := os.ReadFile(path)
+	b, err := a.scriptSource(path)
 	return string(b), err
 }
 
@@ -407,7 +442,11 @@ func (a *App) SaveScript(path, text string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", err
 	}
-	return path, a.changed("scripts", disk.Write(path, []byte(text)))
+	write := disk.Write
+	if a.managedScript(path) {
+		write = a.store.Profile.Write
+	}
+	return path, a.changed("scripts", write(path, []byte(text)))
 }
 
 // DeleteScript is limited to regular scripts in the configured library.
@@ -472,14 +511,14 @@ func (a *App) runScript(ctx context.Context, tab string, generation int, path st
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(a.scriptDir(), path)
 	}
-	src, err := os.ReadFile(path)
+	src, err := a.scriptSource(path)
 	if err != nil {
 		return err
 	}
 	if args == nil {
 		args = []string{}
 	}
-	s := &scriptAPI{a: a, t: t, file: path, args: args, pos: t.stream.Mark()}
+	s := &scriptAPI{a: a, t: t, file: path, source: src, args: args, pos: t.stream.Mark()}
 	a.start(ctx, t.ID, "script", filepath.Base(path), func(ctx context.Context, j *job) error {
 		var err error
 		if strings.EqualFold(filepath.Ext(path), ".py") {
@@ -588,7 +627,14 @@ func (s *scriptAPI) python(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, bin, append([]string{"-I", "-X", "utf8", "-u", "-c", pythonModule, s.file}, s.args...)...)
+	src := s.source
+	if src == nil {
+		src, err = s.a.scriptSource(s.file)
+		if err != nil {
+			return err
+		}
+	}
+	cmd := exec.CommandContext(ctx, bin, append([]string{"-I", "-B", "-X", "utf8", "-u", "-c", pythonModule, s.file}, s.args...)...)
 	cmd.Dir = filepath.Dir(s.file)
 	hideWindow(cmd)
 	in, err1 := cmd.StdinPipe()
@@ -600,6 +646,17 @@ func (s *scriptAPI) python(ctx context.Context) error {
 	}
 	r := bufio.NewReader(out)
 	enc := json.NewEncoder(in)
+	// Source travels through the existing pipe, never in argv or a temp file.
+	var modules string
+	if s.a.store.Profile != nil && s.a.managedScript(s.file) {
+		modules = filepath.Join(s.a.store.Dir, "scripts")
+	}
+	if err := enc.Encode([]any{src, modules}); err != nil {
+		in.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return err
+	}
 	for {
 		l, err := r.ReadBytes('\n')
 		if len(l) > 0 {

@@ -121,7 +121,7 @@ function Algorithms({ x, up, catalog }: { x: Session; up: (p: Partial<Session['s
                   return (
                     <div key={g.name} className={y ? '' : 'g'}>
                       <button type="button" role="checkbox" aria-checked={y} disabled={y && use.length === 1} onClick={() => change(k, y ? use.filter((m) => m !== g.name) : [...use, g.name])} title={g.name}><span className="tick">{y && <Ic n="check" s={12} />}</span><span className="m cut">{g.name}</span></button>
-                      {(g.weak || g.pq) && <span className={g.weak ? 'warn' : 'good'} title={g.weak ? 'Obsolete, for old devices only' : 'Also safe against quantum computers'} style={{ fontSize: 12 }}>{g.weak ? 'weak' : 'quantum-safe'}</span>}
+                      {(g.weak || g.pq) && <span className={g.weak ? 'warn' : 'good'} title={g.weak ? 'Obsolete, for old devices only' : 'Includes a post-quantum algorithm'} style={{ fontSize: 12 }}>{g.weak ? 'weak' : 'post-quantum'}</span>}
                       {own && i > 0 && <IconBtn icon="up" size={20} label={`Prefer ${g.name}`} onClick={() => change(k, [...use.slice(0, i - 1), g.name, use[i - 1], ...use.slice(i + 1)])} />}
                     </div>
                   );

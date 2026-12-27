@@ -81,6 +81,47 @@ PY
   if [ -n "$left" ]; then echo "Files in the home folder: $left" >&2; exit 1; fi
 }
 
+# Exercise setup, conversion and unlock on a moved, encrypted profile.
+# The shortcut assertions below separately exercise the deliberate opt-out.
+secure="$tmp/protected"
+mkdir -m 700 "$secure"
+echo '{"items":[],"test":"stored-canary-90327"}' > "$secure/snippets.json"
+pass=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+for mode in setup unlock; do
+  env -u LD_LIBRARY_PATH LIBGL_ALWAYS_SOFTWARE=1 "$folder/gigaputty" -dir "$secure" >> window.log 2>&1 &
+  pid=$!
+  wid=$(timeout 30 xdotool search --sync --onlyvisible --name '^GigaPuTTY$' | head -1)
+  test -n "$wid"
+  xdotool windowfocus --sync "$wid"
+  sleep 2
+  if [ "$mode" = setup ]; then
+    xdotool type --delay 25 "$pass"
+    xdotool key Tab
+    sleep .3
+  else
+    cp "$secure/state.json" "$tmp/before"
+  fi
+  xdotool type --delay 25 "$pass"
+  xdotool key Return
+  timeout 30 sh -c 'until test -s "$1/profile.key" && ! grep -aq stored-canary-90327 "$1/snippets.json"; do sleep .2; done' sh "$secure"
+  # Wait for the main window, then change the sidebar and check an encrypted write.
+  sleep 3
+  xdotool key --clearmodifiers alt+s
+  timeout 20 sh -c 'until test -s "$1/state.json" && ! cmp -s "$1/state.json" "$2/before"; do sleep .2; done' sh "$secure" "$tmp"
+  grep -aq "^GigaPuTTY sealed file " "$secure/state.json"
+  xdotool key --clearmodifiers alt+F4
+  timeout 15 tail --pid="$pid" -f /dev/null
+  wait "$pid"
+  pid=
+  if [ "$mode" = setup ]; then
+    mv "$secure" "$tmp/secure copy"
+    secure="$tmp/secure copy"
+  fi
+done
+unset pass
+echo "Encrypted profile converted, moved and unlocked."
+mkdir -p "$folder/gigaputty-data"
+touch "$folder/gigaputty-data/.profile-unprotected"
 start hidden
 mv "$folder" "$tmp/another copy"
 folder="$tmp/another copy"

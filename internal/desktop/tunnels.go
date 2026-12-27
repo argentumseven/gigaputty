@@ -47,7 +47,7 @@ func leads(f model.PortForward, server string) (title, how string) {
 	here := hostPort(f.BindHost, f.BindPort)
 	switch f.Kind {
 	case "dynamic":
-		return first(f.Name, "Everything that "+server+" can reach"), "SOCKS proxy at " + here + " on this computer"
+		return first(f.Name, "SOCKS proxy via "+server), "SOCKS proxy at " + here + " on this computer"
 	case "remote":
 		return first(f.Name, "This computer, seen from "+server), hostPort(f.BindHost, f.BindPort) + " on " + server + " leads to " + hostPort(f.DestHost, f.DestPort)
 	}
@@ -56,10 +56,11 @@ func leads(f model.PortForward, server string) (title, how string) {
 
 // tunnels leads ports of this computer to what only a server can reach.
 func (u *UI) tunnels(t *tab) {
-	d := u.show("Reach something behind " + t.title())
-	d.width, d.no = 640, "Done"
+	d := u.show("SSH tunneling · " + t.title())
+	d.width, d.no = 692, "Done"
 	server := t.title()
 	x := model.PortForward{Kind: "local"}
+	previousKind := x.Kind
 	var (
 		open    []transport.ForwardStatus
 		readAt  time.Time
@@ -120,7 +121,7 @@ func (u *UI) tunnels(t *tab) {
 			}
 			f.wakeAt(at)
 		}
-		f.note("Some things only answer to " + server + ": the web page of another device, a database, a server behind a firewall. A port of this computer can lead there, inside the encrypted connection that is open. Nothing is installed or changed on " + server + ".")
+		f.note("A tunnel carries TCP connections through this SSH session. The server must allow tunneling. Disconnecting stops the tunnel.")
 		if !live {
 			f.warns("The session is not connected.")
 			return
@@ -140,7 +141,8 @@ func (u *UI) tunnels(t *tab) {
 					list = append(list, btn{name: "Start", fn: func() { do(func() error { return u.a.StartTunnel(t.info.ID, p, false) }, nil) }})
 				} else {
 					if p.Kind != "remote" {
-						list = append(list, btn{name: "Copy address", tip: hostPort(p.BindHost, p.BindPort), fn: func() { u.copy(hostPort(p.BindHost, p.BindPort)) }})
+						local := hostPort(firstIf(p.BindHost == "0.0.0.0", "", p.BindHost), p.BindPort)
+						list = append(list, btn{name: "Copy address", tip: local, fn: func() { u.copy(local) }})
 					}
 					list = append(list, btn{name: "Stop", fn: func() { do(func() error { return u.a.StopTunnel(t.info.ID, p.ID) }, nil) }})
 				}
@@ -190,10 +192,20 @@ func (u *UI) tunnels(t *tab) {
 			if failed != "" {
 				f.fails(failed)
 			}
-			f.button(btn{name: "Another one…", icon: "plus", fn: func() { adding, failed, x = true, "", model.PortForward{Kind: "local"} }})
+			f.button(btn{name: "Add tunnel…", icon: "plus", fn: func() { adding, failed, x = true, "", model.PortForward{Kind: "local"} }})
 			return
 		}
-		f.seg("What do you want to reach?", &x.Kind, options("local", "One address", "dynamic", "Anything, as a proxy", "remote", "This computer, from there"))
+		f.seg("Tunnel type", &x.Kind, options("local", "Local tunnel", "dynamic", "SOCKS proxy", "remote", "Remote tunnel"))
+		if previousKind != x.Kind {
+			// A public listener must never carry over to a different endpoint.
+			previousKind = x.Kind
+			x, save, failed = model.PortForward{Kind: x.Kind}, false, ""
+			d.k.clear()
+			d.k = newKeep()
+			d.next()
+			u.wake()
+			return
+		}
 		ready := false
 		var then string
 		sug := 0
@@ -209,6 +221,9 @@ func (u *UI) tunnels(t *tab) {
 			if p.Kind == "remote" && p.DestHost == "" {
 				p.DestHost = "localhost"
 			}
+			if p.Kind == "dynamic" {
+				p.DestHost, p.DestPort = "", 0
+			}
 			keep := save && saved != nil
 			do(func() error { return u.a.StartTunnel(t.info.ID, p, keep) }, func() {
 				adding, x, save = false, model.PortForward{Kind: "local"}, false
@@ -222,27 +237,27 @@ func (u *UI) tunnels(t *tab) {
 		case "local":
 			sug = suggest(x.DestPort)
 			f.row(flex(1, 220, func(f *form) {
-				f.text("Its address, as "+server+" knows it", &x.DestHost, opt{mono: true, hint: "10.0.0.5, or localhost for " + server + " itself", focus: true, submit: start})
-			}), fix(80, func(f *form) { port(f, "Its port", &x.DestPort, 443) }), fix(116, func(f *form) { port(f, "Port on this computer", &x.BindPort, first1(sug, 8443)) }))
+				f.text("Destination seen from the SSH server", &x.DestHost, opt{mono: true, hint: "10.0.0.5, or localhost for " + server + " itself", focus: true, submit: start})
+			}), fix(104, func(f *form) { port(f, "Service port", &x.DestPort, 443) }), fix(150, func(f *form) { port(f, "Local port", &x.BindPort, first1(sug, 8443)) }))
 			ready = strings.TrimSpace(x.DestHost) != "" && x.DestPort > 0
-			at := hostPort(x.BindHost, first1(x.BindPort, sug))
+			at := hostPort("", first1(x.BindPort, sug))
 			if ready {
-				then = "Open " + firstIf(slices.Contains([]int{443, 8443}, x.DestPort), "https://", firstIf(slices.Contains([]int{80, 8080, 8000}, x.DestPort), "http://", "")) + at + " here, and " + hostPort(x.DestHost, x.DestPort) + " answers as if you sat at " + server + "."
+				then = "Connect your client to " + at + ". Traffic goes through " + server + " to " + hostPort(x.DestHost, x.DestPort) + ". Use the destination service’s normal security checks."
 			} else {
-				then = "For example 10.0.0.5 and 443 for the web page of a device: it then opens at https://localhost:8443 in the browser here."
+				then = "Example — browser on this computer → localhost:8443 → SSH server → device web interface at 10.0.0.5:443. SSH encrypts the hop to the server."
 			}
 		case "dynamic":
 			sug = suggest(1080)
-			f.row(fix(150, func(f *form) { port(f, "Port on this computer", &x.BindPort, sug) }), flex(1, 10, func(*form) {}))
+			f.row(fix(150, func(f *form) { port(f, "Local port", &x.BindPort, sug) }), flex(1, 10, func(*form) {}))
 			ready = true
-			then = "Set " + hostPort("", first1(x.BindPort, sug)) + " as the SOCKS proxy of a browser or a tool. It then reaches everything that " + server + " can."
+			then = "Set the SOCKS5 proxy in your client to " + hostPort("", first1(x.BindPort, sug)) + ". Only clients configured to use the proxy send their TCP connections through " + server + "."
 		default:
 			sug = first1(x.DestPort, 0)
 			f.row(flex(1, 200, func(f *form) {
-				f.text("Address to offer, seen from this computer", &x.DestHost, opt{mono: true, hint: "localhost for this computer itself", submit: start})
-			}), fix(80, func(f *form) { port(f, "Its port", &x.DestPort, 8080) }), fix(116, func(f *form) { port(f, "Port on "+server, &x.BindPort, first1(sug, 8080)) }))
+				f.text("Destination seen from this computer", &x.DestHost, opt{mono: true, hint: "localhost for this computer itself", submit: start})
+			}), fix(104, func(f *form) { port(f, "Service port", &x.DestPort, 8080) }), fix(150, func(f *form) { port(f, "SSH server port", &x.BindPort, first1(sug, 8080)) }))
 			ready = x.DestPort > 0
-			then = "Who opens localhost:" + digits(first1(x.BindPort, first1(sug, 8080))) + " on " + server + " reaches " + hostPort(x.DestHost, first1(x.DestPort, 8080)) + " here. " + server + " has to allow that."
+			then = "A client on " + server + " connects to " + hostPort("", first1(x.BindPort, first1(sug, 8080))) + ". Your computer connects to " + hostPort(x.DestHost, first1(x.DestPort, 8080)) + " on its behalf."
 		}
 		if err := f.k.problem(); err != nil {
 			ready, then = false, err.Error()+"."
@@ -251,15 +266,18 @@ func (u *UI) tunnels(t *tab) {
 		who := options("", firstIf(x.Kind == "remote", "Only "+server+" itself", "Only this computer"), "0.0.0.0", firstIf(x.Kind == "remote", "Everyone who reaches "+server, "Everyone who reaches this computer"))
 		f.row(flex(1, 200, func(f *form) { f.pick("Who can use it", &x.BindHost, who) }), flex(1, 180, func(f *form) { f.text("Name", &x.Name, opt{hint: "Optional", submit: start}) }))
 		if x.BindHost != "" {
-			f.warns("Whoever gets to that port is let through without a password.")
+			f.warns("Anyone who can reach this port can use the tunnel without signing in to SSH. The destination may still require a login.")
 		}
 		if saved != nil {
 			f.toggle("Keep it with the session, and open it whenever I connect", &save)
+			if save {
+				f.profileWarning("Saved tunnel addresses are")
+			}
 		}
 		if failed != "" {
 			f.fails(failed)
 		}
-		list := []btn{{name: "Open it", pri: true, off: !ready, fn: start}}
+		list := []btn{{name: "Start tunnel", pri: true, off: !ready, fn: start}}
 		if len(open) > 0 || saved != nil && len(saved.SSH.Forwards) > 0 {
 			list = append(list, btn{name: "Not now", fn: func() { adding, failed = false, "" }})
 		}

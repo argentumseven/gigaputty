@@ -4,6 +4,7 @@ param([string]$Exe, [int]$Seconds = 60, [switch]$Quiet)
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path ([IO.Path]::GetTempPath()) ('gp-' + [Guid]::NewGuid())
 New-Item -ItemType Directory $dir | Out-Null
+New-Item -ItemType File (Join-Path $dir '.profile-unprotected') | Out-Null
 
 function Start-Window {
   $clock = [Diagnostics.Stopwatch]::StartNew()

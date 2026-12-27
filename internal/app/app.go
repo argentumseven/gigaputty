@@ -82,6 +82,7 @@ type App struct {
 
 // Options configure New.
 type Options struct {
+	Profile *vault.Profile
 	Dir     string         // configuration directory
 	Keyring vault.Keyring  // nil = the system's
 	Policy  *policy.Policy // nil = the one of this computer
@@ -89,7 +90,7 @@ type Options struct {
 
 // New opens the configuration.
 func New(shell Shell, o Options) (*App, error) {
-	st, err := store.Open(o.Dir)
+	st, err := store.OpenProfile(o.Dir, o.Profile)
 	if err != nil {
 		return nil, err
 	}
@@ -104,6 +105,9 @@ func New(shell Shell, o Options) (*App, error) {
 		tabs:  map[string]*Tab{}, asks: map[string]chan json.RawMessage{}, jobs: map[string]*job{},
 		sftps: map[*transport.SSHClient]*sftp.Client{}, servers: map[string]*serve.Server{}, serverStart: map[string]time.Time{},
 	}
+	a.hosts.Profile = o.Profile
+	a.vault.Profile = o.Profile
+	a.rules.Profile = o.Profile
 	a.memory.saved.Dir = filepath.Join(o.Dir, "commands")
 	if home, err := os.UserHomeDir(); err == nil {
 		a.hosts.System = filepath.Join(home, ".ssh", "known_hosts")
@@ -425,7 +429,7 @@ func (a *App) OpenText(title string) (TextFile, error) {
 	if !i.Mode().IsRegular() || i.Size() > 32<<20 {
 		return TextFile{}, errors.New("this file is no text, or larger than 32 MB")
 	}
-	b, err := os.ReadFile(p[0])
+	b, err := a.store.Profile.ReadSelected(p[0])
 	if err == nil && bytes.IndexByte(b, 0) >= 0 {
 		return TextFile{}, errors.New("this file is no text")
 	}
@@ -437,6 +441,9 @@ func (a *App) PickSave(title, name string) (string, error) { return a.shell.Save
 // SaveText writes a text to a file that the user has chosen. A new file is only
 // for its owner.
 func (a *App) SaveText(path, text string) error {
+	if err := a.store.Profile.CheckOutput(path); err != nil {
+		return err
+	}
 	return disk.Write(path, []byte(text))
 }
 

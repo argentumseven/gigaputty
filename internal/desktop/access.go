@@ -39,6 +39,7 @@ func (f *form) state(title string, fn func(*form)) {
 }
 
 func (p *vaultPage) draw(f *form) {
+	f.profileWarning("Outside the password vault, buttons and notes are")
 	u := f.UI
 	if p.p == nil {
 		p.p = u.protection()
@@ -381,6 +382,9 @@ func (p *sshKeysPage) draw(f *form) {
 				})
 			}}, f.x, f.next(53)+22, f.w, 31)
 		}))
+	if !device && p.pass == "" {
+		f.warns("SSH private keys are separate files. Set a key passphrase or anyone with a copy can use the key, even with profile encryption on.")
+	}
 	if device {
 		f.toggle("Ask for the PIN of the security key at every use", &p.pin)
 		f.note("For YubiKeys and others with FIDO2 or U2F. The private key never leaves the device. The file only names it, and is of no use without the device.")

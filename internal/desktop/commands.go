@@ -50,6 +50,7 @@ func init() {
 		command{id: "new-session", name: "New session…", icon: "plus", run: func(u *UI, _ *tab) { u.session(model.Session{Protocol: "ssh"}) }},
 		command{id: "local-shell", name: "New local shell", icon: "script", keys: "Alt+T", when: func(u *UI, _ *tab) bool { return len(u.state.Shells) > 0 }, run: func(u *UI, _ *tab) { u.startShell("", "", false) }},
 		command{id: "connection", name: "Connection details…", icon: "help", when: any1, run: func(u *UI, t *tab) { u.details(t) }},
+		command{id: "connection-security", name: "Connection security…", icon: "lock", when: func(_ *UI, t *tab) bool { return t.hasSecurity() }, run: func(u *UI, t *tab) { u.securityDetails(t) }},
 		command{id: "duplicate", name: "Open the same session again", icon: "copy", keys: "Alt+A", when: any1, run: func(u *UI, t *tab) { u.launch(t.info.Session, t.info.Private) }},
 		command{id: "connect", name: "Connect again", icon: "again", keys: "Alt+R", when: func(u *UI, t *tab) bool { return t != nil && !t.connected() }, run: func(u *UI, t *tab) { t.start() }},
 		command{id: "disconnect", name: "Disconnect", icon: "x", when: func(u *UI, t *tab) bool { return t != nil && t.connected() }, run: func(u *UI, t *tab) { go u.a.Disconnect(t.info.ID) }},
@@ -135,7 +136,7 @@ func init() {
 		command{id: "bar", name: "Show or hide the button bar", run: func(u *UI, _ *tab) { u.toggleBar() }},
 		command{id: "highlighting", name: "Highlighting pane", icon: "eye", keys: "Ctrl+F2", on: showing("eye"), run: toggle("eye")},
 		command{id: "files", name: "Files pane", icon: "files", keys: "Ctrl+F1", on: showing("files"), when: tool("files"), run: toggle("files")},
-		command{id: "tunnels", name: "Reach something behind this host…", icon: "tunnel", when: func(u *UI, t *tab) bool { return online(u, t) && t.info.Session.Protocol == "ssh" }, run: func(u *UI, t *tab) { u.tunnels(t) }},
+		command{id: "tunnels", name: "SSH tunneling…", icon: "tunnel", when: func(u *UI, t *tab) bool { return online(u, t) && t.info.Session.Protocol == "ssh" }, run: func(u *UI, t *tab) { u.tunnels(t) }},
 		command{id: "servers", name: "Servers on this computer", icon: "server", on: showing("servers"), when: tool("servers"), run: toggle("servers")},
 		command{id: "scripts", name: "Scripts…", icon: "script", when: tool("scripts"), run: func(u *UI, _ *tab) { u.scripts("") }},
 		command{id: "libraries", name: "Python and its libraries…", icon: "script", when: tool("scripts"), run: func(u *UI, _ *tab) { u.libraries() }},
@@ -170,7 +171,7 @@ func init() {
 
 // otherWords are words that people look for, but that are not in the names.
 var otherWords = map[string]string{
-	"tunnels": "tunnel port forwarding forward socks proxy", "files": "sftp scp ftp ftps tftp upload download copy", "transfer": "xmodem ymodem zmodem tftp scp upload download", "servers": "tftp ftp syslog http https server",
+	"tunnels": "tunnel port forwarding forward socks proxy reach", "files": "sftp scp ftp ftps tftp upload download copy", "transfer": "xmodem ymodem zmodem tftp scp upload download", "servers": "tftp ftp syslog http https server",
 	"open": "private quick connect address serial telnet console com port ssh rlogin", "broadcast": "send to all sessions multi exec cluster synchronize broadcast several multiple devices chat group", "break": "rommon password recovery ctrl+break", "log": "capture record session log", "log-start": "capture record", "find": "search grep",
 	"config": "backup running-config save", "compare": "diff", "record": "macro", "buttons": "macro toolbar", "rules": "keyword regex colors syntax", "highlighting": "keyword regex colors syntax",
 	"appearance": "theme color palette skin", "mode": "dark light theme", "import": "putty openssh csv registry xml ini", "export": "csv backup", "exchange": "import export move", "clear": "cls clear screen scrollback",
@@ -184,7 +185,7 @@ var otherWords = map[string]string{
 var settingsWords = map[string]string{
 	"Terminal": "font size cursor bell scrollback lines encoding charset backspace utf-8 colors size emulation", "Layout and tools": "panes toolbar hide preset restore tabs start window font motion", "Mouse and paste": "right click copy select middle clipboard", "Connections": "timeout keepalive ciphers algorithms legacy protocol ssh idle proxy jump host kex cipher",
 	"Shortcuts": "keyboard keys hotkeys keymap", "Logs": "logging folder timestamps", "Storage": "disk clean space retention", "Passwords": "unlock lock protect vault credential passphrase keyring master password saved", "Logins": "credentials user accounts", "SSH keys": "private public key generate ed25519 rsa agent ssh-keygen yubikey fido security key",
-	"Known hosts": "host keys fingerprints", "Certificates": "x.509 ca authority smart card piv cac", "Triggers": "automatic alert expect wait", "Snippets": "text templates",
+	"Profile security": "master passphrase password profile encryption protect disk", "Known hosts": "host keys fingerprints", "Certificates": "x.509 ca authority smart card piv cac", "Triggers": "automatic alert expect wait", "Snippets": "text templates",
 }
 
 func paged(u *UI, _ *tab) bool { return !u.hideBar && u.barPages > 1 }
@@ -505,7 +506,7 @@ func (u *UI) startLog(t *tab) {
 	id, name := t.info.ID, t.title()
 	fetch(u, func() (string, error) { return u.a.StartLog(id, app.LogStart{}) }, func(path string) {
 		if path != "" {
-			u.toast("The output of " + name + " goes to " + path)
+			u.toast(firstIf(u.profileKey == nil, "Plain text log for ", "Encrypted log for ") + name + " · " + path)
 		}
 	})
 }
@@ -543,7 +544,7 @@ func (u *UI) export(notes bool) {
 	for _, s := range u.state.Sessions {
 		ids = append(ids, s.ID)
 	}
-	u.picker(firstIf(notes, "Export sessions with notes", "Export sessions without passwords or notes"), "sessions.csv", false, false, true, func(p []string) {
+	u.picker(firstIf(notes, "Plain-text CSV with notes", "Plain-text CSV without passwords or notes"), "sessions.csv", false, false, true, func(p []string) {
 		if len(p) == 0 {
 			return
 		}

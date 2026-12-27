@@ -122,7 +122,7 @@ func (m *ForwardManager) Start(spec model.PortForward) error {
 	case "remote":
 		f.l, err = m.client.Listen("tcp", bind)
 	default:
-		err = fmt.Errorf("unknown forward type %q", spec.Kind)
+		err = fmt.Errorf("unknown SSH tunnel type %q", spec.Kind)
 	}
 	if err != nil {
 		return err

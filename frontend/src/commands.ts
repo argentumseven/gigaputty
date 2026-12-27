@@ -217,7 +217,7 @@ export const commands: Command[] = [
   { id: 'bar', name: 'Show or hide the button bar', group: 'Window', run: () => set((s) => ({ panels: { ...s.panels, bar: !s.panels.bar } })) },
   { id: 'highlighting', name: 'Highlighting pane', icon: 'eye', on: (_, s) => s.panels.pane === 'eye', group: 'Window', keys: 'Ctrl+F2', run: pane('eye') },
   { id: 'files', name: 'Files pane', icon: 'files', on: (_, s) => s.panels.pane === 'files', group: 'Window', keys: 'Ctrl+F1', run: pane('files') },
-  { id: 'tunnels', name: 'Tunnels pane', icon: 'tunnel', on: (_, s) => s.panels.pane === 'tunnels', group: 'Window', run: pane('tunnels') },
+  { id: 'tunnels', name: 'SSH tunneling', icon: 'tunnel', on: (_, s) => s.panels.pane === 'tunnels', group: 'Window', run: pane('tunnels') },
   { id: 'servers', name: 'Servers on this computer', icon: 'server', on: (_, s) => s.panels.pane === 'servers', group: 'Window', when: (_, s) => showTool('servers', s), run: pane('servers') },
   { id: 'scripts', name: 'Scripts…', group: 'Window', when: (_, s) => !isOff('scripts', s), run: () => set({ dialog: { kind: 'scripts' } }) },
   { id: 'automation', name: 'Automation…', group: 'Window', when: (_, s) => showTool('automation', s), run: () => set({ dialog: { kind: 'automation' } }) },

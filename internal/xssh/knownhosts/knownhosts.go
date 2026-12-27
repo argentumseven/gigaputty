@@ -455,12 +455,26 @@ func New(files ...string) (ssh.HostKeyCallback, error) {
 		}
 	}
 
+	// GP: share the callback with the in-memory loader for encrypted profiles.
+	return db.callback(), nil
+}
+
+// NewReader parses a known_hosts file in memory, without a plaintext temporary copy.
+func NewReader(r io.Reader, name string) (ssh.HostKeyCallback, error) {
+	db := newHostKeyDB()
+	if err := db.Read(r, name); err != nil {
+		return nil, err
+	}
+	return db.callback(), nil
+}
+
+func (db *hostKeyDB) callback() ssh.HostKeyCallback {
 	var certChecker ssh.CertChecker
 	certChecker.IsHostAuthority = db.IsHostAuthority
 	certChecker.IsRevoked = db.IsRevoked
 	certChecker.HostKeyFallback = db.check
 
-	return certChecker.CheckHostKey, nil
+	return certChecker.CheckHostKey
 }
 
 // Normalize normalizes an address into the form used in known_hosts. Supports

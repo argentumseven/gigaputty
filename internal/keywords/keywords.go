@@ -19,6 +19,7 @@ import (
 
 	"github.com/argentumseven/gigaputty/internal/disk"
 	"github.com/argentumseven/gigaputty/internal/rx"
+	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
 //go:embed sets/*.ini
@@ -150,6 +151,7 @@ type customization struct {
 
 // Library gives access to all sets.
 type Library struct {
+	Profile *vault.Profile
 	dir     string // user .ini files
 	cfg     string // customization file
 	mu      sync.Mutex
@@ -185,7 +187,7 @@ func (l *Library) Dir() string { return l.dir }
 
 func (l *Library) load() customization {
 	var c customization
-	if data, err := disk.Read(l.cfg); err == nil {
+	if data, err := l.Profile.Read(l.cfg); err == nil {
 		json.Unmarshal(data, &c)
 	}
 	if c.Palette == nil {
@@ -213,7 +215,7 @@ func (l *Library) store(c customization) error {
 	if err != nil {
 		return err
 	}
-	return disk.Update(l.cfg, func(old []byte) ([]byte, error) {
+	return l.Profile.Update(l.cfg, func(old []byte) ([]byte, error) {
 		if len(old) > 0 && !json.Valid(old) { // load took it for empty
 			return nil, fmt.Errorf("%s has a mistake in it, correct it or delete it first", l.cfg)
 		}
@@ -229,7 +231,7 @@ func (l *Library) get(id string) (*Set, error) {
 	if !validID(id) {
 		return nil, fmt.Errorf("invalid set name %q", id)
 	}
-	data, err := os.ReadFile(filepath.Join(l.dir, id+".ini"))
+	data, err := l.Profile.Read(filepath.Join(l.dir, id+".ini"))
 	if err != nil {
 		return nil, err
 	}
@@ -405,7 +407,7 @@ func (l *Library) SaveRule(set string, r Rule) (string, error) {
 		} else {
 			s.Rules[i] = r
 		}
-		return r.ID, disk.Write(filepath.Join(l.dir, set+".ini"), Format(s))
+		return r.ID, l.Profile.Write(filepath.Join(l.dir, set+".ini"), Format(s))
 	}
 	if i < 0 {
 		if k := has(c.Added[set], r.ID); k >= 0 {
@@ -442,7 +444,7 @@ func (l *Library) DeleteRule(set, rule string) error {
 	is := func(r Rule) bool { return r.ID == rule }
 	if !s.Builtin {
 		s.Rules = slices.DeleteFunc(s.Rules, is)
-		return disk.Write(filepath.Join(l.dir, set+".ini"), Format(s))
+		return l.Profile.Write(filepath.Join(l.dir, set+".ini"), Format(s))
 	}
 	c := l.load()
 	c.Added[set] = slices.DeleteFunc(c.Added[set], is)
@@ -523,7 +525,7 @@ func (l *Library) Save(s Set) (string, error) {
 	if !validID(s.ID) {
 		return "", fmt.Errorf("invalid set name %q", s.ID)
 	}
-	return s.ID, disk.Write(filepath.Join(l.dir, s.ID+".ini"), Format(&s))
+	return s.ID, l.Profile.Write(filepath.Join(l.dir, s.ID+".ini"), Format(&s))
 }
 
 func (l *Library) freeID(base string) string {

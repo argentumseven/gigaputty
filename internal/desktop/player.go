@@ -30,7 +30,7 @@ type player struct {
 }
 
 func (u *UI) play(path string) {
-	fetch(u, func() (*termlog.Player, error) { return termlog.OpenCast(path) }, func(r *termlog.Player) {
+	fetch(u, func() (*termlog.Player, error) { return app.OpenRecording(u.a, path) }, func(r *termlog.Player) {
 		if r.End == 0 {
 			r.Close()
 			u.say(filepath.Base(path)+" holds no output", true)

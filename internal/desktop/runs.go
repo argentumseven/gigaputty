@@ -725,7 +725,7 @@ func (b *workbench) runView(c canvas, w *automationWindow, x *app.ConnectionView
 				name += past.At.Local().Format("-2006-01-02-1504")
 			}
 			name += ".txt"
-			u.picker("Save the run", name, false, false, true, func(p []string) {
+			u.picker("Export the run as readable text", name, false, false, true, func(p []string) {
 				if len(p) == 0 {
 					return
 				}

@@ -18,7 +18,7 @@ func TestPaletteWords(t *testing.T) {
 	all := p.everything(nil)
 	for word, want := range map[string]string{
 		"broadcast": "Type into all tiles", "several": "Type into all tiles", "multiple": "Type into all tiles", "multi": "Type into all tiles",
-		"tunnel": "Reach something", "port forward": "Reach something", "socks": "Reach something",
+		"SSH tunneling": "SSH tunneling", "tunnel": "SSH tunneling", "port forward": "SSH tunneling", "socks": "SSH tunneling",
 		"duplicate": "Open the same session again", "clone": "Open the same session again",
 		"cipher": "Connection details", "kex": "Connection details", "algorithms": "Connection details", "fingerprint": "Known hosts", "host key": "Known hosts",
 		"private key": "SSH keys", "ssh-keygen": "SSH keys", "yubikey": "SSH keys", "fido": "SSH keys", "agent": "SSH keys",

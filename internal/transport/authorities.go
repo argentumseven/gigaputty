@@ -176,7 +176,14 @@ func (h *HostStore) authorities() (out []*x509.Certificate, err error) {
 		return nil, err
 	}
 	for _, f := range files {
-		data, err := readLimited(f, maxCertificateFile)
+		st, err := os.Stat(f)
+		if err != nil {
+			return nil, err
+		}
+		if !st.Mode().IsRegular() || st.Size() > maxCertificateFile+8192 {
+			return nil, errors.New("invalid authority file")
+		}
+		data, err := h.Profile.Read(f)
 		if err != nil {
 			return nil, err
 		}
@@ -229,7 +236,7 @@ func (h *HostStore) AddX509(file string) (int, error) {
 		if _, err := os.Stat(f); err == nil {
 			continue
 		}
-		if err := os.WriteFile(f, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}), 0o600); err != nil {
+		if err := h.Profile.Write(f, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})); err != nil {
 			return n, err
 		}
 		n++

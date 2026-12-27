@@ -228,15 +228,19 @@ func (s *serversPane) options(f *form, kind string) {
 		if s.customCert {
 			f.path("Certificate chain (PEM)", &o.CertFile, "Choose a certificate", pathFile)
 			f.path("Private key (PEM)", &o.KeyFile, "Choose a private key outside the shared folder", pathFile)
+			f.warns("This external key file needs its own protection. Keep it outside the shared folder.")
 		} else {
 			f.note("A temporary certificate is generated at each start. Save it after starting to trust it on the device.")
 		}
+	}
+	if kind == serve.SCP {
+		f.profileWarning("Local SSH server keys are")
 	}
 	if kind == serve.FTP || kind == serve.SCP || kind == serve.HTTP || kind == serve.HTTPS {
 		f.row(flex(1, 120, func(f *form) {
 			f.text(firstIf(kind == serve.SCP, "User", "User, empty for anyone"), &o.User, start)
 		}), flex(1, 120, func(f *form) {
-			f.text("Password", &o.Password, opt{mono: true, secret: kind == serve.HTTPS, submit: start.submit})
+			f.text("Password", &o.Password, opt{mono: true, secret: true, submit: start.submit})
 		}))
 		if !serve.Encrypted(kind) && o.User != "" {
 			f.warns("Files and password can be read on their way. Do not use a password that you need elsewhere. SCP and SFTP are encrypted.")
@@ -245,6 +249,7 @@ func (s *serversPane) options(f *form, kind string) {
 	if kind != serve.Syslog {
 		f.toggle("Accept files from devices", &o.Write)
 		if o.Write {
+			f.note("Received files are outside profile encryption. Protect the shared folder separately.")
 			f.toggle("Let them replace files that are there", &o.Overwrite)
 		}
 	}
@@ -281,11 +286,9 @@ func (s *serversPane) details(f *form, u *UI, t *tab, r *app.ServerStatus) {
 	if r.User != "" {
 		y := f.next(25)
 		text := "User " + r.User
-		if r.Kind != serve.HTTPS {
-			text += ", password " + r.Password
-		}
 		f.small(f.x, y, f.w-33, 25, f.sub, text)
 		f.tool(f.id("secret"), f.x+f.w-27, y-1, 27, "copy", "Copy the password", false, func() { u.copy(r.Password) })
+		f.note("Enter the password when prompted. Copy it separately with the icon next to the user name.")
 	}
 	if runtime.GOOS == "windows" && !slices.ContainsFunc(s.view.Log, func(e serve.Event) bool { return e.Kind == r.Kind && e.Peer != "" }) {
 		f.note("Nothing has come in yet. If a device gets no answer, allow this program in the Windows firewall.")

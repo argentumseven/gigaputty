@@ -1,7 +1,7 @@
 # Runs a script with the same objects as in JavaScript. Times are in seconds.
 # Python runs isolated: the folder of the script comes last, so that no file in
 # it takes the place of a module of Python itself.
-import json, os, re, runpy, sys, types
+import base64, importlib.machinery, json, os, re, sys, types
 
 _in, _out = sys.stdin, sys.stdout
 
@@ -80,16 +80,38 @@ ui = types.SimpleNamespace(
     save_file=lambda title="Save", name="": _call("ui.saveFile", title, name),
 )
 
+class _ProfileLoader(importlib.machinery.SourceFileLoader):
+    # Ignore cached bytecode. Authenticate each local module just like the
+    # main script. Leave Python's standard library and installed packages alone.
+    def get_code(self, fullname):
+        source = base64.b64decode(_call("python.source", self.path))
+        return compile(source, self.path, "exec")
+
+
+def _profile_finder(directory):
+    try:
+        if os.path.commonpath([os.path.abspath(directory), _modules]) == _modules:
+            m = importlib.machinery
+            return m.FileFinder(directory, (_ProfileLoader, m.SOURCE_SUFFIXES),
+                                (m.ExtensionFileLoader, m.EXTENSION_SUFFIXES))
+    except ValueError:
+        pass
+    raise ImportError
+
+
 if __name__ == "__main__":
     path = sys.argv[1]
     sys.argv = sys.argv[1:]
     sys.stdout = output = _Print()
     sys.path.append(os.path.dirname(os.path.abspath(path)))
     try:
-        runpy.run_path(
-            path,
-            init_globals={"term": term, "session": session, "ui": ui, "args": sys.argv[1:], "sleep": lambda s: _call("sleep", s)},
-            run_name="__main__",
-        )
+        data, _modules = json.loads(_in.readline())
+        if _modules:
+            sys.path_hooks.insert(0, _profile_finder)
+        source = base64.b64decode(data or "")
+        env = {"term": term, "session": session, "ui": ui, "args": sys.argv[1:],
+               "sleep": lambda s: _call("sleep", s), "__name__": "__main__",
+               "__file__": path, "__package__": None}
+        exec(compile(source, path, "exec"), env)
     finally:
         output.flush()

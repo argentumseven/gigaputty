@@ -45,7 +45,7 @@ func profile(dir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("cannot write the portable profile in %s. Unpack the whole folder in a writable location or set GIGAPUTTY_HOME. %w", dir, err)
 	}
-	return dir, nil
+	return filepath.EvalSymlinks(dir)
 }
 
 func main() {
@@ -84,21 +84,51 @@ func run(dir string) error {
 	defer release()
 	cache := backend.CacheFolder(dir)
 	driverCache(cache)
+	setup := false
+	for {
+		again, err := runProfile(dir, cache, setup)
+		if err != nil || !again {
+			return err
+		}
+		setup = true
+	}
+}
+
+func runProfile(dir, cache string, setup bool) (bool, error) {
 	var current atomic.Pointer[app.Window]
 	ui := desktop.New(func() {
 		if w := current.Load(); w != nil {
 			w.Invalidate()
 		}
 	}, cache)
-	a, err := backend.New(ui, backend.Options{Dir: dir})
-	if err != nil {
-		return err
+	if err := ui.PrepareProfile(dir, setup); err != nil {
+		return false, err
 	}
-	defer a.Shutdown()
-	defer ui.Stop()
-	backend.WatchCrashes(a)
-	ui.Attach(a)
-	size := backend.WindowFrame(a)
+	var a *backend.App
+	defer func() {
+		ui.Stop()
+		if a != nil {
+			a.Shutdown()
+		}
+		ui.ProfileKey().Close()
+	}()
+	size := backend.Frame{Width: 960, Height: 720}
+	start := func() error {
+		var err error
+		a, err = backend.New(ui, backend.Options{Dir: dir, Profile: ui.ProfileKey()})
+		if err != nil {
+			return err
+		}
+		backend.WatchCrashes(a)
+		ui.Attach(a)
+		size = backend.WindowFrame(a)
+		return nil
+	}
+	if !ui.ProfilePending() {
+		if err := start(); err != nil {
+			return false, err
+		}
+	}
 	for {
 		w := new(app.Window)
 		current.Store(w)
@@ -141,6 +171,16 @@ func run(dir string) error {
 				}
 				ui.Layout(gtx)
 				e.Frame(gtx.Ops)
+				if a == nil && !ui.ProfilePending() && !ui.Quitting() {
+					if err := start(); err != nil {
+						return false, err
+					}
+					w.Option(app.Size(unit.Dp(size.Width), unit.Dp(size.Height)))
+					if size.Maximized {
+						w.Option(app.Maximized.Option())
+					}
+					w.Invalidate()
+				}
 				syncCaption()
 				if ui.Quitting() && !closing {
 					closing = true
@@ -149,7 +189,7 @@ func run(dir string) error {
 			case app.DestroyEvent:
 				current.Store(nil)
 				if e.Err != nil {
-					return e.Err
+					return false, e.Err
 				}
 				break window
 			}
@@ -157,8 +197,10 @@ func run(dir string) error {
 		// A window that is taken away without being asked does not end what is
 		// open. Another one takes its place, with the question.
 		if closing || ui.CanClose() {
-			backend.SaveWindowFrame(a, size)
-			return nil
+			if a != nil {
+				backend.SaveWindowFrame(a, size)
+			}
+			return ui.RestartForProfile(), nil
 		}
 		ui.AskQuit()
 	}

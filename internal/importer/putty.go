@@ -157,7 +157,7 @@ func puttyResult(d puttyData) Result {
 			if pf, ok := puttyForward(f); ok {
 				s.SSH.Forwards = append(s.SSH.Forwards, pf)
 			} else {
-				r.warn("%s: cannot read port forwarding %s", name, f)
+				r.warn("%s: cannot read SSH tunnel %s", name, f)
 			}
 		}
 		switch m := num("ProxyMethod"); m {
