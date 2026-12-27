@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"os/user"
+	"slices"
 	"strings"
 
 	"gioui.org/io/key"
@@ -26,16 +27,10 @@ func (u *UI) PrepareUsers(root, preferred string, force bool) error {
 		u.createUser(users)
 		return nil
 	}
-	selected := users[0]
-	var choices []option
-	for _, v := range users {
-		choices = append(choices, option{value: v.Dir, name: v.Name})
-		if v.Dir == preferred {
-			selected = v
-		}
-	}
+	at := max(0, slices.IndexFunc(users, func(v vault.User) bool { return v.Dir == preferred }))
+	selected := users[at]
 	d := u.show("Sign in to GigaPuTTY")
-	d.width, d.no = 660, "Quit"
+	d.width, d.no = 640+sideWidth, "Quit"
 	d.cancel = func() { u.quitting = true }
 	var pass string
 	var protected, legacy, previous, canReset bool
@@ -44,19 +39,14 @@ func (u *UI) PrepareUsers(root, preferred string, force bool) error {
 		d.problem, d.missing = "", false
 		d.k.clear()
 		d.k = newKeep()
-		d.next()
+		d.tall, d.placed = 0, false
+		u.focus = d
 		protected, _, _ = vault.ProfileState(selected.Dir)
 		legacy = protected && vault.LegacyProfile(selected.Dir)
 		previous = vault.PreviousVault(selected.Dir)
 		_, e := vault.PlanReset(selected.Dir)
 		canReset = e == nil
-		d.left = []btn{{name: "New user…", icon: "plus", fn: func() {
-			if !d.busy {
-				u.finish(d)
-				u.createUser(users)
-			}
-		}}}
-		d.left = append(d.left, u.importButton(d, users))
+		d.left = []btn{u.importButton(d, users)}
 		if canReset {
 			d.left = append(d.left, btn{name: "Reset user…", fn: func() {
 				if !d.busy {
@@ -75,22 +65,24 @@ func (u *UI) PrepareUsers(root, preferred string, force bool) error {
 			d.accept = "Sign in"
 		}
 	}
+	d.side = u.profileList(users, at, func(i int) {
+		if !d.busy {
+			d.side.at, selected = i, users[i]
+			refresh()
+		}
+	})
+	d.side.last.fn = func() {
+		if !d.busy {
+			u.finish(d)
+			u.createUser(users)
+			u.top().replaces(d)
+		}
+	}
 	d.body = func(f *form) {
 		if u.greeting != "" {
 			f.warns(u.greeting)
 		}
-		f.choose("User profile", selected.Dir, choices, func(dir string) {
-			if d.busy {
-				return
-			}
-			for _, v := range users {
-				if v.Dir == dir {
-					selected = v
-					refresh()
-					break
-				}
-			}
-		})
+		f.head(selected.Name, "Security preset · "+presetOf(selected))
 		switch {
 		case selected.Problem != "":
 			f.fails(sentence(selected.Problem))
@@ -105,9 +97,10 @@ func (u *UI) PrepareUsers(root, preferred string, force bool) error {
 				u.startToggle(f, selected.Dir)
 			}
 		default:
+			f.sideKeys(d.side, &pass)
 			f.text("Master passphrase", &pass, opt{secret: true, focus: true})
 			if selected.Portable {
-				f.note("Portable profile · The user name is encrypted until you sign in.")
+				f.note("Portable profile. Its name and preset are encrypted until you sign in.")
 				f.note(selected.Dir)
 			}
 			if legacy {
@@ -156,6 +149,35 @@ func (u *UI) PrepareUsers(root, preferred string, force bool) error {
 		u.confirmProfileReset(selected.Dir, d)
 	}
 	return nil
+}
+
+// presetOf is known for a local profile that was opened before.
+func presetOf(v vault.User) string {
+	if v.Preset == "" {
+		return "unknown until sign-in"
+	}
+	return securityName(v.Preset)
+}
+
+// profileList has all profiles of this computer with their security presets.
+func (u *UI) profileList(users []vault.User, at int, pick func(int)) *side {
+	return &side{title: "Profiles on this computer", n: len(users), at: at, pick: pick, last: btn{name: "New user…", icon: "plus"}, item: func(at int) sideItem {
+		v := users[at]
+		i := sideItem{name: v.Name, note: securityName(v.Preset), icon: "lock", tone: func(c canvas) ink { return c.sub }}
+		if v.Preset == "" {
+			i.note = "Preset unknown until sign-in"
+		}
+		switch {
+		case v.Problem != "":
+			i.note, i.icon, i.tone = "Cannot be opened", "x", func(c canvas) ink { return c.bad }
+		case v.Preset == app.StrictSecurity:
+			i.icon, i.tone = "shield", func(c canvas) ink { return c.up }
+		case v.Automatic:
+			i.note += firstIf(v.Dir == u.startDir, " · opens at the start", " · no passphrase")
+			i.icon, i.tone = "unlock", func(c canvas) ink { return c.warn }
+		}
+		return i
+	}}
 }
 
 // OpenAtStart signs in the user that was chosen for the start of the program.
@@ -281,11 +303,21 @@ func (u *UI) createUser(users []vault.User) {
 	d.cancel = func() { u.quitting = true }
 	if len(users) > 0 {
 		d.no = "Back"
-		d.cancel = func() {
-			if err := u.PrepareUsers(u.userRoot, "", false); err != nil {
+		back := func(dir string) {
+			if err := u.PrepareUsers(u.userRoot, dir, false); err != nil {
 				u.info("Cannot list users", err.Error())
 			}
 		}
+		d.cancel = func() { back("") }
+		d.side = u.profileList(users, -1, func(i int) {
+			if !d.busy {
+				u.finish(d)
+				back(users[i].Dir)
+				u.top().replaces(d)
+			}
+		})
+		d.side.last.fn = func() {}
+		d.width += sideWidth
 	}
 	proposed := proposedName(users)
 	name := proposed

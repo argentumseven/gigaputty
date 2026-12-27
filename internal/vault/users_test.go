@@ -63,7 +63,7 @@ func TestAnyProfileName(t *testing.T) {
 	for in, want := range map[string]string{
 		"s": "s", " sam ": "sam", "NOC 2nd shift (nights) – core, access & firewalls": "NOC 2nd shift (nights) – core, access & firewalls",
 		"new\nname": "new name", "a\tb\x00\x1b[31m": "a b[31m", "👩\u200d💻": "👩\u200d💻", "\u200esam\u200f": "sam", "sam\xff": "sam",
-		strings.Repeat("界", 53): strings.Repeat("界", 53),
+		strings.Repeat("界", 50): strings.Repeat("界", 50),
 	} {
 		got, err := UserName(in, []User{{Name: "Someone"}})
 		if err != nil || got != want {
@@ -268,5 +268,63 @@ func TestRenameProfileValidation(t *testing.T) {
 	must(t, err)
 	if len(users) != 2 || !users[0].Matches(other) || !users[1].Matches(one) || one.UserName() != "OPERATOR" {
 		t.Fatal(users)
+	}
+}
+
+// The sign-in list has the security preset of a local profile without opening
+// it. On the disk it can be read no more than the name.
+func TestPresetInUserList(t *testing.T) {
+	root, r := t.TempDir(), ring()
+	preset := func(name string) string {
+		t.Helper()
+		users, err := Users(root, r)
+		must(t, err)
+		for _, u := range users {
+			if u.Name == name {
+				return u.Preset
+			}
+		}
+		t.Fatal("no user ", name, users)
+		return ""
+	}
+	long := strings.Repeat("x", nameSize)
+	p, err := CreateUser(root, long, "", r)
+	must(t, err)
+	if got := preset(long); got != "" {
+		t.Fatal("made up a preset: ", got)
+	}
+	must(t, p.ShowPreset("custom"))
+	if preset(long) != "custom" {
+		t.Fatal("not in the list")
+	}
+	must(t, p.Rename(root, "NOC", ""))
+	must(t, p.ChangePassphrase("", good))
+	if preset("NOC") != "custom" {
+		t.Fatal("lost with another name or passphrase")
+	}
+	must(t, p.ShowPreset("stig"))
+	if p.ShowPreset("far too long") == nil {
+		t.Fatal("took what does not fit")
+	}
+	raw, err := os.ReadFile(filepath.Join(p.Directory(), profileFile))
+	must(t, err)
+	if bytes.Contains(raw, []byte("stig")) || bytes.Contains(raw, []byte("NOC")) {
+		t.Fatal("readable on the disk")
+	}
+	p.Close()
+	q, err := OpenInstance(p.Directory(), good, false, r)
+	must(t, err)
+	q.Close()
+	if preset("NOC") != "stig" {
+		t.Fatal("lost after a sign-in")
+	}
+
+	// A portable profile keeps its name and preset to itself.
+	u, err := CreatePortableUser(root, "Stick", good, r)
+	must(t, err)
+	defer u.Close()
+	must(t, u.ShowPreset("stig"))
+	if preset("Portable · "+u.PortableID()) != "" {
+		t.Fatal("shows the preset of a portable profile")
 	}
 }

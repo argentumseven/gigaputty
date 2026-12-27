@@ -83,8 +83,12 @@ func (a *App) loadSecurity() error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	a.security, err = s.normalized(a.store.Profile)
-	return err
+	if a.security, err = s.normalized(a.store.Profile); err != nil {
+		return err
+	}
+	// Only the list goes by this copy. It is put right here if it is missing.
+	_ = a.store.Profile.ShowPreset(a.security.Mode)
+	return nil
 }
 
 // ExportUser is a local desktop action. Never expose whole-profile transfers
@@ -129,7 +133,10 @@ func (s Security) save(p *vault.Profile, dir string) error {
 	if err != nil {
 		return err
 	}
-	return p.Write(filepath.Join(dir, "security.json"), raw)
+	if err := p.Write(filepath.Join(dir, "security.json"), raw); err != nil {
+		return err
+	}
+	return p.ShowPreset(s.Mode)
 }
 
 func (s Security) check(id string) error {

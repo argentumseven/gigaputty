@@ -385,14 +385,21 @@ On first launch choose **Create user**. The name is a label for the sign-in
 list and can be anything. Your account name is filled in. Choose a
 [security preset](#internal-security-presets) next to it. Enter a master
 passphrase twice, or leave it empty to open the profile without one after a
-confirmation. STIG hardening needs a passphrase. At subsequent launches select
-**User profile** and sign in. Choose **New user…** to add another local user.
-Each has their own
-settings, idle timeout, connections, saved credentials, buttons, scripts,
-automation, security preset, workspaces, theme, host trust and history.
-The top bar identifies the active user when space permits. Click the shield
-or open **Settings → Profile security**. Use **Switch user…** there or
-through **Alt+X** to end the current workspace and return to sign-in.
+confirmation. STIG hardening needs a passphrase.
+
+From then on the sign-in window lists all profiles of this computer at the left,
+each with its name and security preset. A shield marks STIG hardening and an
+open lock a profile without a passphrase. Click one or move with the arrow
+keys, then sign in. **New user…** below the list adds another local user. A
+portable profile shows its ID instead, as its name and preset are encrypted
+until you sign in.
+
+Each user has their own settings, idle timeout, connections, saved
+credentials, buttons, scripts, automation, security preset, workspaces,
+theme, host trust and history. The top bar identifies the active user when
+space permits. Click the shield or open **Settings → Profile security**. Use
+**Switch user…** there or through **Alt+X** to end the current workspace and
+return to sign-in.
 
 To change your display name in place, sign in and choose **Settings →
 Profile security → Rename profile…** or find **Rename profile** with
@@ -505,7 +512,7 @@ file for encrypted sync. They are not checked when you open something.
 
 | Data | Handling |
 | --- | --- |
-| Display names | Sealed on disk. Local names are shown at sign-in. Portable users appear by ID until signed in. |
+| Display names and the name of the security preset | Sealed on disk. Shown at sign-in for local users. Portable users appear by ID until signed in. |
 | Session usernames, notes, addresses, button commands, macros, snippets, automation definitions and login steps | Encrypted in the selected user's profile. Literal secrets in commands remain visible to that user. |
 | Saved login, enable and proxy passwords, one-time code seeds and automation tokens | Encrypted vault entries under a separate random key protected by this user's profile key |
 | Prompted credentials used once, temporary login caches and unsaved edits | Held in memory while needed. Lock, tab closure or sign-out clears temporary logins. No guarantee of immediate removal from all process memory. |
@@ -535,11 +542,12 @@ rollback to a previous copy or removal of complete trailing log records.
 
 **Local keys and recovery.** Each new local user gets an opaque subfolder
 under `local-users/` and an independent randomly generated key. The private
-profile key in `profile.key` is sealed with a separate, random 256-bit secret
-managed by GigaPuTTY using Windows Credential Manager, macOS Keychain or a
-Linux Secret Service keyring. A master passphrase adds a second wrapping
-layer. GigaPuTTY never saves that passphrase. The display name is protected
-separately so the chooser does not have to unlock a workspace.
+profile key in `profile.key` is sealed with a separate, random 256-bit
+secret managed by GigaPuTTY using Windows Credential Manager, macOS Keychain
+or a Linux Secret Service keyring. A master passphrase adds a second
+wrapping layer. GigaPuTTY never saves that passphrase. The display name and
+the name of the security preset are protected separately so the chooser does
+not have to unlock a workspace.
 
 The protected secret is scoped to the original folder and local sign-in.
 Copying the program and folder does not transfer it. Moving the profile or

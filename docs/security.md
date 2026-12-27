@@ -5,8 +5,11 @@ design and its limits.
 
 Each GigaPuTTY user owns a separate data folder, hybrid encryption key,
 vault, preferences and security preset. Switching users shuts down the
-previous backend. The picker authenticates local display names without
-opening the per-user data key. A protected local user needs both a
+previous backend. The picker authenticates local display names and the name of
+each security preset without opening the per-user data key. Both are only for
+the list: the preset that counts is stored inside the profile, and opening the
+profile corrects the copy. Anyone who can start GigaPuTTY under the same
+computer account can read the list. A protected local user needs both a
 computer-held secret and a master passphrase. Insecure sign-in uses the
 local secret alone. Local keys are scoped to the original location.
 
@@ -17,8 +20,8 @@ a portable user. Changing it can only open a user that the sign-in window
 would open as well.
 
 A portable user can sign in on another computer with just the folder and
-master passphrase. The sign-in screen shows a public ID until the name can
-be decrypted. The portable envelope uses the same Argon2id cost as local
+master passphrase. The sign-in screen shows a public ID until the name and the
+preset can be decrypted. The portable envelope uses the same Argon2id cost as local
 passphrases with a new random 256-bit salt. The mode, ID and encrypted name
 are authenticated. No local credential service is needed. The passphrase
 is the sole defense if the folder is stolen. Choose a long, unique one.

@@ -45,6 +45,7 @@ type Profile struct {
 	public     hpke.PublicKey
 	ring       Keyring
 	name       string
+	preset     string // as the sign-in list shows it
 	temporary  bool
 	portableID atomic.Pointer[string]
 	automatic  atomic.Bool
@@ -276,7 +277,7 @@ func openProfile(dir, pass string, create bool, ring Keyring, vaultPass, name st
 	}
 	p := &Profile{dir: dir, ring: ring, public: priv.PublicKey(), private: hide(bytes.Clone(secret))}
 	if b != nil {
-		p.name = b.name
+		p.name, p.preset = b.name, b.preset
 		if b.portable() {
 			// Desktop lock and reauthentication apply even without a keyring.
 			if p.ring == nil {
@@ -349,6 +350,7 @@ func (p *Profile) ChangePassphrase(now, next string) error {
 		if err != nil {
 			return err
 		}
+		b.preset = p.preset
 		defer clear(b.key)
 	}
 	data, err := encodedProfile(b, secret, k, salt, 'R')

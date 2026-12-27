@@ -25,6 +25,7 @@ const originalUser = "Original profile"
 type User struct {
 	Dir, Name           string
 	Automatic, Portable bool
+	Preset              string // of security, empty while it is not known
 	Problem             string
 }
 
@@ -152,7 +153,29 @@ func (p *Profile) Rename(root, name, portablePass string) error {
 	if name == p.UserName() {
 		return errors.New("this is already the name of the profile")
 	}
+	return p.relabel(name, p.preset, portablePass)
+}
 
+// ShowPreset puts the security preset next to the name, for the sign-in list.
+// The setting itself is inside the profile. A portable profile shows neither
+// before it is open.
+func (p *Profile) ShowPreset(preset string) error {
+	if p == nil || p.Temporary() || p.ring == nil || p.Portable() {
+		return nil
+	}
+	p.auth.Lock()
+	defer p.auth.Unlock()
+	if preset == p.preset {
+		return nil
+	}
+	if p.ScreenLocked() {
+		return errScreenLocked
+	}
+	return p.relabel(p.name, preset, "")
+}
+
+// relabel is called with auth held.
+func (p *Profile) relabel(name, preset, portablePass string) error {
 	raw, err := p.currentKey()
 	if err != nil {
 		return err
@@ -165,7 +188,7 @@ func (p *Profile) Rename(root, name, portablePass string) error {
 	defer clear(inner)
 	// The name is authenticated with the inner envelope. Re-seal both
 	// together, preserving the original header, keys and portable ID.
-	b.name = name
+	b.name, b.preset = name, preset
 	next, err := b.wrap(inner)
 	if err != nil {
 		return err
@@ -179,7 +202,7 @@ func (p *Profile) Rename(root, name, portablePass string) error {
 		return err
 	}
 	p.keyVersion = sha256.Sum256(next)
-	p.name = name
+	p.name, p.preset = name, preset
 	return nil
 }
 
@@ -299,7 +322,7 @@ func Users(root string, ring Keyring) ([]User, error) {
 					if b.name != "" {
 						u.Name = b.name
 					}
-					u.Automatic = b.automatic()
+					u.Automatic, u.Preset = b.automatic(), b.preset
 				}
 			}
 		} else if err == nil {

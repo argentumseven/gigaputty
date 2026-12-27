@@ -344,6 +344,99 @@ func TestPresetOfNewProfile(t *testing.T) {
 	}
 }
 
+// The list at the left has every profile with its security preset, also while a
+// new one is made.
+func TestProfileList(t *testing.T) {
+	dir, r := t.TempDir(), profileRing{}
+	const pass = "Core-Switch-145"
+	create := func(name, preset, pass string) {
+		t.Helper()
+		u, err := vault.CreateUser(dir, name, pass, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := app.StartSecurity(u, app.Security{Mode: preset}); err != nil {
+			t.Fatal(err)
+		}
+		u.Close()
+	}
+	p := usersWindow(t, dir, "", r)
+	if p.reads("Profiles on this computer") {
+		t.Fatal("a list without profiles")
+	}
+	create("Core", app.StrictSecurity, pass)
+	create("Lab", app.DefaultSecurity, "")
+	create("NOC", app.CustomSecurity, pass)
+	stick, err := vault.CreatePortableUser(dir, "Stick", pass, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stick.Close()
+
+	p = usersWindow(t, dir, "", r)
+	// note is what is below a name in the list.
+	note := func(name string) string {
+		t.Helper()
+		for i, w := range p.words {
+			if w.s == name && i+1 < len(p.words) && p.words[i+1].at.Min.X == w.at.Min.X {
+				return p.words[i+1].s
+			}
+		}
+		t.Fatal("not in the list: ", name, p.all())
+		return ""
+	}
+	all := func() {
+		t.Helper()
+		for name, want := range map[string]string{
+			"Core": "STIG hardening", "Lab": "Default · no passphrase", "NOC": "Custom", "Portable · " + stick.PortableID(): "Preset unknown until sign-in",
+		} {
+			if got := note(name); got != want {
+				t.Errorf("%s: %q, not %q", name, got, want)
+			}
+		}
+	}
+	p.expect("Profiles on this computer")
+	all()
+	p.expect("Security preset · STIG hardening")
+	p.key(key.NameDownArrow, 0)
+	p.expect("Insecure sign-in")
+	p.click(startName)
+	if got := note("Lab"); got != "Default · opens at the start" {
+		t.Error(got)
+	}
+	p.click(startName)
+	p.click("NOC")
+	p.expect("Security preset · Custom")
+	p.write("secret")
+	p.key(key.NameUpArrow, 0)
+	p.expect("Security preset · Custom") // what was typed is not lost
+	p.click("New user…")
+	p.expect("Create a local user")
+	all()
+	p.click("Lab")
+	p.expect("Insecure sign-in")
+	p.key(key.NameUpArrow, 0)
+	p.expect("Security preset · STIG hardening")
+	p.write(pass)
+	p.key(key.NameReturn, 0)
+	attachUser(t, p)
+
+	// The list follows a change of the preset.
+	p.setting("Profile security")
+	p.click("Change security preset…")
+	p.click("Default")
+	p.click("Apply and reopen")
+	if !p.RestartForSecurity() {
+		t.Fatal("not applied")
+	}
+	p.a.Shutdown()
+	p.ProfileKey().Close()
+	p = usersWindow(t, dir, "", r)
+	if got := note("Core"); got != "Default" {
+		t.Error(got)
+	}
+}
+
 // A name is proposed and a passphrase is a choice, so that a first start takes
 // a click and a confirmation.
 func TestCreateUserWithoutTyping(t *testing.T) {

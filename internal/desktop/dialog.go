@@ -42,6 +42,7 @@ type dialog struct {
 	unsaved func() bool
 	closed  func()
 	pages   []*page
+	side    *side // a list at the left that decides what the rest is about
 	page    int
 	big     bool // needs all the room there is
 	paint   func(canvas)
@@ -304,6 +305,9 @@ func (c canvas) dialog(d *dialog) {
 			c.UI.focus = d // what had the keyboard is gone
 		}
 		keysOf(c, d, func(e key.Event) {
+			if d.side != nil && d.side.key(c.UI, e.Name) {
+				return
+			}
 			if (e.Name == key.NameReturn || e.Name == key.NameEnter) && d.askID == "" {
 				c.later(func() {
 					switch {
@@ -352,19 +356,23 @@ func (c canvas) dialog(d *dialog) {
 			dry.gtx = g.Disabled()
 			dry.gtx.Ops = new(op.Ops)
 			d.k.begin()
-			f := dry.form(d.k, pad, pad, room)
+			f := dry.form(d.k, pad, pad, room-d.side.width(width))
 			f.room, f.pad = wh, pad
 			d.body(f)
 			d.tall = f.y + pad
 		}
-		height = min(head+d.tall+foot, wh-32)
+		height = min(head+max(d.tall, d.side.height())+foot, wh-32)
 	}
 	x, y, width, height := c.windowFrame(d, width, height)
 	inner := height - head - foot
 	if len(d.pages) > 0 {
 		c.book(d, x, y+head, width, inner)
 	} else {
-		tall := c.scrolled(d.k, "body", x, y+head, width, inner, pad, d.body)
+		nav := d.side.width(width)
+		if d.side != nil {
+			d.side.draw(c, x, y+head, nav, inner)
+		}
+		tall := c.scrolled(d.k, "body", x+nav, y+head, width-nav, inner, pad, d.body)
 		if tall != d.tall {
 			d.tall = tall
 			g.Execute(op.InvalidateCmd{})

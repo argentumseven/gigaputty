@@ -30,6 +30,7 @@ type instance struct {
 	label  string
 	key    []byte
 	name   string
+	preset string // of security, for the sign-in list
 }
 
 func (p *Profile) Automatic() bool     { return p != nil && p.automatic.Load() }
@@ -142,17 +143,19 @@ func createInstance(dir string, auto bool, ring Keyring, name string) (*instance
 
 func (b *instance) ad() []byte { return append(bytes.Clone(b.header), b.label...) }
 
-// The chooser can authenticate the display name without unwrapping the
-// data key. Fixed padding hides the name's length even for one-letter names.
-const nameSize = 160
-const nameEnd = instanceHeader + nameSize + 24 + 16
+// The chooser can authenticate the display name and the security preset without
+// unwrapping the data key. Fixed padding hides the name's length even for
+// one-letter names.
+const nameSize, presetSize = 152, 8
+const nameEnd = instanceHeader + nameSize + presetSize + 24 + 16
 
 func (b *instance) wrap(inner []byte) ([]byte, error) {
-	var padded [nameSize]byte
-	if len(b.name) > len(padded) {
+	var padded [nameSize + presetSize]byte
+	if len(b.name) > nameSize || len(b.preset) > presetSize {
 		return nil, errProfile
 	}
 	copy(padded[:], b.name)
+	copy(padded[nameSize:], b.preset)
 	defer clear(padded[:])
 	name, err := seal(b.key, padded[:], append(b.ad(), "/name"...))
 	if err != nil {
@@ -198,7 +201,8 @@ func identify(dir string, raw []byte, ring Keyring, pass string) (*instance, err
 		return nil, errProfile
 	}
 	defer clear(name)
-	b.name = string(bytes.TrimRight(name, "\x00"))
+	b.name = string(bytes.TrimRight(name[:nameSize], "\x00"))
+	b.preset = string(bytes.TrimRight(name[nameSize:], "\x00"))
 	return b, nil
 }
 

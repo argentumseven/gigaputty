@@ -30,17 +30,37 @@ production and an open one for the lab.
    needs a passphrase.
 4. Click **Create user**.
 
+## Choose a profile
+
+The sign-in window lists every profile of this computer at the left, with its
+name and its security preset.
+
+<img src="images/profile-list.png" width="720" alt="The sign-in window: five profiles at the left with their names and security presets, and the passphrase field for the chosen one">
+
+| Icon | Meaning |
+| --- | --- |
+| Green shield | STIG hardening |
+| Closed lock | Opens with a passphrase |
+| Open lock | Opens without a passphrase |
+
+Click a profile, or use the arrow keys while the passphrase field is empty.
+**New user…** below the list creates another one.
+
+Anyone who can start GigaPuTTY under your account on this computer sees this
+list. On the disk, names and presets are encrypted. A **portable** profile shows
+only an ID, because nothing in it can be read without its passphrase.
+
 ## Open without a passphrase
 
 Leave the passphrase empty and GigaPuTTY asks once whether you mean it.
 
-<img src="images/profile-without-passphrase.png" width="640" alt="The question before a profile without a passphrase is created, with the switch to open it at the start">
+<img src="images/profile-without-passphrase.png" width="720" alt="The question before a profile without a passphrase is created, with the switch to open it at the start">
 
 With **Open this profile when GigaPuTTY starts** the sign-in window does not
 appear anymore. One profile at a time can have this. You can change it at
 sign-in or in **Settings → Profile security**.
 
-<img src="images/profile-sign-in.png" width="640" alt="The sign-in window with a profile that needs no passphrase and opens at the start">
+<img src="images/profile-sign-in.png" width="720" alt="The sign-in window with a profile that needs no passphrase and opens at the start">
 
 The other profiles are still there. Use **Switch user…** in **Profile
 security** or in the command palette (**Alt+X**), or start the program with
@@ -75,7 +95,7 @@ many connections will end. Move the mouse or press a key to stay.
 Output of a device does not count as input. Afterwards the sign-in window says
 when it happened and how many connections it ended, also if the window was minimized.
 
-<img src="images/profile-signed-out.png" width="640" alt="The sign-in window with the time of the sign-out and one ended connection">
+<img src="images/profile-signed-out.png" width="720" alt="The sign-in window with the time of the sign-out and one ended connection">
 
 **Lock now** (**Ctrl+Shift+L**) hides the workspace and keeps its connections
 open. With STIG hardening it signs out.
@@ -95,7 +115,7 @@ idle time and the passphrase.
 
 Choose one when you create the profile. It is in force from the first moment:
 
-<img src="images/profile-create-stig.png" width="640" alt="The dialog for a new profile with STIG hardening: what it restricts, and a passphrase that is not optional">
+<img src="images/profile-create-stig.png" width="720" alt="The dialog for a new profile with STIG hardening: what it restricts, and a passphrase that is not optional">
 
 Or change it later with **Profile security → Change security preset…**.
 Applying a preset reopens the workspace and ends its connections.

@@ -317,6 +317,51 @@ func TestPresetBeforeFirstWorkspace(t *testing.T) {
 	}
 }
 
+type memoryKeyring map[string]string
+
+func (r memoryKeyring) Get(_, id string) (string, error) {
+	if v, ok := r[id]; ok {
+		return v, nil
+	}
+	return "", os.ErrNotExist
+}
+func (r memoryKeyring) Set(_, id, v string) error { r[id] = v; return nil }
+func (r memoryKeyring) Delete(_, id string) error { delete(r, id); return nil }
+
+// The sign-in list gets the preset of a profile that did not have it there yet.
+func TestOpeningShowsPreset(t *testing.T) {
+	root, r := t.TempDir(), memoryKeyring{}
+	p, err := vault.CreateUser(root, "NOC", securePass, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Close)
+	preset := func() string {
+		t.Helper()
+		users, err := vault.Users(root, r)
+		if err != nil || len(users) != 1 {
+			t.Fatal(users, err)
+		}
+		return users[0].Preset
+	}
+	if got := preset(); got != "" {
+		t.Fatal("known too early: ", got)
+	}
+	if err := p.Write(filepath.Join(p.Directory(), "security.json"), []byte(`{"mode":"stig"}`)); err != nil {
+		t.Fatal(err)
+	}
+	a := securityApp(t, p.Directory(), p, policy.Policy{})
+	if got := preset(); got != StrictSecurity {
+		t.Fatalf("the list says %q", got)
+	}
+	if err := SaveSecurity(a, Security{Mode: DefaultSecurity}); err != nil {
+		t.Fatal(err)
+	}
+	if got := preset(); got != DefaultSecurity {
+		t.Fatalf("the list still says %q", got)
+	}
+}
+
 func TestLocalLabelsAndPlainSecurity(t *testing.T) {
 	a, _ := open(t)
 	if SaveSecurity(a, Security{Mode: StrictSecurity}) == nil {
