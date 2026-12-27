@@ -211,6 +211,15 @@ func (a *App) newTab(s model.Session, p *Passwords, private bool) (TabInfo, erro
 }
 
 func (a *App) makeTab(s model.Session, p *Passwords, private, restored bool) (TabInfo, error) {
+	if err := a.requireOpen(); err != nil {
+		return TabInfo{}, err
+	}
+	if a.security.Strict() {
+		if err := a.mayConnect(&s); err != nil {
+			return TabInfo{}, err
+		}
+	}
+	s.NormalizeDeviceLabels()
 	t := &Tab{ID: store.NewID(), app: a, session: s, temporary: p != nil, private: private, run: store.NewID(), state: "new", cols: 80, rows: 24}
 	if restored {
 		t.state, t.status = "closed", "From last time, not connected"
@@ -375,6 +384,9 @@ func (a *App) refresh() {
 
 // Start connects a tab, or connects it again.
 func (a *App) Start(tab string, cols, rows int) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
 	t, err := a.tab(tab)
 	if err != nil {
 		return err
@@ -427,6 +439,10 @@ func (t *Tab) options(ctx context.Context) *transport.Options {
 // that a vault server provides.
 func (a *App) options(s *model.Session, g *model.Settings, p *prompter, got *sync.Map) *transport.Options {
 	a.credential(s)
+	if a.security.Strict() {
+		s.SSH.Algorithms, s.SSH.Allow = "modern", nil
+		s.SSH.SendCodes = false
+	}
 	return &transport.Options{
 		Session: s, Settings: g, Cols: 80, Rows: 24, Prompter: p, Secrets: secrets{a.vault, a, p.tab, got}, Hosts: a.hosts, StrongOnly: a.allowed("oldEncryption") != nil,
 		ClearPassword: func() error { return a.allowed("insecureProtocols") },
@@ -435,6 +451,12 @@ func (a *App) options(s *model.Session, g *model.Settings, p *prompter, got *syn
 			hop, err := a.session(ref)
 			if err != nil {
 				return nil
+			}
+			if a.security.Strict() {
+				if a.mayConnect(hop) != nil {
+					return nil
+				}
+				hop.SSH.Algorithms, hop.SSH.Allow = "modern", nil
 			}
 			a.credential(hop)
 			return hop
@@ -567,7 +589,7 @@ func (t *Tab) connect(tries, expected int) {
 			// That was a decision and no fault.
 			t.status, t.err = "Canceled", ""
 		}
-		again := t.session.AutoReconnect && tries > 0 && !stopped
+		again := !t.app.security.Strict() && t.app.requireOpen() == nil && t.session.AutoReconnect && tries > 0 && !stopped
 		t.mu.Unlock()
 		cancel()
 		t.emit()
@@ -580,11 +602,11 @@ func (t *Tab) connect(tries, expected int) {
 	t.begun = ""
 	t.detected, t.bar = t.known()
 	t.veil, t.held, t.late = seen, nil, ""
-	cols, rows, logging := t.cols, t.rows, !t.private && or(t.session.Logging.Auto, t.settings.Logging.Auto) == "on" && t.log == nil
+	cols, rows, logging := t.cols, t.rows, !t.app.security.Strict() && !t.private && or(t.session.Logging.Auto, t.settings.Logging.Auto) == "on" && t.log == nil
 	steps, made := t.session.LoginSteps, t.session
 	t.mu.Unlock()
 	conn.Resize(cols, rows)
-	if !t.temporary && t.app.store.Touch(&made) == nil {
+	if !t.app.security.Strict() && !t.temporary && t.app.store.Touch(&made) == nil {
 		t.app.changed("recent", nil)
 	}
 	if logging && !model.FilesOnly(made.Protocol) {
@@ -594,7 +616,7 @@ func (t *Tab) connect(tries, expected int) {
 	}
 	t.emit()
 	pos := t.stream.Mark()
-	if len(steps) > 0 && !model.FilesOnly(made.Protocol) {
+	if !t.app.security.Strict() && len(steps) > 0 && !model.FilesOnly(made.Protocol) {
 		t.app.start(ctx, t.ID, "login", "Sign-in steps", func(ctx context.Context, _ *job) error { return t.login(ctx, pos, steps) })
 	}
 	go t.keepAlive(ctx, conn)
@@ -636,7 +658,7 @@ func (t *Tab) connect(tries, expected int) {
 	// What ends right after its start has a message that must stay to be read.
 	_, quits := conn.(transport.Exiter)
 	t.ended = clean && quits && !t.closed && !stopped && lasted > 2*time.Second
-	again := t.session.AutoReconnect && !clean && !stopped && !t.closed && t.app.ctx.Err() == nil
+	again := !t.app.security.Strict() && t.app.requireOpen() == nil && t.session.AutoReconnect && !clean && !stopped && !t.closed && t.app.ctx.Err() == nil
 	t.mu.Unlock()
 	t.emit()
 	if again {
@@ -926,6 +948,9 @@ func bindAttempt(ctx context.Context, t *Tab, life context.Context) context.Cont
 }
 
 func (t *Tab) writeContext(ctx context.Context, text string) error {
+	if err := t.app.requireOpen(); err != nil {
+		return err
+	}
 	t.mu.Lock()
 	expected, _ := ctx.Value(attemptKey{t}).(context.Context)
 	if expected != nil && expected != t.life || ctx.Err() != nil || t.closed || (t.life != nil && t.life.Err() != nil) || t.conn == nil {
@@ -971,6 +996,9 @@ func (t *Tab) writeContext(ctx context.Context, text string) error {
 			b = x
 		}
 	}
+	if err := t.app.requireOpen(); err != nil {
+		return err
+	}
 	n, err := conn.Write(b)
 	if err == nil && n != len(b) {
 		return io.ErrShortWrite
@@ -983,6 +1011,9 @@ func (a *App) Input(tab, data string) error { return a.InputAt(tab, 0, data) }
 
 // InputAt rejects keystrokes queued for an earlier connection.
 func (a *App) InputAt(tab string, generation int, data string) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
 	t, err := a.tab(tab)
 	if err != nil {
 		return err
@@ -1612,6 +1643,9 @@ func (t *Tab) logStart(c LogStart) LogStart {
 }
 
 func (t *Tab) startLog(c LogStart) (string, error) {
+	if t.app.security.Strict() {
+		return "", errors.New("session logging is disabled by STIG hardening")
+	}
 	if t.private {
 		return "", errors.New("logging is disabled in a private tab")
 	}
@@ -1740,6 +1774,9 @@ func (t *Tab) prompter() *prompter {
 }
 
 func (p *prompter) HostKey(ctx context.Context, q transport.HostKeyQuestion) (d transport.Decision, err error) {
+	if p.a.security.Strict() {
+		return d, errors.New("STIG hardening requires a trusted host key or certificate. Verify the endpoint and provision trust before connecting")
+	}
 	err = p.a.ask(ctx, p.tab, "hostkey", q, &d)
 	return d, err
 }
@@ -1772,8 +1809,12 @@ func (p *prompter) Login(ctx context.Context, q transport.LoginQuestion) (x tran
 	if t, err := p.a.tab(p.tab); err == nil && t.temporary {
 		q.CanSave = false
 	}
+	q.CanSave = q.CanSave && p.a.allowed("savedPasswords") == nil
 	q.Suggest = p.a.suggest(host)
 	err = p.a.ask(ctx, p.tab, "login", q, &x)
+	if !q.CanSave {
+		x.SaveName, x.SavePassword = false, false
+	}
 	return x, err
 }
 

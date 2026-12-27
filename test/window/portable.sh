@@ -4,6 +4,7 @@ set -eu
 tmp=$(mktemp -d)
 pid=
 cleanup() {
+  if [ -n "${keyring_pid:-}" ]; then kill "$keyring_pid" 2>/dev/null || true; fi
   if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
   if [ -f "$tmp/window.log" ]; then cat "$tmp/window.log"; fi
   rm -rf "$tmp"
@@ -12,13 +13,14 @@ trap cleanup EXIT
 export HOME="$tmp/home" XDG_RUNTIME_DIR="$tmp/run"
 unset GIGAPUTTY_HOME XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME GSETTINGS_SCHEMA_DIR
 mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR"
+. "$(dirname "$0")/keyring.sh"
 folder="$tmp/first copy [1]"
 mkdir "$folder"
 tar -xzf "$1" -C "$folder" --strip-components=1
 cd "$tmp"
 
 start() {
-  profile="$folder/gigaputty-data"
+  profile="${GIGAPUTTY_HOME:-$folder/gigaputty-data}"
   test -f "$folder/lib/libfido2.so.1"
   env -u LD_LIBRARY_PATH ldd "$folder/gigaputty" > libraries
   for lib in libEGL libxkbcommon-x11 libwayland-client; do
@@ -32,23 +34,16 @@ start() {
   wid=$(timeout 30 xdotool search --sync --onlyvisible --name '^GigaPuTTY$' | head -1)
   test -n "$wid"
   xdotool windowfocus --sync "$wid"
-  # Drive a real native window and check the saved preference after moving it.
+  # Select the existing no-passphrase user. Changing the sidebar must
+  # produce a new sealed state record even on the second launch.
   sleep 3
+  xdotool key Return
+  timeout 20 sh -c 'until test -s "$1/profile.key"; do sleep .1; done' sh "$profile"
+  sleep 2
+  if [ -e "$profile/state.json" ]; then cp "$profile/state.json" "$tmp/before"; else : > "$tmp/before"; fi
   xdotool key --clearmodifiers alt+s
-  python3 - "$profile/state.json" "$1" <<'PY'
-import json
-from pathlib import Path
-import sys
-import time
-
-path = Path(sys.argv[1])
-for _ in range(100):
-    if path.exists() and json.loads(path.read_text()).get("window", {}).get("panels", {}).get("side") == (sys.argv[2] == "shown"):
-        break
-    time.sleep(.1)
-else:
-    raise SystemExit(f"Sidebar did not become {sys.argv[2]} in {path}")
-PY
+  timeout 15 sh -c 'until test -s "$1/state.json" && ! cmp -s "$1/state.json" "$2/before"; do sleep .2; done' sh "$profile" "$tmp"
+  grep -aq "^GigaPuTTY sealed file " "$profile/state.json"
   xdotool key --clearmodifiers alt+t
   sleep 2
   xdotool type --delay 30 "echo $1 > '$tmp/marker'"
@@ -76,13 +71,12 @@ PY
   fi
   test ! -e "$profile/webview"
   test ! -e "$tmp/gigaputty-data"
-  # Nothing is left outside of the folder. The history belongs to the shell.
-  left=$(find "$HOME" -type f ! -name .bash_history)
+  # The shell owns its history and Secret Service owns its keyring.
+  left=$(find "$HOME" -type f ! -name .bash_history ! -path "$HOME/.local/share/keyrings/*")
   if [ -n "$left" ]; then echo "Files in the home folder: $left" >&2; exit 1; fi
 }
 
-# Exercise setup, conversion and unlock on a moved, encrypted profile.
-# The shortcut assertions below separately exercise the deliberate opt-out.
+# Exercise migration, locked input and unlock in the original location.
 secure="$tmp/protected"
 mkdir -m 700 "$secure"
 echo '{"items":[],"test":"stored-canary-90327"}' > "$secure/snippets.json"
@@ -99,12 +93,12 @@ for mode in setup unlock; do
   # backend attaches and restores the workspace frame.
   geometry=$(xdotool getwindowgeometry --shell "$wid" | grep -E '^(WIDTH|HEIGHT)=')
   if [ "$mode" = setup ]; then
+    xdotool key Return # Set up the existing profile
+    sleep .7
     xdotool type --delay 25 "$pass"
     sleep .3
     xdotool key Tab
     sleep .3
-  else
-    cp "$secure/state.json" "$tmp/before"
   fi
   xdotool type --delay 25 "$pass"
   sleep .3
@@ -116,7 +110,9 @@ for mode in setup unlock; do
   echo "Encrypted profile $mode: waiting for the workspace."
   timeout 30 sh -c 'while [ "$(xdotool getwindowgeometry --shell "$1" | grep -E "^(WIDTH|HEIGHT)=")" = "$2" ]; do sleep .2; done' sh "$wid" "$geometry"
   xdotool windowfocus --sync "$wid"
-  sleep .3
+  # Resizing is requested before the first workspace frame installs its
+  # shortcuts. Give software rendering a chance to finish that frame.
+  sleep 2
   if [ "$mode" = unlock ]; then
     echo "Checking the workspace lock and resume shortcut."
     xdotool key --clearmodifiers ctrl+shift+l
@@ -129,27 +125,29 @@ for mode in setup unlock; do
     xdotool type --delay 25 "$pass"
     xdotool key Return
     sleep 3
-    cp "$secure/state.json" "$tmp/before"
   fi
+  if [ -s "$secure/state.json" ]; then cp "$secure/state.json" "$tmp/before"; else : > "$tmp/before"; fi
   echo "Encrypted profile $mode: checking encrypted settings."
   xdotool key --clearmodifiers alt+s
   timeout 20 sh -c 'until test -s "$1/state.json" && ! cmp -s "$1/state.json" "$2/before"; do sleep .2; done' sh "$secure" "$tmp"
   grep -aq "^GigaPuTTY sealed file " "$secure/state.json"
-  xdotool key --clearmodifiers alt+F4
+  # The settings write completes inside the shortcut handler. Let the
+  # following frame consume Alt+S's release before the next Alt chord.
+  sleep 1
+  echo "Encrypted profile $mode: closing the window."
+  xdotool key --clearmodifiers --delay 50 alt+F4
   timeout 15 tail --pid="$pid" -f /dev/null
   wait "$pid"
   pid=
-  if [ "$mode" = setup ]; then
-    mv "$secure" "$tmp/secure copy"
-    secure="$tmp/secure copy"
-  fi
 done
 unset pass
-echo "Encrypted profile converted, moved and unlocked."
+echo "Encrypted profile converted and unlocked in place."
 mkdir -p "$folder/gigaputty-data"
 touch "$folder/gigaputty-data/.profile-unprotected"
 start hidden
-mv "$folder" "$tmp/another copy"
+export GIGAPUTTY_HOME="$folder/gigaputty-data"
+mkdir "$tmp/another copy"
+mv "$folder/gigaputty" "$folder/lib" "$tmp/another copy/"
 folder="$tmp/another copy"
 start shown
-echo "Portable window loaded its own libraries and kept settings after a move."
+echo "Portable program moved and reopened the original encrypted profile."

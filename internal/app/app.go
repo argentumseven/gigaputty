@@ -42,12 +42,16 @@ type Shell interface {
 
 // App holds the state shared by all tabs.
 type App struct {
-	ctx   context.Context
-	stop  context.CancelFunc
-	shell Shell
-	crash string // about the last run, not told yet
-	libs  libraries
-	admin policy.Policy // what the administrator of the computer decided
+	ctx      context.Context
+	stop     context.CancelFunc
+	shell    Shell
+	crash    string // about the last run, not told yet
+	libs     libraries
+	security Security
+	purge    sync.Mutex
+	purged   uint64
+	shutdown sync.Once
+	admin    policy.Policy // what the administrator of the computer decided
 
 	store    *store.Store
 	vault    *vault.Vault
@@ -117,7 +121,13 @@ func New(shell Shell, o Options) (*App, error) {
 		o.Policy = &p
 	}
 	a.admin = *o.Policy
+	if err := a.loadSecurity(); err != nil {
+		return nil, err
+	}
 	a.vault.Forbid(a.allowed("savedPasswords"))
+	if a.security.Volatile {
+		a.vault.MemoryOnly()
+	}
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	a.loadTriggers()
 	a.startLinks()
@@ -127,11 +137,16 @@ func New(shell Shell, o Options) (*App, error) {
 	}
 	go a.keepTidy()
 	go a.saveCommands()
+	if o.Profile != nil {
+		go a.watchWorkspace()
+	}
 	return a, nil
 }
 
 // Shutdown closes all connections.
-func (a *App) Shutdown() {
+func (a *App) Shutdown() { a.shutdown.Do(a.closeAll) }
+
+func (a *App) closeAll() {
 	a.stop()
 	a.exchange.clear()
 	a.forgetPlans()
@@ -177,10 +192,26 @@ type State struct {
 }
 
 // allowed returns an error when the administrator has turned a feature off.
-func (a *App) allowed(what string) error { return a.admin.Check(what) }
+func (a *App) allowed(what string) error {
+	if err := a.admin.Check(what); err != nil {
+		return err
+	}
+	return a.security.check(what)
+}
 
 // mayConnect checks the protocol of a session.
 func (a *App) mayConnect(s *model.Session) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
+	if a.security.Strict() {
+		if !model.UsesSSH(s.Protocol) && s.Protocol != "" && s.Protocol != model.ProtoSerial {
+			return errors.New("STIG hardening permits only SSH-2, SCP, SFTP and serial devices")
+		}
+		if s.SSH.ForwardAgent || s.SSH.ForwardX11 || len(s.SSH.Forwards) > 0 || s.SSH.Command != "" || len(s.SSH.Env) > 0 || len(s.LoginSteps) > 0 {
+			return errors.New("STIG hardening blocks forwarding, automatic commands, environment variables and sign-in steps. Remove them from this session first")
+		}
+	}
 	switch s.Protocol {
 	case model.ProtoLocal:
 		return a.allowed("localShells")
@@ -193,7 +224,10 @@ func (a *App) mayConnect(s *model.Session) error {
 // State returns the configuration. A file that cannot be read is reported in
 // Problems and never overwritten.
 func (a *App) State() State {
-	s := State{Version: Version, Dir: a.store.Dir, Recent: a.store.Recent(), Vault: a.vault.Status(), Shells: transport.LocalShells(), Policy: a.admin}
+	if a.requireOpen() != nil {
+		return State{Vault: vault.Status{Locked: true}}
+	}
+	s := State{Version: Version, Dir: a.store.Dir, Recent: a.store.Recent(), Vault: a.vault.Status(), Shells: transport.LocalShells(), Policy: a.effectivePolicy()}
 	if a.allowed("localShells") != nil {
 		s.Shells = nil
 	}
@@ -207,6 +241,7 @@ func (a *App) State() State {
 	}
 	var err error
 	s.Settings, err = a.store.Settings()
+	s.Settings = a.security.Settings(s.Settings)
 	note(err)
 	tree, err := a.store.Sessions()
 	note(err)
@@ -244,14 +279,17 @@ func (a *App) changed(what string, err error) error {
 func (a *App) settings() model.Settings {
 	s, err := a.store.Settings()
 	if err != nil {
-		return model.DefaultSettings()
+		return a.security.Settings(model.DefaultSettings())
 	}
-	return s
+	return a.security.Settings(s)
 }
 
 // ask shows a question in the user interface and waits for the answer. It
 // returns transport.ErrCanceled when the question is dismissed.
 func (a *App) ask(ctx context.Context, tab, kind string, q, answer any) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
 	id, ch := store.NewID(), make(chan json.RawMessage, 1)
 	a.mu.Lock()
 	a.asks[id] = ch
@@ -265,6 +303,9 @@ func (a *App) ask(ctx context.Context, tab, kind string, q, answer any) error {
 	a.shell.Emit("ask", map[string]any{"id": id, "tab": tab, "kind": kind, "question": q})
 	select {
 	case raw := <-ch:
+		if err := a.requireOpen(); err != nil {
+			return err
+		}
 		if len(raw) == 0 || string(raw) == "null" {
 			return transport.ErrCanceled
 		}

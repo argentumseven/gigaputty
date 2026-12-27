@@ -320,9 +320,7 @@ var singleAsk = options("", "In production", "always", "Always", "never", "Never
 var anyAsk = options("", "In production and for several sessions", "many", "Only for several sessions", "always", "Always", "never", "Only for production broadcasts")
 
 func (e *buttonEditor) form(f *form, b *model.Button) {
-	if f.profileKey == nil {
-		f.warns("Buttons are saved in plain text. Enable encryption in Settings → Profile security.")
-	}
+	f.profileWarning("Buttons are")
 	if b.Action == "send" || b.Action == "" {
 		f.note("Use {{password}} or a prompt instead of typing a password into a macro.")
 	}

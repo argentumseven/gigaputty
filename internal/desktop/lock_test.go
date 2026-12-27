@@ -30,7 +30,9 @@ func protectedWindow(t *testing.T, dir, pass string, create bool) *person {
 func TestProfileAppLock(t *testing.T) {
 	pass := vault.Suggest()
 	p := protectedWindow(t, t.TempDir(), pass, true)
-	session, attempts := simulatedSwitch(t, switchConfig{})
+	notice := make(chan string, 1)
+	defer close(notice)
+	session, attempts := simulatedSwitch(t, switchConfig{notice: notice})
 	terminal := p.launch(session, false)
 	p.signIn(terminal)
 	p.wait("shell", func() bool { return strings.Contains(terminal.all(), "lab-switch#") })
@@ -46,7 +48,10 @@ func TestProfileAppLock(t *testing.T) {
 	p.wait("failed authentication", func() bool { return p.reads("master passphrase or damaged") })
 	// A real SSH channel can still deliver output. User input must never
 	// reach the shell or the application underneath the lock screen.
-	p.a.Input(terminal.info.ID, "still connected\r")
+	if p.a.Input(terminal.info.ID, "injected input\r") == nil {
+		t.Fatal("accepted backend input while locked")
+	}
+	notice <- "still connected\r\n"
 	p.wait("output behind lock", func() bool { return strings.Contains(terminal.all(), "still connected") })
 	if strings.Contains(terminal.all(), "invalid value") || p.reads("still connected") || !p.profileKey.ScreenLocked() || p.top() != nil {
 		t.Fatal("lock allowed interaction", p.all())

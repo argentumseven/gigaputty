@@ -35,9 +35,13 @@ import (
 )
 
 type UI struct {
+	userRoot                       string
 	waitingProfile, restartProfile bool
+	restartSecurity                bool
+	security                       app.Security
 	profileKey                     *vault.Profile
-	gate                           *UI // isolated controls while the workspace is locked
+	instanceRing                   vault.Keyring // nil uses protected local storage
+	gate                           *UI           // isolated controls while the workspace is locked
 	a                              *app.App
 	state                          app.State
 	rules                          app.RuleSets
@@ -195,6 +199,7 @@ func newWindow(wake func(), t *material.Theme) *UI {
 
 func (u *UI) Attach(a *app.App) {
 	u.a = a
+	u.security = app.SecurityProfile(a)
 	u.state = a.State()
 	u.activeNow()
 	u.rules = a.RuleSets()
@@ -300,7 +305,8 @@ func (u *UI) Stop() {
 	}
 }
 
-func (u *UI) Quitting() bool { return u.quitting }
+func (u *UI) RestartForSecurity() bool { return u.restartSecurity }
+func (u *UI) Quitting() bool           { return u.quitting }
 func (u *UI) CanClose() bool {
 	if u.profileKey.ScreenLocked() || u.gate != nil {
 		return u.quitting
@@ -441,6 +447,9 @@ func (u *UI) undo(s string, run func()) {
 }
 
 func (u *UI) changed() {
+	if u.profileKey.ScreenLocked() {
+		return
+	}
 	wasLocked := u.state.Vault.Locked
 	now := u.state.Settings
 	u.state = u.a.State()
@@ -889,9 +898,14 @@ func (u *UI) drawAll(gtx layout.Context) {
 	if u.a == nil {
 		c.box(0, 0, c.width(), c.height(), 0, c.base)
 		if u.top() != nil {
-			c.shortcuts()
-			c.overlays()
+			under := c
+			if u.pop != nil {
+				under.gtx = gtx.Disabled()
+			}
+			under.shortcuts()
+			under.overlays()
 			c.messages()
+			c.popover()
 			c.tooltip()
 		}
 		return
@@ -925,6 +939,12 @@ func (u *UI) Layout(gtx layout.Context) {
 		// Check before dispatching input, including on the first frame after sleep.
 		locked, deadline := u.profileKey.ScreenState()
 		if locked || u.gate != nil {
+			if locked && (u.security.Strict() || u.profileKey.IdleSignOut()) {
+				app.LockWorkspace(u.a)
+				u.quitting, u.restartSecurity = true, true
+				u.wake()
+				return
+			}
 			u.lockWindow().Layout(gtx)
 			u.flushChanges(gtx)
 			return

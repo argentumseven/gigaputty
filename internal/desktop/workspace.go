@@ -36,6 +36,9 @@ func (u *UI) protocolsFor(now string) []option {
 	var out []option
 	for _, p := range protocols {
 		off := p.id == "local" && u.isOff("localShells") || slices.Contains([]string{"telnet", "ftp", "ssh1", "rlogin", "raw"}, p.id) && u.isOff("insecureProtocols")
+		if u.security.Strict() && !model.UsesSSH(p.id) && p.id != model.ProtoSerial {
+			off = true
+		}
 		if p.id == now || !off {
 			out = append(out, option{value: p.id, name: p.name})
 		}
@@ -456,6 +459,7 @@ func (u *UI) set(change func(s *model.Settings)) {
 	}
 	after := clone(before)
 	change(&after)
+	after = u.security.Settings(after)
 	u.state.Settings = after
 	u.setAt = time.Now().Add(200 * time.Millisecond)
 	u.applyLook()

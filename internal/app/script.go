@@ -103,6 +103,9 @@ func (s *scriptAPI) send(ctx context.Context, text string) error {
 
 // call runs one function of the API.
 func (s *scriptAPI) call(ctx context.Context, name string, raw []json.RawMessage) (any, error) {
+	if err := s.a.requireOpen(); err != nil {
+		return nil, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -494,6 +497,9 @@ func (a *App) RunScriptAt(tab string, generation int, path string, args []string
 }
 
 func (a *App) runScript(ctx context.Context, tab string, generation int, path string, args []string) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
 	t, err := a.tab(tab)
 	if err != nil {
 		return err

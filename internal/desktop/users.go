@@ -1,0 +1,367 @@
+package desktop
+
+import (
+	"errors"
+	"strings"
+
+	"gioui.org/io/key"
+
+	"github.com/argentumseven/gigaputty/internal/vault"
+)
+
+// PrepareUsers is the only startup route for the native app. Never restore
+// the previous workspace until its owner has been selected and authenticated.
+func (u *UI) PrepareUsers(root, preferred string, force bool) error {
+	u.userRoot, u.waitingProfile = root, true
+	u.applyLook()
+	users, err := vault.Users(root, u.instanceRing)
+	if err != nil {
+		return err
+	}
+	if len(users) == 0 {
+		u.createUser(users)
+		return nil
+	}
+	selected := users[0]
+	var choices []option
+	for _, v := range users {
+		choices = append(choices, option{value: v.Dir, name: v.Name})
+		if v.Dir == preferred {
+			selected = v
+		}
+	}
+	d := u.show("Sign in to GigaPuTTY")
+	d.width, d.no = 660, "Quit"
+	d.cancel = func() { u.quitting = true }
+	var pass string
+	var protected, legacy, previous, canReset bool
+	refresh := func() {
+		pass = ""
+		d.problem, d.missing = "", false
+		d.k.clear()
+		d.k = newKeep()
+		d.next()
+		protected, _, _ = vault.ProfileState(selected.Dir)
+		legacy = protected && vault.LegacyProfile(selected.Dir)
+		previous = vault.PreviousVault(selected.Dir)
+		_, e := vault.PlanReset(selected.Dir)
+		canReset = e == nil
+		d.left = []btn{{name: "New user…", icon: "plus", fn: func() {
+			if !d.busy {
+				u.finish(d)
+				u.createUser(users)
+			}
+		}}}
+		d.left = append(d.left, u.importButton(d, users))
+		if canReset {
+			d.left = append(d.left, btn{name: "Reset user…", fn: func() {
+				if !d.busy {
+					u.confirmProfileReset(selected.Dir, d)
+				}
+			}})
+		}
+		switch {
+		case selected.Problem != "":
+			d.accept = "Retry"
+		case !protected && !selected.Automatic || previous:
+			d.accept = "Set up…"
+		case selected.Automatic:
+			d.accept = "Open profile"
+		default:
+			d.accept = "Sign in"
+		}
+	}
+	d.body = func(f *form) {
+		f.choose("User profile", selected.Dir, choices, func(dir string) {
+			if d.busy {
+				return
+			}
+			for _, v := range users {
+				if v.Dir == dir {
+					selected = v
+					refresh()
+					break
+				}
+			}
+		})
+		switch {
+		case selected.Problem != "":
+			f.fails(sentence(selected.Problem))
+			f.note(selected.Dir)
+		case !protected && !selected.Automatic || previous:
+			f.plain("Finish setting up encryption for this existing profile. Any separate vault is imported once.")
+		case selected.Automatic:
+			f.warns("Insecure sign-in · Anyone can open this user’s saved data. No passphrase is required.")
+			if !protected {
+				f.note("Opening upgrades this profile to encrypted storage. " + profileLimits)
+			}
+		default:
+			f.text("Master passphrase", &pass, opt{secret: true, focus: true})
+			if selected.Portable {
+				f.note("Portable profile · The user name is encrypted until you sign in.")
+				f.note(selected.Dir)
+			}
+			if legacy {
+				f.warns("Signing in upgrades this profile to a local key. " + profileLimits)
+			}
+			f.note("Forgot your passphrase? Reset removes only this user and cannot recover their data.")
+		}
+		if d.busy {
+			f.note("Opening profile…")
+		} else if selected.Problem != "" || d.problem != "" && !d.missing {
+			u.temporaryButton(f, d)
+		}
+	}
+	d.stay = true
+	d.ok("Sign in", func() error {
+		if selected.Problem != "" {
+			u.finish(d)
+			return u.PrepareUsers(root, selected.Dir, false)
+		}
+		if !protected && !selected.Automatic || previous {
+			u.finish(d)
+			return u.PrepareProfile(selected.Dir, true)
+		}
+		if !selected.Automatic && pass == "" {
+			return errors.New("enter this user’s master passphrase")
+		}
+		user, value, create := selected, pass, !protected
+		pass = ""
+		d.k.clear()
+		d.k = newKeep()
+		d.next()
+		var p *vault.Profile
+		u.work(d, func() error {
+			var e error
+			p, e = vault.OpenInstance(user.Dir, value, create, u.instanceRing)
+			if e == nil && !user.Matches(p) {
+				p.Close()
+				return errors.New("the profile changed. Reopen GigaPuTTY")
+			}
+			return e
+		}, func() { u.enterUser(d, p) })
+		return nil
+	})
+	refresh()
+	if force && canReset && selected.Dir == preferred {
+		u.confirmProfileReset(selected.Dir, d)
+	}
+	return nil
+}
+
+func (u *UI) enterUser(d *dialog, p *vault.Profile) {
+	u.profileKey, u.waitingProfile = p, false
+	u.finish(d)
+}
+
+func (u *UI) temporaryButton(f *form, d *dialog) {
+	f.button(btn{name: "Temporary workspace…", fn: func() {
+		if d.busy {
+			return
+		}
+		q := u.confirm("Open a temporary workspace?", "This opens a separate, empty workspace. Its key lives only in memory. Closing GigaPuTTY permanently loses its settings, logins and encrypted files. Other users stay signed out.", "Open temporary workspace", func() {
+			p, err := vault.NewTemporary()
+			if err != nil {
+				d.problem = err.Error()
+				return
+			}
+			u.enterUser(d, p)
+		})
+		q.safe = true
+	}})
+}
+
+// Keep Enter and Tab on the sign-in fields before the dialog actions.
+func (f *form) profileNameField(label string, name, pass *string) {
+	if pass == nil {
+		f.text(label, name, opt{focus: true})
+		return
+	}
+	next := func() {
+		if ed := f.k.eds[pass]; ed != nil {
+			f.UI.focus = ed.ed
+			f.wake()
+		}
+	}
+	f.text(label, name, opt{focus: true, submit: next})
+	for {
+		e, ok := f.gtx.Event(key.Filter{Focus: f.k.eds[name].ed, Name: key.NameTab})
+		if !ok {
+			break
+		}
+		if k, ok := e.(key.Event); ok && k.State == key.Press {
+			next()
+		}
+	}
+}
+
+func (u *UI) createUser(users []vault.User) {
+	d := u.show("Create a local user")
+	d.width, d.no = 640, "Quit"
+	d.cancel = func() { u.quitting = true }
+	if len(users) > 0 {
+		d.no = "Back"
+		d.cancel = func() {
+			if err := u.PrepareUsers(u.userRoot, "", false); err != nil {
+				u.info("Cannot list users", err.Error())
+			}
+		}
+	}
+	var name, pass, again string
+	var portable bool
+	rating := vault.Rate("")
+	create := func(password string) error {
+		valid, err := vault.UserName(name, users)
+		if err != nil {
+			return err
+		}
+		var p *vault.Profile
+		makeUser := vault.CreateUser
+		if portable {
+			makeUser = vault.CreatePortableUser
+		}
+		u.work(d, func() error {
+			var e error
+			p, e = makeUser(u.userRoot, valid, password, u.instanceRing)
+			return e
+		}, func() { u.enterUser(d, p) })
+		return nil
+	}
+	var insecure btn
+	d.body = func(f *form) {
+		f.plain("Each user has separate encrypted sessions, credentials, buttons and settings.")
+		f.toggled("Portable profile", portable, func(on bool) {
+			if d.busy {
+				return
+			}
+			portable = on
+			d.problem = ""
+			d.title = firstIf(portable, "Create a portable user", "Create a local user")
+			d.left = []btn{u.importButton(d, users)}
+			if !portable {
+				d.left = append(d.left, insecure)
+			}
+			d.next()
+		})
+		if portable {
+			f.note("Take the whole user folder with you. Select its short ID at sign-in. Your name stays encrypted until you enter your passphrase.")
+		} else {
+			f.note("This computer only. Your name appears at sign-in. A folder copy alone cannot be opened elsewhere.")
+		}
+		f.profileNameField("User name", &name, &pass)
+		f.passFields(&rating, []string{"Master passphrase", "Repeat master passphrase"}, &pass, &again)
+		if portable {
+			f.warns(portableLimits)
+			f.note("Portable users sign out after 15 idle minutes by default. Change this in Profile security.")
+		} else {
+			f.note(profileLimits)
+			f.note("Set the idle timeout in Profile security. Insecure sign-in starts with the timeout set to Never.")
+		}
+		if d.busy {
+			f.note("Creating profile…")
+		} else if d.problem != "" && !d.missing {
+			u.temporaryButton(f, d)
+		}
+	}
+	d.ready = func() string {
+		if _, err := vault.UserName(name, users); err != nil {
+			return sentence(err.Error())
+		}
+		return passphraseProblem(rating, pass, again)
+	}
+	insecure = btn{name: "Insecure sign-in…", icon: "unlock", fn: func() {
+		if d.busy || portable {
+			return
+		}
+		n, err := vault.UserName(name, users)
+		if err != nil {
+			d.problem, d.missing = sentence(err.Error()), true
+			return
+		}
+		message := profileRisks
+		if pass != "" || again != "" {
+			message = "The passphrase you typed will be discarded.\n\n" + message
+		}
+		q := u.confirmDanger("Allow anyone to open "+n+"?", message, "Create without passphrase", func() {
+			if err := create(""); err != nil {
+				d.problem = err.Error()
+			}
+		})
+		q.safe, q.width, q.no = true, 580, "Go back"
+	}}
+	d.left = []btn{u.importButton(d, users), insecure}
+	d.ok("Create user", func() error { return create(pass) })
+}
+
+func (u *UI) canRenameProfile() bool {
+	return u.userRoot != "" && u.profileKey != nil && !u.profileKey.Temporary() && !u.profileKey.ScreenLocked()
+}
+
+func (u *UI) renameProfile() {
+	if !u.canRenameProfile() {
+		return
+	}
+	profile, root := u.profileKey, u.userRoot
+	old := profile.UserName()
+	name, pass := old, ""
+	d := u.show("Rename profile")
+	d.width = 510
+	d.body = func(f *form) {
+		if d.busy {
+			f.note("Saving profile name…")
+			return
+		}
+		before := name
+		if profile.Portable() {
+			f.profileNameField("Profile name", &name, &pass)
+			f.text("Current master passphrase", &pass, opt{secret: true})
+			f.note("Your passphrase protects the name. At sign-in you’ll still see Portable · " + profile.PortableID() + " until you unlock it.")
+		} else {
+			f.profileNameField("Profile name", &name, nil)
+			f.note("The new name will appear at sign-in.")
+		}
+		if before != name {
+			d.problem = ""
+		}
+		f.note("Only the display name changes. Your folder, passphrase and open connections stay the same.")
+	}
+	d.ready = func() string {
+		valid, err := vault.UserName(name, nil)
+		if err != nil {
+			return sentence(err.Error())
+		}
+		if valid == old {
+			return "Choose a different profile name."
+		}
+		if profile.Portable() && pass == "" {
+			return "Enter your current master passphrase."
+		}
+		return ""
+	}
+	d.ok("Rename", func() error {
+		next, password := name, pass
+		pass = ""
+		d.k.clear()
+		d.k = newKeep()
+		d.next()
+		u.work(d, func() error { return profile.Rename(root, next, password) }, func() {
+			u.finish(d)
+			u.toast("Profile renamed to " + profile.UserName() + ".")
+		})
+		return nil
+	})
+}
+
+func (u *UI) signOut() {
+	u.restartSecurity, u.quitting = true, true
+	u.wake()
+}
+
+func (u *UI) switchUser() {
+	text := "GigaPuTTY will close this workspace and return to sign-in. Save any edits first."
+	if list := u.ends(); len(list) > 0 {
+		text += "\n\n" + strings.Join(list, "\n")
+	}
+	d := u.confirm("Switch user?", text, "Sign out", u.signOut)
+	d.safe = true
+}

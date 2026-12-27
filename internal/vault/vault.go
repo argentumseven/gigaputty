@@ -3,7 +3,8 @@
 // What protects them, from the outside in:
 //
 //   - In an encrypted profile, the profile key wraps the random vault key.
-//     No copy of the master passphrase is kept, and no system key is needed.
+//     A device secret protects the instance key. The optional passphrase adds
+//     another layer. No copy of it is saved.
 //   - For standalone vaults, the user's passphrase goes through Argon2id,
 //     a slow function that needs much memory. Or a random secret in the credential store of the system
 //     takes its place, or both are needed together.
@@ -128,10 +129,11 @@ func (f *file) header(what string) []byte {
 
 // Vault implements transport.Secrets.
 type Vault struct {
-	Profile   *Profile
-	path      string
-	ring      Keyring
-	forbidden error // why nothing may be stored, set once at the start
+	Profile    *Profile
+	path       string
+	ring       Keyring
+	memoryOnly bool
+	forbidden  error // why nothing may be stored, set once at the start
 
 	mu      sync.Mutex
 	writing bool
@@ -162,6 +164,9 @@ type Status struct {
 func (v *Vault) load() (*file, error) {
 	if v.Profile.ScreenLocked() {
 		return nil, errScreenLocked
+	}
+	if v.memoryOnly {
+		return parse(nil)
 	}
 	data, err := v.Profile.Read(v.path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -287,6 +292,7 @@ func (f *file) list(key []byte) (list map[string][]byte, err error) {
 	if err != nil {
 		return nil, errDamaged
 	}
+	defer clear(plain)
 	return list, json.Unmarshal(plain, &list)
 }
 
@@ -554,6 +560,9 @@ func (v *Vault) InitProfile() error {
 // Protect chooses what protects the vault. When a passphrase protects it now
 // that one is needed, also while the vault is open.
 func (v *Vault) Protect(now string, p Protection) error {
+	if v.memoryOnly {
+		return v.forbidden
+	}
 	if v.Profile != nil {
 		return errors.New("saved passwords are protected by the master passphrase")
 	}
@@ -684,6 +693,9 @@ func (v *Vault) removeKey(id string) error {
 
 // Reset deletes the vault with all stored passwords.
 func (v *Vault) Reset() error {
+	if v.memoryOnly {
+		return v.forbidden
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	f, err := v.load()
@@ -749,6 +761,13 @@ func (v *Vault) Has(key string) bool {
 	return err == nil && m[key] != nil
 }
 
+// MemoryOnly is set before starting any workers. Existing saved entries
+// stay untouched and cannot be used as a fallback in this mode.
+func (v *Vault) MemoryOnly() {
+	v.memoryOnly = true
+	v.forbidden = errors.New("this security profile only allows temporary credentials")
+}
+
 // Forbid makes Set fail with this error, unless it is nil.
 func (v *Vault) Forbid(err error) { v.forbidden = err }
 
@@ -810,6 +829,9 @@ func (v *Vault) change(fn func(m map[string][]byte) error) error {
 func (v *Vault) Remember(key, value string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.Profile.ScreenLocked() {
+		return
+	}
 	if v.once == nil {
 		v.once = hide(random())
 	}

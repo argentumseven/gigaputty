@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"strconv"
 	"testing"
 
@@ -10,9 +12,30 @@ import (
 	"github.com/argentumseven/gigaputty/internal/transport"
 )
 
+// A loopback terminal is a device for production safeguards. A local
+// process is deliberately ineligible for those labels.
+func deviceTerminal(t *testing.T) model.Session {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer c.Close(); io.Copy(c, c) }()
+		}
+	}()
+	return model.Session{Name: "appliance", Protocol: model.ProtoRaw, Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port}
+}
+
 func TestLiveInventoryIdentity(t *testing.T) {
 	a, w := open(t)
-	s := shell(t)
+	s := deviceTerminal(t)
 	s.ID, s.Source, s.Production = "inventory", "test", true
 	if err := a.store.SetFound(s.Source, []model.Session{s}); err != nil {
 		t.Fatal(err)
@@ -20,7 +43,7 @@ func TestLiveInventoryIdentity(t *testing.T) {
 	id := connect(t, a, w, s)
 	tab, _ := a.tab(id)
 	old := tab.info()
-	s.Name, s.Host, s.Production = "replacement", "example.org", false
+	s.Name, s.Host, s.Production = "replacement", "localhost", false
 	if err := a.store.SetFound(s.Source, []model.Session{s}); err != nil {
 		t.Fatal(err)
 	}

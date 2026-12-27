@@ -122,3 +122,41 @@ func TestSavedLimits(t *testing.T) {
 		t.Fatal(st.Size(), damaged, len(visits))
 	}
 }
+
+func TestPortableHistory(t *testing.T) {
+	from, to := t.TempDir(), t.TempDir()
+	orig, err := NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := Saved{filepath.Join(from, "commands")}
+	if err := before.Add(orig.Public(), nil, "session1", Visit{"test", []Typed{{Command: "private command"}}}); err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.OpenRoot(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	dst, err := os.OpenRoot(to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst.Close()
+	value, err := Transfer(src, dst, orig.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := ParseKey(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := Saved{filepath.Join(to, "commands")}
+	got, bad, err := after.Read(fresh, "session1")
+	if err != nil || bad != 0 || len(got) != 1 || len(got[0].List) != 1 || got[0].List[0].Command != "private command" {
+		t.Fatal("missing history", err)
+	}
+	if _, bad, err := after.Read(orig, "session1"); err != nil || bad != 1 {
+		t.Fatal("history opened with old key")
+	}
+}

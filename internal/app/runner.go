@@ -24,6 +24,12 @@ const onWSL = "wsl"
 
 // runner finds out where the tools of a connection run.
 func (a *App) runner(on string) (automation.Runner, error) {
+	if err := a.requireOpen(); err != nil {
+		return nil, err
+	}
+	if err := a.allowed("automation"); err != nil {
+		return nil, err
+	}
 	switch on {
 	case "":
 		return thisComputer{}, nil

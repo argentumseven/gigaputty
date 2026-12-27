@@ -32,7 +32,7 @@ const (
 )
 
 // commandKey is where the vault has the key of what is saved.
-const commandKey = "history:key"
+const commandKey = vault.HistoryKey
 
 var errNoVault = errors.New("there is no vault yet")
 

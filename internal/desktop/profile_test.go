@@ -13,10 +13,23 @@ import (
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
+type profileRing map[string]string
+
+func (r profileRing) Get(_, id string) (string, error) {
+	if value, ok := r[id]; ok {
+		return value, nil
+	}
+	return "", os.ErrNotExist
+}
+func (r profileRing) Set(_, id, value string) error { r[id] = value; return nil }
+func (r profileRing) Delete(_, id string) error     { delete(r, id); return nil }
+
 func TestProfilePromptAndReminder(t *testing.T) {
 	dir := t.TempDir()
+	ring := profileRing{}
 	start := func(force bool) *UI {
 		u := New(func() {}, testCache())
+		u.instanceRing = ring
 		if err := u.PrepareProfile(dir, force); err != nil {
 			t.Fatal(err)
 		}
@@ -33,19 +46,33 @@ func TestProfilePromptAndReminder(t *testing.T) {
 	if !p.ProfilePending() || !p.reads("Button commands") {
 		t.Fatal(p.all())
 	}
-	p.click("Continue without encryption…")
+	p.click("Without passphrase…")
 	p.click("Go back")
 	if !p.ProfilePending() {
 		t.Fatal("going back accepted unencrypted mode")
 	}
-	p.click("Continue without encryption…")
-	p.click("Use unencrypted profile")
-	if p.ProfilePending() || start(false).ProfilePending() {
+	p.click("Without passphrase…")
+	p.click("Use without passphrase")
+	p.wait("automatic setup", func() bool { return !p.ProfilePending() })
+	if !p.ProfileKey().Automatic() || start(false).ProfilePending() {
 		t.Fatal("opt-out did not persist")
 	}
+	a0, err := app.New(p.UI, app.Options{Dir: dir, Profile: p.ProfileKey()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Attach(a0)
+	p.look()
+	p.click("No passphrase")
+	p.expect("Encrypted storage")
+	p.click("Set master passphrase…")
+	p.expect("New master passphrase")
+	p.click("Cancel")
+	p.click("Done")
+	a0.Shutdown()
 	q := sit(t)
-	if q.buttons["profile-security"] != nil || q.sees("Profile encrypted") {
-		t.Fatal("unencrypted profile has an encrypted badge")
+	if badge := q.find("Profile unencrypted"); badge == nil || badge.at.Min.Y > 55 || q.buttons["profile-security"] == nil || q.sees("Profile encrypted") {
+		t.Fatal("expected unencrypted badge in the top bar")
 	}
 	q.click("Profile unencrypted")
 	q.click("Set master passphrase…")
@@ -139,7 +166,7 @@ func TestProfilePromptAndReminder(t *testing.T) {
 	p.expect("All requirements met.")
 	p.click("Change passphrase")
 	p.wait("change saved", func() bool { return !p.reads("Current master passphrase") })
-	check, err := vault.OpenProfile(dir, "tMw!49d?rB*8x", false)
+	check, err := vault.OpenInstance(dir, "tMw!49d?rB*8x", false, ring)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,12 +196,17 @@ func TestVaultPassphraseFeedback(t *testing.T) {
 func TestStartFresh(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "profile.key")
-	before, err := vault.OpenProfile(dir, vault.Suggest(), true)
+	ring := profileRing{}
+	before, err := vault.OpenInstance(dir, vault.Suggest(), true, ring)
 	if err != nil {
 		t.Fatal(err)
 	}
 	before.Close()
+	if err := os.WriteFile(filepath.Join(dir, ".arbitrary"), []byte("delete this"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	u := New(func() {}, testCache())
+	u.instanceRing = ring
 	t.Cleanup(func() {
 		u.Stop()
 		if u.a != nil {
@@ -222,11 +254,17 @@ func TestStartFresh(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("key still exists")
 	}
+	if len(ring) != 0 {
+		t.Fatal("reset left the instance key")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".arbitrary")); !os.IsNotExist(err) {
+		t.Fatal("hidden file left behind")
+	}
 	pass := "vmZ!93d?qT*5"
 	p.write(pass)
 	p.tab()
 	p.write(pass)
-	p.click("Encrypt profile")
+	p.click("Set passphrase")
 	p.wait("new profile", func() bool { return !p.ProfilePending() })
 	a, err := app.New(u, app.Options{Dir: dir, Profile: p.ProfileKey()})
 	if err != nil {
@@ -255,6 +293,7 @@ func TestPlainProfileReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := New(func() {}, testCache())
+	u.instanceRing = profileRing{}
 	t.Cleanup(u.Stop)
 	if err := u.PrepareProfile(dir, true); err != nil {
 		t.Fatal(err)
@@ -268,13 +307,16 @@ func TestPlainProfileReset(t *testing.T) {
 	if on, asked, err := vault.ProfileState(dir); on || asked || err != nil {
 		t.Fatal("failed to reset plain profile", err)
 	}
-	p.expect("Encrypt profile")
-	p.click("Continue without encryption…")
-	p.click("Use unencrypted profile")
-	if u.ProfilePending() || u.ProfileKey() != nil {
-		t.Fatal("opt-out failed")
+	p.expect("Set passphrase")
+	p.click("Without passphrase…")
+	p.click("Use without passphrase")
+	p.wait("automatic setup", func() bool { return !u.ProfilePending() })
+	if !u.ProfileKey().Automatic() {
+		t.Fatal("no instance key")
 	}
+	u.ProfileKey().Close()
 	if err := u.PrepareProfile(dir, false); err != nil || u.ProfilePending() {
 		t.Fatal("unexpected startup prompt", err)
 	}
+	u.ProfileKey().Close()
 }

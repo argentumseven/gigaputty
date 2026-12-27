@@ -194,6 +194,7 @@ func (u *UI) newMenu(inTile bool) {
 		for i, s := range u.state.Shells {
 			items = append(items, entry{name: s.Name, icon: "script", keys: firstIf(i == 0, u.keysFor("local-shell"), ""), run: func() { u.startShell(s.Name, side, false) }})
 		}
+		items = append(items, entry{name: commandByID["admin-shell"].name, icon: "shield", run: func() { u.adminShell(side) }})
 	}
 	if recent := u.recents(); len(recent) > 0 {
 		items = append(items, ruleLine, heading("Recent"))
@@ -291,27 +292,58 @@ func (c canvas) topbar() {
 		}
 		right -= 169
 	}
-	if c.profileKey != nil {
-		const label = "Profile encrypted"
+	{
+		label, icon, tone := "Profile unencrypted", "unlock", c.warn
+		tip := "Profile unencrypted. Usernames, buttons, scripts and logs are readable on disk. Open Profile security."
+		if c.profileKey.HasPassphrase() {
+			label, icon, tone = "Profile encrypted", "shield", c.up
+			tip = "Profile encrypted. Automatic lock is off."
+			if n := c.state.Settings.VaultLockMin; n > 0 {
+				tip = "Profile encrypted. Signs out after " + plural(n, "one minute", "minutes") + " of inactivity."
+			}
+			tip += "\nOpen Profile security to lock now or change the timeout."
+			if c.profileKey.Portable() {
+				label = "Portable · Encrypted"
+				tip = "Portable · " + c.profileKey.PortableID() + " · " + tip
+			}
+			if c.security.Strict() {
+				label = "STIG hardening"
+				tip = "Encrypted profile. Manual lock or 10 minutes without input ends all sessions."
+			}
+		} else if c.profileKey.Temporary() {
+			label, tip = "Temporary workspace", "Encrypted workspace. Its key is discarded when the app closes."
+		} else if c.profileKey.Automatic() {
+			label, tip = "No passphrase", "Storage encrypted. Anyone who selects this user can sign in. Open Profile security to add a passphrase."
+			if n := c.state.Settings.VaultLockMin; n > 0 {
+				tip += "\nSigns out after " + plural(n, "one minute", "minutes") + " of inactivity."
+			}
+		}
+		if c.userRoot != "" && c.profileKey.UserName() != "" {
+			name := c.profileKey.UserName()
+			tip = name + " · " + tip
+			if c.profileKey.Automatic() {
+				label = "Insecure"
+			}
+			if tw, _ := c.measure(name+" · "+label, 12, false, 0); right-107 >= tw+330 {
+				label = name + " · " + label
+			}
+		}
 		tw, _ := c.measure(label, 12, false, 0)
 		wide := right-107 >= tw+330
 		width := firstInt(wide, tw+41, 31)
 		right -= width
-		bg := blend(c.base, c.up, .09)
-		border := blend(c.border, c.up, .25)
-		tip := "Automatic lock is off."
-		if n := c.state.Settings.VaultLockMin; n > 0 {
-			tip = "Locks after " + plural(n, "one minute", "minutes") + " of inactivity."
-		}
-		tip += "\nOpen Profile security to lock now or change the timeout."
+		bg := blend(c.base, tone, .09)
+		border := blend(c.border, tone, .25)
 		if c.hit("profile-security", right, 8, width, 31, tip, func() { c.settings("Profile security") }) {
-			bg = blend(c.base, c.up, .17)
-			border = c.up
+			bg = blend(c.base, tone, .17)
+			border = tone
 		}
 		c.outline(right, 8, width, 31, min(c.radius, 9), bg, border)
-		col := legibleOn(c.up, bg, c.fg)
-		c.icon("shield", right+6, 14, 19, col)
-		c.icon("check", right+11, 19, 9, col)
+		col := legibleOn(tone, bg, c.fg)
+		c.icon(icon, right+6, 14, 19, col)
+		if icon == "shield" {
+			c.icon("check", right+11, 19, 9, col)
+		}
 		if wide {
 			c.small(right+30, 8, tw+4, 31, c.fg, label)
 		}
@@ -500,9 +532,6 @@ func (c canvas) footer() {
 		piece("job"+j.ID, "", name, j.File, c.sub, nil)
 		x -= 6
 		piece("stop"+j.ID, "", "Stop", "", c.fg, func() { c.a.StopJob(j.ID) })
-	}
-	if c.profileKey == nil {
-		piece("unencrypted", "unlock", "Profile unencrypted", "Buttons, notes, scripts and logs can be read from disk. Open profile security.", c.warn, func() { c.settings("Profile security") })
 	}
 	// Hints fill what is left, the most useful at the right edge.
 	edge := w - 6

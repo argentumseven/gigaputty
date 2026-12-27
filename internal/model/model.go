@@ -90,6 +90,14 @@ type Session struct {
 	Source string `json:"source,omitempty"`
 }
 
+// Device labels describe an endpoint, including a serial console. Local
+// programs have no device to classify, even when read from an older profile.
+func (s *Session) NormalizeDeviceLabels() {
+	if s.Protocol == ProtoLocal {
+		s.Production, s.Criticality = false, 0
+	}
+}
+
 // CheckPorts refuses numbers that no port has. Zero stands for the usual one.
 func (s *Session) CheckPorts() error {
 	ports := []int{s.Port, s.Proxy.Port}

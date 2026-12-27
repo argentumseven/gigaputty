@@ -50,7 +50,7 @@ func profile(dir string) (string, error) {
 
 func main() {
 	dir := flag.String("dir", "", "configuration directory")
-	setup := flag.Bool("profile-setup", false, "show profile setup even if encryption was previously declined")
+	setup := flag.Bool("profile-setup", false, "show profile setup and reset before opening the workspace")
 	version := flag.Bool("version", false, "print the version")
 	flag.Parse()
 	if *version {
@@ -85,24 +85,25 @@ func run(dir string, setup bool) error {
 	defer release()
 	cache := backend.CacheFolder(dir)
 	driverCache(cache)
+	var selected string
 	for {
-		again, err := runProfile(dir, cache, setup)
+		again, force, err := runProfile(dir, cache, setup, &selected)
 		if err != nil || !again {
 			return err
 		}
-		setup = true
+		setup = force
 	}
 }
 
-func runProfile(dir, cache string, setup bool) (bool, error) {
+func runProfile(dir, cache string, setup bool, selected *string) (bool, bool, error) {
 	var current atomic.Pointer[app.Window]
 	ui := desktop.New(func() {
 		if w := current.Load(); w != nil {
 			w.Invalidate()
 		}
 	}, cache)
-	if err := ui.PrepareProfile(dir, setup); err != nil {
-		return false, err
+	if err := ui.PrepareUsers(dir, *selected, setup); err != nil {
+		return false, false, err
 	}
 	var a *backend.App
 	defer func() {
@@ -110,12 +111,21 @@ func runProfile(dir, cache string, setup bool) (bool, error) {
 		if a != nil {
 			a.Shutdown()
 		}
-		ui.ProfileKey().Close()
+		p := ui.ProfileKey()
+		p.Close()
+		if p.Temporary() {
+			_ = os.RemoveAll(p.Directory())
+		}
 	}()
 	size := backend.Frame{Width: 960, Height: 720}
 	start := func() error {
 		var err error
-		a, err = backend.New(ui, backend.Options{Dir: dir, Profile: ui.ProfileKey()})
+		p := ui.ProfileKey()
+		if p == nil {
+			return fmt.Errorf("profile encryption was not initialized")
+		}
+		*selected = p.Directory()
+		a, err = backend.New(ui, backend.Options{Dir: p.Directory(), Profile: p})
 		if err != nil {
 			return err
 		}
@@ -126,7 +136,7 @@ func runProfile(dir, cache string, setup bool) (bool, error) {
 	}
 	if !ui.ProfilePending() {
 		if err := start(); err != nil {
-			return false, err
+			return false, false, err
 		}
 	}
 	for {
@@ -173,7 +183,7 @@ func runProfile(dir, cache string, setup bool) (bool, error) {
 				e.Frame(gtx.Ops)
 				if a == nil && !ui.ProfilePending() && !ui.Quitting() {
 					if err := start(); err != nil {
-						return false, err
+						return false, false, err
 					}
 					w.Option(app.Size(unit.Dp(size.Width), unit.Dp(size.Height)))
 					if size.Maximized {
@@ -189,7 +199,7 @@ func runProfile(dir, cache string, setup bool) (bool, error) {
 			case app.DestroyEvent:
 				current.Store(nil)
 				if e.Err != nil {
-					return false, e.Err
+					return false, false, e.Err
 				}
 				break window
 			}
@@ -197,10 +207,10 @@ func runProfile(dir, cache string, setup bool) (bool, error) {
 		// A window that is taken away without being asked does not end what is
 		// open. Another one takes its place, with the question.
 		if closing || ui.CanClose() {
-			if a != nil {
+			if a != nil && !ui.ProfileKey().ScreenLocked() {
 				backend.SaveWindowFrame(a, size)
 			}
-			return ui.RestartForProfile(), nil
+			return ui.RestartForProfile() || ui.RestartForSecurity(), ui.RestartForProfile(), nil
 		}
 		ui.AskQuit()
 	}

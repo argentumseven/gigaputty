@@ -24,6 +24,9 @@ type secrets struct {
 func (s secrets) Set(key, value string) error { return s.a.keep(s.a.ctx, s.tab, key, value) }
 
 func (s secrets) Get(key string) (string, bool) {
+	if s.a.requireOpen() != nil {
+		return "", false
+	}
 	if s.got != nil {
 		if v, ok := s.got.Load(key); ok {
 			return v.(string), true
@@ -50,13 +53,16 @@ func (s secrets) Get(key string) (string, bool) {
 // because the system has no place for its key, asks for it. When the user does
 // not want to save it after all, or must not, it is good until the program ends.
 func (a *App) keep(ctx context.Context, tab, key, value string) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
 	forNow := func(why string) error {
 		a.vault.Remember(key, value)
 		a.shell.Emit("notice", map[string]any{"tab": tab, "text": why + ". It is used until the program ends"})
 		return nil
 	}
 	if a.allowed("savedPasswords") != nil {
-		return forNow("The password is not saved, because the administrator of this computer has turned that off")
+		return forNow("Saving passwords is disabled by policy")
 	}
 	for {
 		err := a.vault.Set(key, value)
@@ -196,6 +202,9 @@ func (a *App) lockIfIdle(now int64) {
 
 // editSecrets never infers absence from Has on a locked vault.
 func (a *App) editSecrets(values map[string]*string, copies map[string]string, commit func() error) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
 	for k, v := range values {
 		if v == nil {
 			delete(values, k)
@@ -251,6 +260,9 @@ func (t *Tab) tabSecrets() transport.Secrets {
 	return temporarySecrets{t, s}
 }
 func (s temporarySecrets) Get(k string) (string, bool) {
+	if s.t.app.requireOpen() != nil {
+		return "", false
+	}
 	if v, ok := s.t.supplied.Load(k); ok {
 		return v.(string), v != ""
 	}
@@ -261,6 +273,9 @@ func (s temporarySecrets) Get(k string) (string, bool) {
 }
 func (s temporarySecrets) Set(k, v string) error { s.Remember(k, v); return nil }
 func (s temporarySecrets) Remember(k, v string) {
+	if s.t.app.requireOpen() != nil {
+		return
+	}
 	s.t.mu.Lock()
 	defer s.t.mu.Unlock()
 	if !s.t.closed {

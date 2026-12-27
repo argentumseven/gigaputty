@@ -648,6 +648,10 @@ func asks(b model.Button, tabs []*tab) bool {
 
 // press does what a button is for.
 func (u *UI) press(b model.Button) {
+	if u.security.Strict() || u.profileKey.ScreenLocked() {
+		u.say("Command buttons are disabled while locked or using STIG hardening.", true)
+		return
+	}
 	t := u.current()
 	switch b.Action {
 	case "command":

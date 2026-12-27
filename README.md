@@ -99,10 +99,12 @@ changed.
 
 ## Offline use
 
-**First launch works offline.** There is no account, automatic update client or telemetry.
+**First launch works offline.** User profiles are local. No online account, automatic update client or telemetry is involved.
 The desktop draws the window and terminal natively with Gio and a Go
 terminal emulator. The themes, icons, fonts, quick guide and rules are local.
-No browser or web runtime is required. Keep portable folders together when moving them.
+No browser or web runtime is required. Pick a local user for a fixed computer
+or a [portable profile](#portable-profiles) for a USB drive. Both encrypt
+managed data on disk.
 
 Restored tabs wait for **Connect** or Enter. Opening Automation leaves saved
 connections idle. Choose **Refresh now** to contact an inventory. Configured
@@ -129,6 +131,12 @@ limits.
   Use **Alt+C** to copy and **Alt+V** to paste. Ctrl+Shift+C and Ctrl+Shift+V
   work too. **Alt+E** searches output. The menu at the left of the button bar
   selects a bar for the current tab. **Alt+F4** closes the program.
+- **Run as administrator…** opens a private local tab after confirmation.
+  On Windows this uses Windows PowerShell without a startup profile. An
+  unelevated app needs Windows 11 24H2 or later with Sudo for Windows
+  enabled in Inline mode. Windows prompts for approval. Unix systems use
+  a system sudo or su login shell. Shell history and operating system
+  policy still apply. Local shells have no production or criticality labels.
 - **Tab** goes through the fields and buttons of a window, and Space or Enter
   uses them. Every shortcut can be changed under **Settings → Shortcuts**.
 - Under **Settings → Layout and tools**, choose Network equipment, Server
@@ -279,6 +287,12 @@ See the [verification notes](docs/verification.md) for tested behavior.
 
 ## Install
 
+**Upgrading from v0.1.5 or earlier?** Close GigaPuTTY and back up the
+entire data folder, including `profile.key` if present, before signing in.
+Keep the folder in its original location. Opening **Original profile**
+upgrades it in place. Older versions cannot open the upgraded profile.
+To move a local profile later, [export a portable copy](#portable-profiles).
+
 **Portable builds.** Save the Windows EXE in a private folder where you can
 write files and run programs. For archives, extract the entire folder there.
 Avoid shared drives, read-only media and protected application directories.
@@ -300,7 +314,8 @@ the download folder, run the corresponding command.
 Launch **GigaPuTTY** from the applications menu or run `gigaputty` as your
 regular user. Both packages include the same private libraries as the archive.
 All Linux builds require a recent glibc desktop, X11 or Wayland, and working
-EGL graphics drivers. Minimal servers, musl and older glibc versions are
+EGL graphics drivers. Local users need an unlocked Secret Service keyring.
+Portable profiles work without that service. Minimal servers, musl and older glibc versions are
 outside this target.
 
 Python scripts, external automation tools and AI command lines require
@@ -323,65 +338,116 @@ The license includes an express patent grant from contributors.
 When redistributing GigaPuTTY, include the license, keep applicable notices
 and identify files you changed.
 
-Builds after v0.1.5 include the full text offline in **Settings → License**
+GigaPuTTY v0.1.6 includes the full text offline in **Settings → License**
 and in `LICENSE` alongside the packaged README. Third-party code, fonts
 and libraries keep their own licenses. See `LICENSES.txt` in the distribution
 and the notices alongside those components in the source tree.
 
 ## Where things are kept
 
-Portable builds create `gigaputty-data` next to the program. The DEB and RPM
-launchers use `$XDG_CONFIG_HOME/gigaputty` or `~/.config/gigaputty` by default.
-Reinstalling or removing a package leaves these personal settings in place.
-One window at a time can use a profile. **Settings**
-shows the active folder at the bottom. An explicit `-dir` takes precedence
-over `GIGAPUTTY_HOME`, which overrides the default. A write failure stops
-startup. New default logs and configuration captures are tracked relative
-to the profile so they still open after a move.
+Portable builds use `gigaputty-data` beside the program. DEB and RPM
+launchers use `$XDG_CONFIG_HOME/gigaputty` or `~/.config/gigaputty`.
+`-dir` overrides `GIGAPUTTY_HOME`, which overrides the default. Use a
+dedicated, writable folder. One desktop window owns the storage area at
+a time. The active user's folder appears in Settings.
 
-**Moving or upgrading.** Close all windows and back up the profile. Move
-the whole folder to another compatible computer, or copy `gigaputty-data`
-into a fresh build for its platform. New passwords saved in an encrypted
-profile move with it. A standalone vault bound to a system key needs that
-key on the original computer. Review key files, explicit paths, agents and
-trust settings on the new machine.
-Absolute paths, exports and system credentials stay external.
+### Local users
 
-**Earlier versions.** The new default leaves previous profiles untouched.
-To keep using one, close the app and copy the contents of the old profile
-into an empty `gigaputty-data` folder, or point `-dir` at it. Check
-`%AppData%\GigaPuTTY` on Windows, `~/.config/GigaPuTTY` on Linux
-(or the configured XDG directory), and `~/Library/Application Support/GigaPuTTY`
-on macOS. Protect the whole profile like a backup.
+On first launch enter a display name and a master passphrase twice, then
+choose **Create user**. At subsequent launches select **User profile** and
+sign in. Choose **New user…** to add another local user. Each has their own
+settings, idle timeout, connections, saved credentials, buttons, scripts,
+automation, security preset, workspaces, theme, host trust and history.
+The top bar identifies the active user when space permits. Click the shield
+or open **Settings → Profile security**. Use **Switch user…** there or
+through **Alt+X** to end the current workspace and return to sign-in.
+
+To change your display name in place, sign in and choose **Settings →
+Profile security → Rename profile…** or find **Rename profile** with
+**Alt+X**. Enter up to 40 printable characters. Local profiles show the
+new name at the next sign-in. For a portable profile, confirm your current
+passphrase to update the encrypted name. Its sign-in ID stays the same.
+Renaming leaves the folder, saved credentials, settings and live sessions
+in place.
+
+| Sign-in choice | What opens the profile | Idle sign-out |
+| --- | --- | --- |
+| Master passphrase | Select the user and enter their passphrase. This also unlocks the password vault. | 15 minutes by default |
+| Portable profile | Select the portable ID and enter its passphrase. Works offline without a local key service. | 15 minutes by default |
+| Insecure sign-in | Select the user and choose **Open profile**. Anyone who can do that can use its saved credentials. | Never by default |
+| STIG hardening in a protected profile | The selected user must have a qualifying passphrase. | 10 minutes, enforced |
+
+All sign-in choices encrypt saved data. To add a passphrase to an insecure
+user, choose **Set master passphrase…** in **Profile security**. Each user
+can set **Sign out after inactivity** to 1, 5, 15, 30 or 60 minutes or
+**Never**, subject to their security preset.
+
+**Idle sign-out** ends connections, transfers, servers and jobs, releases
+the user's key and returns to sign-in with that user selected. Choose another
+user or sign back in. Unsaved edits may be lost. Terminal output does not
+extend the timer. An insecure user's timeout ends the workspace but anyone
+can open it again.
+
+**Manual lock.** In a protected profile press **Ctrl+Shift+L** (**Cmd+Shift+L**
+on macOS) or choose **Lock now**. This works with **Never** selected.
+Ordinarily, sessions and transfers can continue while the workspace is
+hidden. The idle timer keeps running through a manual lock. Interactive
+input, new local API requests and credential access are
+blocked, and GigaPuTTY clears temporary logins. The profile key stays in
+memory for background work. Unlock with the current passphrase or use
+**Switch user…** to close the workspace. STIG hardening signs out on
+manual lock too.
+
+### Portable profiles
+
+**Run directly from a drive.** Turn on **Portable profile** when creating
+a user and choose a strong master passphrase. Use a private writable drive.
+Sign in once, open **Settings → Profile security** and note the short
+portable ID and folder. The sign-in picker shows the ID because your name
+is encrypted. The ID is public and changes with the passphrase.
+
+Quit GigaPuTTY before unplugging, moving or copying the folder. Carry the
+program and `gigaputty-data` together, or put just the selected user's
+folder under `local-users/` in the destination's data directory. You can
+also launch GigaPuTTY with `-dir` pointing at a standalone portable folder
+containing `profile.key`. Use a build for the destination platform. Avoid
+simultaneous access to the same folder. A live portable profile saves
+changes back to the drive.
+
+**Move an existing user or make a backup.**
+
+1. Save edits, finish transfers and close live connections. Choose
+   **Settings → Profile security → Export portable profile…** and a private
+   destination outside the profile. GigaPuTTY creates a new folder there.
+2. Enter your master passphrase. The copy uses that passphrase. Insecure
+   users must choose a passphrase for the copy. The original stays unchanged.
+3. Move the entire exported folder. To keep it portable, use the drive
+   instructions above. To bind it to the destination computer, choose
+   **Import profile…** at sign-in, select the folder, choose a new local
+   user name and enter the portable passphrase. Sign in with that same
+   passphrase. Check the new user before deleting any copy.
+
+Export and import create fresh encryption keys for the profile, vault and
+saved command history. Each copy includes the selected user's stored login
+and enable passwords, automation credentials, buttons, scripts, managed
+recordings, configuration captures, trust records, preferences and security
+preset. Treat it as a credential backup. Export is unavailable when policy
+blocks saved passwords or command history. Use **Encrypted sync** for
+sharing selected settings with someone else.
+
+Temporary credentials, running jobs, pending plans, file-server shares,
+external files, Python environments and software installed on the computer
+stay behind. Review absolute paths, tools, keys, serial ports and host
+trust on the new computer. Only open profiles from a trusted source.
+
+**Portable copies are independent.** Anyone with a copy and its passphrase
+can open it. Reset and passphrase changes affect only the selected folder.
+Older copies of `profile.key` can still unlock matching encrypted data.
+No recovery service exists. Protect the drive, the passphrase and backups.
 
 ### Protecting your profile
 
-Starting with **v0.1.2**, GigaPuTTY offers a master passphrase the first time
-you open a new or existing profile. Back up an existing profile securely
-before conversion. Choose **Encrypt profile** with a long, unique passphrase
-of at least 12 characters. This works offline, including on a portable drive.
-
-**One unlock.** Your master passphrase opens the workspace and saved passwords
-together. Choose **Save password** when connecting. There is no second setup
-prompt in an encrypted profile.
-
-| How you want to open GigaPuTTY | What to choose |
-| --- | --- |
-| No startup passphrase or workspace timeout | **Continue without encryption…**, then **Use unencrypted profile**. GigaPuTTY remembers the choice. |
-| Master passphrase at startup, no automatic lock | **Encrypt profile**, then **Settings → Profile security → Lock GigaPuTTY after inactivity → Never**. |
-| Master passphrase at startup and after inactivity | **Encrypt profile**. The default is 15 minutes. Choose 1, 5, 15, 30 or 60 minutes in **Profile security**. |
-
-**Lock now.** Press **Ctrl+Shift+L** (**Cmd+Shift+L** on macOS) or click the
-shield in the top bar and choose **Lock now**. This works even with **Never** selected. The lock hides
-all tabs and dialogs, blocks saved password lookups and rejects new local
-API requests. Enter the current master passphrase to resume. Terminal output
-doesn't reset the timer. Existing SSH sessions, transfers, servers and
-running jobs can continue. A job that needs a new credential may have to wait
-or fail. GigaPuTTY retains the profile key in memory to keep working. Quit
-the app to close the profile and release the key. Use your operating system's
-screen lock to protect other windows and the system clipboard.
-
-**Choosing a new passphrase.** The profile and standalone vault check length,
+**Choosing a new passphrase.** The setup and change dialogs check length,
 strength and confirmation while you type. Spaces count. Uppercase letters,
 numbers and symbols are optional. Try four or five unrelated words or use a
 password manager to generate a unique password.
@@ -395,27 +461,19 @@ and, if necessary, the end. Encryption uses the entire passphrase. The check
 applies when setting or changing a passphrase. It never blocks an existing
 passphrase from unlocking your data.
 
-The **Profile encrypted** shield in the top bar means the master passphrase
-protects your profile on disk. On smaller windows only the shield appears.
-Click it to open **Profile security**. The lock in each session header
-describes that connection's network protection.
+**What stays encrypted or temporary**
 
-If you choose **Continue without encryption**, read the warnings and confirm.
-GigaPuTTY remembers that choice. To enable protection later, click **Profile
-unencrypted** in the bottom bar or open **Settings → Profile security → Set
-master passphrase**. Save any edits first. The workspace closes and setup
-reopens. The same settings page lets you change a master passphrase.
+| Data | Handling |
+| --- | --- |
+| Display names | Sealed on disk. Local names are shown at sign-in. Portable users appear by ID until signed in. |
+| Session usernames, notes, addresses, button commands, macros, snippets, automation definitions and login steps | Encrypted in the selected user's profile. Literal secrets in commands remain visible to that user. |
+| Saved login, enable and proxy passwords, one-time code seeds and automation tokens | Encrypted vault entries under a separate random key protected by this user's profile key |
+| Prompted credentials used once, temporary login caches and unsaved edits | Held in memory while needed. Lock, tab closure or sign-out clears temporary logins. No guarantee of immediate removal from all process memory. |
+| Command history | Configurable per user. Persistent history uses encrypted storage. |
+| User exports, downloads, file-server shares, shell history and external tools | Separate files or systems. These can contain readable secrets. |
 
-**What someone with a copy of an unprotected profile can read**
-
-- Button labels, commands and macros, snippets, triggers, scripts, login steps
-  and automation settings can contain passwords or tokens.
-- Sessions, usernames, notes, recent addresses, inventory, host records and
-  highlighting rules can reveal network and customer information.
-- Logs, recordings, configuration captures and activity logs can reveal
-  commands, output and credentials. Local SCP server keys can be copied.
-- A shared folder, a backup, an old disk image or a lost USB drive can expose
-  the same data. The separate password vault protects only entries saved in it.
+Prefer `{{password}}` or `{{enable}}` to hard-coded passwords in buttons.
+An unlocked user can read a button and devices may record commands.
 
 **What encryption covers.** GigaPuTTY converts its existing profile records,
 including the items above, then protects new writes. This includes files
@@ -435,14 +493,36 @@ XChaCha20-Poly1305. The post-quantum component cannot compensate for a weak
 passphrase. Authentication detects altered records. It cannot detect a full
 rollback to a previous copy or removal of complete trailing log records.
 
-**Backups and recovery.** Keep the passphrase separately and back up the
-whole closed profile, including `profile.key`. Neither can be recovered from
-the other. If conversion stops, keep the folder intact, fix the reported
-problem and unlock with the same passphrase to resume. Move the whole folder
-together. Keep the names and locations of individual encrypted files. Older
-builds cannot open the converted profile. Changing the passphrase rewraps the
-same key. Someone with an earlier key file and its old passphrase can still
-read data encrypted under that key.
+**Local keys and recovery.** Each new local user gets an opaque subfolder
+under `local-users/` and an independent randomly generated key. The private
+profile key in `profile.key` is sealed with a separate, random 256-bit secret
+managed by GigaPuTTY using Windows Credential Manager, macOS Keychain or a
+Linux Secret Service keyring. A master passphrase adds a second wrapping
+layer. GigaPuTTY never saves that passphrase. The display name is protected
+separately so the chooser does not have to unlock a workspace.
+
+The protected secret is scoped to the original folder and local sign-in.
+Copying the program and folder does not transfer it. Moving the profile or
+losing the local secret can permanently block access, even with the right
+passphrase. Keep the original folder in place when updating the executable.
+Changing or adding a passphrase retires the previous wrapping secret.
+Older local copies of `profile.key` will no longer work. Export a portable
+profile before a move or reset if you need a recoverable backup.
+
+A program running as the same system user may be able to access local key
+storage. A compromised computer or unlocked app can expose secrets. These
+profiles do not sandbox untrusted scripts or other programs. For mutually
+untrusted users, use separate operating system accounts and file permissions.
+If persistent key protection fails, GigaPuTTY offers an isolated **Temporary
+workspace…** whose key exists only in memory. Nothing from that workspace
+can be reopened after exit.
+
+**Upgrading from a single profile.** The previous folder appears as
+**Original profile**. Opening it upgrades the key or converts managed
+records in place. An existing separate vault may require its old passphrase
+once. Back up and protect existing data first. Keep the original location and
+key if conversion pauses. Earlier releases cannot open the upgraded profile.
+Previously made backups may still be readable under their original protection.
 
 **Limits.** File names, sizes and timestamps remain visible. Encryption cannot
 erase old copies, filesystem snapshots or backups, protect the unlocked
@@ -453,55 +533,47 @@ with their own passphrases. Use full-disk encryption as well. Prefer credential
 references or prompts to embedding passwords in commands. A terminal or
 remote device may record what you send.
 
-**Saved passwords.** When you choose to keep a credential, GigaPuTTY seals
-it in `vault.json`. In an encrypted profile, the profile key protects the
-random vault key. GigaPuTTY never stores the master passphrase. The new
-vault format needs this version or later. If you opt out of profile
-encryption, passwords still require a standalone vault protected by a
-passphrase, an operating system credential store key, or both.
+**Reset one user.** At sign-in choose the user and **Reset user…**.
+From the workspace choose **Settings → Profile security → Start fresh…**.
+Review the name and folder, type `RESET` and click **Erase profile**.
+Anyone with access to sign-in can do this without the previous password.
+Reset removes the selected user's sealed key file and any local wrapping
+secret for this location. It removes all user files including hidden files,
+unrelated additions, logs, scripts, subfolders, private keys and local
+shares inside that user's directory. The original single profile reserves
+`local-users/` for the others and keeps the active window lock. Files linked
+outside the folder and other users' keys and data stay in place.
 
-**Separate password vaults.** In an unencrypted profile, a standalone vault
-can still use the system credential store without a vault passphrase. If
-you choose a vault passphrase, its timeout is under **Settings → Passwords**
-and can be set to **Never**. It only affects the vault.
+After reset choose another user or create one with a fresh key. Local copies
+and external files that depend on a destroyed key may become unreadable.
+Separate portable copies retain their own passphrase protection.
+If deletion is interrupted, retry the reset. Ordinary deletion cannot scrub
+backups, snapshots or old blocks on storage media.
 
-If you have a separate vault, back up the full profile and keep any system
-key it uses. Before enabling profile encryption, move the standalone
-`vault.json` out of the folder with the app closed. An older encrypted
-profile with a separate vault keeps the file intact. Use the original
-version with a backup if you need those credentials or the command history
-they protect. Once you have what you need, use **Settings → Passwords →
-Delete all passwords…** to clear that vault, its saved command history and
-any associated system key. Backups that need that system key will lose access
-to those passwords. Save credentials again to protect them with the master
-passphrase.
+### Internal security presets
 
-**Factory reset.** Choose **Start fresh…** at the startup prompt. From an
-open workspace, use **Settings → Profile security → Start fresh…** to return
-to startup. If you opted out of encryption, `-profile-setup` also shows that
-screen. Review the profile folder and its contents, type `RESET` exactly
-and click **Erase profile**. You'll return to first-run setup. Choosing
-encryption creates a new key.
+Choose **Profile security → Change security preset…** and apply the change.
+The workspace closes before the new restrictions take effect. Administrator
+rules always apply to every user.
 
-Anyone with access to the startup prompt can erase the profile without the
-master passphrase. Reset never unlocks the old data. To keep the old files,
-close GigaPuTTY and rename the profile folder, or launch it with `-dir`
-pointing to a new empty folder.
+- **Default** uses the user's normal settings.
+- **Custom** lets that user disable features. **Temporary credentials only**
+  blocks stored credentials and command history while retaining existing
+  encrypted records for when the user switches back.
+- **STIG hardening** enforces stricter interactive use. It requires at least
+  15 characters including uppercase, lowercase, a digit and a symbol. It
+  limits connections to SSH-2, SCP, SFTP and serial, requires trusted hosts
+  for SSH and disables weak encryption, forwarding, local shells, stored
+  credentials, automated login steps, command buttons, scripts, automation,
+  local servers, the API, persistent history, automatic tab restoration,
+  logging and recording. Pasting requires confirmation.
 
-**This cannot be undone.** Reset deletes the profile key, saved passwords,
-sessions, buttons, settings, host trust records, local server keys and the
-contents of the listed folders, including scripts, logs, configurations,
-command history, the local Python environment and files in `shared/`.
-Other files at the top level, external folders, backups and operating system
-credentials stay in place. Encrypted files outside the profile still need
-the original key and passphrase. Back up the whole profile first if you need
-any of that data. Reset uses ordinary file deletion and cannot guarantee
-forensic erasure. If interrupted, choose **Start fresh…** again to finish
-the reset.
+This is a local hardening preset. DoD compliance also depends on deployment,
+identity, audit and validated cryptography. See the
+[control mapping and limitations](docs/security.md).
 
 **Settings → Storage** shows what is kept, how large it is, and empties it.
-To remove the local profile, close the program and delete its folder.
-Backups and earlier copies can remain.
+Use **Reset user…** to remove a user and their local wrapping key.
 
 | What | Limit |
 | --- | --- |
@@ -616,7 +688,7 @@ opened. Retention depends on the session and application settings.
 - **Between sessions.** They are also saved on disk, encrypted with ML-KEM-1024
   and P-384 together, HKDF-SHA384 and AES-256-GCM (RFC 9180). This option
   is for saved sessions. The history key unlocks with your encrypted profile.
-  Unencrypted profiles use the standalone password vault for that key.
+  The temporary-credentials preset disables saved history.
 - **Not at all.** The app skips collecting command history for that tab.
 
 The trash button of the pane purges the commands of a session, and **Settings →
@@ -782,7 +854,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.5-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.6-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.

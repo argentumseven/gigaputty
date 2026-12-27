@@ -145,6 +145,9 @@ func (e *macroEnv) Output() string {
 }
 
 func (e *macroEnv) Var(ctx context.Context, name string) (string, error) {
+	if err := e.t.app.requireOpen(); err != nil {
+		return "", err
+	}
 	t := e.t
 	t.mu.Lock()
 	s := t.session
@@ -237,6 +240,12 @@ func (e *macroEnv) Ask(ctx context.Context, q []macro.Question) (map[string]stri
 }
 
 func (t *Tab) runMacro(ctx context.Context, text string, env *macroEnv) error {
+	if err := t.app.requireOpen(); err != nil {
+		return err
+	}
+	if t.app.security.Strict() {
+		return errors.New("macros are disabled by STIG hardening")
+	}
 	m, err := macro.Parse(text, t.app.snippet)
 	if err != nil {
 		return err
@@ -317,6 +326,12 @@ type MacroTarget struct {
 
 // RunMacroAt verifies every selected destination before starting any work.
 func (a *App) RunMacroAt(tabs []MacroTarget, name, text, selection string) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
+	if a.security.Strict() {
+		return errors.New("macros are disabled by STIG hardening")
+	}
 	m, err := macro.Parse(text, a.snippet)
 	if err != nil {
 		return err
@@ -429,6 +444,9 @@ type trigger struct {
 }
 
 func (a *App) loadTriggers() {
+	if a.allowed("automation") != nil {
+		return
+	}
 	list, err := a.store.Triggers()
 	if err != nil {
 		return
@@ -450,6 +468,9 @@ func (a *App) loadTriggers() {
 // onLine runs for each finished line of output.
 func (t *Tab) onLine(line string) {
 	a := t.app
+	if a.requireOpen() != nil {
+		return
+	}
 	t.mu.Lock()
 	rec := t.recorder
 	t.mu.Unlock()
@@ -595,6 +616,9 @@ func (r *recorder) macro() string {
 
 // Record starts or stops recording what is typed. Stopping returns the macro.
 func (a *App) Record(tab string, on bool) (string, error) {
+	if a.security.Strict() {
+		return "", errors.New("recording is disabled by STIG hardening")
+	}
 	t, err := a.tab(tab)
 	if err != nil {
 		return "", err

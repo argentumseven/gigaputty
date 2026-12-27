@@ -129,6 +129,12 @@ func places1() []place1 {
 // the program that ask for a file. A picker that is closed must unblock its
 // caller exactly once.
 func (u *UI) picker(title, initial string, dirs, many, save bool, accept func([]string)) *dialog {
+	// The sign-in screen also browses for portable profiles. These local
+	// filesystem operations don't need an unlocked backend.
+	local := u.a
+	if local == nil {
+		local = &app.App{}
+	}
 	d := u.show(title)
 	d.width = 780
 	answered := false
@@ -164,7 +170,7 @@ func (u *UI) picker(title, initial string, dirs, many, save bool, accept func([]
 		request++
 		seq := request
 		go func() {
-			got, err := u.a.ListLocal(to)
+			got, err := local.ListLocal(to)
 			u.post(func() {
 				if seq != request {
 					return
@@ -194,7 +200,7 @@ func (u *UI) picker(title, initial string, dirs, many, save bool, accept func([]
 		}
 		visit(at)
 	}
-	full := func(name string) string { return u.a.JoinLocal(l.Path, name) }
+	full := func(name string) string { return local.JoinLocal(l.Path, name) }
 	choose := func(e app.Entry) {
 		if many {
 			if i := slices.Index(picked, e.Name); i >= 0 {
@@ -222,7 +228,7 @@ func (u *UI) picker(title, initial string, dirs, many, save bool, accept func([]
 						return
 					}
 					at := full(v)
-					fetch(u, func() (string, error) { return at, u.a.MakeLocalDir(at) }, visit)
+					fetch(u, func() (string, error) { return at, local.MakeLocalDir(at) }, visit)
 				})
 			}}, f.x+f.w-112, y, 112, 31)
 		}

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -212,4 +213,73 @@ func (s Saved) Delete(session string) error {
 		return err
 	}
 	return nil
+}
+
+// Transfer re-seals each authenticated line with a fresh history key.
+// No command text or private key is staged on disk.
+func Transfer(src, dst *os.Root, oldKey string) (string, error) {
+	old, err := ParseKey(oldKey)
+	if err != nil {
+		return "", err
+	}
+	next, err := NewKey()
+	if err != nil {
+		return "", err
+	}
+	info, err := src.Lstat("commands")
+	if errors.Is(err, fs.ErrNotExist) {
+		return next.String(), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", errors.New("invalid command history folder")
+	}
+	files, err := fs.ReadDir(src.FS(), "commands")
+	if err != nil {
+		return "", err
+	}
+	if err := dst.Mkdir("commands", 0700); err != nil {
+		return "", err
+	}
+	for _, e := range files {
+		session, ok := strings.CutSuffix(e.Name(), ".sealed")
+		if !ok {
+			continue
+		}
+		if !sessionID.MatchString(session) || !e.Type().IsRegular() {
+			return "", errors.New("invalid command history file")
+		}
+		path := filepath.Join("commands", e.Name())
+		in, err := src.Open(path)
+		if err != nil {
+			return "", err
+		}
+		raw, err := io.ReadAll(io.LimitReader(in, (16<<20)+1))
+		in.Close()
+		if err != nil {
+			return "", err
+		}
+		if len(raw) > 16<<20 {
+			return "", errors.New("command history file exceeds 16 MiB")
+		}
+		var data strings.Builder
+		for _, line := range strings.Fields(string(raw)) {
+			visits, err := old.open(line, session)
+			if err != nil {
+				return "", err
+			}
+			part, err := seal(next.Public(), session, visits)
+			if err != nil {
+				return "", err
+			}
+			data.WriteString(part)
+			data.WriteByte(10)
+		}
+		if err := dst.WriteFile(path, []byte(data.String()), 0600); err != nil {
+			return "", err
+		}
+	}
+	return next.String(), nil
 }

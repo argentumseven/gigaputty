@@ -483,7 +483,7 @@ func (u *UI) askCriticality(list []model.Session, name string) {
 	levels := map[int]bool{}
 	n := 0
 	for _, s := range list {
-		if s.ID != "" {
+		if s.ID != "" && s.Protocol != model.ProtoLocal {
 			ids = append(ids, s.ID)
 			levels[s.Criticality] = true
 			n = s.Criticality
@@ -492,6 +492,9 @@ func (u *UI) askCriticality(list []model.Session, name string) {
 	if len(ids) == 0 {
 		u.toast("Save the session first.")
 		return
+	}
+	if len(ids) < len(list) {
+		name = plural(len(ids), "device", "devices")
 	}
 	d := u.show("Criticality of " + name)
 	d.width = 510

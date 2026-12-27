@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -31,6 +32,18 @@ func (a *App) SaveSettings(s model.Settings) error {
 
 // ChangeSettings refuses to overwrite newer settings from another window.
 func (a *App) ChangeSettings(previous, s model.Settings) error {
+	if a.security.Strict() {
+		stored, err := a.store.Settings()
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(previous, a.security.Settings(stored)) {
+			return errors.New("settings changed. Review the refreshed settings")
+		}
+		previous = stored
+		// The preset overrides personal preferences for its lifetime only.
+		copyStrictFields(&s, stored)
+	}
 	days := previous.KeepLogDays
 	err := a.changed("settings", a.store.ChangeSettings(previous, s))
 	if err != nil {
@@ -128,6 +141,7 @@ func (a *App) ForgetRecent(list []model.Session) error {
 }
 
 func checkSession(s *model.Session) error {
+	s.NormalizeDeviceLabels()
 	s.Host, s.Name = strings.TrimSpace(s.Host), strings.TrimSpace(s.Name)
 	if s.Name == "" {
 		s.Name = or(s.Host, or(s.Serial.Device, or(s.Local.Command, "Local shell")))
@@ -222,10 +236,10 @@ func (a *App) EditSessions(ids []string, p SessionPatch) error {
 			set(&s.Color, p.Color)
 			set(&s.SSH.Algorithms, p.Algorithms)
 			set(&s.Logging.Auto, p.AutoLog)
-			if p.Production != nil {
+			if p.Production != nil && s.Protocol != model.ProtoLocal {
 				s.Production = *p.Production
 			}
-			if p.Criticality != nil {
+			if p.Criticality != nil && s.Protocol != model.ProtoLocal {
 				s.Criticality = *p.Criticality
 			}
 			if p.Highlight != nil {
@@ -684,6 +698,12 @@ func (a *App) Tunnels(tab string) ([]transport.ForwardStatus, error) {
 
 // StartTunnel opens a port forward. With save it is added to the session.
 func (a *App) StartTunnel(tab string, f model.PortForward, save bool) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
+	if a.security.Strict() {
+		return errors.New("SSH tunneling is disabled by STIG hardening")
+	}
 	c, err := a.ssh(tab)
 	if err != nil {
 		return err
@@ -978,6 +998,9 @@ func (a *App) ExportSessions(path string, ids []string) error {
 }
 
 func (a *App) ExportCSV(path string, ids []string, notes bool) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
 	if err := a.store.Profile.CheckOutput(path); err != nil {
 		return err
 	}

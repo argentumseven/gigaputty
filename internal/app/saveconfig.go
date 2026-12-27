@@ -110,6 +110,12 @@ var asksLogin = regexp.MustCompile(`(?i)(?:login|user ?name|password|passcode|pa
 // answers to a file. It uses this session as it is: there is no second
 // connection, and no password is read. It returns when that is done.
 func (a *App) SaveConfig(tab string, p ConfigPlan) (*ConfigSaved, error) {
+	if err := a.requireOpen(); err != nil {
+		return nil, err
+	}
+	if a.security.Strict() {
+		return nil, errors.New("configuration capture is disabled by STIG hardening")
+	}
 	t, err := a.tab(tab)
 	if err != nil {
 		return nil, err

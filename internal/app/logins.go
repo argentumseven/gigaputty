@@ -46,6 +46,13 @@ func (a *App) loginRule(s *model.Session) (connection string, rule model.Login, 
 // fetchLogin gets the password or the certificate for a connection. When that
 // fails the user is told why, and can still type a password.
 func (a *App) fetchLogin(ctx context.Context, o *transport.Options, got *sync.Map, main bool) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
+	if a.allowed("automation") != nil {
+		return nil
+	}
+	epoch := a.locks.Load()
 	s := o.Session
 	key := transport.PasswordKey(s)
 	got.Delete(key)
@@ -59,7 +66,7 @@ func (a *App) fetchLogin(ctx context.Context, o *transport.Options, got *sync.Ma
 	user := or(rule.Username, s.Username)
 	o.Prompter.Status("Asking the vault server for " + rule.Path)
 	l, err := a.login(ctx, id, rule, user, s)
-	if ctx.Err() != nil || errors.Is(err, transport.ErrCanceled) {
+	if a.requireOpen() != nil || epoch != a.locks.Load() || ctx.Err() != nil || errors.Is(err, transport.ErrCanceled) {
 		return transport.ErrCanceled
 	}
 	if err != nil {
@@ -80,6 +87,10 @@ func (a *App) fetchLogin(ctx context.Context, o *transport.Options, got *sync.Ma
 }
 
 func (a *App) login(ctx context.Context, id string, rule model.Login, user string, s *model.Session) (f fetchedLogin, err error) {
+	if err := a.requireOpen(); err != nil {
+		return f, err
+	}
+	epoch := a.locks.Load()
 	cache := strings.Join([]string{id, rule.Kind, rule.Path, rule.Field, rule.Valid, user}, "\n")
 	a.links.mu.Lock()
 	f, ok := a.links.logins[cache]
@@ -115,7 +126,9 @@ func (a *App) login(ctx context.Context, id string, rule model.Login, user strin
 	a.note(e)
 	if err == nil {
 		a.links.mu.Lock()
-		a.links.logins[cache] = f
+		if epoch == a.locks.Load() && a.requireOpen() == nil {
+			a.links.logins[cache] = f
+		}
 		a.links.mu.Unlock()
 	}
 	return f, err

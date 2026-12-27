@@ -54,9 +54,17 @@ try {
         throw 'The native window has no application icon'
     }
     Start-Sleep -Seconds 2
+    $keyboard.SendKeys('{ENTER}')
+    for ($i = 0; $i -lt 100; $i++) {
+        if (Test-Path (Join-Path $testProfile 'profile.key')) { break }
+        Start-Sleep -Milliseconds 150
+    }
+    if ($i -ge 100) { throw 'Failed to open an encrypted profile' }
+    Start-Sleep -Seconds 2
+    $before = if (Test-Path $state) { (Get-FileHash $state).Hash } else { '' }
     $keyboard.SendKeys('%s')
     for ($i = 0; $i -lt 100; $i++) {
-        if ((Test-Path $state) -and ((Get-Content -Raw $state | ConvertFrom-Json).window.panels.side -eq $false)) { break }
+        if ((Test-Path $state) -and ((Get-FileHash $state).Hash -ne $before) -and ((Get-Content -TotalCount 1 $state) -like "GigaPuTTY sealed file *")) { break }
         Start-Sleep -Milliseconds 150
     }
     if ($i -ge 100) { throw 'The native keyboard shortcut did not reach the profile' }

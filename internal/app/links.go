@@ -171,6 +171,9 @@ func needsSecret(c *model.Connection) bool {
 
 // link prepares a connection and asks for its token if that is not stored.
 func (a *App) link(ctx context.Context, id string) (*link, error) {
+	if err := a.requireOpen(); err != nil {
+		return nil, err
+	}
 	if err := a.allowed("automation"); err != nil {
 		return nil, err
 	}
@@ -340,6 +343,9 @@ type AutomationView struct {
 }
 
 func (a *App) Automation() AutomationView {
+	if a.requireOpen() != nil {
+		return AutomationView{}
+	}
 	v, err := a.store.Automation()
 	out := AutomationView{Connections: []ConnectionView{}, Requests: []RequestView{}, API: a.apiView(v.API), WSL: hasWSL()}
 	if err != nil {
@@ -714,7 +720,7 @@ func (a *App) refreshDue() {
 	a.links.mu.Lock()
 	on := a.links.schedules
 	a.links.mu.Unlock()
-	if !on {
+	if !on || a.requireOpen() != nil || a.allowed("automation") != nil {
 		return
 	}
 	v, err := a.store.Automation()

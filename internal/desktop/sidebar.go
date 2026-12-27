@@ -697,6 +697,8 @@ func (c canvas) vaultLine(w, h int) {
 	own := v.Mode == "passphrase"
 	var text, tip string
 	switch {
+	case c.security.Volatile:
+		text, tip = "Temporary logins", "This security preset blocks saved credentials"
 	case v.Error != "":
 		text, tip = "Vault has a problem", v.Error
 	case v.Mode == "":
@@ -715,7 +717,7 @@ func (c canvas) vaultLine(w, h int) {
 	fg := c.sub
 	if c.hit("vault", 0, y, w, 36, tip, func() {
 		switch {
-		case v.Error != "" || !own:
+		case c.security.Volatile || v.Error != "" || !own:
 			c.settings("Passwords")
 		case v.Locked:
 			c.unlock()
@@ -841,6 +843,16 @@ func (u *UI) tabItems(tabs []*tab) []entry {
 	return out
 }
 
+func devicesOnly(list []model.Session) []model.Session {
+	var out []model.Session
+	for _, s := range list {
+		if s.Protocol != model.ProtoLocal {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func (u *UI) sessionMenu(list []model.Session) {
 	if len(list) == 0 {
 		return
@@ -890,9 +902,11 @@ func (u *UI) sessionMenu(list []model.Session) {
 	items = append(items,
 		entry{name: "Color…", color: mark, run: func() {
 			u.askColor("Color of "+name, s.Color, func(v string) { u.edit(ids, app.SessionPatch{Color: &v}, "") })
-		}},
-		entry{name: "Criticality…", icon: "gauge", run: func() { u.askCriticality(list, name) }},
-		entry{name: "Login…", icon: "key", run: func() { u.anchor = at; u.loginMenu(list) }})
+		}})
+	if devices := devicesOnly(list); len(devices) > 0 {
+		items = append(items, entry{name: "Criticality…", icon: "gauge", run: func() { u.askCriticality(list, name) }},
+			entry{name: "Login…", icon: "key", run: func() { u.anchor = at; u.loginMenu(devices) }})
+	}
 	if !fixed {
 		items = append(items, entry{name: "Move to a folder…", icon: "folder", run: func() {
 			u.anchor = at
@@ -1020,12 +1034,14 @@ func (u *UI) folderMenu(p string) {
 	items = append(items, entry{name: "New session here…", icon: "plus", run: func() { u.session(model.Session{Protocol: "ssh", Folder: p}) }},
 		entry{name: "New folder here…", icon: "folder", run: func() { u.newFolder(p) }},
 		ruleLine, entry{name: "Rename or move…", icon: "edit", keys: "F2", run: func() { u.renameFolder(p) }})
+	if devices := devicesOnly(all); len(devices) > 0 {
+		items = append(items, entry{name: "Criticality of devices…", icon: "gauge", run: func() { u.askCriticality(all, p) }},
+			entry{name: "Login of devices…", icon: "key", run: func() { u.anchor = at; u.loginMenu(devices) }})
+	}
 	if len(all) > 0 {
-		items = append(items, entry{name: "Criticality of everything in it…", icon: "gauge", run: func() { u.askCriticality(all, p) }},
-			entry{name: "Login of everything in it…", icon: "key", run: func() { u.anchor = at; u.loginMenu(all) }},
-			entry{name: "Color of everything in it…", icon: "dropper", run: func() {
-				u.askColor("Color of "+p, "", func(v string) { u.edit(ids, app.SessionPatch{Color: &v}, "") })
-			}})
+		items = append(items, entry{name: "Color of everything in it…", icon: "dropper", run: func() {
+			u.askColor("Color of "+p, "", func(v string) { u.edit(ids, app.SessionPatch{Color: &v}, "") })
+		}})
 	}
 	items = append(items, ruleLine, entry{name: "Delete…", icon: "trash", keys: "Delete", danger: true, run: func() { u.dropFolder(p) }})
 	u.openMenu(items...)

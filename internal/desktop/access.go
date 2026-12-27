@@ -42,14 +42,25 @@ func (f *form) state(title string, fn func(*form)) {
 func (p *vaultPage) draw(f *form) {
 	u := f.UI
 	v := u.state.Vault
+	if u.security.Volatile {
+		f.head("Temporary credentials only", "The active security preset blocks access to stored passwords, enable passwords and tokens. Existing vault entries are unchanged. Temporary credentials expire when you lock or exit GigaPuTTY.")
+		f.button(btn{name: "Profile security", icon: "shield", fn: func() { u.settings("Profile security") }})
+		return
+	}
 	if u.profileKey != nil {
 		switch {
 		case v.Error != "":
 			f.fails(sentence(v.Error))
 		case u.isOff("savedPasswords"):
-			f.note("Saving passwords is disabled by your administrator.")
+			f.note("Saving passwords is disabled by policy.")
 		default:
-			f.head("Protected by your master passphrase", "Saved passwords unlock with this profile. Manage the app lock in Profile security.")
+			if u.profileKey.Temporary() {
+				f.head("Temporary passwords", "Saved passwords disappear when this workspace closes.")
+			} else if u.profileKey.Automatic() {
+				f.head("Encrypted · No passphrase", "Anyone who can open this profile can use its saved passwords. Add a master passphrase in Profile security.")
+			} else {
+				f.head("Protected by your master passphrase", "Saved passwords unlock with this profile. Manage the app lock in Profile security.")
+			}
 			if v.Mode == vault.ModeNone || v.Items == 0 {
 				f.note("No saved passwords yet. Choose Save password when connecting to keep one here.")
 			}

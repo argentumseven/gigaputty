@@ -60,6 +60,9 @@ func (a *App) Servers() ServerView {
 // StartServer runs a file server until StopServer, its time limit or the end
 // of the program.
 func (a *App) StartServer(o serve.Options) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
 	if err := a.allowed("servers"); err != nil {
 		return err
 	}

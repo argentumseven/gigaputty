@@ -303,6 +303,7 @@ func (f *form) launch(l *launcher, where func() string) {
 				u.startShell(s.Name, side, l.private)
 			}})
 		}
+		list = append(list, btn{name: "Run as administrator…", icon: "shield", tip: transport.AdminAction, fn: func() { u.adminShell(where()) }})
 		f.buttons(list...)
 	}
 	list := []btn{{name: "New session…", icon: "plus", fn: func() { where(); u.command("new-session") }}}

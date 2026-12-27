@@ -280,7 +280,7 @@ func (e *sessionEditor) main(f *form) {
 		}
 	}
 	kind := fix(178, func(f *form) {
-		f.choose("Protocol", x.Protocol, u.protocolsFor(x.Protocol), func(v string) { x.Protocol, x.Port = v, 0 })
+		f.choose("Protocol", x.Protocol, u.protocolsFor(x.Protocol), func(v string) { x.Protocol, x.Port = v, 0; x.NormalizeDeviceLabels() })
 	})
 	switch {
 	case x.Protocol == model.ProtoSerial:
@@ -315,8 +315,10 @@ func (e *sessionEditor) main(f *form) {
 		f.text1(f.x+10, y, f.w-34, 31, col, first(x.Folder, "No folder"))
 		f.icon("chev", f.x+f.w-20, y+10, 11, f.sub)
 	}), fix(140, func(f *form) { f.marker("Color", &x.Color) }))
-	f.scale(&x.Criticality)
-	f.toggle("Production: mark it, and ask before buttons and before pastes with a line break", &x.Production)
+	if x.Protocol != model.ProtoLocal {
+		f.scale(&x.Criticality)
+		f.toggle("Production: mark it, and ask before buttons and before pastes with a line break", &x.Production)
+	}
 	f.toggle("Connect again by itself when the connection breaks", &x.AutoReconnect)
 	f.area("Notes", &x.Notes, 76)
 	f.profileWarning("Session details and notes are")

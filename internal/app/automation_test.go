@@ -435,7 +435,7 @@ func TestWebRequest(t *testing.T) {
 		w.WriteHeader(201)
 		io.WriteString(w, `{"id": 7}`)
 	})
-	s := shell(t)
+	s := deviceTerminal(t)
 	s.Name = "core sw/01"
 	id := connect(t, a, w, s)
 	r, err := a.SaveRequest(model.Request{Name: "Downtime", Method: "post", URL: url + "/hosts/{{session}}?m={{?Minutes}}", Body: `{"host": "{{session}}", "m": {{?Minutes}}, "why": "{{?Reason}}"}`, Headers: []model.Header{{Name: "X-Host", Value: "{{session}}"}}, Auth: "bearer"}, ptr("t0ken"))
@@ -548,7 +548,7 @@ func TestLocalAPI(t *testing.T) {
 	if _, err := a.SaveSession(sh, Passwords{}); err != nil {
 		t.Fatal(err)
 	}
-	prod := sh
+	prod := deviceTerminal(t)
 	prod.Name, prod.Production = "live", true
 	a.SaveSession(prod, Passwords{})
 	if n, out := call("GET", "/sessions", nil); n != 200 || !strings.Contains(out["list"].(string), "router") {

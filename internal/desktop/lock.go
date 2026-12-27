@@ -1,5 +1,7 @@
 package desktop
 
+import "github.com/argentumseven/gigaputty/internal/app"
+
 // The lock screen has its own control tree, editors and focus. Keep draining
 // the main window's event queue (including terminal output and acknowledgements)
 // without drawing it or giving any of its controls keyboard or pointer events.
@@ -7,6 +9,7 @@ func (u *UI) lockWindow() *UI {
 	if u.gate != nil {
 		return u.gate
 	}
+	app.LockWorkspace(u.a)
 	u.closePopover()
 	u.carry, u.cast, u.next, u.focus = nil, nil, nil, nil
 	u.clipPending, u.clipRead, u.clipWrite = false, nil, ""
@@ -18,9 +21,25 @@ func (u *UI) lockWindow() *UI {
 	d := g.show("GigaPuTTY locked")
 	d.required = true
 	d.left = []btn{{name: "Quit…", fn: u.quitLocked}}
+	if u.userRoot != "" {
+		d.left = append(d.left, btn{name: "Switch user…", fn: func() {
+			if d.busy {
+				return
+			}
+			q := g.confirm("Switch user?", "This ends all connections and jobs and discards unsaved changes.", "Sign out", u.signOut)
+			q.safe = true
+		}})
+	}
 	var pass string
 	d.body = func(f *form) {
-		f.plain("Your sessions stay connected. Enter your master passphrase to resume.")
+		if u.userRoot != "" {
+			f.caption(u.profileKey.UserName())
+		}
+		if u.userRoot != "" && u.state.Settings.VaultLockMin > 0 {
+			f.plain("Enter your master passphrase to resume. Your idle timer continues while locked and ends all connections at sign-out.")
+		} else {
+			f.plain("Your sessions stay connected. Enter your master passphrase to resume.")
+		}
 		if d.busy {
 			f.note("Unlocking…")
 		} else {
@@ -49,6 +68,7 @@ func (u *UI) lockWindow() *UI {
 
 func (u *UI) lockNow() {
 	u.profileKey.LockScreen()
+	app.LockWorkspace(u.a)
 	u.wake()
 }
 

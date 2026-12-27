@@ -19,7 +19,7 @@ for those devices.
 | Automation | Terraform 1.12.2 using local built-in resources, Ansible Core 2.18.20 with two local inventory aliases, simulated runners and HTTP responses | Real controllers, provider accounts, remote filesystem permissions and cleanup after network loss |
 | File transfers and HTTPS | OpenSSH SCP round trip, a simulated single-channel switch, TFTP upload and download through the Files pane and loopback HTTPS with authentication, GET, PUT and certificate checks | Device-specific SCP paths, boot loader TFTP and certificate trust on actual switches |
 | Scripts | First runs of Python and JavaScript templates against a simulated switch, output without a trailing newline, stderr and confirmed deletion in the native interface | Timing of production login banners and prompts, locally installed Python interpreters on Windows and macOS |
-| Profile encryption | Native setup, opt-out, settings shortcut, wrong passphrase, interrupted conversion, file tampering, key rewrap, relocation, button and note persistence, protected sync undo, scripts, log append, playback and export | Independent security review, native Windows and macOS operation, power loss during conversion and cleanup of external copies |
+| Profile encryption | Named user sign-in, independent settings, idle sign-out, user reset, wrong passphrases, vault migration, interrupted conversion, tampering, key rotation, local copy rejection, portable sign-in without a keyring, transfer and re-encryption, button and note persistence, protected sync undo, scripts, log append, playback and export | Independent security review, native Windows and macOS operation, power loss during conversion and cleanup of external copies |
 | Files and storage | Temporary profiles, test credential stores, locked vault, rollback, stale writes, damaged files, sync preview, conflict and undo | OS store failures on user machines, shared drive semantics, full disk and real power loss between files |
 | Scale | Synthetic 4,000-row refresh with 200 tab objects and 3,000-row inventory edits. Native layout tests cover all eight themes, small windows and fractional scaling. The older xterm tests exercise the development fixture | Interactive latency on target machines, sustained input from real equipment and hundreds of live network peers |
 
@@ -49,16 +49,33 @@ Check that the draft and position are unchanged.
 
 ## Profile security checks
 
-Use a disposable folder and synthetic secrets. On first launch, try both
-choices. Verify that **Profile unencrypted** opens the setup controls in
-Settings. Save a test button, enable protection and search the profile for
-the synthetic value. Reopen after moving the entire folder, reject a wrong
-passphrase, then unlock and inspect the original button. Confirm that the
-password vault locks independently. Never use a production profile as a
-downgrade or recovery fixture.
+Use a disposable folder and synthetic secrets. Create one user with a
+passphrase and another with insecure sign-in. Give each a distinct theme,
+button and idle timeout. Search the raw files for both names and the
+synthetic credentials. Switch users and check that the correct settings
+return. A wrong passphrase must leave the workspace closed. Let the
+shorter timeout expire, then sign in as the other user.
+
+Rename a local and a portable user from **Profile security**. Confirm that
+the active workspace stays open and the profile folder stays in place.
+Check the new local name at sign-in and the unchanged portable ID. A wrong
+portable passphrase must leave the old name intact. Reopen both profiles
+and verify the settings and stored credentials.
+
+Copy a local user folder to another location. Confirm it cannot open even with the
+correct passphrase. Reset the copy and confirm the original still works.
+Reset one original user. Verify deletion of hidden files and the local key
+and confirm the other user and external symlink targets are unaffected.
+Also create a portable user. Exit, move the user folder and open it with
+a different home directory and no keyring. Verify its ID, passphrase and
+settings. Export a user, import it under a new name and check the saved
+credentials and managed logs. Confirm the destination cannot decrypt the
+original records, the original still opens after resetting the destination,
+and damaged encrypted records leave no partially imported user.
+Never use a production profile as a reset or recovery fixture.
 
 ```sh
-go test -tags novulkan -count=1 -run '^TestProfile' ./internal/vault ./internal/app ./internal/desktop
+go test -tags novulkan -count=1 -run 'Test(RenameProfile|Portable|Profile|Instance|Reset|SeparateUsers|OriginalProfile|LocalUser|PerUser|SecurityPresets|StrictTimeout|SecureLock)' ./internal/vault ./internal/app ./internal/desktop ./internal/history
 ```
 
 ## Repeat the checks
@@ -130,10 +147,11 @@ The check unpacks into a temporary path with spaces and brackets and starts
 from another working directory without `LD_LIBRARY_PATH`. It checks the
 loader's EGL, keyboard and Wayland library paths, toggles the sidebar
 with Alt+S, uses Alt+T to open a real shell and verifies a file written by
-the shell. It moves the entire folder and repeats the test, checking that
-the sidebar preference survived the move. It closes the program with Alt+F4
-and checks that no file was written to the home folder, except for the
-history of the shell.
+the shell. It relocates the program, points it back to the original
+profile and verifies encrypted state writes. Both Linux tests use a private
+D-Bus session with a disposable Secret Service keyring. Install
+`gnome-keyring` for these tests. The home folder should contain only the
+keyring and shell history in the archive test.
 
 The [system package check](../test/window/packages.sh) compares the extracted
 DEB and RPM payloads, checks the desktop launcher and icon, and starts both
@@ -153,10 +171,12 @@ shortcuts, verifies the shell process and checks for a clean exit.
 
 For a cold-start check on target hardware, disconnect networking, use a
 fresh account without development packages, verify the checksum and extract
-to a writable local drive. Start a local shell, change a setting, quit, move
-the entire folder and restart. Repeat with a passphrase vault, a saved
-workspace and a scheduled inventory. Confirm the vault unlocks, tabs wait
-for Connect, schedules start paused and only the expected profile changes.
+to a writable local drive. Create a local user, start a shell, change a
+setting, quit and restart. Repeat with a saved workspace and scheduled
+inventory. Confirm tabs wait for Connect, schedules start paused and only
+the expected profile changes. Test a computer without local key storage.
+Portable users should still open with their passphrase. For local users,
+verify the app offers a temporary workspace and leaves stored records sealed.
 
 ## What the offline checks see
 

@@ -15,7 +15,7 @@ func TestResetProfileStorage(t *testing.T) {
 		must(t, os.MkdirAll(filepath.Dir(path), 0700))
 		must(t, os.WriteFile(path, []byte("original"), 0600))
 	}
-	for _, name := range []string{"unrelated.txt", "other/keep", "notes.lock", ".window.lock", "scripts/mine.py"} {
+	for _, name := range []string{"unrelated.txt", "other/keep", ".hidden/new/nested", ".hiddenfile", "notes.lock", ".window.lock", "scripts/mine.py"} {
 		put(name)
 	}
 	if _, err := PlanReset(dir); err == nil {
@@ -63,7 +63,7 @@ func TestResetProfileStorage(t *testing.T) {
 	plan, err = PlanReset(dir)
 	must(t, err)
 	must(t, plan.Reset())
-	for _, path := range []string{other, filepath.Join(dir, "unrelated.txt"), filepath.Join(dir, "other/keep"), filepath.Join(dir, "notes.lock"), filepath.Join(dir, ".window.lock")} {
+	for _, path := range []string{other, filepath.Join(dir, ".window.lock")} {
 		data, err := os.ReadFile(path)
 		if err != nil || string(data) != "original" {
 			t.Errorf("unrelated file changed at %s", path)
@@ -71,7 +71,7 @@ func TestResetProfileStorage(t *testing.T) {
 	}
 	entries, err := os.ReadDir(dir)
 	must(t, err)
-	if len(entries) != 4 {
+	if len(entries) != 1 || entries[0].Name() != ".window.lock" {
 		t.Errorf("unexpected survivors: %v", entries)
 	}
 	if _, err := os.Stat(filepath.Join(dir, resetMarker)); !errors.Is(err, os.ErrNotExist) {

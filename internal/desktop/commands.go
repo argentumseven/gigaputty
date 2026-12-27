@@ -12,6 +12,7 @@ import (
 
 	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/transport"
 )
 
 // command is something the program does, for menus, shortcuts and the
@@ -48,6 +49,7 @@ func init() {
 	add("Sessions",
 		command{id: "open", name: "Quick connect…", icon: "link", keys: "Alt+Q", run: func(u *UI, _ *tab) { u.quickConnect() }},
 		command{id: "new-session", name: "New session…", icon: "plus", run: func(u *UI, _ *tab) { u.session(model.Session{Protocol: "ssh"}) }},
+		command{id: "admin-shell", name: transport.AdminAction, icon: "shield", when: func(u *UI, _ *tab) bool { return len(u.state.Shells) > 0 }, run: func(u *UI, _ *tab) { u.adminShell("") }},
 		command{id: "local-shell", name: "New local shell", icon: "script", keys: "Alt+T", when: func(u *UI, _ *tab) bool { return len(u.state.Shells) > 0 }, run: func(u *UI, _ *tab) { u.startShell("", "", false) }},
 		command{id: "connection", name: "Connection details…", icon: "help", when: any1, run: func(u *UI, t *tab) { u.details(t) }},
 		command{id: "connection-security", name: "Connection security…", icon: "lock", when: func(_ *UI, t *tab) bool { return t.hasSecurity() }, run: func(u *UI, t *tab) { u.securityDetails(t) }},
@@ -57,7 +59,9 @@ func init() {
 		command{id: "close", name: "Close the tab", icon: "x", keys: "Alt+W", when: func(u *UI, _ *tab) bool { return u.front() != nil }, run: func(u *UI, _ *tab) { u.closeTab(u.front()) }},
 		command{id: "close-others", name: "Close all other tabs of the workspace…", when: func(u *UI, _ *tab) bool { return len(u.ws().root.all()) > 1 }, run: func(u *UI, _ *tab) { u.closeOthers() }},
 		command{id: "session-settings", name: "Settings of this session…", icon: "gear", when: any1, run: func(u *UI, t *tab) { u.session(t.settings()) }},
-		command{id: "criticality", name: "Set the criticality of this device…", icon: "gauge", when: func(u *UI, t *tab) bool { return t != nil && u.sessionByID(t.info.Session.ID) != nil }, run: func(u *UI, t *tab) { u.askCriticality([]model.Session{t.info.Session}, t.title()) }},
+		command{id: "criticality", name: "Set the criticality of this device…", icon: "gauge", when: func(u *UI, t *tab) bool {
+			return t != nil && t.info.Session.Protocol != "local" && u.sessionByID(t.info.Session.ID) != nil
+		}, run: func(u *UI, t *tab) { u.askCriticality([]model.Session{t.info.Session}, t.title()) }},
 		command{id: "import", name: "Import sessions…", icon: "folder", run: func(u *UI, _ *tab) { u.importDialog() }},
 		command{id: "export", name: "Export all sessions as CSV…", when: func(u *UI, _ *tab) bool { return len(u.state.Sessions) > 0 }, run: func(u *UI, _ *tab) { u.export(false) }},
 		command{id: "export-notes", name: "Export CSV with notes…", when: func(u *UI, _ *tab) bool {
@@ -161,7 +165,9 @@ func init() {
 		command{id: "layout", name: "Workspace layout and tools…", run: func(u *UI, _ *tab) { u.settings("Layout and tools") }},
 		command{id: "guide", name: "Connection and privacy guide…", icon: "help", run: func(u *UI, _ *tab) { u.settings("Quick guide") }},
 		command{id: "settings", name: "Settings…", icon: "gear", keys: "Ctrl+,", run: func(u *UI, _ *tab) { u.settings("") }},
-		command{id: "profile-lock", name: "Lock GigaPuTTY", icon: "lock", keys: shortcut("Ctrl+Shift+L"), when: func(u *UI, _ *tab) bool { return u.profileKey != nil }, run: func(u *UI, _ *tab) { u.lockNow() }},
+		command{id: "switch-user", name: "Switch user…", icon: "user", when: func(u *UI, _ *tab) bool { return u.userRoot != "" }, run: func(u *UI, _ *tab) { u.switchUser() }},
+		command{id: "rename-profile", name: "Rename profile…", icon: "edit", when: func(u *UI, _ *tab) bool { return u.canRenameProfile() }, run: func(u *UI, _ *tab) { u.renameProfile() }},
+		command{id: "profile-lock", name: "Lock GigaPuTTY", icon: "lock", keys: shortcut("Ctrl+Shift+L"), when: func(u *UI, _ *tab) bool { return u.profileKey.HasPassphrase() }, run: func(u *UI, _ *tab) { u.lockNow() }},
 		command{id: "vault-lock", name: "Lock the vault", icon: "lock", when: func(u *UI, _ *tab) bool {
 			return u.profileKey == nil && u.state.Vault.Mode == "passphrase" && !u.state.Vault.Locked
 		}, run: func(u *UI, _ *tab) { u.problem(u.a.VaultLock()) }},
@@ -180,7 +186,7 @@ var otherWords = map[string]string{
 	"appearance": "theme color palette skin", "mode": "dark light theme", "import": "putty openssh csv registry xml ini", "export": "csv backup", "exchange": "import export move", "clear": "cls clear screen scrollback",
 	"history": "commands typed shell history", "quiet": "notify silence done alert", "play": "replay recording asciinema", "settings": "preferences options about version", "guide": "help manual documentation", "scripts": "python javascript js", "libraries": "script scripts library packages modules pip wheel whl install python version", "automation": "ansible terraform netbox aws proxmox api awx vault",
 	"bigger": "zoom in font size", "smaller": "zoom out font size", "fill": "maximize zoom restore full screen fullscreen", "sidebar": "hosts tree", "split-right": "vertical tile pane", "split-below": "horizontal tile pane", "purge": "delete history forget", "vault-lock": "passwords",
-	"duplicate": "duplicate clone copy session tab", "connect": "reconnect retry", "local-shell": "powershell cmd bash zsh terminal wsl prompt", "connection": "cipher kex algorithms encryption host key tls version info", "quit": "exit quit", "disconnect": "hang up logout end",
+	"duplicate": "duplicate clone copy session tab", "connect": "reconnect retry", "admin-shell": "administrator elevate sudo root powershell", "local-shell": "powershell cmd bash zsh terminal wsl prompt", "connection": "cipher kex algorithms encryption host key tls version info", "quit": "exit quit", "disconnect": "hang up logout end",
 	"paste": "clipboard insert", "new-session": "add device host", "new-space": "window", "keep": "snapshot compare", "copy-all": "export screen", "bar": "toolbar macros", "layout": "panes toolbar window", "reset": "garbled fix",
 }
 
@@ -189,7 +195,7 @@ var settingsWords = map[string]string{
 	"License":  "about apache 2.0 licence copyright legal terms",
 	"Terminal": "font size cursor bell scrollback lines encoding charset backspace utf-8 colors size emulation", "Layout and tools": "panes toolbar hide preset restore tabs start window font motion", "Mouse and paste": "right click copy select middle clipboard", "Connections": "timeout keepalive ciphers algorithms legacy protocol ssh idle proxy jump host kex cipher",
 	"Shortcuts": "keyboard keys hotkeys keymap", "Logs": "logging folder timestamps", "Storage": "disk clean space retention", "Passwords": "unlock lock protect vault credential passphrase keyring master password saved", "Logins": "credentials user accounts", "SSH keys": "private public key generate ed25519 rsa agent ssh-keygen yubikey fido security key",
-	"Profile security": "master passphrase password profile encryption protect disk lock idle timeout inactivity reset erase start fresh", "Known hosts": "host keys fingerprints", "Certificates": "x.509 ca authority smart card piv cac", "Triggers": "automatic alert expect wait", "Snippets": "text templates",
+	"Profile security": "stig hardening security preset custom memory disk master passphrase password profile encryption protect disk lock idle timeout inactivity reset erase start fresh", "Known hosts": "host keys fingerprints", "Certificates": "x.509 ca authority smart card piv cac", "Triggers": "automatic alert expect wait", "Snippets": "text templates",
 }
 
 func paged(u *UI, _ *tab) bool { return !u.hideBar && u.barPages > 1 }
@@ -363,7 +369,7 @@ var repeats = []string{"bigger", "smaller", "next-tab", "previous-tab", "next-ti
 func (c canvas) shortcuts() {
 	g := c.gtx
 	if d := c.top(); d != nil {
-		if k, ok := parseChord(c.keysFor("profile-lock")); c.profileKey != nil && ok && c.catching == "" {
+		if k, ok := parseChord(c.keysFor("profile-lock")); c.profileKey.HasPassphrase() && ok && c.catching == "" {
 			for {
 				e, ok := g.Event(key.Filter{Required: k.mods, Name: k.name})
 				if !ok {

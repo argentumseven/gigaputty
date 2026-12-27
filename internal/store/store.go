@@ -143,9 +143,17 @@ func (s *Store) Versions() map[string]int64 {
 	return out
 }
 
-// Settings returns the global settings merged over the defaults.
-func (s *Store) Settings() (model.Settings, error) {
+func (s *Store) defaults() model.Settings {
 	v := model.DefaultSettings()
+	if s.Profile.Automatic() {
+		v.VaultLockMin = 0
+	}
+	return v
+}
+
+// Settings returns the active user's settings merged over the defaults.
+func (s *Store) Settings() (model.Settings, error) {
+	v := s.defaults()
 	err := read(s, fileSettings, &v)
 	return normalized(v), err
 }
@@ -162,7 +170,7 @@ func normalized(v model.Settings) model.Settings {
 
 // ChangeSettings compares and replaces under the same file lock across windows.
 func (s *Store) ChangeSettings(previous, next model.Settings) error {
-	current := model.DefaultSettings()
+	current := s.defaults()
 	return update(s, fileSettings, &current, func() error {
 		before, _ := json.Marshal(normalized(current))
 		expected, _ := json.Marshal(previous)
@@ -244,19 +252,32 @@ func (s *Store) Sessions() (Tree, error) {
 	}
 	t.addFolders(folders)
 	t.Sessions = append(t.Sessions, list...)
+	for i := range t.Sessions {
+		t.Sessions[i].NormalizeDeviceLabels()
+	}
 	return t, err
 }
 
 func (s *Store) tree(fn func(t *Tree) error) error {
 	t := Tree{Folders: []string{}, Sessions: []model.Session{}}
-	return update(s, fileSessions, &t, func() error { return fn(&t) })
+	return update(s, fileSessions, &t, func() error {
+		if err := fn(&t); err != nil {
+			return err
+		}
+		for i := range t.Sessions {
+			t.Sessions[i].NormalizeDeviceLabels()
+		}
+		return nil
+	})
 }
 
 // SaveSessions adds or replaces sessions and returns them with their IDs.
 func (s *Store) SaveSessions(in ...model.Session) ([]model.Session, error) {
 	own := false
 	found := map[string]model.Session{}
-	for _, v := range in {
+	for i := range in {
+		in[i].NormalizeDeviceLabels()
+		v := in[i]
 		if v.Source != "" && v.ID != "" {
 			found[v.ID] = v
 		} else {
@@ -579,6 +600,7 @@ func Covers(s, x *model.Session) bool {
 
 // AddressOnly is the allowlist for unsaved sessions, never an entire profile.
 func AddressOnly(x model.Session) model.Session {
+	x.NormalizeDeviceLabels()
 	return model.Session{Name: x.Host, Host: x.Host, Port: x.Port, Username: x.Username, Protocol: x.Protocol, Production: x.Production, Criticality: x.Criticality, Serial: x.Serial}
 }
 

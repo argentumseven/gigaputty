@@ -16,6 +16,12 @@ function Start-Window {
     Start-Sleep -Milliseconds 20
   }
   $script:started = $clock.ElapsedMilliseconds
+  $keyboard = New-Object -ComObject WScript.Shell
+  Start-Sleep -Seconds 2
+  if (-not $keyboard.AppActivate($p.Id)) { throw 'Cannot select the user' }
+  $keyboard.SendKeys('{ENTER}')
+  Start-Sleep -Seconds 3
+  if (-not (Test-Path (Join-Path $dir 'profile.key'))) { throw 'Profile is not encrypted' }
   $p
 }
 # The program and everything it started.

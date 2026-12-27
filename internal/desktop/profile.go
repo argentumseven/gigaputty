@@ -2,127 +2,144 @@ package desktop
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"gioui.org/io/key"
 
+	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
 
-const profileRisks = "• Button commands, macros, snippets, scripts and login steps can contain passwords or tokens.\n" +
-	"• Session addresses, usernames, notes, recent tabs, host records and automation data can reveal your network.\n" +
-	"• Logs, recordings and saved configurations can include commands, output and secrets. Local file-server keys can be copied.\n" +
-	"• Anyone who can read the profile, a backup or a lost USB drive can read those files. The password vault only protects credentials saved in it."
+const profileRisks = "• Anyone who can open GigaPuTTY under your sign-in can use saved login and enable passwords.\n" +
+	"• Button commands, usernames, scripts, logs and automation data are readable in the open app.\n" +
+	"• An idle timeout can end connections. Anyone can still reopen this user. Set a passphrase later in Profile security."
 
-const freshFolder = "To start over without erasing anything, quit GigaPuTTY and rename the profile folder, or use -dir with a new empty folder."
+const freshFolder = "To keep this profile and try a fresh one, use -dir with a new empty folder."
 
-const profileLimits = "Keep the master passphrase safe. It cannot be recovered. You need it and the full profile folder, including profile.key, to restore a backup. File names, sizes and dates remain visible. Encryption cannot protect an unlocked app, earlier copies, exported files or external tools."
+const profileLimits = "Keep this folder in place. Losing this computer’s local key or forgetting your passphrase can permanently block access. Export a portable copy before moving."
+const portableLimits = "Anyone with this folder and its passphrase can open the copy. Reset and passphrase changes affect only this copy. A forgotten passphrase cannot be recovered."
 
-// PrepareProfile must finish before starting sessions, APIs or background work.
+// PrepareProfile completes before starting sessions, APIs or background work.
 func (u *UI) PrepareProfile(dir string, force bool) error {
 	protected, asked, err := vault.ProfileState(dir)
-	if err == nil && !protected && asked && !force {
-		return nil
+	automatic := protected && vault.IsAutomaticProfile(dir)
+	previous := err == nil && vault.PreviousVault(dir)
+	// Respect a previous choice to skip the startup prompt. A legacy vault
+	// that needs its own password must be imported interactively first.
+	if err == nil && !force && asked && !previous && (automatic || !protected) {
+		u.profileKey, err = vault.OpenInstance(dir, "", !protected, u.instanceRing)
+		if err == nil {
+			return nil
+		}
 	}
 	u.applyLook()
 	u.waitingProfile = true
-	d := u.show(firstIf(protected, "Unlock GigaPuTTY", "Protect your GigaPuTTY profile"))
-	d.width = 650
-	d.no = "Quit"
+	setup := !protected || automatic
+	d := u.show(firstIf(setup, "Protect your GigaPuTTY profile", "Unlock GigaPuTTY"))
+	d.width, d.no = 660, "Quit"
 	d.cancel = func() { u.quitting = true }
-	reset := btn{name: "Start fresh…", tip: "Erase the local GigaPuTTY profile and return to setup", fn: func() {
+	reset := btn{name: "Start fresh…", tip: "Erase this folder and its key without unlocking the profile", fn: func() {
 		if !d.busy && u.top() == d {
 			u.confirmProfileReset(dir, d)
 		}
 	}}
+	if asked || err != nil {
+		if _, e := vault.PlanReset(dir); e == nil {
+			d.left = []btn{reset}
+		}
+	}
+	var pass, again, old string
+	ready := func(p *vault.Profile) {
+		pass, again, old = "", "", ""
+		u.profileKey, u.waitingProfile = p, false
+		u.finish(d)
+	}
 	if err != nil {
 		d.title = "Profile recovery"
 		d.body = func(f *form) {
 			f.note(dir)
 			f.fails(sentence(err.Error()))
-			f.plain("Restore a complete backup with GigaPuTTY closed. " + freshFolder)
+			f.plain(freshFolder)
+			u.temporaryButton(f, d)
 		}
-		if _, e := vault.PlanReset(dir); e == nil {
-			d.left = []btn{reset}
-		}
+		d.stay = true
+		d.ok("Try again", func() error {
+			u.finish(d)
+			return u.PrepareProfile(dir, force)
+		})
 		return nil
 	}
-	var pass, again string
+	legacy := protected && vault.LegacyProfile(dir)
 	rating := vault.Rate("")
-	ready := func(p *vault.Profile) {
-		pass, again = "", ""
-		u.profileKey = p
-		u.waitingProfile = false
-		u.finish(d)
-	}
-	setup := !protected
 	d.body = func(f *form) {
 		f.note(dir)
+		if previous {
+			f.text("Previous vault passphrase", &old, opt{secret: true, focus: true})
+			f.note("One-time import of your saved passwords. After setup they unlock with GigaPuTTY.")
+		}
 		if setup {
-			f.plain("One master passphrase unlocks your profile and saved passwords. Back up this folder first. Existing files, including logs, configurations and scripts, will be encrypted offline. You can change or disable automatic locking in Profile security.")
+			f.plain("GigaPuTTY encrypts your saved data automatically. Add a master passphrase to require it at startup and when the workspace locks.")
 			f.passFields(&rating, []string{"Master passphrase", "Repeat master passphrase"}, &pass, &again)
-			f.head("If you continue without encryption", "No startup passphrase or automatic workspace lock. You can enable encryption later.")
+			f.head("Without a passphrase", "Files stay encrypted. GigaPuTTY opens automatically.")
 			f.warns(profileRisks)
 			f.note(profileLimits)
-			if asked {
-				f.note(freshFolder)
-			}
 		} else {
-			f.text("Master passphrase", &pass, opt{secret: true, focus: true})
+			f.text("Master passphrase", &pass, opt{secret: true, focus: !previous})
+			if legacy {
+				f.warns("Unlocking upgrades this profile to a unique local key. " + profileLimits)
+			}
 			f.note("Forgot your passphrase? Choose Start fresh to permanently erase this profile without unlocking it.")
 			f.note(freshFolder)
 		}
 		if d.busy {
 			f.note("Opening profile… Keep this window open while existing files are protected.")
+		} else if d.problem != "" && !d.missing {
+			u.temporaryButton(f, d)
 		}
 	}
-	if setup {
-		d.ready = func() string { return passphraseProblem(rating, pass, again) }
-		d.left = []btn{{name: "Continue without encryption…", fn: func() {
-			if d.busy {
-				return
-			}
-			q := u.confirmDanger("Use an unencrypted profile?", profileRisks+"\n\nYou can enable encryption later in Settings → Profile security.", "Use unencrypted profile", func() {
-				if err := vault.ChoosePlain(dir); err != nil {
-					d.problem = err.Error()
-					return
-				}
-				ready(nil)
-			})
-			q.width = 590
-			q.no, q.safe = "Go back", true
-		}}}
-	}
-	if asked {
-		d.left = append(d.left, reset)
-	}
-	d.ok(firstIf(setup, "Encrypt profile", "Unlock"), func() error {
-		if pass == "" {
-			return errors.New("enter your master passphrase")
-		}
-		value, create := pass, setup
+	open := func(value string) {
+		prev := old
 		d.busy, d.problem = true, ""
 		go func() {
-			p, err := vault.OpenProfile(dir, value, create)
-			on, _, statusErr := vault.ProfileState(dir)
+			p, e := vault.OpenWithVault(dir, firstIf(automatic, "", value), !protected, u.instanceRing, prev)
+			if e == nil && automatic && value != "" {
+				if e = p.ChangePassphrase("", value); e != nil {
+					p.Close()
+				}
+			}
 			u.post(func() {
 				d.busy = false
-				if err == nil {
+				if e == nil {
 					ready(p)
 					return
 				}
-				d.problem = err.Error()
-				if on || statusErr != nil {
-					setup = false
-					d.title, d.accept, d.left, d.ready = "Unlock GigaPuTTY", "Unlock", []btn{reset}, nil
-					pass, again = "", ""
-					d.k.clear()
-					d.k = newKeep()
-					d.next()
+				// Recheck the key state in case an interrupted conversion has
+				// already written the envelope or imported the old vault.
+				u.finish(d)
+				_ = u.PrepareProfile(dir, true)
+				if retry := u.top(); retry != nil {
+					retry.problem = e.Error()
 				}
 			})
 		}()
+	}
+	if setup {
+		d.ready = func() string { return passphraseProblem(rating, pass, again) }
+		d.left = append([]btn{{name: "Without passphrase…", fn: func() {
+			if d.busy {
+				return
+			}
+			q := u.confirmDanger("Open without a passphrase?", profileRisks+"\n\n"+profileLimits, "Use without passphrase", func() { open("") })
+			q.width, q.no, q.safe = 590, "Go back", true
+		}}}, d.left...)
+	}
+	d.ok(firstIf(setup, "Set passphrase", "Unlock"), func() error {
+		if pass == "" {
+			return errors.New("enter your master passphrase")
+		}
+		open(pass)
 		return nil
 	})
 	return nil
@@ -136,18 +153,45 @@ func (u *UI) confirmProfileReset(dir string, start *dialog) {
 		return
 	}
 	d := u.show("Erase this GigaPuTTY profile?")
+	var selected string
+	var portable bool
+	if u.userRoot != "" {
+		users, err := vault.Users(u.userRoot, u.instanceRing)
+		if err != nil {
+			u.finish(d)
+			start.problem = err.Error()
+			return
+		}
+		for _, user := range users {
+			if user.Dir == dir {
+				selected, portable = user.Name, user.Portable
+			}
+		}
+		if selected == "" {
+			u.finish(d)
+			start.problem = "The selected user changed. Reopen GigaPuTTY."
+			return
+		}
+	}
 	d.width, d.no, d.danger = 600, "Cancel", true
 	d.click = "Use Erase profile to confirm."
 	var typed string
 	d.body = func(f *form) {
+		if selected != "" {
+			f.head("Reset user · "+selected, "")
+		}
 		f.caption("Profile folder")
 		f.plain(dir)
-		f.warns("This permanently deletes sessions, passwords, buttons, scripts, settings, logs, saved configurations, trusted hosts and the encryption key. You cannot undo this.")
-		if folders := plan.Folders(); len(folders) > 0 {
-			f.plain("All contents of these folders will be erased too, including any files you put there.")
-			f.plain(strings.Join(folders, ", "))
+		if u.userRoot != "" {
+			f.plain("Only the selected user will be reset. Other GigaPuTTY users will be kept.")
 		}
-		f.note("Files outside this folder and system credentials stay in place. To read external encrypted files later, keep a backup of the old profile key and its passphrase.")
+		f.warns("This destroys the instance key and passphrase protection, then deletes everything inside this folder. Hidden files, subfolders and files you added yourself are included. You cannot undo this.")
+		f.plain(plural(plan.Count(), "One item", "items") + " at the top level. Every subfolder will be emptied and removed.")
+		if portable {
+			f.note("Other portable copies still open with their own passphrase. Linked files and folders are left alone.")
+		} else {
+			f.note("Linked locations and portable exports are left alone. Local copies and external logs that depend on this key may become unreadable.")
+		}
 		if d.busy {
 			f.plain("Erasing profile… Keep this window open.")
 		} else {
@@ -162,9 +206,19 @@ func (u *UI) confirmProfileReset(dir string, start *dialog) {
 		d.k.clear()
 		d.k = newKeep()
 		d.next()
-		u.work(d, plan.Reset, func() {
+		u.work(d, func() error { return plan.ResetWithKeyring(u.instanceRing) }, func() {
 			u.finish(d)
 			u.finish(start)
+			if u.userRoot != "" {
+				if dir != u.userRoot {
+					_ = os.Remove(dir)
+				} // only if empty
+				if err := u.PrepareUsers(u.userRoot, "", false); err != nil {
+					u.info("Cannot return to sign-in", err.Error())
+				}
+				u.toast("User reset. The other profiles are unchanged.")
+				return
+			}
 			if err := u.PrepareProfile(dir, true); err != nil {
 				u.info("Cannot start setup", err.Error())
 				return
@@ -180,23 +234,65 @@ func (u *UI) ProfileKey() *vault.Profile { return u.profileKey }
 func (u *UI) RestartForProfile() bool    { return u.restartProfile }
 
 func (u *UI) profileSettings(f *form) {
+	if u.userRoot != "" {
+		f.head("User · "+first(u.profileKey.UserName(), "Temporary workspace"), "Settings, sessions, credentials and the security preset belong to this user.")
+		if u.profileKey.Portable() {
+			f.head("Portable · "+u.profileKey.PortableID(), "Use this ID at sign-in. Close GigaPuTTY before moving the entire user folder.")
+			f.note(u.state.Dir)
+		}
+		actions := []btn{{name: "Switch user…", icon: "user", fn: u.switchUser}}
+		if u.canRenameProfile() {
+			actions = append(actions, btn{name: "Rename profile…", icon: "edit", fn: u.renameProfile})
+		}
+		restricted := u.isOff("savedPasswords") || u.isOff("commandHistory")
+		persistent := u.profileKey != nil && !u.profileKey.Temporary()
+		if persistent && !restricted {
+			actions = append(actions, btn{name: "Export portable profile…", icon: "folder", fn: u.exportUser})
+		}
+		f.buttons(actions...)
+		if persistent && restricted {
+			f.note("Profile export is unavailable while saved credentials or command history are restricted.")
+		}
+	}
+	if u.profileKey.Temporary() {
+		f.head("Temporary encrypted workspace", "The key lives only in memory. Closing this workspace permanently loses its settings, passwords and encrypted files. Restart GigaPuTTY to open or create a persistent profile.")
+		return
+	}
+	f.head("Security preset · "+securityName(u.security.Mode), "These settings apply to this profile. Computer policy always takes precedence.")
+	f.button(btn{name: "Change security preset…", icon: "shield", fn: u.editSecurity})
 	if u.profileKey == nil {
 		f.head("Profile encryption is off", "GigaPuTTY opens without a passphrase and the workspace stays unlocked. Set a master passphrase to protect this folder on disk.")
 		f.warns(profileRisks)
 		f.button(btn{name: "Set master passphrase…", icon: "lock", pri: true, fn: func() { u.setupProfile(false) }})
 	} else {
-		f.head("Profile encryption is on", "Your master passphrase unlocks the workspace and saved passwords together.")
-		f.lockTimeout("Lock GigaPuTTY after inactivity")
-		f.note("Locking hides the workspace and blocks saved passwords and new local API requests. Connections, servers and running jobs stay active. Choose Never to lock only by hand.")
-		f.buttons(btn{name: "Lock now", icon: "lock", pri: true, tip: u.keysFor("profile-lock"), fn: u.lockNow}, btn{name: "Change master passphrase…", fn: u.changeProfilePass})
+		if u.profileKey.Automatic() {
+			f.head("Encrypted storage · No passphrase", "Selecting this user opens the profile without authentication.")
+			f.warns(profileRisks)
+			f.lockTimeout("Sign out after inactivity")
+			f.button(btn{name: "Set master passphrase…", icon: "lock", pri: true, fn: u.changeProfilePass})
+		} else {
+			f.head("Profile encryption is on", "Your master passphrase unlocks the workspace and saved passwords together.")
+			if u.security.Strict() {
+				f.warns("After 10 minutes without input, or on manual lock, GigaPuTTY closes all connections and jobs and returns to the unlock screen. Unsaved edits are lost.")
+			} else {
+				f.lockTimeout("Sign out after inactivity")
+				f.note("Idle sign-out ends connections, transfers and servers and closes the profile. Choose Never to disable it. Lock now keeps sessions connected and blocks input and credential use.")
+			}
+			f.buttons(btn{name: firstIf(u.security.Strict(), "Sign out now", "Lock now"), icon: "lock", pri: true, tip: u.keysFor("profile-lock"), fn: u.lockNow}, btn{name: "Change master passphrase…", fn: u.changeProfilePass})
+		}
+	}
+	if u.profileKey != nil && !u.security.Strict() {
 		f.head("Use a file outside GigaPuTTY", "Open recordings in the player, configurations in Compare and scripts in the editor. Export a readable copy only if another program needs it.")
 		f.button(btn{name: "Export readable copy…", fn: u.exportProfileCopy})
 	}
-	f.head("Backups and recovery", profileLimits)
+	f.head("Reset this user", "Anyone at sign-in can erase this user without the passphrase. Reset destroys the key and all contents of this user’s folder.")
+	f.button(btn{name: "Start fresh…", danger: true, fn: func() { u.setupProfile(true) }})
+	f.head("What stays in memory", "Unsaved prompts, one-time credentials and temporary logins can remain in memory until the tab closes, the workspace locks or the app exits. External programs, the OS clipboard, swap and crash dumps have separate lifetimes.")
+	f.head("What can be saved", "Usernames, automation definitions and button text follow profile encryption. Login and enable passwords saved through password fields use the encrypted vault. Use {{password}} or {{enable}} instead of a literal password.")
+	f.head("Backups and recovery", firstIf(u.profileKey.Portable(), portableLimits, profileLimits))
 	f.head("What stays outside the profile", "Downloads, CSV exports, files from scripts and old logs outside the profile may remain readable. Use full-disk encryption and protect backups. Choose Encrypted sync when sharing settings.")
 	f.head("Saved passwords", "Use the password vault or a prompt instead of putting a password in a command. A device or shell may record anything you send.")
-	f.head("Factory reset", "Anyone with access to the startup screen can erase this profile without a passphrase. Back up the folder first if you want to keep your data.")
-	f.button(btn{name: "Start fresh…", danger: true, fn: func() { u.setupProfile(true) }})
+
 }
 
 func (u *UI) exportProfileCopy() {
@@ -228,7 +324,7 @@ func (u *UI) setupProfile(reset bool) {
 	msg := "GigaPuTTY will close this workspace and reopen the same profile at the passphrase setup screen. Save your edits first. Existing profile data will be encrypted after you choose a passphrase."
 	if reset {
 		title = "Return to startup to erase this profile?"
-		msg = "GigaPuTTY will close this workspace and return to startup. Choose Start fresh there to review what will be deleted. Nothing is erased until you type RESET and click Erase profile."
+		msg = "GigaPuTTY will close this workspace and return to startup. Review the selected user and folder at sign-in. Nothing is erased until you type RESET and click Erase profile."
 	}
 	if list := u.ends(); len(list) != 0 {
 		msg += "\n\n" + strings.Join(list, "\n")
@@ -237,23 +333,39 @@ func (u *UI) setupProfile(reset bool) {
 }
 
 func (u *UI) changeProfilePass() {
-	d := u.show("Change master passphrase")
+	adding := u.profileKey.Automatic()
+	d := u.show(firstIf(adding, "Set master passphrase", "Change master passphrase"))
 	var now, next, repeat string
 	rating := vault.Rate("")
 	d.width = 610
 	d.ready = func() string {
-		if now == "" {
+		if !adding && now == "" {
 			return "Enter your current master passphrase."
+		}
+		if u.security.Strict() && !vault.StrongEnough(next) {
+			return app.StrictRequirements
 		}
 		return passphraseProblem(rating, next, repeat)
 	}
 	d.body = func(f *form) {
-		f.passFields(&rating, []string{"Current master passphrase", "New master passphrase", "Repeat new master passphrase"}, &now, &next, &repeat)
-		f.note("This changes how the profile key is locked. Earlier backups still need the old passphrase. Anyone with an old copy of profile.key and its passphrase can still decrypt files from this profile.")
+		if u.security.Strict() {
+			f.note(app.StrictRequirements)
+		}
+		if adding {
+			f.passFields(&rating, []string{"New master passphrase", "Repeat new master passphrase"}, &next, &repeat)
+		} else {
+			f.passFields(&rating, []string{"Current master passphrase", "New master passphrase", "Repeat new master passphrase"}, &now, &next, &repeat)
+		}
+		if u.profileKey.Portable() {
+			f.note("The sign-in ID will change. Existing copies keep their old passphrase. Protect older copies of profile.key.")
+		} else {
+			f.note("GigaPuTTY replaces this user’s local key. Local backups with an older profile.key will no longer unlock. Portable exports are unchanged.")
+		}
 	}
-	d.ok("Change passphrase", func() error {
+	d.ok(firstIf(adding, "Set passphrase", "Change passphrase"), func() error {
 		a, b := now, next
-		u.work(d, func() error { return u.profileKey.ChangePassphrase(a, b) }, func() { u.finish(d); u.toast("Master passphrase changed.") })
+		u.saveSettings()
+		u.work(d, func() error { return u.profileKey.ChangePassphrase(a, b) }, func() { u.finish(d); u.changed(); u.activeNow(); u.toast("Master passphrase saved.") })
 		return nil
 	})
 }
@@ -262,6 +374,8 @@ func (u *UI) changeProfilePass() {
 func (f *form) profileWarning(what string) {
 	if f.profileKey == nil {
 		f.warns(what + " saved in plain text. Enable encryption in Settings → Profile security.")
+	} else if f.profileKey.Automatic() && !f.profileKey.Temporary() {
+		f.note("Encrypted on disk. Anyone who opens this profile can use it. Set a passphrase in Profile security.")
 	}
 }
 
@@ -274,7 +388,7 @@ func (f *form) passFields(rating *vault.Rating, labels []string, fields ...*stri
 				f.wake()
 			}
 		}
-		opts := opt{secret: true, focus: i == 0}
+		opts := opt{secret: true, focus: i == 0 && f.k.auto == nil}
 		if i+1 < len(fields) {
 			opts.submit = func() { focus(i + 1) }
 		}

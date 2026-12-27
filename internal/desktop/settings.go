@@ -112,7 +112,7 @@ func (u *UI) settings(name string) {
 	d.says = func() (string, string) {
 		p, text := u.state.Policy, "GigaPuTTY "+u.state.Version+". Profile in "+u.state.Dir
 		if n := len(p.Off); n > 0 {
-			return text + ". Your administrator has turned off " + many(n, "feature", "features"), text + "\n" + p.Source + "\n" + strings.Join(p.Off, "\n")
+			return text + ". Security policy disables " + many(n, "feature", "features"), text + "\n" + p.Source + "\n" + strings.Join(p.Off, "\n")
 		}
 		return text, text
 	}
@@ -485,6 +485,10 @@ type logsPage struct {
 
 func (p *logsPage) draw(f *form) {
 	f.profileWarning("New session logs and recordings are")
+	if f.security.Strict() {
+		f.note("STIG hardening disables logging and recordings.")
+		return
+	}
 	if f.profileKey != nil {
 		f.note("New logs and recordings are encrypted. Older logs outside this profile may still be readable.")
 		f.button(btn{name: "Export readable copy…", fn: f.UI.exportProfileCopy})

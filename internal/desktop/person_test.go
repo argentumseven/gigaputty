@@ -105,7 +105,12 @@ func (p *person) all() string {
 // wait looks again and again until something is there.
 func (p *person) wait(what string, ready func() bool) {
 	p.t.Helper()
-	for end := time.Now().Add(12 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+	p.waitFor(12*time.Second, what, ready)
+}
+
+func (p *person) waitFor(limit time.Duration, what string, ready func() bool) {
+	p.t.Helper()
+	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		if p.look(); ready() {
 			return
 		}

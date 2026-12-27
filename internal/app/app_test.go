@@ -131,13 +131,11 @@ func (noKeyring) Delete(string, string) error        { return os.ErrNotExist }
 func open(t *testing.T) (*App, *window) {
 	t.Helper()
 	w := &window{t: t, out: map[string]*strings.Builder{}, tabs: map[string]TabInfo{}, runs: map[string]Run{}, reply: map[string]any{"hostkey": "always"}}
-	a, err := New(w, Options{Dir: t.TempDir(), Keyring: noKeyring{}})
+	a, err := New(w, Options{Dir: t.TempDir(), Keyring: noKeyring{}, Policy: &policy.Policy{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	w.app = a
-	a.admin = policy.Policy{} // nor the rules of its administrator
-	a.vault.Forbid(nil)
 	a.hosts.System = "" // not the developer's own known hosts
 	t.Cleanup(a.Shutdown)
 	return a, w
