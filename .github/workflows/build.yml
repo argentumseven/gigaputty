@@ -149,10 +149,10 @@ jobs:
                   print(f"::error title=Validation blocked by {name}::The {name} job reported {result}. Open that job for details.")
                   passed = False
           sys.exit(0 if passed else 1)
-  # Keep branch builds independent of Apple silicon runner capacity.
-  # Release tags always test and build on native Apple silicon.
+  # Prefer Apple silicon, which has prebuilt Homebrew dependencies.
+  # Retrying a branch or PR can use Intel capacity. Tags stay on Apple silicon.
   mac:
-    runs-on: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-latest' || 'macos-26-intel' }}
+    runs-on: ${{ (github.run_attempt == 1 || startsWith(github.ref, 'refs/tags/')) && 'macos-latest' || 'macos-26-intel' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
