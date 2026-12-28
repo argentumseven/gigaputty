@@ -28,12 +28,23 @@ func (p *person) sound() string {
 			if s.focus != nil {
 				return "keys go to a tile that is gone"
 			}
+			if len(s.wait) > 0 {
+				return "tiles wait although there is room"
+			}
 			continue
 		}
-		for _, t := range s.root.all() {
+		for _, t := range s.all() {
 			if !t.blank {
 				seen[t.info.ID]++
 			}
+		}
+		for _, l := range s.wait {
+			if l.dir != "" || !slices.Contains(l.tabs, l.active) || slices.ContainsFunc(l.tabs, func(t *tab) bool { return t.blank }) {
+				return "something useless waits"
+			}
+		}
+		if s.full && len(s.root.leaves()) < 2 {
+			return "the only tile fills the workspace"
 		}
 		if s.focus != nil && !slices.Contains(s.root.all(), s.focus) {
 			return "the tile with the keys is in no workspace"

@@ -423,7 +423,7 @@ func (u *UI) quickConnect() {
 		if u.ws().root != nil {
 			y := f.next(31)
 			f.canvas.text(f.x, y, 60, 31, f.sub, "Opens")
-			f.dropdown("opens", f.x+58, y, 210, place, options("room", "Where there is room", sideCenter, "As a tab", sideRight, "To the right", sideDown, "Below", "space", "In a new workspace"), func(v string) { place = v })
+			f.dropdown("opens", f.x+58, y, 210, place, options("room", "Where there is room", sideCenter, "In the focused tile, as a tab", sideRight, "To the right", sideDown, "Below", "space", "In a new workspace"), func(v string) { place = v })
 		}
 	}
 	d.no = "Cancel"

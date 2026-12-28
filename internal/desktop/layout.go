@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"image"
 	"math"
 	"slices"
 )
@@ -23,13 +24,192 @@ const (
 	sideDown   = "down"
 	sideCenter = "center"
 	sideSwap   = "swap"
+	sideBar    = "bar"   // into the bar above the tiles
+	sideOrder  = "order" // to another place in that bar
 )
 
 type space struct {
 	name  string
 	root  *node
 	focus *tab
-	full  bool // the focused tile fills the workspace
+	full  bool    // the focused tile fills the workspace
+	wait  []*node // tiles without a place, the bar above the others lists them
+}
+
+// tiles are all of a workspace, those with a place first.
+func (w *space) tiles() []*node { return append(w.root.leaves(), w.wait...) }
+
+func (w *space) all() []*tab {
+	var out []*tab
+	for _, l := range w.tiles() {
+		out = append(out, l.tabs...)
+	}
+	return out
+}
+
+// of finds the tile of a tab, also one that waits.
+func (w *space) of(t *tab) *node {
+	for _, l := range w.tiles() {
+		if t != nil && slices.Contains(l.tabs, t) {
+			return l
+		}
+	}
+	return nil
+}
+
+// ordered are the tabs in the order of the bar: as they were opened, or as
+// they were put there.
+func (w *space) ordered() []*tab {
+	out := w.all()
+	slices.SortStableFunc(out, func(a, b *tab) int { return a.order - b.order })
+	return out
+}
+
+// inOrder are tiles with one session each, for a layout. While there is a bar
+// they come in its order, else as they are on screen.
+func (w *space) inOrder() []*node {
+	list := single(w.tiles())
+	if w.hides() {
+		slices.SortStableFunc(list, func(a, b *node) int { return a.active.order - b.active.order })
+	}
+	return list
+}
+
+// hides tells whether something of the workspace is not to be seen.
+func (w *space) hides() bool { return len(w.wait) > 0 || w.full && len(w.root.leaves()) > 1 }
+
+// aside lets a tile wait that has lost its place. Empty ones are not kept.
+func (w *space) aside(l *node) {
+	l.tabs = slices.DeleteFunc(l.tabs, func(t *tab) bool { return t.blank })
+	if len(l.tabs) == 0 {
+		return
+	}
+	if !slices.Contains(l.tabs, l.active) {
+		l.active = l.tabs[0]
+	}
+	w.wait = append(w.wait, l)
+}
+
+// show gives a waiting tile the place of the one with the keys, which waits
+// instead.
+func (w *space) show(l *node) {
+	w.wait = slices.DeleteFunc(w.wait, func(o *node) bool { return o == l })
+	old := w.root.of(w.focus)
+	if old == nil && w.root != nil {
+		old = w.root.leaves()[0]
+	}
+	if old == nil {
+		w.root = l
+	} else {
+		w.root = w.root.swapIn(old, l)
+		w.aside(old)
+	}
+	w.focus = l.active
+	w.full = w.full && len(w.root.leaves()) > 1
+}
+
+// nearest is the tile that is next to a tab in the bar.
+func nearest(list []*node, t *tab) *node {
+	var best *node
+	far := 0
+	for _, l := range list {
+		d := 2 * (l.active.order - t.order)
+		if d < 0 {
+			d = 1 - d // rather the one behind it
+		}
+		if best == nil || d < far {
+			best, far = l, d
+		}
+	}
+	return best
+}
+
+// hide takes the place of a tile away.
+func (w *space) hide(l *node) {
+	if len(w.root.leaves()) < 2 {
+		if n := nearest(w.wait, l.active); n != nil {
+			w.show(n)
+		}
+		return
+	}
+	gone := *l
+	l.tabs = nil
+	w.root = tidy(w.root)
+	w.aside(&gone)
+	if slices.Contains(gone.tabs, w.focus) || w.focus == nil {
+		w.focus = w.root.leaves()[0].active
+	}
+	w.full = w.full && len(w.root.leaves()) > 1
+}
+
+// settle ends that one tile fills the workspace, and leaves on screen what is
+// on screen: the others wait.
+func (w *space) settle() {
+	if !w.full {
+		return
+	}
+	w.full = false
+	if l := w.root.of(w.focus); l != nil {
+		for _, o := range w.root.leaves() {
+			if o != l {
+				w.aside(o)
+			}
+		}
+		w.root = l
+	}
+}
+
+// take removes a tab. Its place goes to one that waits.
+func (w *space) take(t *tab) {
+	l := w.of(t)
+	if l == nil {
+		return
+	}
+	if i := slices.Index(w.wait, l); i >= 0 {
+		if without(l, t) == nil {
+			w.wait = slices.Delete(w.wait, i, i+1)
+		}
+		return
+	}
+	next := nearest(w.wait, t)
+	if len(l.tabs) == 1 && next != nil && (!t.blank || w.root == l) {
+		w.wait = slices.DeleteFunc(w.wait, func(o *node) bool { return o == next })
+		w.root = w.root.swapIn(l, next)
+		l = next
+	} else {
+		w.root = without(w.root, t)
+	}
+	if w.focus == t {
+		w.focus = nil
+		if leaves := w.root.leaves(); slices.Contains(leaves, l) {
+			w.focus = l.active
+		} else if w.full {
+			w.focus = nearest(leaves, t).active
+		} else if len(leaves) > 0 {
+			w.focus = leaves[0].active
+		}
+	}
+	w.full = w.full && len(w.root.leaves()) > 1
+}
+
+// move puts a tab next to a tile or into it.
+func (w *space) move(t *tab, to *node, side string) {
+	if from := w.of(t); from == nil || from == to && (side == sideCenter || len(from.tabs) == 1) {
+		return
+	}
+	if side != sideCenter {
+		w.settle()
+	}
+	from := w.of(t)
+	if i := slices.Index(w.wait, from); i >= 0 {
+		if without(from, t) == nil {
+			w.wait = slices.Delete(w.wait, i, i+1)
+		}
+		w.root = insert(w.root, t, to, side)
+	} else {
+		w.root = moveTab(w.root, t, to, side)
+	}
+	w.full = w.full && len(w.root.leaves()) > 1
 }
 
 var tiles int
@@ -147,12 +327,16 @@ func insert(root *node, t *tab, at *node, side string) *node {
 	if !slices.Contains(all, at) {
 		at = all[len(all)-1]
 	}
-	if side == sideCenter || side == "" {
+	if side == sideCenter {
 		at.tabs = slices.Insert(at.tabs, slices.Index(at.tabs, at.active)+1, t)
 		at.active = t
 		return root
 	}
-	fresh := tile(t)
+	return beside(root, tile(t), at, side)
+}
+
+// beside splits a tile for another one.
+func beside(root, fresh, at *node, side string) *node {
 	pair := []*node{at, fresh}
 	if side == sideLeft || side == sideUp {
 		pair = []*node{fresh, at}
@@ -256,6 +440,38 @@ func (n *node) beside(l *node, side string) *node {
 	return best
 }
 
+// A tile that is smaller than this is of no use for work, and smaller than that
+// it says nothing at all.
+var usable, smallest = image.Pt(380, 190), image.Pt(230, 120)
+
+// room finds the tile to split for one more, and the side: where most of a
+// terminal of 80 by 24 fits, then where most is free, then at the one with the
+// keys. Without room for two usable tiles there is none.
+func (n *node) room(area image.Point, at *node) (best *node, side string) {
+	var most, free, shape float64
+	for _, p := range n.places(0, 0, float64(area.X), float64(area.Y)) {
+		for _, s := range []string{sideRight, sideDown} {
+			w, h := p.w/2, p.h
+			if s == sideDown {
+				w, h = p.w, p.h/2
+			}
+			if w < float64(usable.X) || h < float64(usable.Y) {
+				continue
+			}
+			fits, size, odd := min(w/640, 1)*min(h/440, 1), w*h, math.Abs(math.Log(w/h/1.6))
+			const e = .01
+			better := best == nil || fits > most+e
+			if !better && fits > most-e {
+				better = size > free*(1+e) || size > free*(1-e) && (p.n == at && best != at || (p.n == at || best != at) && odd < shape-e)
+			}
+			if better {
+				best, side, most, free, shape = p.n, s, fits, size, odd
+			}
+		}
+	}
+	return best, side
+}
+
 // Tiles that the picture of an arrangement shows at least.
 var arrangements = []struct {
 	id    string
@@ -279,50 +495,59 @@ func lay(list []*node, how string) *node {
 	return tidy(&node{dir: "row", kids: []*node{list[0], line("col", slices.Clone(list[1:]))}, sizes: []float64{.6, .4}})
 }
 
-// spread gives tabs that were opened together the same room. Many share four
-// tiles, in their order.
-func spread(tabs []*tab) *node {
-	n := len(tabs)
-	if n > 6 {
-		n = 4
+// stand makes tiles that only stand for others.
+func stand(n int) []*node {
+	out := make([]*node, n)
+	for i := range out {
+		out[i] = &node{tabs: []*tab{{}}}
 	}
-	each := (len(tabs) + n - 1) / n
-	var list []*node
-	for part := range slices.Chunk(tabs, each) {
-		list = append(list, tile(slices.Clone(part)...))
-	}
-	how := "grid"
-	if len(list) < 4 {
-		how = "cols"
-	}
-	return lay(list, how)
+	return out
 }
 
-func withoutBlank(root *node) *node {
-	for _, t := range root.all() {
-		if t.blank {
-			root = without(root, t)
+// howMany of n tiles an arrangement can have, so that none is smaller than
+// least.
+func howMany(n int, how string, area, least image.Point) int {
+	few := 1
+	for _, a := range arrangements {
+		if a.id == how {
+			few = a.least
 		}
 	}
-	return root
+	for ; n > few; n-- {
+		if !slices.ContainsFunc(lay(stand(n), how).places(0, 0, float64(area.X), float64(area.Y)), func(p place) bool {
+			return p.w < float64(least.X) || p.h < float64(least.Y)
+		}) {
+			break
+		}
+	}
+	return n
 }
 
-// arrange lays out all tiles anew. The focused one gets the large place where
-// there is one, otherwise they keep their order. A lone stack of tabs is spread
-// out. Empty tiles fill up what the picture shows.
-func arrange(root *node, how string, focus *tab, empty func() *tab) *node {
-	root = withoutBlank(root)
-	var list []*node
-	if root != nil && root.dir == "" {
-		for _, t := range root.tabs {
-			list = append(list, tile(t))
+// single gives every tab a tile of its own. Empty ones are left out.
+func single(list []*node) []*node {
+	var out []*node
+	for _, l := range list {
+		for _, t := range l.tabs {
+			switch {
+			case t.blank:
+			case len(l.tabs) == 1:
+				out = append(out, l)
+			default:
+				out = append(out, tile(t))
+			}
 		}
-	} else {
-		list = root.leaves()
 	}
+	return out
+}
+
+// arrange lays out tiles anew. The focused one gets the large place where there
+// is one, otherwise they keep their order. Empty tiles fill up what the picture
+// shows.
+func arrange(list []*node, how string, focus *tab, empty func() *tab) *node {
+	list = slices.Clone(list)
 	if i := slices.IndexFunc(list, func(l *node) bool { return slices.Contains(l.tabs, focus) }); i > 0 && (how == "main" || how == "left") {
 		lead := list[i]
-		list = slices.Insert(slices.Delete(slices.Clone(list), i, i+1), 0, lead)
+		list = slices.Insert(slices.Delete(list, i, i+1), 0, lead)
 	}
 	for _, a := range arrangements {
 		for a.id == how && len(list) < a.least {
@@ -350,11 +575,7 @@ func (n *node) arrangement() string {
 		if all < a.least {
 			continue
 		}
-		copies := make([]*node, all)
-		for i := range copies {
-			copies[i] = &node{tabs: []*tab{{}}}
-		}
-		if lay(copies, a.id).shape() == n.shape() {
+		if lay(stand(all), a.id).shape() == n.shape() {
 			return a.id
 		}
 	}

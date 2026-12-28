@@ -225,7 +225,7 @@ func (u *UI) broadcast() {
 		return
 	}
 	var list []*tab
-	for _, t := range u.ws().root.all() {
+	for _, t := range u.ws().all() {
 		if !t.blank && t.online() {
 			list = append(list, t)
 		}

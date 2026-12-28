@@ -99,7 +99,7 @@ func (u *UI) compare(a, b *sample, ignore string) {
 		if len(u.outputs) > 0 {
 			x.sides[0] = u.outputs[0]
 		} else {
-			for _, l := range u.ws().root.leaves() {
+			for _, l := range u.ws().tiles() {
 				if t := l.active; t != nil && t != now && t.vt != nil {
 					if x.sides[0] = t.sampleOf(""); x.sides[0] != nil {
 						break
@@ -236,7 +236,7 @@ func (x *comparing) sources(u *UI, now *sample) (opts []option, put map[string]f
 		}
 	}
 	for _, sp := range u.spaces {
-		for _, l := range sp.root.leaves() {
+		for _, l := range sp.tiles() {
 			for _, t := range l.tabs {
 				if t.vt == nil || t.blank {
 					continue

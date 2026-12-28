@@ -48,6 +48,7 @@ type tab struct {
 	vt                              *screen
 	cols, rows                      int
 	started, unread, bracket, mouse bool
+	order                           int // in the bar above the tiles
 	files                           *filesState
 	played                          bool      // shows a recording or a text, and is connected to nothing
 	paper                           bool      // a text, so there is no cursor
@@ -229,6 +230,16 @@ func (t *tab) start() {
 	t.started = true
 	t.ui.focus = t
 	t.ui.problem(t.ui.a.Start(t.info.ID, max(2, t.cols), max(2, t.rows)))
+}
+
+// begin connects a session that is not on screen, without taking the keyboard.
+func (t *tab) begin() {
+	if t.started || t.info.State != "new" {
+		return
+	}
+	t.started, t.cols, t.rows = true, 80, 24
+	t.vt.Resize(t.cols, t.rows)
+	t.ui.problem(t.ui.a.Start(t.info.ID, t.cols, t.rows))
 }
 
 func (t *tab) fit(cols, rows int) {

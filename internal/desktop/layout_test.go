@@ -85,7 +85,7 @@ func TestArrangements(t *testing.T) {
 			for _, x := range tabs {
 				r = insert(r, x, nil, sideRight)
 			}
-			r = arrange(r, how.id, tabs[0], blankTab)
+			r = arrange(single(r.leaves()), how.id, tabs[0], blankTab)
 			if got := r.arrangement(); got != how.id {
 				t.Errorf("%d tiles as %s are recognized as %q", n, how.id, got)
 			}
@@ -94,9 +94,9 @@ func TestArrangements(t *testing.T) {
 			}
 			// A second time changes nothing, also when there are empty tiles.
 			was := r.show()
-			r = arrange(r, how.id, tabs[0], blankTab)
+			r = arrange(single(r.leaves()), how.id, tabs[0], blankTab)
 			looks(t, r, was)
-			if got := withoutBlank(r).all(); len(got) != n {
+			if got := single(r.leaves()); len(got) != n {
 				t.Errorf("%s keeps %d of %d", how.id, len(got), n)
 			}
 		}
@@ -110,11 +110,11 @@ func TestArrangements(t *testing.T) {
 		}
 		return r
 	}
-	looks(t, arrange(four1(), "main", c, blankTab), "col(C row(A B D))")
-	looks(t, arrange(four1(), "cols", c, blankTab), "row(A B C D)")
-	looks(t, arrange(four1(), "grid", c, blankTab), "col(row(A B) row(C D))")
-	stack := insert(insert(insert(nil, a, nil, ""), b, nil, sideCenter), c, nil, sideCenter)
-	looks(t, arrange(stack, "cols", c, blankTab), "row(A B C)")
+	looks(t, arrange(four1().leaves(), "main", c, blankTab), "col(C row(A B D))")
+	looks(t, arrange(four1().leaves(), "cols", c, blankTab), "row(A B C D)")
+	looks(t, arrange(four1().leaves(), "grid", c, blankTab), "col(row(A B) row(C D))")
+	stack := insert(insert(insert(nil, a, nil, sideRight), b, nil, sideCenter), c, nil, sideCenter)
+	looks(t, arrange(single(stack.leaves()), "cols", c, blankTab), "row(A B C)")
 }
 
 // Whatever is done with the tiles, none is lost and all can be seen.
@@ -141,7 +141,12 @@ func TestTilesAreNeverLost(t *testing.T) {
 			case r.Intn(4) == 0:
 				swapTiles(root.of(pick()), root.of(pick()))
 			case r.Intn(6) == 0:
-				root = withoutBlank(arrange(root, arrangements[r.Intn(4)].id, pick(), blankTab))
+				root = arrange(single(root.leaves()), arrangements[r.Intn(4)].id, pick(), blankTab)
+				for _, x := range root.all() {
+					if x.blank {
+						root = without(root, x)
+					}
+				}
 			case root.dir != "" && r.Intn(3) == 0:
 				root.resize(r.Intn(len(root.kids)-1), r.Float64()*2-1)
 			default:

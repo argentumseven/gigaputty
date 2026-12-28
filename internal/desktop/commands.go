@@ -34,6 +34,7 @@ func any1(u *UI, t *tab) bool    { return t != nil }
 func term(u *UI, t *tab) bool    { return t != nil && !model.FilesOnly(t.info.Session.Protocol) }
 func online(u *UI, t *tab) bool  { return t != nil && t.online() }
 func several(u *UI, _ *tab) bool { return len(u.ws().root.leaves()) > 1 }
+func others(u *UI, _ *tab) bool  { return len(u.ws().tiles()) > 1 }
 func spaces2(u *UI, _ *tab) bool { return len(u.spaces) > 1 }
 
 // connected tells whether a session is open or on its way.
@@ -59,7 +60,7 @@ func init() {
 		command{id: "connect", name: "Connect again", icon: "again", keys: "Alt+R", when: func(u *UI, t *tab) bool { return t != nil && !t.connected() }, run: func(u *UI, t *tab) { t.start() }},
 		command{id: "disconnect", name: "Disconnect", icon: "x", when: func(u *UI, t *tab) bool { return t != nil && t.connected() }, run: func(u *UI, t *tab) { go u.a.Disconnect(t.info.ID) }},
 		command{id: "close", name: "Close the tab", icon: "x", keys: "Alt+W", when: func(u *UI, _ *tab) bool { return u.front() != nil }, run: func(u *UI, _ *tab) { u.closeTab(u.front()) }},
-		command{id: "close-others", name: "Close all other tabs of the workspace…", when: func(u *UI, _ *tab) bool { return len(u.ws().root.all()) > 1 }, run: func(u *UI, _ *tab) { u.closeOthers() }},
+		command{id: "close-others", name: "Close all other tabs of the workspace…", when: func(u *UI, _ *tab) bool { return len(u.ws().all()) > 1 }, run: func(u *UI, _ *tab) { u.closeOthers() }},
 		command{id: "session-settings", name: "Settings of this session…", icon: "gear", when: any1, run: func(u *UI, t *tab) { u.session(t.toSave()) }},
 		command{id: "criticality", name: "Set the criticality of this device…", icon: "gauge", when: func(u *UI, t *tab) bool {
 			return t != nil && t.info.Session.Protocol != "local" && u.sessionByID(t.info.Session.ID) != nil
@@ -106,7 +107,7 @@ func init() {
 		command{id: "record", name: "Record what I type as a button", icon: "edit", on: func(u *UI, t *tab) bool { return t != nil && t.info.Recording }, when: func(u *UI, t *tab) bool { return online(u, t) && !t.info.Private }, run: func(u *UI, t *tab) { u.record(t) }},
 		command{id: "record-stop", name: "Stop recording", when: func(u *UI, t *tab) bool { return t != nil && t.info.Recording }, run: func(u *UI, t *tab) { u.record(t) }},
 		command{id: "broadcast", name: "Type into all tiles", icon: "all", keys: "Alt+G", on: func(u *UI, _ *tab) bool { return len(u.cast) > 0 }, when: func(u *UI, _ *tab) bool {
-			return len(u.cast) > 0 || slices.ContainsFunc(u.ws().root.all(), func(t *tab) bool { return !t.blank && t.online() })
+			return len(u.cast) > 0 || slices.ContainsFunc(u.ws().all(), func(t *tab) bool { return !t.blank && t.online() })
 		}, run: func(u *UI, _ *tab) { u.broadcast() }},
 	)
 	for _, d := range []struct{ side, key, where string }{{sideLeft, "Left", "to the left"}, {sideRight, "Right", "to the right"}, {sideUp, "Up", "above"}, {sideDown, "Down", "below"}} {
@@ -120,9 +121,11 @@ func init() {
 		command{id: "split-right", name: "Split to the right", icon: "right2", keys: "Ctrl+1", run: func(u *UI, _ *tab) { u.split(sideRight) }},
 		command{id: "split-below", name: "Split below", icon: "below2", keys: "Ctrl+2", run: func(u *UI, _ *tab) { u.split(sideDown) }},
 		command{id: "new-tab", name: "New tab in this tile", icon: "plus", keys: "Ctrl+3", run: func(u *UI, _ *tab) { u.split(sideCenter) }},
-		command{id: "fill", name: "Fill the workspace, or show all tiles", icon: "fill", keys: "Alt+Z", on: func(u *UI, _ *tab) bool { return u.ws().full }, when: several, run: func(u *UI, _ *tab) { u.fill() }},
-		command{id: "next-tab", name: "Next tab of the tile", keys: "Ctrl+Tab", run: func(u *UI, _ *tab) { u.stepTab(1) }},
-		command{id: "previous-tab", name: "Previous tab of the tile", also: []string{"Ctrl+Shift+Tab"}, run: func(u *UI, _ *tab) { u.stepTab(-1) }},
+		command{id: "fill", name: "Fill the workspace, or show all tiles", icon: "fill", keys: "Alt+Z", on: func(u *UI, _ *tab) bool { return u.ws().full }, when: others, run: func(u *UI, _ *tab) { u.fill() }},
+		command{id: "show-all", name: "Give every session a tile of its own", icon: "all", when: func(u *UI, _ *tab) bool { return len(u.ws().all()) > 1 }, run: func(u *UI, _ *tab) { u.showAll() }},
+		command{id: "set-aside", name: "Let this tile wait in the bar above", icon: "chevu", when: func(u *UI, t *tab) bool { return t != nil && !u.ws().full && several(u, t) }, run: func(u *UI, t *tab) { u.setAside(t) }},
+		command{id: "next-tab", name: "Next session in this tile", keys: "Ctrl+Tab", run: func(u *UI, _ *tab) { u.stepTab(1) }},
+		command{id: "previous-tab", name: "Previous session in this tile", also: []string{"Ctrl+Shift+Tab"}, run: func(u *UI, _ *tab) { u.stepTab(-1) }},
 		command{id: "new-space", name: "New workspace", icon: "split", keys: "Ctrl+4", run: func(u *UI, _ *tab) { u.addSpace() }},
 		command{id: "close-space", name: "Close the workspace", icon: "x", run: func(u *UI, _ *tab) { u.closeSpace(u.ws()) }},
 		command{id: "rename-space", name: "Rename the workspace…", icon: "edit", run: func(u *UI, _ *tab) { u.renameSpace(u.ws()) }},
@@ -511,11 +514,26 @@ func (u *UI) togglePane(id string) {
 func (u *UI) stepTab(by int) {
 	w := u.ws()
 	l := w.root.of(w.focus)
-	if l == nil || len(l.tabs) < 2 {
+	if l == nil {
 		return
 	}
-	i := slices.Index(l.tabs, l.active)
-	u.selectTab(l.tabs[(i+by+len(l.tabs))%len(l.tabs)])
+	list := l.tabs
+	if len(list) < 2 || w.full {
+		// All that can be in this place: what waits, and what is there.
+		list = slices.DeleteFunc(w.ordered(), func(t *tab) bool { return t != w.focus && !w.full && w.root.of(t) != nil })
+	}
+	if i := slices.Index(list, w.focus); i >= 0 && len(list) > 1 {
+		u.selectTab(list[(i+by+len(list))%len(list)])
+	}
+}
+
+// setAside takes a tile off the workspace. The bar above still has it.
+func (u *UI) setAside(t *tab) {
+	w := u.ws()
+	if l := w.root.of(t); l != nil {
+		w.hide(l)
+		u.selectTab(w.focus)
+	}
 }
 
 func (u *UI) nextTile() {
@@ -548,10 +566,13 @@ func (u *UI) beside(side string, move bool) {
 
 func (u *UI) fill() {
 	w := u.ws()
-	if w.full || len(w.root.leaves()) > 1 {
+	switch {
+	case w.full || len(w.root.leaves()) > 1:
 		w.full = !w.full
 		u.refocus()
 		u.scheduleSave()
+	case len(w.wait) > 0:
+		u.showAll()
 	}
 }
 

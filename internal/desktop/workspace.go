@@ -406,7 +406,7 @@ func (u *UI) closeSpace(w *space) {
 		} else {
 			u.space = max(0, i-1)
 		}
-		for _, t := range w.root.all() {
+		for _, t := range w.all() {
 			if !t.blank {
 				u.remove(t.info.ID)
 				u.a.CloseTab(t.info.ID)
@@ -416,7 +416,7 @@ func (u *UI) closeSpace(w *space) {
 		u.scheduleSave()
 	}
 	var busy []string
-	for _, t := range w.root.all() {
+	for _, t := range w.all() {
 		if !t.blank && t.info.State == "open" {
 			busy = append(busy, t.title())
 		}
@@ -458,19 +458,7 @@ func (u *UI) sendTo(t *tab, w *space) {
 	if i < 0 || u.spaces[i] == w {
 		return
 	}
-	from := u.spaces[i]
-	l := from.root.of(t)
-	from.root = without(from.root, t)
-	from.full = from.full && len(from.root.leaves()) > 1
-	if from.focus == t {
-		from.focus = nil
-		if leaves := from.root.leaves(); len(leaves) > 0 {
-			from.focus = leaves[0].active
-			if slices.Contains(leaves, l) {
-				from.focus = l.active
-			}
-		}
-	}
+	u.spaces[i].take(t)
 	if w == nil {
 		w = u.addSpace()
 	}
@@ -484,7 +472,7 @@ func (u *UI) closeOthers() {
 	w := u.ws()
 	var busy []string
 	var others []*tab
-	for _, t := range w.root.all() {
+	for _, t := range w.all() {
 		if t == w.focus {
 			continue
 		}
@@ -521,7 +509,7 @@ func (u *UI) openAll(list []model.Session, fresh bool) {
 			u.addSpace()
 		}
 		w := u.ws()
-		alone := withoutBlank(w.root) == nil
+		alone := !slices.ContainsFunc(w.all(), func(t *tab) bool { return !t.blank })
 		var tabs []*tab
 		for _, s := range list {
 			if t := u.launch(s, false); t != nil {
@@ -529,8 +517,15 @@ func (u *UI) openAll(list []model.Session, fresh bool) {
 			}
 		}
 		// With nothing else there, they all get the same room.
-		if alone && len(tabs) > 2 && len(w.root.all()) == len(tabs) {
-			w.root, w.full = spread(tabs), false
+		if alone && len(tabs) > 2 && len(w.all()) == len(tabs) {
+			w.focus = tabs[0]
+			how := "grid"
+			if len(tabs) < 4 {
+				how = u.few(len(tabs))
+			}
+			list := single(w.tiles())
+			slices.SortStableFunc(list, func(a, b *node) int { return a.active.order - b.active.order })
+			u.lay(w, list, how, usable)
 			u.selectTab(tabs[0])
 		}
 	}

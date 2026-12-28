@@ -178,13 +178,11 @@ func (u *UI) toggleSide() {
 	u.saveLook()
 }
 
-// newMenu is what can be opened. In a tile it goes there, else where there is
-// room.
+// newMenu is what can be opened. A session gets a tile of its own.
 func (u *UI) newMenu(inTile bool) {
 	side := ""
 	var items []entry
 	if inTile {
-		side = sideCenter
 		items = append(items, u.item("new-tab"), u.item("split-right"), u.item("split-below"))
 	} else {
 		items = append(items, u.item("open"), u.item("new-session"))
@@ -218,22 +216,18 @@ func (u *UI) newMenu(inTile bool) {
 }
 
 var drawings = []struct{ how, icon, tip string }{
-	{"full", "layout-full", "One tile, the others wait behind it"}, {"cols", "layout-cols", "Columns"}, {"left", "layout-left", "One beside the others"}, {"main", "layout-main", "One over the others"}, {"grid", "layout-grid", "Grid"},
+	{"full", "layout-full", "One tile, the others wait in the bar above"}, {"cols", "layout-cols", "Columns"}, {"left", "layout-left", "One beside the others"}, {"main", "layout-main", "One over the others"}, {"grid", "layout-grid", "Grid"},
 }
 
-// arrange lays out the tiles of the workspace. Nothing disappears: what does
-// not fit into the picture gets a tile as well.
+// arrange lays out the tiles of the workspace, one for each session. Those that
+// would get too small wait in the bar above.
 func (u *UI) arrange(how string) {
 	w := u.ws()
 	if how == "full" {
 		u.fill()
 		return
 	}
-	w.root = arrange(w.root, how, w.focus, u.blankTab)
-	w.full = false
-	if w.focus == nil || w.root.of(w.focus) == nil {
-		w.focus = w.root.leaves()[0].active
-	}
+	u.lay(w, w.inOrder(), how, smallest)
 	u.selectTab(w.focus)
 }
 
@@ -276,7 +270,7 @@ func (c canvas) topbar() {
 	}
 	ws := c.ws()
 	if w > 760 {
-		now := ws.root.arrangement2(ws.full)
+		now := ws.picture()
 		c.outline(right-161, 8, 161, 31, min(c.radius, 9), c.base, c.border)
 		for i, v := range drawings {
 			x := right - 158 + i*31
@@ -352,14 +346,15 @@ func (c canvas) topbar() {
 	c.workspaces(107, right)
 }
 
-func (n *node) arrangement2(full bool) string {
+// picture is the button of the toolbar that shows what the tiles look like.
+func (w *space) picture() string {
 	switch {
-	case full:
-		return "full"
-	case n == nil:
+	case w.root == nil:
 		return ""
+	case w.full || len(w.wait) > 0 && w.root.dir == "":
+		return "full"
 	}
-	return n.arrangement()
+	return w.root.arrangement()
 }
 
 // workspaces lists them from x to right. When they do not fit, those around
@@ -422,7 +417,7 @@ func (c canvas) workspaces(x, right int) {
 			c.box(x, 9, w, 30, min(c.radius, 7), c.hover)
 		}
 		at := x + 14
-		if !on && slices.ContainsFunc(s.root.all(), func(t *tab) bool { return t.alert }) {
+		if !on && slices.ContainsFunc(s.all(), func(t *tab) bool { return t.alert }) {
 			c.dot(at+2, 24, 4, c.warn)
 			at += 12
 		}
@@ -567,7 +562,7 @@ func (c canvas) footer() {
 func (u *UI) tabsInOrder() []*tab {
 	var out []*tab
 	for _, w := range u.spaces {
-		for _, t := range w.root.all() {
+		for _, t := range w.all() {
 			if !t.blank {
 				out = append(out, t)
 			}

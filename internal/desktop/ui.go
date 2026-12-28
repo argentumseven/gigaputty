@@ -87,7 +87,9 @@ type UI struct {
 	tipHold              image.Point // no tips until the mouse leaves this place
 	toasts               []note
 	carry                *carry
-	zoned                int // frame in which a place to drop something was shown
+	area                 image.Point // the place for the tiles
+	opened               int         // counts the tabs, for their order in the bar
+	zoned                int         // frame in which a place to drop something was shown
 
 	// panels
 	hideBar, hideSide, squeezed bool
@@ -706,7 +708,7 @@ func (u *UI) current() *tab {
 }
 
 func (u *UI) spaceOf(t *tab) int {
-	return slices.IndexFunc(u.spaces, func(w *space) bool { return w.root.of(t) != nil })
+	return slices.IndexFunc(u.spaces, func(w *space) bool { return w.of(t) != nil })
 }
 
 // selectTab shows a tab and gives it the keyboard.
@@ -725,8 +727,12 @@ func (u *UI) selectTab(t *tab) {
 	}
 	u.space = i
 	w := u.spaces[i]
+	l := w.of(t)
+	l.active = t
+	if slices.Contains(w.wait, l) {
+		w.show(l)
+	}
 	w.focus = t
-	w.root.of(t).active = t
 	t.unread, t.alert = false, false
 	if id := t.info.Session.ID; id != "" && len(u.tree.picked) < 2 {
 		u.tree.cursor, u.tree.picked = id, []string{id}
@@ -746,42 +752,136 @@ func (u *UI) focusOn(t *tab) {
 	u.wake()
 }
 
-func (u *UI) blankTab() *tab { return &tab{ui: u, blank: true, launch: newLauncher()} }
+func (u *UI) blankTab() *tab {
+	return u.numbered(&tab{ui: u, blank: true, launch: newLauncher()})
+}
+
+// numbered puts a new tab at the end of the bar.
+func (u *UI) numbered(t *tab) *tab {
+	u.opened++
+	t.order = u.opened
+	return t
+}
 
 // split opens an empty tile, in which anything can be started.
 func (u *UI) split(side string) {
 	w := u.ws()
 	t := u.blankTab()
+	if side != sideCenter {
+		w.settle()
+	}
 	w.root = insert(w.root, t, w.root.of(w.focus), side)
-	w.full = w.full && side == sideCenter
 	w.focus = t
 	u.selectTab(t)
 }
 
-// put decides where a new tab goes: into an empty tile if there is one, else
-// beside the focused one.
+// put decides where a new tab goes. Without a side that is an empty tile if
+// there is one, else a tile of its own where there is room. Without room it
+// takes the place of the focused one, which then waits in the bar above. It
+// never goes into the tile of another one by itself.
 func (u *UI) put(w *space, t *tab, side string) {
-	if side == "" {
-		for _, spare := range append([]*tab{w.focus}, w.root.all()...) {
-			if spare == nil || !spare.blank {
-				continue
-			}
-			if l := w.root.of(spare); l != nil {
-				l.tabs[slices.Index(l.tabs, spare)] = t
-				l.active, w.focus = t, t
-				return
-			}
+	if side != "" {
+		if side != sideCenter {
+			w.settle()
 		}
-		side = sideDown
-		if n := len(w.root.leaves()); n >= 4 {
-			side = sideCenter
-		} else if n%2 == 1 {
-			side = sideRight
+		w.root = insert(w.root, t, w.root.of(w.focus), side)
+		w.focus = t
+		return
+	}
+	for _, spare := range append([]*tab{w.focus}, w.root.all()...) {
+		if spare == nil || !spare.blank {
+			continue
+		}
+		if l := w.root.of(spare); l != nil {
+			l.tabs[slices.Index(l.tabs, spare)] = t
+			l.active, w.focus = t, t
+			return
 		}
 	}
-	w.root = insert(w.root, t, w.root.of(w.focus), side)
+	l := tile(t)
+	if !u.house(w, l) {
+		w.show(l)
+	}
 	w.focus = t
-	w.full = w.full && side == sideCenter
+}
+
+// house gives a tile a place where there is room. Otherwise it has to wait.
+func (u *UI) house(w *space, l *node) bool {
+	if w.root == nil {
+		w.root = l
+		return true
+	}
+	at, side := w.root.room(u.floor(), w.root.of(w.focus))
+	if at == nil {
+		w.wait = append(w.wait, l)
+		return false
+	}
+	w.root = beside(w.root, l, at, side)
+	return true
+}
+
+// floor is the size of the place for the tiles.
+func (u *UI) floor() image.Point {
+	if u.area.X <= 0 || u.area.Y <= 0 {
+		return image.Pt(1000, 620)
+	}
+	return u.area
+}
+
+// lay arranges tiles as far as they stay large enough. The others wait, but
+// never the one with the keys.
+func (u *UI) lay(w *space, list []*node, how string, least image.Point) {
+	area := u.floor()
+	n := howMany(len(list), how, area, least)
+	if n < len(list) { // the bar takes some of the room
+		n = howMany(len(list), how, area.Sub(image.Pt(0, listHigh+u.between)), least)
+	}
+	w.wait = nil
+	if n < len(list) {
+		if i := slices.IndexFunc(list, func(l *node) bool { return slices.Contains(l.tabs, w.focus) }); i >= n {
+			list[n-1], list[i] = list[i], list[n-1]
+		}
+		w.wait = slices.Clone(list[n:])
+		list = list[:n]
+	}
+	w.root, w.full = arrange(list, how, w.focus, u.blankTab), false
+	if w.root.of(w.focus) == nil {
+		w.focus = w.root.leaves()[0].active
+	}
+}
+
+// showAll gives every session of the workspace a tile of its own.
+func (u *UI) showAll() {
+	w := u.ws()
+	if list := w.inOrder(); len(list) > 0 {
+		how := "grid"
+		if len(list) < 4 {
+			how = u.few(len(list))
+		}
+		u.lay(w, list, how, image.Pt(150, 80))
+		u.selectTab(w.focus)
+	}
+}
+
+// few is how two or three share the room.
+func (u *UI) few(n int) string {
+	if n == 3 && u.floor().X < 3*480 {
+		return "left"
+	}
+	return "cols"
+}
+
+// separate gives each tab of a tile a place of its own, in a tile or in the bar.
+func (u *UI) separate(w *space, l *node) {
+	for _, t := range slices.Clone(l.tabs) {
+		if t != l.active {
+			without(l, t)
+			if !t.blank {
+				u.house(w, tile(t))
+			}
+		}
+	}
+	u.selectTab(l.active)
 }
 
 func (u *UI) add(info app.TabInfo) *tab { return u.addAt(info, "") }
@@ -789,7 +889,7 @@ func (u *UI) addAt(info app.TabInfo, side string) *tab {
 	if t := u.tabs[info.ID]; t != nil {
 		return t
 	}
-	t := &tab{ui: u, info: info}
+	t := u.numbered(&tab{ui: u, info: info})
 	t.reset(info)
 	u.tabs[info.ID] = t
 	u.put(u.ws(), t, side)
@@ -814,20 +914,7 @@ func (u *UI) drop(t *tab) {
 	if i < 0 {
 		return
 	}
-	w := u.spaces[i]
-	l := w.root.of(t)
-	w.root = without(w.root, t)
-	if w.focus == t {
-		w.focus = nil
-		if leaves := w.root.leaves(); len(leaves) > 0 {
-			next := leaves[0]
-			if slices.Contains(leaves, l) {
-				next = l
-			}
-			w.focus = next.active
-		}
-	}
-	w.full = w.full && len(w.root.leaves()) > 1
+	u.spaces[i].take(t)
 	u.refocus()
 	u.scheduleSave()
 }
@@ -1145,10 +1232,12 @@ type tree struct {
 	Sizes    []float64 `json:"sizes,omitempty"`
 }
 type savedSpace struct {
-	Name  string `json:"name"`
-	Root  *tree  `json:"root"`
-	Focus string `json:"focus"`
-	Full  bool   `json:"full,omitempty"`
+	Name  string   `json:"name"`
+	Root  *tree    `json:"root"`
+	Focus string   `json:"focus"`
+	Full  bool     `json:"full,omitempty"`
+	Wait  []*tree  `json:"wait,omitempty"`  // tiles without a place
+	Order []string `json:"order,omitempty"` // of the tabs in the bar
 }
 type memory struct {
 	At     int                        `json:"at"`
@@ -1204,7 +1293,7 @@ func (u *UI) restore() {
 		if err != nil {
 			return nil
 		}
-		t := &tab{ui: u, info: info}
+		t := u.numbered(&tab{ui: u, info: info})
 		t.reset(info)
 		u.tabs[info.ID], seen[id] = t, t
 		return t
@@ -1254,6 +1343,33 @@ func (u *UI) restore() {
 			return tidy(x)
 		}
 		w.root = walk(s.Root, 0)
+		for _, x := range s.Wait {
+			if l := walk(x, 12); l != nil && l.dir == "" {
+				if w.root == nil {
+					w.root = l
+				} else {
+					w.aside(l)
+				}
+			}
+		}
+		for _, id := range s.Order {
+			if t := seen[id]; t != nil {
+				u.numbered(t)
+			}
+		}
+		// Earlier versions stacked sessions by themselves. They come apart once.
+		if s.Order == nil {
+			for _, l := range w.root.leaves() {
+				for _, t := range slices.Clone(l.tabs) {
+					if t != l.active {
+						without(l, t)
+						if !t.blank {
+							w.wait = append(w.wait, tile(t))
+						}
+					}
+				}
+			}
+		}
 		if w.root != nil {
 			if w.focus = seen[s.Focus]; w.focus == nil || w.root.of(w.focus) == nil {
 				w.focus = w.root.leaves()[0].active
@@ -1293,6 +1409,7 @@ func (u *UI) memory() []byte {
 	}
 	for _, w := range u.spaces {
 		s := savedSpace{Name: w.name, Full: w.full}
+		names := map[*tab]string{}
 		var walk func(*node) *tree
 		walk = func(n *node) *tree {
 			if n == nil {
@@ -1305,7 +1422,7 @@ func (u *UI) memory() []byte {
 					if id == "" {
 						continue
 					}
-					l.Tabs = append(l.Tabs, id)
+					l.Tabs, names[t] = append(l.Tabs, id), id
 					if t == n.active {
 						l.Active = id
 					}
@@ -1339,6 +1456,16 @@ func (u *UI) memory() []byte {
 			return x
 		}
 		s.Root = walk(w.root)
+		for _, l := range w.wait {
+			if x := walk(l); x != nil {
+				s.Wait = append(s.Wait, x)
+			}
+		}
+		for _, t := range w.ordered() {
+			if id := names[t]; id != "" {
+				s.Order = append(s.Order, id)
+			}
+		}
 		if s.Focus == "" && s.Root != nil {
 			l := s.Root
 			for l.Kind == "split" {

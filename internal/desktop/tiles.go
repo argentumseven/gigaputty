@@ -29,12 +29,15 @@ type carry struct {
 	side   string
 	space  *space
 	folder *string
+	bar    bool // it comes from the bar above the tiles
+	before *tab // where it would go there
 }
 
 func (c canvas) tiles(x, y, w, h int) {
 	ws := c.ws()
+	c.UI.area = image.Pt(w, h)
 	if d := c.UI.carry; d != nil {
-		d.to, d.side, d.space = nil, "", nil
+		d.to, d.side, d.space, d.before = nil, "", nil, nil
 	}
 	if ws.root == nil {
 		c.plate(x, y, w, h, c.side, false)
@@ -45,14 +48,19 @@ func (c canvas) tiles(x, y, w, h int) {
 		}
 		return
 	}
-	leaves, gap := ws.root.leaves(), c.between
-	if ws.full && ws.focus != nil {
-		if len(leaves) > 1 {
-			c.plate(x, y, w, 36, c.bar, false)
-			c.area(x, y, w, 36, func(c canvas) { c.hidden(ws, leaves) })
-			y += 36 + gap
-			h -= 36 + gap
+	if ws.hides() {
+		// What was opened connects, also when it is not on screen.
+		for _, t := range ws.all() {
+			if l := ws.root.of(t); !t.blank && (l == nil || ws.full && t != ws.focus) {
+				t.begin()
+			}
 		}
+		c.plate(x, y, w, listHigh, c.bar, false)
+		c.area(x, y, w, listHigh, func(c canvas) { c.sessions(ws) })
+		y += listHigh + c.between
+		h -= listHigh + c.between
+	}
+	if ws.full && ws.root.of(ws.focus) != nil {
 		c.tile(ws, ws.root.of(ws.focus), x, y, w, h)
 		return
 	}
@@ -183,32 +191,187 @@ func (c canvas) ringDot(x, y int) {
 	c.stroke(oval.Path(c.gtx.Ops), max(1, c.gtx.Metric.PxPerDp)*1.4, blend(c.panel, c.sub, .8))
 }
 
-// hidden lists the other tiles while one of them fills the workspace.
-func (c canvas) hidden(ws *space, leaves []*node) {
+// listHigh is the height of the bar above the tiles.
+const listHigh = 36
+
+// sessions is the bar above the tiles. It has every session of the workspace
+// by its own name, whenever some of them are not on screen.
+func (c canvas) sessions(ws *space) {
+	list := ws.ordered()
+	shown, total := len(ws.root.leaves()), len(ws.tiles())
+	name, act := "Show all "+digits(len(list)), c.showAll
+	if ws.full {
+		name, act = "Show "+digits(shown)+" tiles", c.fill
+		if shown == total {
+			name = "Show all " + digits(shown) + " tiles"
+		}
+	}
 	w := c.width()
-	all := "Show all " + digits(len(leaves)) + " tiles"
-	bw := c.textW(all) + 43
-	c.push("showall", btn{name: all, icon: "all", pri: true, tip: c.keysFor("fill")}, w-bw-5, 5, bw, 26, c.fill, false)
+	if w < 360 {
+		name = ""
+	}
+	bw := firstInt(name == "", 32, c.textW(name)+43)
+	c.push("showall", btn{name: name, icon: "all", pri: true, tip: joined(firstIf(ws.full, "Back to the tiles", "A tile of its own for every session"), c.keysFor("fill"))}, w-bw-5, 5, bw, 26, act, false)
+
+	// All get what their names need, or else the longest give way first.
+	const least, more = 92, 30
+	room := w - bw - 16
+	widths := make([]int, len(list))
+	wide := 0
+	for i, t := range list {
+		widths[i] = min(c.textW(t.label()), 220) + 52
+		wide = max(wide, widths[i])
+	}
+	sum := func() int {
+		n := 0
+		for _, v := range widths {
+			n += min(v, wide) + 4
+		}
+		return n
+	}
+	for wide > least && sum() > room {
+		wide--
+	}
+	from, to := 0, len(list)
+	if sum() > room {
+		// Those around the focused one stay, a menu has all.
+		room -= more
+		at := max(0, slices.Index(list, ws.focus))
+		from, to = at, at+1
+		used := min(widths[at], wide) + 4
+		for {
+			if to < len(list) && used+min(widths[to], wide)+4 <= room {
+				used += min(widths[to], wide) + 4
+				to++
+			} else if from > 0 && used+min(widths[from-1], wide)+4 <= room {
+				from--
+				used += min(widths[from], wide) + 4
+			} else {
+				break
+			}
+		}
+	}
+	d := c.UI.carry
+	in := d != nil && d.tab != nil && ws.of(d.tab) != nil && c.mouse.In(image.Rect(c.ox, c.oy, c.ox+w-bw-10, c.oy+listHigh))
 	x := 5
-	for _, l := range leaves {
-		name := l.active.label()
-		if n := len(l.tabs) - 1; n > 0 {
-			name += " and " + digits(n) + " more"
+	for i := from; i < to; i++ {
+		t, tw := list[i], min(widths[i], wide)
+		l := ws.of(t)
+		on := t == ws.focus
+		there := !ws.full && l.active == t && !slices.Contains(ws.wait, l)
+		id := "session" + digits(t.order)
+		tip := firstIf(on || there, "", "Click to show it here. Drag it beside a tile to see both")
+		menu := func() { c.tileMenu(t) }
+		if !on && !there {
+			menu = func() { c.waitingMenu(t) }
 		}
-		tw := min(c.textW(name), 220)
-		if x+tw+38 > w-bw-10 {
-			break
+		more := c.dragTab(t, touch{click: func() { c.selectTab(t) }, menu: menu, middle: func() { c.closeTab(t) }})
+		more.drag = func() {
+			if c.UI.carry == nil {
+				c.UI.carry = &carry{tab: t, name: t.label(), bar: true}
+			}
 		}
-		on := l == ws.root.of(ws.focus)
-		over := c.hit("hidden"+l.id, x, 5, tw+38, 26, "", func() { c.selectTab(l.active) })
-		if on {
-			c.outline(x, 5, tw+38, 26, min(c.radius, 7), c.active, blend(c.active, c.fg, .12))
-		} else if over {
-			c.box(x, 5, tw+38, 26, min(c.radius, 7), c.hover)
+		over := c.touch(id, x, 5, tw-22, 26, strings.TrimSpace(t.tip()+"\n"+tip), more)
+		fg := c.fg
+		switch {
+		case on:
+			c.outline(x, 5, tw, 26, min(c.radius, 7), c.active, blend(c.active, c.fg, .12))
+		case over:
+			c.box(x, 5, tw, 26, min(c.radius, 7), c.hover)
+		case there:
+			c.box(x, 5, tw, 26, min(c.radius, 7), blend(c.bar.top, c.fg, .07))
+		default:
+			fg = blend(c.panel, c.fg, .8)
 		}
-		c.led(x+14, 18, l.active)
-		c.text(x+26, 5, tw+6, 26, c.fg, name)
-		x += tw + 43
+		c.led(x+14, 18, t)
+		c.text(x+26, 5, tw-48, 26, fg, t.label())
+		c.toolOn(id+"x", x+tw-22, 9, 18, "x", "Close "+t.label(), c.fg, func() { c.closeTab(t) })
+		if in && (d.bar || ws.full || shown < 2) && c.mouse.X < c.ox+x+tw/2 && d.side == "" {
+			d.side, d.before = sideOrder, t
+			c.box(x-3, 6, 2, 24, 1, c.accent)
+		}
+		x += tw + 4
+	}
+	if to-from < len(list) {
+		c.toolOn("sessions-all", x, 6, 24, "chev", "All "+digits(len(list))+" sessions of the workspace", c.fg, func() {
+			var items []entry
+			for _, t := range list {
+				items = append(items, entry{name: t.label(), kind: 't', on: t == ws.focus, run: func() { c.selectTab(t) }})
+			}
+			c.openMenu(items...)
+		})
+	}
+	if in {
+		c.zoned = c.frame
+		switch {
+		case !d.bar && !ws.full && shown > 1:
+			d.side = sideBar
+			c.zone(4, 3, w-bw-14, listHigh-6, "Let it wait here")
+		case d.side == "":
+			d.side = sideOrder // behind all of them
+			c.box(x-3, 6, 2, 24, 1, c.accent)
+		}
+	}
+}
+
+// waitingMenu is for a session in the bar that is not on screen. It stays where
+// it is until something is chosen.
+func (u *UI) waitingMenu(t *tab) {
+	w := u.ws()
+	to := w.root.of(w.focus)
+	if to == nil {
+		return
+	}
+	beside := func(side string) func() {
+		return func() {
+			if w.of(t) != nil && w.root.of(w.focus) == to {
+				w.move(t, to, side)
+				u.selectTab(t)
+			}
+		}
+	}
+	name := to.active.label()
+	items := []entry{
+		{name: "Show it here", icon: "chevr", keys: "Click", run: func() { u.selectTab(t) }},
+		{name: "Show it beside " + name, icon: "right2", run: beside(sideRight)},
+		{name: "Show it below " + name, icon: "below2", run: beside(sideDown)},
+		ruleLine,
+	}
+	items = append(items, u.moves(w, t)...)
+	items = append(items, ruleLine, entry{name: "Close", icon: "x", run: func() { u.closeTab(t) }})
+	u.openMenu(items...)
+}
+
+// moves are the other workspaces that a tab can go to.
+func (u *UI) moves(w *space, t *tab) []entry {
+	var items []entry
+	for i, x := range u.spaces {
+		if x != w && i < 10 {
+			items = append(items, entry{name: "Move to " + x.name, icon: "chevr", run: func() { u.sendTo(t, x) }})
+		}
+	}
+	if len(w.all()) > 1 {
+		items = append(items, entry{name: "Move to a new workspace", icon: "plus", run: func() { u.sendTo(t, nil) }})
+	}
+	return items
+}
+
+// reorder puts a tab in front of another one in the bar, or behind all.
+func (w *space) reorder(t, before *tab) {
+	if t == before {
+		return
+	}
+	list := slices.DeleteFunc(w.ordered(), func(o *tab) bool { return o == t })
+	var orders []int
+	for _, o := range w.ordered() {
+		orders = append(orders, o.order)
+	}
+	at := slices.Index(list, before)
+	if at < 0 {
+		at = len(list)
+	}
+	for i, o := range slices.Insert(list, at, t) {
+		o.order = orders[i]
 	}
 }
 
@@ -248,7 +411,7 @@ func (c canvas) tile(ws *space, l *node, x, y, w, h int) {
 			c.status(t, w, h)
 		}
 	})
-	if d := c.UI.carry; d != nil && c.mouse.In(place) && !(d.tab != nil && len(l.tabs) == 1 && t == d.tab) && (d.tab == nil || ws.root.of(d.tab) != nil) {
+	if d := c.UI.carry; d != nil && c.mouse.In(place) && !(d.tab != nil && len(l.tabs) == 1 && t == d.tab) && (d.tab == nil || ws.of(d.tab) != nil) {
 		c.dropOn(d, l, x, y, w, h)
 	}
 }
@@ -258,9 +421,11 @@ func (c canvas) dropOn(d *carry, l *node, x, y, w, h int) {
 	px, py := float64(c.mouse.X-x)/float64(w), float64(c.mouse.Y-y)/float64(h)
 	side := sideCenter
 	middle := px > .3 && px < .7 && py > .3 && py < .7
+	ws := c.ws()
+	hidden := d.tab != nil && (ws.full || ws.root.of(d.tab) == nil)
 	switch {
-	case d.tab == nil && l.active.blank, c.mouse.Y-y < headHigh+2, middle && d.tab == nil:
-	case middle && !slices.Contains(l.tabs, d.tab):
+	case d.tab == nil && l.active.blank, c.mouse.Y-y < headHigh:
+	case middle && d.tab != nil && !slices.Contains(l.tabs, d.tab) && (hidden || len(ws.of(d.tab).tabs) == 1):
 		side = sideSwap
 	default:
 		best := px
@@ -275,9 +440,9 @@ func (c canvas) dropOn(d *carry, l *node, x, y, w, h int) {
 		}
 	}
 	d.to, d.side = l, side
-	text := map[string]string{sideLeft: "Put it on the left", sideRight: "Put it on the right", sideUp: "Put it above", sideDown: "Put it below", sideCenter: "Add it as a tab", sideSwap: "Swap the two tiles"}[side]
+	text := map[string]string{sideLeft: "Put it on the left", sideRight: "Put it on the right", sideUp: "Put it above", sideDown: "Put it below", sideCenter: "Share this tile, as a tab", sideSwap: firstIf(hidden, "Show it here", "Swap the two tiles")}[side]
 	if d.tab == nil {
-		text = map[string]string{sideLeft: "Open it on the left", sideRight: "Open it on the right", sideUp: "Open it above", sideDown: "Open it below", sideCenter: "Open it as a tab"}[side]
+		text = map[string]string{sideLeft: "Open it on the left", sideRight: "Open it on the right", sideUp: "Open it above", sideDown: "Open it below", sideCenter: "Open it in this tile, as a tab"}[side]
 		if l.active.blank {
 			c.zone(x+8, y+8, w-16, h-16, "Open it here")
 			return
@@ -349,14 +514,20 @@ func (c canvas) dragTab(t *tab, more touch) touch {
 		switch {
 		case d.space != nil:
 			u.sendTo(t, d.space)
-		case d.to != nil && w.root.of(t) != nil:
-			from := w.root.of(t)
-			if d.side == sideSwap {
+		case d.side == sideOrder:
+			w.reorder(t, d.before)
+			u.scheduleSave()
+		case d.side == sideBar:
+			u.setAside(t)
+		case d.to != nil && w.of(t) != nil:
+			switch from := w.root.of(t); {
+			case d.side != sideSwap:
+				w.move(t, d.to, d.side)
+			case from == nil || w.full:
+				w.focus = d.to.active // it takes this place
+			case from.active == t:
 				swapTiles(from, d.to)
-			} else {
-				w.root = moveTab(w.root, t, d.to, d.side)
 			}
-			w.full = false
 			u.selectTab(t)
 		}
 	}
@@ -403,22 +574,36 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 	tiles := len(ws.root.leaves())
 	menu := func() { c.tileMenu(t) }
 	fill := func() {
-		if tiles > 1 {
+		if tiles > 1 || ws.hides() {
 			c.selectTab(l.active)
 			c.fill()
 		}
 	}
 	c.touch(id+"head", 0, 0, w, headHigh, "", c.dragTab(t, touch{click: func() { c.selectTab(l.active) }, double: fill, menu: menu, plain: true, quiet: true}))
 
+	// The tile can be moved by everything on its title bar, also where a click
+	// does something.
+	part := func(name string, x, y, w, h int, tip string, fn func()) bool {
+		more := touch{click: fn, menu: menu}
+		if fn == nil {
+			more = touch{click: func() { c.selectTab(l.active) }, double: fill, menu: menu, plain: true}
+		}
+		return c.touch(id+name, x, y, w, h, tip, c.dragTab(t, more)) && fn != nil
+	}
+
 	edge := w - 27
 	c.toolOn(id+"x", edge, 5, 22, "x", joined(firstIf(several, "Close this tab", firstIf(t.blank, "Close this tile", "Close "+t.label())), c.keysFor("close")), fg, func() { c.closeTab(l.active) })
-	if tiles > 1 || ws.full {
+	if tiles > 1 || ws.full || len(ws.wait) > 0 {
 		edge -= 25
 		c.toolOn(id+"fill", edge, 5, 22, firstIf(ws.full, "all", "fill"), joined(firstIf(ws.full, "Show all tiles", "Fill the workspace"), c.keysFor("fill")), fg, func() { c.selectTab(l.active); c.fill() })
 	}
 	if w > 330 {
 		edge -= 25
-		c.toolOn(id+"new", edge, 5, 22, "plus", "Open something here", fg, func() { c.selectTab(l.active); c.newMenu(true) })
+		c.toolOn(id+"new", edge, 5, 22, "plus", "Open another session", fg, func() { c.selectTab(l.active); c.newMenu(true) })
+	}
+	if several {
+		edge -= 25
+		c.toolOn(id+"split", edge, 5, 22, "split", "Give each of these "+digits(len(l.tabs))+" a place of its own", fg, func() { c.separate(ws, l) })
 	}
 	edge -= 6
 	sub := blend(face.top, fg, .72)
@@ -428,7 +613,7 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 		name := firstIf(in, firstIf(edge > 240, "Shares keys", "Keys"), firstIf(edge > 240, "Left out", ""))
 		if tw, _ := c.measureFont(name, 12, "", 0); name != "" {
 			at := edge - tw - 18
-			c.hit(id+"cast", at, 6, tw+17, 20, "Keys typed into one of these tiles go to all of them", func() { c.share(t) })
+			part("cast", at, 6, tw+17, 20, "Keys typed into one of these tiles go to all of them", func() { c.share(t) })
 			if in {
 				c.box(at, 6, tw+17, 20, 4, c.castMarker)
 				c.label(at+8, 6, tw+8, 20, 12, rgb(0x14161a), name, font.Medium)
@@ -469,7 +654,7 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 			weight = font.Medium
 		}
 		if tip != "" || fn != nil {
-			if c.touch(id+text, x-3, 5, tw+8, 22, tip, touch{click: fn, plain: fn == nil}) && fn != nil {
+			if part(text, x-3, 5, tw+8, 22, tip, fn) {
 				c.box(x-3, 6, tw+8, 20, 4, ink{R: fg.R, G: fg.G, B: fg.B, A: 30})
 			}
 		}
@@ -502,9 +687,9 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 			if s.ID != "" {
 				fn = func() { c.askCriticality([]model.Session{s}, t.title()) }
 			}
-			over := c.touch(id+"crit", x, 7, tw+13, 18, levelTip(n), touch{click: fn, plain: fn == nil})
+			over := part("crit", x, 7, tw+13, 18, levelTip(n), fn)
 			// On the color of the panels, so that every title bar leaves it legible.
-			c.box(x, 7, tw+13, 18, 3, blend(c.panel, c.levelInk(n), firstFloat(over && fn != nil, .4, .26)))
+			c.box(x, 7, tw+13, 18, 3, blend(c.panel, c.levelInk(n), firstFloat(over, .4, .26)))
 			c.label(x+6, 7, tw+7, 18, 11, blend(c.fg, c.levelInk(n), .6), name, font.Medium)
 			x += tw + 21
 		}
@@ -546,7 +731,7 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 		at := edge - width
 		col := sub
 		warning := !i.Encrypted || len(i.Weak) > 0
-		if c.hit(id+"secure", at, 4, width, 24, tip, func() { c.securityDetails(t) }) {
+		if part("secure", at, 4, width, 24, tip, func() { c.securityDetails(t) }) {
 			c.box(at, 4, width, 24, min(c.radius, 6), blend(face.top, fg, .12))
 			col = fg
 		}
@@ -564,7 +749,7 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 	aw, _ := c.measure(address, 12, false, 0)
 	if room := edge - x; room > 60 {
 		aw = min(aw+3, room)
-		if c.hit(id+"address", x-3, 5, aw+6, 22, "Connection details", func() { c.details(t) }) {
+		if part("address", x-3, 5, aw+6, 22, "Connection details", func() { c.details(t) }) {
 			c.box(x, 23, aw-2, 1, 0, sub)
 		}
 		c.small(x, 0, aw, headHigh, sub, address)
@@ -661,7 +846,7 @@ func (u *UI) tileMenu(t *tab) {
 	u.selectTab(t)
 	w := u.ws()
 	l := w.root.of(t)
-	others := len(w.root.all()) > 1
+	others := len(w.all()) > 1
 	var items []entry
 	if !t.blank {
 		items = append(items, u.item(firstIf(t.connected(), "disconnect", "connect"), firstIf(t.info.State == "connecting", "Stop connecting", "")), u.item("connection"), u.item("duplicate"), u.settingsItem(t))
@@ -673,24 +858,19 @@ func (u *UI) tileMenu(t *tab) {
 		items = append(items, ruleLine)
 	}
 	items = append(items, u.item("split-right"), u.item("split-below"), u.item("new-tab"), ruleLine)
-	if len(w.root.leaves()) > 1 {
-		items = append(items, u.item("fill", firstIf(w.full, "Show all tiles", "Fill the workspace")))
-	}
-	if len(l.tabs) > 1 {
-		items = append(items, entry{name: "Move into a tile of its own", icon: "split", run: func() {
-			w.full = false
-			w.root = moveTab(w.root, t, l, sideRight)
-			u.selectTab(t)
-		}})
-	}
-	for i, x := range u.spaces {
-		if x != w && i < 10 {
-			items = append(items, entry{name: "Move to " + x.name, icon: "chevr", run: func() { u.sendTo(t, x) }})
+	if len(w.tiles()) > 1 {
+		items = append(items, u.item("fill", firstIf(w.full || len(w.root.leaves()) < 2, "Show all tiles", "Fill the workspace")))
+		if !t.blank {
+			items = append(items, u.item("set-aside"))
 		}
 	}
-	if others {
-		items = append(items, entry{name: "Move to a new workspace", icon: "plus", run: func() { u.sendTo(t, nil) }})
+	if len(l.tabs) > 1 {
+		items = append(items, entry{name: "Move beside the others of this tile", icon: "right2", run: func() {
+			w.move(t, l, sideRight)
+			u.selectTab(t)
+		}}, entry{name: "Give each of them a place of its own", icon: "split", run: func() { u.separate(w, l) }})
 	}
+	items = append(items, u.moves(w, t)...)
 	items = append(items, ruleLine, u.item("close", firstIf(t.blank, "Close this tile", "Close")))
 	if others {
 		items = append(items, u.item("close-others"))

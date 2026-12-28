@@ -18,6 +18,7 @@ import (
 type hit struct {
 	hover, pressed, focus, drag bool
 	frame                       int
+	place                       image.Rectangle
 	from                        image.Point // of a press, in the window
 	pid                         pointer.ID
 	clicked                     time.Time
@@ -70,6 +71,7 @@ func (c canvas) touch(id string, x, y, w, h int, tip string, t touch) bool {
 		a.hover, a.pressed = false, false
 	}
 	place := image.Rect(c.ox+x, c.oy+y, c.ox+x+w, c.oy+y+h)
+	a.place = place
 	run := func(fn func()) {
 		c.later(func() {
 			c.anchor = place

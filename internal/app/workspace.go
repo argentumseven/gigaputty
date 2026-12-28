@@ -23,10 +23,12 @@ func safeWorkspace(raw json.RawMessage) (json.RawMessage, error) {
 	var state *struct {
 		At     int `json:"at"`
 		Spaces []struct {
-			Name  string      `json:"name"`
-			Root  *layoutNode `json:"root"`
-			Focus *string     `json:"focus"`
-			Full  bool        `json:"full"`
+			Name  string       `json:"name"`
+			Root  *layoutNode  `json:"root"`
+			Focus *string      `json:"focus"`
+			Full  bool         `json:"full"`
+			Wait  []layoutNode `json:"wait,omitempty"`  // tiles without a place
+			Order []string     `json:"order,omitempty"` // of the tabs in the bar
 		} `json:"spaces"`
 		Tabs map[string]json.RawMessage `json:"tabs"`
 	}
