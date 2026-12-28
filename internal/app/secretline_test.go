@@ -430,6 +430,8 @@ func testButtons(t *testing.T, mode string) {
 	}
 
 	// Text of a macro is no answer to a question for a password.
+	// The window may still show the last question when it is behind.
+	w.wait("the answer to be through", func() bool { return strings.HasSuffix(w.text(id), "show clock\r\nsw1#") })
 	a.Input(id, "disable\renable\r")
 	w.wait("the question", func() bool { return strings.HasSuffix(w.text(id), "Password: ") })
 	run("text", `show clock\r`, "sw1 asks for a password, and a button cannot have one in its text")
