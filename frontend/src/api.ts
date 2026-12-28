@@ -39,7 +39,7 @@ export interface Header { name: string; value: string; }
 export interface Health { state: string; text: string; }
 export interface HelpEntry { syntax: string; text: string; example?: string; result?: string; }
 export interface HelpSection { title: string; entries: HelpEntry[] | null; }
-export interface HighlightOptions { mode?: string; sets?: RuleSet[]; level?: number; }
+export interface HighlightOptions { mode?: string; sets?: RuleSet[]; level?: number; subjects?: RuleSet[]; }
 export interface HistoryPlan { sources: Source[] | null; line: string; why?: string; unsure?: boolean; }
 export interface HostKey { host: string; type: string; line: string; }
 export interface HostResult { name: string; state: string; changed: number; steps: Step[] | null; }
@@ -93,7 +93,7 @@ export interface Result { sessions: Session[] | null; bars: ButtonBar[] | null; 
 export interface RevocationList { file: string; issuer?: string; entries: number; until?: number; old?: boolean; problem?: string; }
 export interface Rule { id: string; name?: string; description?: string; pattern: string; literal?: boolean; matchCase?: boolean; wordMode?: boolean; group?: number; color?: string; background?: string; style?: string; topic?: string; level?: number; disabled?: boolean; set?: string; overridden?: boolean; own?: boolean; layer?: number; silent?: boolean; }
 export interface RuleFile { path: string; name: string; }
-export interface RuleSet { id: string; level?: number; off?: boolean; }
+export interface RuleSet { id: string; level?: number; off?: boolean; own?: boolean; }
 export interface RuleSets { sets: Set[] | null; palette: PaletteColor[] | null; problems: string[] | null; dir: string; }
 export interface SSHOptions { algorithms?: string; custom: AlgorithmSet; allow?: string[]; identityFiles?: string[]; certificates?: string[]; x509?: string; storeKey?: string; sendCodes?: boolean; noAgent?: boolean; noPublicKey?: boolean; forwardAgent?: boolean; forwardX11?: boolean; x11Display?: string; jump?: string[]; forwards?: PortForward[]; command?: string; noPty?: boolean; env?: string[]; }
 export interface SavedSecret { key: string; kind: string; for: string; gone: boolean; }
