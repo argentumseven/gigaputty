@@ -416,9 +416,16 @@ type Match struct {
 
 func (s *Stream) find(p Pos, res []*rx.Regexp) *Match {
 	lines := s.from(p)
-	for i, l := range lines {
+	for i, line := range lines {
 		for k, re := range res {
+			l := line
 			g, end := re.Find(l)
+			if g == nil && i == len(lines)-1 {
+				// Many prompts have a blank at the end, which nobody sees. A line that
+				// is finished does not have it any more.
+				l = strings.TrimRight(l, " ")
+				g, end = re.Find(l)
+			}
 			if g == nil {
 				continue
 			}

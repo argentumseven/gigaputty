@@ -84,7 +84,7 @@ func (c *presetChoice) features(f *form) {
 func (u *UI) startPreset(f *form, c *presetChoice) {
 	switch c.mode {
 	case app.StrictSecurity:
-		f.warns("SSH, SCP, SFTP and serial only. No saved passwords, buttons, scripts, logs or history. A device needs a trusted host key first. Signs out after 10 idle minutes.")
+		f.warns("SSH, SCP, SFTP and serial only. No saved passwords, scripts, logs or history. Buttons work. A device needs a trusted host key first. Signs out after 10 idle minutes.")
 	case app.CustomSecurity:
 		text := "Choose features to turn off…"
 		if n := len(c.security().Off); n > 0 {
@@ -111,8 +111,9 @@ func (u *UI) editSecurity() {
 		f.seg("Preset", &v.mode, presets)
 		switch v.mode {
 		case app.StrictSecurity:
-			f.head("Restricted interactive access", "For SSH-2, SCP, SFTP and serial consoles. Provision trusted host keys first. SSH tunneling, automatic sign-in steps, command buttons, scripts, triggers, local shells, servers, automation and the API are disabled.")
+			f.head("Restricted interactive access", "For SSH-2, SCP, SFTP and serial consoles. Provision trusted host keys first. SSH tunneling, automatic sign-in steps, scripts, triggers, local shells, servers, automation and the API are disabled.")
 			f.plain("Stored credentials stay untouched and unavailable. Prompts use memory only. Logs, recordings, configuration capture, history and workspace restoration are disabled. Pasting requires confirmation.")
+			f.plain("Buttons, macros and snippets work when you start them. As in every preset, none of them can have a password in it or send a saved one.")
 			f.plain("Use direct connections only. Proxies, jump hosts, the SSH agent, terminal file transfers, broadcast typing, browser links, CSV exports and settings sync are disabled.")
 			if !slices.Contains(v.machine, "oldEncryption") {
 				f.note("Quick connect can request a one-time SSH exception for a trusted device under maintenance. Exceptions are never saved.")

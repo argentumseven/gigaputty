@@ -207,10 +207,13 @@ func TestLoginsFromAVault(t *testing.T) {
 	}()
 	raw := model.Session{Name: "sw", Folder: "Network/Core", Protocol: model.ProtoRaw, Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port}
 	id = connect(t, a, w, raw)
-	if err := a.RunMacro([]string{id}, "", "<{{username}}/{{password}}/{{session}}>", "login"); err != nil {
+	if err := a.RunMacro([]string{id}, "", "<{{username}}/{{session}}>", "login"); err != nil {
 		t.Fatal(err)
 	}
-	w.wait("the login", func() bool { return strings.Contains(w.text(id), "<netops/s3cret/sw>") })
+	w.wait("the login", func() bool { return strings.Contains(w.text(id), "<netops/sw>") })
+	if err := a.RunMacro([]string{id}, "", `{{password}}\r`, ""); err == nil {
+		t.Error("a button sends the password")
+	}
 	if reads != 1 {
 		t.Errorf("read %d times", reads)
 	}
@@ -700,7 +703,6 @@ func TestRequestsKeepSecrets(t *testing.T) {
 	}{
 		{model.Request{Name: "bearer", Auth: "bearer"}, true},
 		{model.Request{Name: "header", Headers: []model.Header{{Name: "X-Api-Key", Value: "1"}}}, true},
-		{model.Request{Name: "password of the session", Method: "POST", Body: `{"p": "{{password}}"}`}, true},
 		{model.Request{Name: "typed hidden", Method: "POST", Body: `pin={{?!Pin}}`}, true},
 		{model.Request{Name: "in the body", Method: "POST", Body: `{"token": "abc"}`}, true},
 		{model.Request{Name: "in the address", URL: "/?api_key=abc"}, true},
@@ -708,6 +710,13 @@ func TestRequestsKeepSecrets(t *testing.T) {
 	} {
 		if got := hasSecret(&x.r); got != x.secret {
 			t.Errorf("%s: %v", x.r.Name, got)
+		}
+	}
+	for _, tag := range []string{"{{password}}", "{{enable}}", "{{clipboard}}"} {
+		for _, r := range []model.Request{{Method: "POST", URL: "https://x", Body: tag}, {URL: "https://x/" + tag}, {URL: "https://x", Headers: []model.Header{{Name: "X", Value: tag}}}} {
+			if _, err := a.SaveRequest(r, nil); err == nil || !strings.Contains(err.Error(), "is not possible") {
+				t.Errorf("%s in a web request: %v", tag, err)
+			}
 		}
 	}
 	a.vault.Remember(requestKey("r"), "token")

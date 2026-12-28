@@ -231,7 +231,7 @@ func firepower() model.ButtonBar {
 // wireless is a controller with IOS-XE.
 func wireless() model.ButtonBar {
 	return bar("cisco-ios-wireless", "IOS-XE wireless",
-		b("Enable", `enable\r{{wait:[Pp]assword:}}{{enable}}\r`, cNav, "Enter privileged mode with the saved enable password"),
+		b("Enable", `enable\r`, cNav, "Enter privileged mode. Type the password when the device asks for it"),
 		b("No paging", `terminal length 0\r`, cNav, ""),
 		b("APs", `show ap summary\r`, cSafe, "Access points that have joined"),
 		b("AP…", `show ap name {{?Access point}} config general\r`, cSafe, ""),
@@ -340,7 +340,7 @@ func switches() []model.ButtonBar {
 			b("Save", `write memory\r`, cChange, ""),
 		),
 		bar("aruba-wireless", "Aruba wireless",
-			b("Enable", `enable\r{{wait:[Pp]assword:}}{{enable}}\r`, cNav, "Enter privileged mode with the saved enable password"),
+			b("Enable", `enable\r`, cNav, "Enter privileged mode. Type the password when the device asks for it"),
 			b("No paging", `no paging\r`, cNav, ""),
 			b("APs", `show ap database long\r`, cSafe, "Access points, their state and address"),
 			b("Active APs", `show ap active\r`, cSafe, "Channel, power and clients"),

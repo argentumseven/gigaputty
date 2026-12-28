@@ -362,7 +362,7 @@ The license includes an express patent grant from contributors.
 When redistributing GigaPuTTY, include the license, keep applicable notices
 and identify files you changed.
 
-GigaPuTTY v0.1.8 includes the full text offline in **Settings → License**
+GigaPuTTY v0.1.9 includes the full text offline in **Settings → License**
 and in `LICENSE` alongside the packaged README. Third-party code, fonts
 and libraries keep their own licenses. See `LICENSES.txt` in the distribution
 and the notices alongside those components in the source tree.
@@ -496,7 +496,7 @@ stay behind. Review absolute paths, tools, keys, serial ports and host
 trust on the new computer. Only open profiles from a trusted source.
 
 **Portable copies are independent.** Anyone with a copy and its passphrase
-can open it. Reset and passphrase changes affect only the selected folder.
+can open it. Deleting it and changing the passphrase affect only the selected folder.
 Older copies of `profile.key` can still unlock matching encrypted data.
 No recovery service exists. Protect the drive, the passphrase and backups.
 
@@ -525,8 +525,29 @@ file for encrypted sync. They are not checked when you open something.
 | Command history | Configurable per user. Persistent history uses encrypted storage. |
 | User exports, downloads, file-server shares, shell history and external tools | Separate files or systems. These can contain readable secrets. |
 
-Prefer `{{password}}` or `{{enable}}` to hard-coded passwords in buttons.
-An unlocked user can read a button and devices may record commands.
+### Passwords in buttons
+
+**A button never has a password in it and never sends a saved one.** This is the
+same in every preset, and there is no setting for it. A press can only send what
+you read in the button, what you selected on screen, or what you enter for it.
+
+- **Text with a password in it** is neither saved nor sent. This covers buttons,
+  snippets, triggers and the macros of scripts. The message says where it is. The
+  check knows common commands, options and addresses such as
+  `username bob secret …`, but it cannot recognize every password.
+- **Saved passwords** and the **clipboard** have no tag. A button could type them
+  at a prompt, where the device shows them.
+- **`enable\r` is the Enable button.** Type the password in the terminal when the
+  device asks. A macro can wait for you: `enable\r{{wait 60:#$}}terminal length 0\r`.
+- **`{{?!Label}}`** asks you for something secret each time, with hidden input, and
+  does not keep it. It is sent only when the device asks for a password and hides
+  the answer. In a command, at a prompt or at a question that GigaPuTTY does not
+  recognize, the macro stops and nothing is sent.
+
+`{{password}}` and `{{enable}}` exist only in the **sign-in steps** of a session,
+which answer the login of a Telnet or serial device. They follow the same rule
+and are sent only to a hidden question. Over Telnet and serial lines they are not
+encrypted on the way. STIG hardening turns sign-in steps off.
 
 **What encryption covers.** GigaPuTTY converts its existing profile records,
 including the items above, then protects new writes. This includes files
@@ -561,7 +582,7 @@ losing the local secret can permanently block access, even with the right
 passphrase. Keep the original folder in place when updating the executable.
 Changing or adding a passphrase retires the previous wrapping secret.
 Older local copies of `profile.key` will no longer work. Export a portable
-profile before a move or reset if you need a recoverable backup.
+profile before you move or delete it if you need a recoverable backup.
 
 A program running as the same system user may be able to access local key
 storage. A compromised computer or unlocked app can expose secrets. These
@@ -587,21 +608,21 @@ with their own passphrases. Use full-disk encryption as well. Prefer credential
 references or prompts to embedding passwords in commands. A terminal or
 remote device may record what you send.
 
-**Reset one user.** At sign-in choose the user and **Reset user…**.
-From the workspace choose **Settings → Profile security → Start fresh…**.
-Review the name and folder, type `RESET` and click **Erase profile**.
+**Delete a profile.** At sign-in choose the profile and **Delete profile…**.
+From the workspace choose **Settings → Profile security → Delete profile…**.
+Review the name and folder, type `DELETE` and click **Delete profile**.
 Anyone with access to sign-in can do this without the previous password.
-Reset removes the selected user's sealed key file and any local wrapping
+Deleting removes the profile from the list, its sealed key file and any local wrapping
 secret for this location. It removes all user files including hidden files,
 unrelated additions, logs, scripts, subfolders, private keys and local
 shares inside that user's directory. The original single profile reserves
 `local-users/` for the others and keeps the active window lock. Files linked
 outside the folder and other users' keys and data stay in place.
 
-After reset choose another user or create one with a fresh key. Local copies
+Afterwards choose another profile or create one. Local copies
 and external files that depend on a destroyed key may become unreadable.
 Separate portable copies retain their own passphrase protection.
-If deletion is interrupted, retry the reset. Ordinary deletion cannot scrub
+If the deletion is interrupted, delete the profile again to finish it. Ordinary deletion cannot scrub
 backups, snapshots or old blocks on storage media.
 
 ### Internal security presets
@@ -624,10 +645,11 @@ always apply to every user.
   transfers. Serial consoles remain available for hands-on recovery. Use a
   trusted cable and console. The preset also blocks proxies, jump hosts, SSH
   agent use and forwarding, local shells and servers, saved credentials,
-  automatic login steps, command buttons, scripts, automation, the API,
-  broadcasting input, terminal links, session CSV export, settings sync,
-  command history, tab restoration, logging and recording. Pasting requires
-  confirmation.
+  automatic login steps, scripts, automation, the API, broadcasting input,
+  terminal links, session CSV export, settings sync, command history, tab
+  restoration, logging and session recording. Pasting requires confirmation.
+  Buttons, macros and snippets work when you start them. See
+  [passwords in buttons](#passwords-in-buttons).
 
 **Maintaining an older device.** For an upgrade or replacement, open
 **Quick connect** with **Alt+Q**, choose **SSH** and enable **Request a
@@ -649,7 +671,7 @@ identity, audit and validated cryptography. See the
 [control mapping and limitations](docs/security.md).
 
 **Settings → Storage** shows what is kept, how large it is, and empties it.
-Use **Reset user…** to remove a user and their local wrapping key.
+Use **Delete profile…** to remove a profile and its local wrapping key.
 
 | What | Limit |
 | --- | --- |
@@ -930,7 +952,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.8-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.9-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.

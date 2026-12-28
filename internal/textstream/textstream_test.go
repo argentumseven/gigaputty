@@ -69,6 +69,14 @@ func TestWait(t *testing.T) {
 	if err := s.WaitIdle(ctx, 30*time.Millisecond, func(l string) bool { return l == "router#x#" }); err != nil {
 		t.Error(err)
 	}
+	// Nobody sees the blank at the end of a prompt.
+	var prompt Stream
+	prompt.Write([]byte("Password:  "))
+	for p, text := range map[string]string{`word:$`: "word:", `word: +$`: "word:  "} {
+		if m, err := prompt.Wait(ctx, Pos{}, re("nope$"), re(p)); err != nil || m.Text != text {
+			t.Errorf("%s: %v %+v", p, err, m)
+		}
+	}
 	short, cancel2 := context.WithTimeout(ctx, 20*time.Millisecond)
 	defer cancel2()
 	if _, err := s.Wait(short, s.Mark(), re("nope")); err == nil {

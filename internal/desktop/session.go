@@ -395,7 +395,7 @@ func (e *sessionEditor) signIn(f *form) {
 			flex(1, 220, func(f *form) { e.login.draw(f, "Password", "Asked for when needed") }))
 	}
 	if !e.files() {
-		f.row(fix(360, func(f *form) { e.enable.draw(f, "Enable password, for the macro tag {{enable}}", "None") }))
+		f.row(fix(360, func(f *form) { e.enable.draw(f, "Enable password, for the steps after sign-in", "None") }))
 	}
 	if !e.isSSH() {
 		return
@@ -786,7 +786,7 @@ const reattach = "tmux new -A -s main"
 func (e *sessionEditor) steps(f *form) {
 	f.profileWarning("Login steps are")
 	x := &e.x
-	f.head("Steps", "Each step waits for output and sends a macro. Use a password prompt instead of a literal secret.")
+	f.head("Steps", "Each step waits for output and sends a macro. {{username}}, {{password}} and {{enable}} are those of this session. A password is sent only when the device asks for one.")
 	for i := range x.LoginSteps {
 		s := &x.LoginSteps[i]
 		f.row(flex(1, 170, func(f *form) { f.stepField("Wait for, a pattern", i, &s.Expect) }),

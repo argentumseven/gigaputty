@@ -145,6 +145,7 @@ func (a *App) lockVault() {
 	a.mu.Lock()
 	for _, t := range a.tabs {
 		t.got.Clear()
+		t.typedIn.Clear()
 	}
 	a.mu.Unlock()
 	vault.Scrub()

@@ -3,6 +3,7 @@ package macro
 import (
 	"context"
 	"errors"
+	"strings"
 )
 
 // ParseTemplate reads text with tags that is not typed anywhere, such as the
@@ -43,7 +44,11 @@ func (m *Macro) Render(ctx context.Context, env Env, answers map[string]string, 
 			return "", err
 		}
 	}
-	r := &runner{env: env, answers: answers, vars: map[string]string{}, escape: escape}
+	r := &runner{m: m, env: env, answers: answers, vars: map[string]string{}, escape: escape}
 	err := r.run(ctx, m.steps)
-	return r.buf.String(), err
+	var b strings.Builder
+	for _, p := range r.buf {
+		b.WriteString(p.Text)
+	}
+	return b.String(), err
 }

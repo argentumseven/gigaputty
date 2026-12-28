@@ -42,7 +42,7 @@ func PlanReset(dir string) (*ResetPlan, error) {
 		return nil, err
 	}
 	if filepath.Dir(resolved) == resolved {
-		return nil, errors.New("cannot reset a filesystem root")
+		return nil, errors.New("cannot delete a whole drive")
 	}
 	home, _ := os.UserHomeDir()
 	exe, _ := os.Executable()
@@ -159,7 +159,7 @@ func (p *ResetPlan) ResetWithKeyring(ring Keyring) error {
 	}
 	if now.keepUsers != p.keepUsers || now.interrupted != p.interrupted || !bytes.Equal(now.key, p.key) ||
 		!slices.Equal(now.files, p.files) || !slices.Equal(now.folders, p.folders) {
-		return errors.New("the profile changed. Cancel and review the reset again")
+		return errors.New("the profile changed. Cancel and start again")
 	}
 	marker, err := root.OpenFile(resetMarker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err == nil {
@@ -210,7 +210,7 @@ func (p *ResetPlan) ResetWithKeyring(ring Keyring) error {
 	}
 	for _, e := range entries {
 		if e.Name() != resetMarker && e.Name() != ".window.lock" && !(p.keepUsers && e.Name() == userSpace) {
-			return errors.New("the folder changed during reset. Review and finish the reset again")
+			return errors.New("something was written to the folder in the meantime. Delete the profile again to finish")
 		}
 	}
 	return root.Remove(resetMarker)

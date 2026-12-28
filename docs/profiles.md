@@ -2,7 +2,7 @@
 
 This guide shows how to set up profiles and what each choice protects. The
 devices in the pictures are simulated and their names are invented. See the
-[README](../README.md#where-things-are-kept) for storage, recovery and reset,
+[README](../README.md#where-things-are-kept) for storage, recovery and deletion,
 and [security notes](security.md) for the design and its limits.
 
 ## Which kind of profile
@@ -12,7 +12,7 @@ and [security notes](security.md) for the design and its limits.
 | No questions at the start on a computer that only you use | A profile without a passphrase that opens at the start | Anyone at your unlocked computer can use its saved passwords |
 | Saved passwords that stay closed when someone else sits down | A profile with a master passphrase | You enter it at the start and after an idle sign-out |
 | The same setup on a USB drive or another computer | A portable profile | The passphrase is the only protection of a lost drive |
-| Work under restrictions modeled on a DISA STIG | A passphrase and the STIG hardening preset | No saved passwords, buttons, scripts, logs or local shells |
+| Work under restrictions modeled on a DISA STIG | A passphrase and the STIG hardening preset | No saved passwords, scripts, logs or local shells. Buttons work |
 
 Saved data is encrypted in every case. The difference is what it takes to
 open them. Each profile has its own connections, credentials, buttons,
@@ -44,7 +44,12 @@ name and its security preset.
 | Open lock | Opens without a passphrase |
 
 Click a profile, or use the arrow keys while the passphrase field is empty.
-**New user…** below the list creates another one.
+**New user…** below the list creates another one. **Delete profile…** deletes the
+selected one with its key and everything in it, after you type `DELETE`. It does
+not need the passphrase, so anybody who can start GigaPuTTY under your account can
+do it. Nobody can undo it.
+
+<img src="images/profile-delete.png" width="640" alt="The question before a profile is deleted, with its name, its folder and a field for the word DELETE">
 
 Anyone who can start GigaPuTTY under your account on this computer sees this
 list. On the disk, names and presets are encrypted.
@@ -109,7 +114,7 @@ open. With STIG hardening it signs out.
 ## Profile security
 
 Click the badge with the name of your profile at the top, or open **Settings →
-Profile security**. Rename, switch, export and reset are here, as are the
+Profile security**. Rename, switch, export and delete are here, as are the
 idle time and the passphrase.
 
 ![The settings for profile security: user, preset, idle time, lock and passphrase](images/profile-security.png)
@@ -130,6 +135,15 @@ Applying a preset reopens the workspace and ends its connections.
 
 A profile without a master passphrase needs one before STIG hardening: choose
 **Set master passphrase…** in **Profile security**.
+
+**Buttons.** They work with STIG hardening too. In every preset a button never has
+a password in it and never sends a saved one. If there is one in the text, the
+editor marks it, and the button is neither saved nor sent. Press **Enable** and type
+the password in the terminal when the device asks.
+
+<img src="images/profile-stig-buttons.png" width="720" alt="The button editor: the text of a button has a password in it, which is marked and will not be saved">
+
+The [README](../README.md#passwords-in-buttons) has the details.
 
 **Host keys with STIG hardening.** An unknown device is refused, and there is no
 question to accept its key. Before the first connection, verify the key and do

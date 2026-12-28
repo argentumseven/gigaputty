@@ -18,7 +18,7 @@ const profileRisks = "• Anyone who can open GigaPuTTY under your sign-in can u
 const freshFolder = "To keep this profile and try a fresh one, use -dir with a new empty folder."
 
 const profileLimits = "Keep this folder in place. Losing this computer’s local key or forgetting your passphrase can permanently block access. Export a portable copy before moving."
-const portableLimits = "Anyone with this folder and its passphrase can open the copy. Reset and passphrase changes affect only this copy. A forgotten passphrase cannot be recovered."
+const portableLimits = "Anyone with this folder and its passphrase can open the copy. Deleting it or changing the passphrase affects only this copy. A forgotten passphrase cannot be recovered."
 
 // PrepareProfile completes before starting sessions, APIs or background work.
 func (u *UI) PrepareProfile(dir string, force bool) error {
@@ -39,14 +39,14 @@ func (u *UI) PrepareProfile(dir string, force bool) error {
 	d := u.show(firstIf(setup, "Protect your GigaPuTTY profile", "Unlock GigaPuTTY"))
 	d.width, d.no = 660, "Quit"
 	d.cancel = func() { u.quitting = true }
-	reset := btn{name: "Start fresh…", tip: "Erase this folder and its key without unlocking the profile", fn: func() {
+	remove := btn{name: "Delete profile…", tip: "Delete this profile and its key without unlocking it", fn: func() {
 		if !d.busy && u.top() == d {
-			u.confirmProfileReset(dir, d)
+			u.confirmProfileDelete(dir, d)
 		}
 	}}
 	if asked || err != nil {
 		if _, e := vault.PlanReset(dir); e == nil {
-			d.left = []btn{reset}
+			d.left = []btn{remove}
 		}
 	}
 	var pass, again, old string
@@ -89,7 +89,7 @@ func (u *UI) PrepareProfile(dir string, force bool) error {
 			if legacy {
 				f.warns("Unlocking upgrades this profile to a unique local key. " + profileLimits)
 			}
-			f.note("Forgot your passphrase? Choose Start fresh to permanently erase this profile without unlocking it.")
+			f.note("Forgot your passphrase? Nobody can recover it. Delete profile… removes this profile, so that you can create a new one.")
 			f.note(freshFolder)
 		}
 		if d.busy {
@@ -144,14 +144,14 @@ func (u *UI) PrepareProfile(dir string, force bool) error {
 	return nil
 }
 
-// Reset is offered before Attach. No login, API, server or session is running.
-func (u *UI) confirmProfileReset(dir string, start *dialog) {
+// Deleting is offered before Attach. No login, API, server or session is running.
+func (u *UI) confirmProfileDelete(dir string, start *dialog) {
 	plan, err := vault.PlanReset(dir)
 	if err != nil {
 		start.problem = sentence(err.Error())
 		return
 	}
-	d := u.show("Erase this GigaPuTTY profile?")
+	d := u.show("Delete this profile?")
 	var selected string
 	var portable bool
 	if u.userRoot != "" {
@@ -173,18 +173,18 @@ func (u *UI) confirmProfileReset(dir string, start *dialog) {
 		}
 	}
 	d.width, d.no, d.danger = 600, "Cancel", true
-	d.click = "Use Erase profile to confirm."
+	d.click = "Use Delete profile to confirm."
 	var typed string
 	d.body = func(f *form) {
 		if selected != "" {
-			f.head("Reset user · "+selected, "")
+			f.head(selected, "")
 		}
 		f.caption("Profile folder")
 		f.plain(dir)
 		if u.userRoot != "" {
-			f.plain("Only the selected user will be reset. Other GigaPuTTY users will be kept.")
+			f.plain("It disappears from the list with its sessions, buttons, settings and saved passwords. The other profiles stay as they are.")
 		}
-		f.warns("This destroys the instance key and passphrase protection, then deletes everything inside this folder. Hidden files, subfolders and files you added yourself are included. You cannot undo this.")
+		f.warns("You cannot undo this. It destroys the key of the profile and deletes everything in the folder above, also files that you put there yourself.")
 		f.plain(plural(plan.Count(), "One item", "items") + " at the top level. Every subfolder will be emptied and removed.")
 		if portable {
 			f.note("Other portable copies still open with their own passphrase. Linked files and folders are left alone.")
@@ -192,15 +192,15 @@ func (u *UI) confirmProfileReset(dir string, start *dialog) {
 			f.note("Linked locations and portable exports are left alone. Local copies and external logs that depend on this key may become unreadable.")
 		}
 		if d.busy {
-			f.plain("Erasing profile… Keep this window open.")
+			f.plain("Deleting the profile… Keep this window open.")
 		} else {
-			f.text("Type RESET to confirm", &typed, opt{mono: true, focus: true, submit: func() {}})
+			f.text("Type DELETE to confirm", &typed, opt{mono: true, focus: true, submit: func() {}})
 		}
 	}
 	d.ready = func() string {
-		return firstIf(typed != "RESET", "Type RESET exactly, then click Erase profile.", "")
+		return firstIf(typed != "DELETE", "Type DELETE, then click Delete profile.", "")
 	}
-	d.ok("Erase profile", func() error {
+	d.ok("Delete profile", func() error {
 		typed = ""
 		d.k.clear()
 		d.k = newKeep()
@@ -215,14 +215,14 @@ func (u *UI) confirmProfileReset(dir string, start *dialog) {
 				if err := u.PrepareUsers(u.userRoot, "", false); err != nil {
 					u.info("Cannot return to sign-in", err.Error())
 				}
-				u.toast("User reset. The other profiles are unchanged.")
+				u.toast(selected + " is deleted.")
 				return
 			}
 			if err := u.PrepareProfile(dir, true); err != nil {
 				u.info("Cannot start setup", err.Error())
 				return
 			}
-			u.toast("Profile erased. Choose how to protect your new profile.")
+			u.toast("The profile is deleted. Choose how to protect the new one.")
 		})
 		return nil
 	})
@@ -287,10 +287,10 @@ func (u *UI) profileSettings(f *form) {
 		f.head("Use a file outside GigaPuTTY", "Open recordings in the player, configurations in Compare and scripts in the editor. Export a readable copy only if another program needs it.")
 		f.button(btn{name: "Export readable copy…", fn: u.exportProfileCopy})
 	}
-	f.head("Reset this user", "Anyone at sign-in can erase this user without the passphrase. Reset destroys the key and all contents of this user’s folder.")
-	f.button(btn{name: "Start fresh…", danger: true, fn: func() { u.setupProfile(true) }})
+	f.head("Delete this profile", "Removes it with its key and everything in its folder. You can do this at sign-in too, for every profile and without its passphrase.")
+	f.button(btn{name: "Delete profile…", icon: "trash", danger: true, fn: func() { u.setupProfile(true) }})
 	f.head("What stays in memory", "Unsaved prompts, one-time credentials and temporary logins can remain in memory until the tab closes, the workspace locks or the app exits. External programs, the OS clipboard, swap and crash dumps have separate lifetimes.")
-	f.head("What can be saved", "Usernames, automation definitions and button text follow profile encryption. Login and enable passwords saved through password fields use the encrypted vault. Use {{password}} or {{enable}} instead of a literal password.")
+	f.head("What can be saved", "Usernames, automation definitions and button text follow profile encryption. Login and enable passwords saved through password fields use the encrypted vault. A button cannot have a password in it.")
 	f.head("Backups and recovery", firstIf(u.profileKey.Portable(), portableLimits, profileLimits))
 	if u.security.Strict() {
 		f.head("Restricted transfers", "Use SFTP or SCP with a trusted SSH host. TFTP, FTP, terminal transfer protocols, profile export and settings sync are disabled. Protect any files you download.")
@@ -325,17 +325,18 @@ func (u *UI) exportProfileCopy() {
 	})
 }
 
-func (u *UI) setupProfile(reset bool) {
+func (u *UI) setupProfile(remove bool) {
 	title := "Set a master passphrase?"
 	msg := "GigaPuTTY will close this workspace and reopen the same profile at the passphrase setup screen. Save your edits first. Existing profile data will be encrypted after you choose a passphrase."
-	if reset {
-		title = "Return to startup to erase this profile?"
-		msg = "GigaPuTTY will close this workspace and return to startup. Review the selected user and folder at sign-in. Nothing is erased until you type RESET and click Erase profile."
+	button := "Reopen for setup"
+	if remove {
+		title, button = "Close this profile to delete it?", "Close and continue"
+		msg = "GigaPuTTY closes this workspace, shows what will be deleted and asks once more. Nothing is deleted before that."
 	}
 	if list := u.ends(); len(list) != 0 {
 		msg += "\n\n" + strings.Join(list, "\n")
 	}
-	u.confirm(title, msg, "Reopen for setup", func() { u.restartProfile = true; u.quitting = true; u.wake() })
+	u.confirm(title, msg, button, func() { u.restartProfile = true; u.quitting = true; u.wake() })
 }
 
 func (u *UI) changeProfilePass() {

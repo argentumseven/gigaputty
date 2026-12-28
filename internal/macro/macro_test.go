@@ -17,11 +17,24 @@ type env struct {
 	answer map[string]string
 }
 
-func (e *env) Send(_ context.Context, s string) error {
+func (e *env) Send(_ context.Context, s string, _ bool) error {
 	e.log = append(e.log, "send "+s)
 	if len(e.out) > 0 {
 		e.screen, e.out = e.out[0], e.out[1:]
 	}
+	return nil
+}
+func (e *env) Secret(_ context.Context, l Line) error {
+	kind := "shown "
+	if l.Alone() {
+		kind = "secret "
+	}
+	for _, p := range l {
+		if p.Ask {
+			kind += "(" + p.Text + ")" // that is what goes out
+		}
+	}
+	e.log = append(e.log, kind+l.String())
 	return nil
 }
 func (e *env) Output() string              { return e.screen }
@@ -71,10 +84,10 @@ func TestMacro(t *testing.T) {
 	for text, want := range map[string][]string{
 		`show ver\r`:                           {"send show ver\r"},
 		`a\tb\n\e[A\\x\x03\003\q\.`:            {"send a\tb\n\x1b[A\\x\x03\x03\\q\\."},
-		`enable\r{{wait:word:}}{{enable}}\r`:   {"send enable\r", "wait", "send <enable>\r"},
+		`enable\r{{wait:word:}}{{?!E}}\r`:      {"send enable\r", "wait", "secret ()‹E›\r"},
 		`{{wait:a{2}}}x`:                       {"wait", "send x"},
 		`{{?If|Gi1|Gi2}} {{?If}} {{?Other|x}}`: {"send Gi1 Gi1 x"},
-		`{{break}}{{sleep:1}}\v`:               {"break", "send <clipboard>"},
+		`{{break}}{{sleep:1}}{{host}}`:         {"break", "send <host>"},
 		`{{snippet:s}}!`:                       {"send [body\r]!"},
 		`{{snippet:loop}}`:                     {"error snippets include each other"},
 		`{{snippet:none}}`:                     {`error there is no snippet named "none"`},
@@ -161,12 +174,12 @@ func TestControl(t *testing.T) {
 }
 
 func TestPreview(t *testing.T) {
-	m, err := Parse(`conf t\r{{for p:{{?Ports|1-2}}}}int {{$p}}\r{{end}}{{wait 5:#}}{{if:down}}no shut{{else}}{{sleep:20}}{{end}}{{password}}`, nil)
+	m, err := Parse(`conf t\r{{for p:{{?Ports|1-2}}}}int {{$p}}\r{{end}}{{wait 5:#}}{{if:down}}no shut{{else}}{{sleep:20}}{{end}}\r{{?!Code}}`, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []Item{{Kind: "send", Text: "conf t\rint 7\rint 8\r"}, {Kind: "wait", Text: "#", Ms: 5000}, {Kind: "if", Text: "down"},
-		{Kind: "send", Text: "no shut", Depth: 1}, {Kind: "else"}, {Kind: "sleep", Ms: 20, Depth: 1}, {Kind: "end"}, {Kind: "send", Text: "‹password›"}}
+		{Kind: "send", Text: "no shut", Depth: 1}, {Kind: "else"}, {Kind: "sleep", Ms: 20, Depth: 1}, {Kind: "end"}, {Kind: "send", Text: "\r"}, {Kind: "secret", Text: "‹Code›"}}
 	if got := m.Preview(map[string]string{"Ports": "7-8"}); !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
 	}

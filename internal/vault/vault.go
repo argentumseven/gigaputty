@@ -842,6 +842,15 @@ func (v *Vault) Remember(key, value string) {
 	}
 }
 
+// Forget drops a secret that is only in memory, and tells whether there was one.
+func (v *Vault) Forget(key string) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	_, there := v.memory[key]
+	delete(v.memory, key)
+	return there
+}
+
 // Delete removes a secret.
 func (v *Vault) Delete(key string) error {
 	empty := ""

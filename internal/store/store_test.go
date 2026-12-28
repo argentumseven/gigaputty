@@ -231,6 +231,26 @@ func TestBarsDoNoHarm(t *testing.T) {
 	}
 }
 
+// The built-in buttons follow the rules for those of a hardened profile.
+func TestBarsHaveNoPasswords(t *testing.T) {
+	for _, bar := range BuiltinBars() {
+		for _, b := range bar.Buttons {
+			where := macro.WrittenIn(b.Value)
+			if b.Action == "send" || b.Action == "" {
+				m, err := macro.Parse(b.Value, nil)
+				if err != nil {
+					t.Errorf("%s, %s: %v", bar.Name, b.Label, err)
+					continue
+				}
+				where = m.Written()
+			}
+			if where != "" {
+				t.Errorf("%s, %s: taken for a password: %s", bar.Name, b.Label, where)
+			}
+		}
+	}
+}
+
 // A button is found by its place and its name.
 func TestBarsAreConsistent(t *testing.T) {
 	labels := map[string][]string{}

@@ -41,7 +41,7 @@ func TestProfileAppLock(t *testing.T) {
 	p.wait("shell", func() bool { return strings.Contains(terminal.all(), "lab-switch#") })
 	p.key("L", key.ModShortcut|key.ModShift)
 	p.expect("GigaPuTTY locked")
-	if p.reads("Switch") || p.reads("Start fresh") || !p.profileKey.ScreenLocked() || p.CanClose() {
+	if p.reads("Switch") || p.reads("Delete profile") || !p.profileKey.ScreenLocked() || p.CanClose() {
 		t.Fatal("unprotected workspace", p.all())
 	}
 	p.key(key.NameEscape, 0)

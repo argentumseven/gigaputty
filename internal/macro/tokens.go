@@ -24,7 +24,7 @@ var (
 	reName  = regexp.MustCompile(`^\$\w+$`)
 
 	keyNames   = map[string]string{`\r`: "Enter", `\n`: "New line", `\t`: "Tab", `\b`: "Backspace", `\e`: "Escape", `\\`: `\`}
-	valueNames = map[string]string{"username": "Username", "password": "Password", "enable": "Enable password", "host": "Host", "port": "Port", "name": "Session name", "session": "Session name", "date": "Date", "time": "Time", "clipboard": "Clipboard", "selection": "Selection"}
+	valueNames = map[string]string{"username": "Username", "host": "Host", "port": "Port", "name": "Session name", "session": "Session name", "date": "Date", "time": "Time", "selection": "Selection"}
 )
 
 func tagKind(tag string) string {
@@ -81,11 +81,8 @@ func Tokens(text string) []Token {
 			} else {
 				_, size := utf8.DecodeRuneInString(text[1:])
 				n = 1 + size
-				switch text[1] {
-				case 'p':
+				if text[1] == 'p' {
 					kind = "pause"
-				case 'v':
-					kind = "value"
 				}
 			}
 			add(kind, text[:n])

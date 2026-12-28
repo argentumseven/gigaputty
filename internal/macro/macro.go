@@ -6,12 +6,13 @@
 //	\r \n \t \b \e \\   control characters
 //	\xNN \NNN           any byte, hexadecimal or octal
 //	\p                  pause for one second
-//	\v                  the clipboard
-//	{{username}}        and password, enable, host, port, name or session, date, time,
-//	                    clipboard, selection
+//	{{username}}        and host, port, name or session, date, time, selection
+//	{{password}}        and enable, the passwords of the session. Only in its
+//	                    sign-in steps, see ParseLogin
 //	{{?Label}}          ask before sending; {{?Label|default|choice|choice}}
 //	{{?Label /regex/}}  accept only answers that match
-//	{{?!Label}}         ask without showing the input
+//	{{?!Label}}         ask without showing the input. Like a password it waits until
+//	                    the device asks for one, because it shows everything else
 //	{{sleep:500}}       pause in milliseconds
 //	{{break}}           send a break
 //	{{snippet:Name}}    insert a snippet
@@ -107,15 +108,17 @@ var ErrTimeout = errors.New("no matching output in time")
 
 // Env runs the effects of a macro.
 type Env interface {
-	Send(ctx context.Context, data string) error
+	// Send types text. own is set when some of it stands in the macro itself.
+	Send(ctx context.Context, data string, own bool) error
+	// Secret types a line that has a password in it.
+	Secret(ctx context.Context, line Line) error
 	Break(ctx context.Context) error
 	// Wait returns the groups of the first match after the previous one. It
 	// starts looking at the output that followed the last Send.
 	Wait(ctx context.Context, re *rx.Regexp, timeout time.Duration) ([]string, error)
 	// Output returns what arrived since the last Send.
 	Output() string
-	// Var returns username, password, enable, host, port, name, clipboard
-	// or selection.
+	// Var returns username, host, port, name or selection.
 	Var(ctx context.Context, name string) (string, error)
 	Ask(ctx context.Context, q []Question) (map[string]string, error)
 }
@@ -128,7 +131,9 @@ const (
 )
 
 var (
-	variables = []string{"username", "password", "enable", "host", "port", "name", "session", "date", "time", "clipboard", "selection"}
+	variables = []string{"username", "password", "enable", "host", "port", "name", "session", "date", "time", "selection"}
+
+	asksSecret = regexp.MustCompile(`(?i)\b(?:password|passwd|passphrase|passcode|kennwort|passwort)\b`)
 
 	reWait     = regexp.MustCompile(`^wait(?:\s+(\d+)\s*s?)?(?:\s+or\s+(continue|stop))?$`)
 	reIf       = regexp.MustCompile(`^if(?:\s+\$(\w+)|\s+\?(.+))?$`)
@@ -150,6 +155,7 @@ type block struct {
 
 type parser struct {
 	plain   bool // no escapes with a backslash
+	login   bool // the passwords of the session are possible
 	m       *Macro
 	snippet func(string) (string, bool)
 	depth   int
@@ -160,9 +166,22 @@ type parser struct {
 }
 
 // Parse compiles a macro. snippet resolves {{snippet:Name}} and may be nil.
+//
+// Nothing in it stands for a saved password or for the clipboard. Whoever starts
+// it sees neither, and a press would type them where everybody can read them.
 func Parse(text string, snippet func(name string) (string, bool)) (*Macro, error) {
+	return parse(text, snippet, false)
+}
+
+// ParseLogin compiles a sign-in step of a session, which is there to send its
+// passwords.
+func ParseLogin(text string, snippet func(name string) (string, bool)) (*Macro, error) {
+	return parse(text, snippet, true)
+}
+
+func parse(text string, snippet func(name string) (string, bool), login bool) (*Macro, error) {
 	m := &Macro{}
-	p := &parser{m: m, snippet: snippet, set: map[string]bool{}}
+	p := &parser{m: m, snippet: snippet, set: map[string]bool{}, login: login}
 	if err := p.parse(text, &m.steps); err != nil {
 		return m, err
 	}
@@ -171,7 +190,27 @@ func Parse(text string, snippet func(name string) (string, bool)) (*Macro, error
 			return m, fmt.Errorf("nothing captures {{$%s}}", name)
 		}
 	}
-	return m, nil
+	_, err := m.readable(m.steps, lineEmpty)
+	return m, err
+}
+
+// Refused is the error for a macro that could show a password.
+type Refused string
+
+func (r Refused) Error() string { return string(r) }
+
+// refused explains why a value is not there.
+func (p *parser) refused(tag string) error {
+	switch {
+	case tag == "clipboard" || tag == `\v`:
+		if tag == "clipboard" {
+			tag = "{{clipboard}}"
+		}
+		return Refused(tag + " is not possible. It would send what you copied last without showing it, and that can be a password. Use {{?Value}} and paste it there")
+	case p.plain:
+		return Refused("{{" + tag + "}} is not possible. A password of a session does not go into a web request. Use the secret of the request")
+	}
+	return Refused("{{" + tag + "}} is not possible. A saved password is only for the sign-in steps of a session. Take it out, and type the password when the device asks for it")
 }
 
 func (p *parser) top() *block { return p.open[len(p.open)-1] }
@@ -214,7 +253,7 @@ func (p *parser) scan(text string, base int) error {
 			case c == 'p':
 				p.add(step{kind: kSleep, d: time.Second})
 			case c == 'v':
-				p.add(step{kind: kVar, text: "clipboard"})
+				return p.refused(`\v`)
 			case c == 'x' && i+2 <= len(text):
 				n, err := strconv.ParseUint(text[i:i+2], 16, 8)
 				if err != nil {
@@ -287,6 +326,8 @@ func (p *parser) question(q string) error {
 	}
 	if len(parts) > 2 {
 		question.Choices = parts[1:]
+	} else if asksSecret.MatchString(question.Label) {
+		secret, question.Secret = true, true // also when somebody forgets the "!"
 	}
 	if question.Pattern != "" {
 		re, err := rx.Compile(`\A(?:`+question.Pattern+`)\z`, false)
@@ -295,8 +336,10 @@ func (p *parser) question(q string) error {
 		}
 		question.re = re
 	}
-	if !slices.ContainsFunc(p.m.Questions, func(x Question) bool { return x.Label == question.Label }) {
+	if i := slices.IndexFunc(p.m.Questions, func(x Question) bool { return x.Label == question.Label }); i < 0 {
 		p.m.Questions = append(p.m.Questions, question)
+	} else if q := &p.m.Questions[i]; secret && !q.Secret {
+		q.Secret, q.Choices = true, nil // it is asked once, and must not be shown then
 	}
 	p.add(step{kind: kAsk, text: question.Label})
 	return nil
@@ -389,6 +432,9 @@ func (p *parser) tag(tag string, base int) error {
 				if x.kind > kCaptured {
 					return fmt.Errorf("{{%s}}: the list can only contain text, questions and values", tag)
 				}
+				if p.m.secret(x) {
+					return fmt.Errorf("{{%s}}: a password cannot be a list", tag)
+				}
 			}
 			p.set[m[1]] = true
 			p.push(s, tag)
@@ -423,6 +469,8 @@ func (p *parser) tag(tag string, base int) error {
 		err := p.parse(body, b.list)
 		p.depth--
 		return err
+	case !colon && (name == "clipboard" || (name == "password" || name == "enable") && (!p.login || p.depth > 0)):
+		return p.refused(name)
 	case slices.Contains(variables, name) && !colon:
 		p.add(step{kind: kVar, text: name})
 	default:
@@ -438,10 +486,11 @@ func (p *parser) tag(tag string, base int) error {
 }
 
 type runner struct {
+	m       *Macro
 	env     Env
 	answers map[string]string
 	vars    map[string]string
-	buf     strings.Builder
+	buf     []piece
 	screen  string // output seen by the last wait
 	escape  func(string) string
 	rounds  int
@@ -449,14 +498,16 @@ type runner struct {
 
 // Run executes the macro.
 func (m *Macro) Run(ctx context.Context, env Env) error {
-	r := &runner{env: env, vars: map[string]string{}}
+	r := &runner{m: m, env: env, answers: map[string]string{}, vars: map[string]string{}}
 	if len(m.Questions) > 0 {
-		var err error
-		if r.answers, err = env.Ask(ctx, m.Questions); err != nil {
+		answers, err := env.Ask(ctx, m.Questions)
+		if err != nil {
 			return err
 		}
 		for i := range m.Questions {
 			q := &m.Questions[i]
+			// Enter stands in the macro. An answer must not bring its own.
+			r.answers[q.Label] = visible(answers[q.Label])
 			if err := q.Check(r.answers[q.Label]); err != nil {
 				return err
 			}
@@ -468,15 +519,33 @@ func (m *Macro) Run(ctx context.Context, env Env) error {
 	return r.flush(ctx)
 }
 
+// visible is text without the control characters in it.
+func visible(s string) string {
+	return strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) {
+			return -1
+		}
+		return c
+	}, s)
+}
+
 // flush sends the collected text, so that a macro without pauses reaches the
-// connection in one piece.
+// connection in one piece. Lines with a password go out by themselves.
 func (r *runner) flush(ctx context.Context) error {
-	if r.buf.Len() == 0 {
-		return nil
+	list := chunks(r.buf)
+	r.buf = nil
+	for _, c := range list {
+		err := ctx.Err()
+		if err == nil && c.secret != nil {
+			err = r.env.Secret(ctx, c.secret)
+		} else if err == nil {
+			err = r.env.Send(ctx, c.text, c.own)
+		}
+		if err != nil {
+			return err
+		}
 	}
-	s := r.buf.String()
-	r.buf.Reset()
-	return r.env.Send(ctx, s)
+	return nil
 }
 
 func (r *runner) value(ctx context.Context, s *step) (string, error) {
@@ -514,13 +583,7 @@ func (r *runner) capture(re *rx.Regexp, groups []string) {
 	for i, name := range re.Names() {
 		v := ""
 		if i < len(groups) {
-			// What a device prints must not be able to press Enter.
-			v = strings.Map(func(c rune) rune {
-				if unicode.IsControl(c) {
-					return -1
-				}
-				return c
-			}, groups[i])
+			v = visible(groups[i]) // what a device prints must not be able to press Enter
 		}
 		r.vars[strconv.Itoa(i)] = v
 		if name != "" {
@@ -536,6 +599,14 @@ func (r *runner) run(ctx context.Context, steps []*step) error {
 		}
 		switch s.kind {
 		case kText, kVar, kAsk, kCaptured:
+			if r.escape == nil && r.m.secret(s) {
+				p := Part{Name: s.text}
+				if s.kind == kAsk {
+					p.Text, p.Ask = r.answers[s.text], true
+				}
+				r.buf = append(r.buf, piece{Part: p})
+				continue
+			}
 			v, err := r.value(ctx, s)
 			if err != nil {
 				return err
@@ -543,7 +614,7 @@ func (r *runner) run(ctx context.Context, steps []*step) error {
 			if r.escape != nil && s.kind != kText {
 				v = r.escape(v)
 			}
-			r.buf.WriteString(v)
+			r.buf = append(r.buf, piece{Part{Text: v}, s.kind == kText})
 		case kWait:
 			if err := r.flush(ctx); err != nil {
 				return err
@@ -641,7 +712,7 @@ func Expand(list string) ([]string, error) {
 
 // Item is one line of a preview.
 type Item struct {
-	Kind  string `json:"kind"` // send, wait, sleep, break, if, else, for, end
+	Kind  string `json:"kind"` // send, secret, wait, sleep, break, if, else, for, end
 	Text  string `json:"text,omitempty"`
 	Ms    int64  `json:"ms,omitempty"`
 	Soft  bool   `json:"soft,omitempty"`
@@ -652,7 +723,7 @@ type Item struct {
 // unrolled when their list is known in advance. Values that only exist while
 // the macro runs appear as ‹name›.
 func (m *Macro) Preview(answers map[string]string) []Item {
-	p := &preview{answers: map[string]string{}, vars: map[string]string{}}
+	p := &preview{m: m, answers: map[string]string{}, vars: map[string]string{}}
 	for _, q := range m.Questions {
 		v, ok := answers[q.Label]
 		if !ok {
@@ -671,8 +742,9 @@ func (m *Macro) Preview(answers map[string]string) []Item {
 const maxPreview = 400
 
 type preview struct {
+	m             *Macro
 	answers, vars map[string]string
-	buf           strings.Builder
+	buf           []piece
 	out           []Item
 }
 
@@ -683,10 +755,14 @@ func (p *preview) add(i Item) {
 }
 
 func (p *preview) flush(depth int) {
-	if p.buf.Len() > 0 {
-		p.add(Item{Kind: "send", Text: p.buf.String(), Depth: depth})
-		p.buf.Reset()
+	for _, c := range chunks(p.buf) {
+		if c.secret == nil {
+			p.add(Item{Kind: "send", Text: c.text, Depth: depth})
+		} else {
+			p.add(Item{Kind: "secret", Text: c.secret.String(), Depth: depth})
+		}
 	}
+	p.buf = nil
 }
 
 func (p *preview) text(list []*step) (s string, known bool) {
@@ -764,8 +840,12 @@ func (p *preview) walk(steps []*step, depth int) {
 			p.flush(depth + 1)
 			p.add(Item{Kind: "end", Depth: depth})
 		default:
+			if p.m.secret(s) {
+				p.buf = append(p.buf, piece{Part: Part{Name: s.text}})
+				continue
+			}
 			v, _ := p.text([]*step{s})
-			p.buf.WriteString(v)
+			p.buf = append(p.buf, piece{Part: Part{Text: v}})
 		}
 	}
 }

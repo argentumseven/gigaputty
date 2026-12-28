@@ -156,7 +156,7 @@ func checkSession(s *model.Session) error {
 		if _, err := rx.Compile(l.Expect, false); err != nil {
 			return errors.New("sign-in step " + itoa(i+1) + ": " + err.Error())
 		}
-		if _, err := macro.Parse(l.Send, func(string) (string, bool) { return "", true }); err != nil {
+		if _, err := macro.ParseLogin(l.Send, func(string) (string, bool) { return "", true }); err != nil {
 			return errors.New("sign-in step " + itoa(i+1) + ": " + err.Error())
 		}
 	}
@@ -392,6 +392,9 @@ func (a *App) SaveBar(b model.ButtonBar) (model.ButtonBar, error) {
 				return b, errors.New(x.Label + ": " + err.Error())
 			}
 		}
+		if err := noPassword(WrittenPassword(a, *x)); err != nil {
+			return b, errors.New(x.Label + ": " + err.Error())
+		}
 	}
 	b, err := a.store.SaveButtonBar(b)
 	return b, a.changed("bars", err)
@@ -401,7 +404,15 @@ func (a *App) SaveBar(b model.ButtonBar) (model.ButtonBar, error) {
 func (a *App) DeleteBar(id string) error { return a.changed("bars", a.store.DeleteButtonBar(id)) }
 
 func (a *App) SaveSnippet(s model.Snippet) (model.Snippet, error) {
-	s, err := a.store.SaveSnippet(s)
+	m, err := macro.Parse(s.Body, a.snippet)
+	if refused := macro.Refused(""); errors.As(err, &refused) {
+		return s, err
+	} else if err == nil {
+		if err := noPassword(m.Written()); err != nil {
+			return s, err
+		}
+	}
+	s, err = a.store.SaveSnippet(s)
 	return s, a.changed("snippets", err)
 }
 func (a *App) DeleteSnippet(id string) error {
@@ -417,7 +428,11 @@ func (a *App) SaveTrigger(t model.Trigger) (model.Trigger, error) {
 		return t, err
 	}
 	if t.Action == "send" {
-		if _, err := macro.Parse(t.Value, a.snippet); err != nil {
+		m, err := macro.Parse(t.Value, a.snippet)
+		if err == nil {
+			err = noPassword(m.Written())
+		}
+		if err != nil {
 			return t, err
 		}
 	}

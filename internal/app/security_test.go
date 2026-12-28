@@ -79,8 +79,8 @@ func TestSecurityPresets(t *testing.T) {
 	if _, err := strict.StartLog("missing", LogStart{}); err == nil {
 		t.Fatal("logging started")
 	}
-	if err := strict.RunMacro(nil, "test", "literal", ""); err == nil {
-		t.Fatal("macro accepted")
+	if err := strict.RunMacro(nil, "test", `username bob secret Hunter2!\r`, ""); err == nil || !strings.Contains(err.Error(), "there is a password in the text") {
+		t.Fatal("macro with a password accepted", err)
 	}
 	if err := strict.StartTunnel("test", model.PortForward{}, false); err == nil {
 		t.Fatal("opened tunnel")

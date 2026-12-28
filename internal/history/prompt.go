@@ -180,3 +180,32 @@ func HostOf(line string) string {
 
 // Asks tells whether the line is a question that Enter would answer.
 func Asks(line string) bool { return question.MatchString(strings.TrimRight(line, " ")) }
+
+var (
+	secretWord = regexp.MustCompile(`(?i)passwor[dt]|pass ?phrase|pass ?code|\bpasswd\b|kennwort|contraseñ?a|mot de passe|\bsenha\b|palavra-passe|wachtwoord|lösenord|adgangskode|\bpassord\b|salasana|has[łl]o\b|\bheslo\b|jelsz[óo]|\bparol[aăe]?\b|пароль|密码|密碼|口令|パスワード|비밀번호|암호|\bpin\b|\bsecret\b|(?:verification|security|access|authentication|one[- ]time|token|login) code|\btoken\b`)
+	// secretEnd is how such a question ends: with a colon, or a question mark right after the word.
+	secretEnd = regexp.MustCompile(`[:：]$|(?i:passwor[dt]|pass ?code|\bpin) ?\?$`)
+	// readable are questions of a setup dialog, which shows the answers.
+	readable = regexp.MustCompile(`(?i)^\s*enter (?:enable (?:secret|password)|virtual terminal password)\b`)
+	sudo     = regexp.MustCompile(`^\[sudo[^\]]*\] `)
+)
+
+// AsksSecret tells whether a device asks for a password on this line. It does not
+// show the answer then, but it shows what is typed anywhere else. So a command
+// with one of the words in it is no such question.
+func AsksSecret(line string) bool {
+	line = strings.TrimRight(line, " ")
+	if !secretEnd.MatchString(line) || !secretWord.MatchString(line) || readable.MatchString(line) {
+		return false
+	}
+	if sudo.MatchString(line) {
+		return true
+	}
+	_, command := read(line)
+	return !command
+}
+
+var userWord = regexp.MustCompile(`(?i)(?:^|\s|\()(?:log ?in|user ?name|user|benutzer(?:name)?|usuario|utilisateur|identifiant)(?: as)? ?:$`)
+
+// AsksUser tells whether a device asks for the name of the user, which it shows.
+func AsksUser(line string) bool { return userWord.MatchString(strings.TrimRight(line, " ")) }

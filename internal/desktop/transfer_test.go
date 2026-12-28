@@ -27,7 +27,8 @@ type switchConfig struct {
 	prompts       bool          // after every line, as a device does
 	singleChannel bool
 	noSFTP        bool
-	reply         string // response between command echo and the next prompt
+	reply         string                   // response between command echo and the next prompt
+	enable        func(answer string) bool // checks the hidden answer to the command enable
 }
 
 func simulatedSwitch(t *testing.T, config switchConfig) (model.Session, *atomic.Int32) {
@@ -88,14 +89,23 @@ func simulatedSwitch(t *testing.T, config switchConfig) (model.Session, *atomic.
 						}
 						go func() {
 							b := make([]byte, 1)
+							line, hidden := "", false
 							for {
 								if _, err := channel.Read(b); err != nil {
 									return
 								}
-								if b[0] == '\r' {
+								switch {
+								case b[0] == '\r' && (hidden && !config.enable(line) || !hidden && line == "enable" && config.enable != nil):
+									line, hidden = "", true
+									io.WriteString(channel, "\r\nPassword: ")
+								case b[0] == '\r':
+									line, hidden = "", false
 									io.WriteString(channel, "\r\n"+config.reply+"lab-switch# ")
-								} else {
-									channel.Write(b)
+								default:
+									line += string(b)
+									if !hidden {
+										channel.Write(b)
+									}
 								}
 							}
 						}()

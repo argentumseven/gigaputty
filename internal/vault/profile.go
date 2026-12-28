@@ -54,7 +54,7 @@ type Profile struct {
 // profile can never be opened by choosing the plaintext option.
 func ProfileState(dir string) (protected, asked bool, err error) {
 	if _, err := os.Lstat(filepath.Join(dir, resetMarker)); err == nil {
-		return false, false, errors.New("profile reset was interrupted. Choose Start fresh to finish it")
+		return false, false, errors.New("this profile was not deleted completely. Choose Delete profile to finish it")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return false, false, err
 	}

@@ -23,7 +23,7 @@ A portable user can sign in on another computer with just the folder and
 master passphrase. The sign-in screen shows a public ID until the name and the
 preset can be decrypted. A computer where the profile was opened then keeps
 both in the key storage of the account, for the list only. They are found by
-the public ID, are not authenticated and unlock nothing. Resetting the profile
+the public ID, are not authenticated and unlock nothing. Deleting the profile
 there removes them, and so does a new passphrase for the old ID. Without key
 storage the list stays with the ID. The portable envelope uses the same Argon2id cost as local
 passphrases with a new random 256-bit salt. The mode, ID and encrypted name
@@ -37,7 +37,7 @@ with it. Secrets held only for this session stay behind. Only export to
 a private destination. Close active sessions before exporting. An export
 includes saved records and cannot guarantee a consistent snapshot while
 background writers are running. System policies on the destination still
-apply. A password change or reset cannot revoke a portable backup.
+apply. Changing the passphrase or deleting the profile cannot revoke a portable backup.
 See [portable profiles](../README.md#portable-profiles).
 
 App users share the computer's security context. An untrusted program
@@ -59,7 +59,8 @@ fixed set including every feature restriction supported by machine policy.
 | Credentials | Blocks the stored vault, including login and enable passwords, proxy secrets and automation tokens. Leaves earlier encrypted entries intact. Temporary logins expire on sign-out. |
 | Connections | Direct SSH-2, SFTP, SCP and serial consoles. Requires a trusted SSH host. Blocks proxies, jump hosts, SSH agent use, forwarding, automatic login steps, custom keepalive text and automatic reconnect. |
 | Transfers | Blocks FTP, FTPS, TFTP and X/Y/ZMODEM, including remote requests to start ZMODEM. Only modern SSH connections can share a file channel. |
-| Tools | Disables local shells, all local servers, automatic actions, command buttons, scripts, automation, the local API, browser launches, automatic key installation and broadcast typing. |
+| Tools | Disables local shells, all local servers, automatic actions, scripts, automation, the local API, browser launches, automatic key installation and broadcast typing. |
+| Buttons, macros, snippets | Work when a user starts them. Several sessions at once always need a confirmation. As in every preset, they cannot contain a password or send a saved one. |
 | Data | Disables local echo, workspace restoration, device history retrieval, command history, session logging, recording, configuration capture, CSV and profile export and settings sync. Requires confirmation before paste. New and converted SSH private keys require a qualifying passphrase. |
 
 ### One-time maintenance
@@ -90,7 +91,7 @@ cannot detect deletion or rollback of a whole policy record.
 **Temporary credentials only** covers the password vault and saved
 command history. Usernames, notes, login scripts and button text are still
 profile data. They may contain literal secrets. Keep them out of those
-fields, use credential placeholders and review external log destinations.
+fields and review external log destinations.
 Encrypted storage cannot stop a device recording a command that you send.
 
 ## DISA references and limits
@@ -111,6 +112,8 @@ no certification or authorization claim.
 | V-222523 through V-222528 | Multifactor authentication and PIV acceptance and verification where applicable | Local user sign-in does not implement CAC, PIV or other MFA. Support for a token on a remote SSH connection does not establish local MFA. |
 | V-222536 through V-222541, V-222544 through V-222546 | Length, character classes, password changes, lifetime and history | Enforces at least 15 characters with uppercase, lowercase, a digit and a symbol. Words and names are allowed. Common or compromised passwords get a hint and are not refused. Does not enforce an eight-character change, one-day minimum, 60-day maximum or five-generation history. |
 | V-222542, V-222543 | Cryptographic representations of application passwords and protected transmission | GigaPuTTY stores no copy of the user's master passphrase. It uses Argon2id for key protection. The restriction on stored outbound client credentials is a conservative local choice. Serial links and remote equipment need separate assessment. |
+| [V-222554](https://www.stigviewer.com/stigs/application_security_and_development/2025-09-09/finding/V-222554) | Do not display passwords as clear text | Password fields are masked and cannot be copied. A button cannot send a saved password. What a user enters for it is sent only to a question that hides the answer. |
+| [V-222642](https://www.stigviewer.com/stigs/application_security_and_development/2025-09-09/finding/V-222642) | No authentication data embedded in code, scripts, configuration or similar files | Buttons, macros and snippets with a password in their text are neither saved nor sent, in every preset. The check knows common commands, options, URLs and answers to a password question. It cannot recognize every password, so review your own buttons. |
 | V-222570 through V-222572, V-222588 | Validated cryptographic modules and approved integrity protection at rest | Hybrid HPKE and authenticated records protect data. FIPS validation of the deployed modules, signing, approval and rollback protection remain unresolved. |
 
 ### Passphrase rules and their sources

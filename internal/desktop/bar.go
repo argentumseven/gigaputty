@@ -608,6 +608,12 @@ func singleTarget(b model.Button) bool {
 }
 
 func (u *UI) unavailable(b model.Button, t *tab) string {
+	switch {
+	case b.Action == "script" && u.isOff("scripts"):
+		return "Scripts are off" + firstIf(u.security.Strict(), " with STIG hardening.", ".")
+	case b.Action == "request" && u.isOff("automation"):
+		return "Web requests are off" + firstIf(u.security.Strict(), " with STIG hardening.", ".")
+	}
 	if !singleTarget(b) {
 		return ""
 	}
@@ -648,11 +654,15 @@ func asks(b model.Button, tabs []*tab) bool {
 
 // press does what a button is for.
 func (u *UI) press(b model.Button) {
-	if u.security.Strict() || u.profileKey.ScreenLocked() {
-		u.say("Command buttons are disabled while locked or using STIG hardening.", true)
+	if u.profileKey.ScreenLocked() {
+		u.say("Unlock GigaPuTTY first.", true)
 		return
 	}
 	t := u.current()
+	if why := u.unavailable(b, t); why != "" && !singleTarget(b) {
+		u.say(why, true)
+		return
+	}
 	switch b.Action {
 	case "command":
 		u.command(b.Value)
@@ -709,6 +719,10 @@ func (u *UI) press(b model.Button) {
 		}
 		switch b.Action {
 		case "insert":
+			if err := app.CheckInsert(u.a, ids[0].Tab, b.Value); err != nil {
+				u.problem(err)
+				return
+			}
 			t.typed()
 			t.vt.SendText(b.Value)
 		case "script":
@@ -726,7 +740,8 @@ func (u *UI) press(b model.Button) {
 			u.focusOn(t)
 		}
 	}
-	if !asks(b, tabs) {
+	// Hardening does not type into several sessions without a look at them.
+	if !asks(b, tabs) && !(u.security.Strict() && len(tabs) > 1) {
 		run()
 		return
 	}

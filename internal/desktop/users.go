@@ -33,7 +33,7 @@ func (u *UI) PrepareUsers(root, preferred string, force bool) error {
 	d.width, d.no = 640+sideWidth, "Quit"
 	d.cancel = func() { u.quitting = true }
 	var pass string
-	var protected, legacy, previous, canReset bool
+	var protected, legacy, previous, canDelete bool
 	refresh := func() {
 		pass = ""
 		d.problem, d.missing = "", false
@@ -45,12 +45,12 @@ func (u *UI) PrepareUsers(root, preferred string, force bool) error {
 		legacy = protected && vault.LegacyProfile(selected.Dir)
 		previous = vault.PreviousVault(selected.Dir)
 		_, e := vault.PlanReset(selected.Dir)
-		canReset = e == nil
+		canDelete = e == nil
 		d.left = []btn{u.importButton(d, users)}
-		if canReset {
-			d.left = append(d.left, btn{name: "Reset user…", fn: func() {
+		if canDelete {
+			d.left = append(d.left, btn{name: "Delete profile…", tip: "Delete the selected profile with everything in it", icon: "trash", fn: func() {
 				if !d.busy {
-					u.confirmProfileReset(selected.Dir, d)
+					u.confirmProfileDelete(selected.Dir, d)
 				}
 			}})
 		}
@@ -110,7 +110,7 @@ func (u *UI) PrepareUsers(root, preferred string, force bool) error {
 			if legacy {
 				f.warns("Signing in upgrades this profile to a local key. " + profileLimits)
 			}
-			f.note("Forgot your passphrase? Reset removes only this user and cannot recover their data.")
+			f.note("Forgot your passphrase? Nobody can recover it. Delete profile… removes this profile only.")
 		}
 		if d.busy {
 			f.note("Opening profile…")
@@ -149,8 +149,8 @@ func (u *UI) PrepareUsers(root, preferred string, force bool) error {
 		return nil
 	})
 	refresh()
-	if force && canReset && selected.Dir == preferred {
-		u.confirmProfileReset(selected.Dir, d)
+	if force && canDelete && selected.Dir == preferred {
+		u.confirmProfileDelete(selected.Dir, d)
 	}
 	return nil
 }

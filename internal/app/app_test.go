@@ -266,8 +266,9 @@ cat | while sleep .1; do
 done`
 	id := connect(t, a, w, model.Session{Name: "device", Protocol: model.ProtoLocal, Local: model.LocalOptions{Command: "bash", Args: []string{"-c", device}}})
 	w.wait("a prompt", func() bool { return strings.Contains(w.text(id), "sw-01# ") })
+	w.says("macro", map[string]string{"Key": "s3cret"})
 	start := time.Now()
-	a.RunMacro([]string{id}, "late", `one\r{{wait 5:^did one}}two\r{{wait 5:#}}{{if:^did two\.$}}login\r{{wait 5:Password:}}s3cret\r{{wait 5:#}}{{if:^got=s3cret$}}end\r{{end}}{{end}}`, "")
+	a.RunMacro([]string{id}, "late", `one\r{{wait 5:^did one}}two\r{{wait 5:#}}{{if:^did two\.$}}login\r{{wait 5:Password:}}{{?!Key}}\r{{wait 5:#}}{{if:^got=s3cret$}}end\r{{end}}{{end}}`, "")
 	if j := w.finished("late"); j.State != "done" {
 		t.Fatalf("%s, output %q", j.Error, w.text(id))
 	}
@@ -748,7 +749,7 @@ func TestOutputCredit(t *testing.T) {
 
 func TestOutputTriggerNeedsApproval(t *testing.T) {
 	a, w := open(t)
-	if _, err := a.SaveTrigger(model.Trigger{Name: "sensitive", Pattern: "^send-now$", Action: "send", Value: "{{clipboard}}"}); err != nil {
+	if _, err := a.SaveTrigger(model.Trigger{Name: "sensitive", Pattern: "^send-now$", Action: "send", Value: `show {{name}}\r`}); err != nil {
 		t.Fatal(err)
 	}
 	id := connect(t, a, w, shell(t))
@@ -759,7 +760,7 @@ func TestOutputTriggerNeedsApproval(t *testing.T) {
 	})
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if !strings.Contains(strings.Join(w.asked, " "), "Allow output trigger") || strings.Contains(w.text(id), "from clipboard") {
-		t.Error("untrusted output read the clipboard")
+	if !strings.Contains(strings.Join(w.asked, " "), "Allow output trigger") || strings.Contains(w.text(id), "show ") {
+		t.Error("untrusted output ran a command")
 	}
 }

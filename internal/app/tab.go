@@ -73,8 +73,9 @@ type Tab struct {
 	lastSent time.Time
 	gen      int // connection attempts, so that old goroutines keep quiet
 	closed   bool
-	user     string // the name given while connecting, when the session has none
-	ended    bool   // the program or the server ended it in the usual way
+	user     string   // the name given while connecting, when the session has none
+	typedIn  sync.Map // keys of the passwords that a macro has asked for
+	ended    bool     // the program or the server ended it in the usual way
 	port     *xfer.Port
 	halt     func() // stops the transfer of port
 	recorder *recorder
@@ -1010,6 +1011,7 @@ func (t *Tab) close() {
 	t.kept.Close()
 	t.supplied.Clear()
 	t.got.Clear()
+	t.typedIn.Clear()
 	t.spots, t.begun = nil, ""
 	t.stream.Drop()
 	t.mu.Unlock()
@@ -1058,10 +1060,19 @@ func (t *Tab) writeContext(ctx context.Context, text string) error {
 	}
 	t.mark(text)
 	echo = echo && t.veil != hidden
+	typed := text
+	if ctx.Value(unseen{}) != nil {
+		echo, typed = false, strings.Map(func(r rune) rune {
+			if r == '\r' || r == '\n' {
+				return r
+			}
+			return '*'
+		}, text)
+	}
 	if t.lastSent = time.Now(); t.begun == "" {
 		t.begunAt = t.stream.Mark().Line
 	}
-	t.begun = begun(t.begun, text)
+	t.begun = begun(t.begun, typed)
 	t.mu.Unlock()
 	if conn == nil {
 		return errNotConnected
@@ -1416,7 +1427,7 @@ func (t *Tab) keepAlive(ctx context.Context, conn transport.Conn) {
 			continue
 		}
 		if _, files := conn.(*fileConn); !files && k.Send != "" && !t.app.security.Strict() {
-			t.runMacro(ctx, k.Send, nil)
+			t.runMacro(ctx, k.Send, &macroEnv{quiet: true})
 		} else if n, ok := conn.(transport.NoOper); ok {
 			if n.NoOp() != nil {
 				return

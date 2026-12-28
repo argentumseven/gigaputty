@@ -218,31 +218,31 @@ func TestStartFresh(t *testing.T) {
 	p.write("incorrect")
 	p.key(key.NameReturn, 0)
 	p.wait("failure", func() bool { return p.reads("incorrect master passphrase") })
-	p.click("Start fresh…")
-	p.expect("Type RESET to confirm")
+	p.click("Delete profile…")
+	p.expect("Type DELETE to confirm")
 	if p.reads("Current master passphrase") {
 		t.Fatal("reset asks for the forgotten passphrase")
 	}
 	p.write("reset")
-	p.click("Erase profile")
+	p.click("Delete profile")
 	p.key(key.NameReturn, 0)
-	p.expect("Type RESET to confirm")
+	p.expect("Type DELETE to confirm")
 	p.click("Cancel")
 	p.expect("Unlock GigaPuTTY")
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal("erased before confirmation")
 	}
-	p.click("Start fresh…")
-	p.write("RESET")
+	p.click("Delete profile…")
+	p.write("DELETE")
 	for _, mod := range []key.Modifiers{0, key.ModShortcut} {
 		p.key(key.NameReturn, mod)
-		if p.top().busy || !p.reads("Type RESET to confirm") {
+		if p.top().busy || !p.reads("Type DELETE to confirm") {
 			t.Fatal("erase accepted on Enter", mod)
 		}
 	}
-	p.click("Erase profile")
+	p.click("Delete profile")
 	p.wait("clean setup", func() bool { return p.reads("Protect your GigaPuTTY profile") })
-	if p.reads("Start fresh…") {
+	if p.reads("Delete profile…") {
 		t.Fatal("offered reset on an empty profile")
 	}
 	if !p.ProfilePending() || p.a != nil || p.ProfileKey() != nil {
@@ -279,8 +279,8 @@ func TestStartFresh(t *testing.T) {
 func TestPlainProfileReset(t *testing.T) {
 	workspace := sit(t)
 	workspace.setting("Profile security")
-	workspace.click("Start fresh…")
-	workspace.click("Reopen for setup")
+	workspace.click("Delete profile…")
+	workspace.click("Close and continue")
 	if !workspace.RestartForProfile() {
 		t.Fatal("reset did not return to startup")
 	}
@@ -296,11 +296,11 @@ func TestPlainProfileReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := at(t, u)
-	p.click("Start fresh…")
-	p.expect("Type RESET to confirm")
-	p.write("RESET")
-	p.click("Erase profile")
-	p.wait("clean setup", func() bool { return !p.reads("Start fresh…") && !p.reads("Erase profile") })
+	p.click("Delete profile…")
+	p.expect("Type DELETE to confirm")
+	p.write("DELETE")
+	p.click("Delete profile")
+	p.wait("clean setup", func() bool { return !p.reads("Delete profile…") && !p.reads("Delete profile") })
 	if on, asked, err := vault.ProfileState(dir); on || asked || err != nil {
 		t.Fatal("failed to reset plain profile", err)
 	}

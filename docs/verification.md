@@ -19,7 +19,7 @@ for those devices.
 | Automation | Terraform 1.12.2 using local built-in resources, Ansible Core 2.18.20 with two local inventory aliases, simulated runners and HTTP responses | Real controllers, provider accounts, remote filesystem permissions and cleanup after network loss |
 | File transfers and HTTPS | OpenSSH SCP round trip, a simulated single-channel switch, TFTP upload and download through the Files pane and loopback HTTPS with authentication, GET, PUT and certificate checks | Device-specific SCP paths, boot loader TFTP and certificate trust on actual switches |
 | Scripts | First runs of Python and JavaScript templates against a simulated switch, output without a trailing newline, stderr and confirmed deletion in the native interface | Timing of production login banners and prompts, locally installed Python interpreters on Windows and macOS |
-| Profile encryption | Named user sign-in, independent settings, idle sign-out, user reset, wrong passphrases, vault migration, interrupted conversion, tampering, key rotation, local copy rejection, portable sign-in without a keyring, transfer and re-encryption, button and note persistence, protected sync undo, scripts, log append, playback and export | Independent security review, native Windows and macOS operation, power loss during conversion and cleanup of external copies |
+| Profile encryption | Named user sign-in, independent settings, idle sign-out, deleting a profile, wrong passphrases, vault migration, interrupted conversion, tampering, key rotation, local copy rejection, portable sign-in without a keyring, transfer and re-encryption, button and note persistence, protected sync undo, scripts, log append, playback and export | Independent security review, native Windows and macOS operation, power loss during conversion and cleanup of external copies |
 | Files and storage | Temporary profiles, test credential stores, locked vault, rollback, stale writes, damaged files, sync preview, conflict and undo | OS store failures on user machines, shared drive semantics, full disk and real power loss between files |
 | Scale | Synthetic 4,000-row refresh with 200 tab objects and 3,000-row inventory edits. Native layout tests cover all eight themes, small windows and fractional scaling. The older xterm tests exercise the development fixture | Interactive latency on target machines, sustained input from real equipment and hundreds of live network peers |
 
@@ -77,16 +77,16 @@ portable passphrase must leave the old name intact. Reopen both profiles
 and verify the settings and stored credentials.
 
 Copy a local user folder to another location. Confirm it cannot open even with the
-correct passphrase. Reset the copy and confirm the original still works.
-Reset one original user. Verify deletion of hidden files and the local key
+correct passphrase. Delete the copy and confirm the original still works.
+Delete one original profile. Verify deletion of hidden files and the local key
 and confirm the other user and external symlink targets are unaffected.
 Also create a portable user. Exit, move the user folder and open it with
 a different home directory and no keyring. Verify its ID, passphrase and
 settings. Export a user, import it under a new name and check the saved
 credentials and managed logs. Confirm the destination cannot decrypt the
-original records, the original still opens after resetting the destination,
+original records, the original still opens after deleting the destination,
 and damaged encrypted records leave no partially imported user.
-Never use a production profile as a reset or recovery fixture.
+Never use a production profile as a fixture for deletion or recovery.
 
 ```sh
 go test -tags novulkan -count=1 -run 'Test(RenameProfile|Portable|Profile|Instance|Reset|SeparateUsers|OriginalProfile|LocalUser|PerUser|SecurityPresets|StrictTimeout|SecureLock)' ./internal/vault ./internal/app ./internal/desktop ./internal/history
@@ -143,7 +143,7 @@ evidence about that device or service.
 For the system store test use a dedicated account or isolated desktop
 session with a usable credential store. Run
 `GP_KEYRING=1 go test -race -count=1 -run '^TestSystemStore$' ./internal/vault`.
-This exercises creation, reopening, passphrase binding, reset and deletion
+This exercises creation, reopening, passphrase binding, and deletion
 of the test entry. On Linux a private session bus and disposable profile keep
 the test separate from a user's login keyring.
 

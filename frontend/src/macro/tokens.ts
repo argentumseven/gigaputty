@@ -5,7 +5,7 @@ export type TokenKind = 'text' | 'key' | 'pause' | 'value' | 'captured' | 'ask' 
 export interface Token { kind: TokenKind; src: string }
 
 const keys: Record<string, string> = { '\\r': 'Enter', '\\n': 'New line', '\\t': 'Tab', '\\b': 'Backspace', '\\e': 'Escape', '\\\\': '\\' };
-const values = ['username', 'password', 'enable', 'host', 'port', 'name', 'date', 'time', 'clipboard', 'selection'];
+const values = ['username', 'host', 'port', 'name', 'date', 'time', 'selection'];
 const reWait = /^wait(?:\s+(\d+))?(?:\s+or\s+(continue|stop))?$/;
 const reIf = /^if(?:\s+\$(\w+)|\s+\?(.+))?$/i;
 const reFor = /^for\s+([A-Za-z_]\w*)$/i;
@@ -42,7 +42,6 @@ export function tokenize(text: string): Token[] {
       const m = /^\\(?:[rntbe\\]|x[0-9A-Fa-f]{2}|[0-3][0-7]{2})/.exec(rest);
       if (m) add('key', m[0]);
       else if (rest[1] === 'p') add('pause', '\\p');
-      else if (rest[1] === 'v') add('value', '\\v');
       else add('text', rest.slice(0, 2));
       i += m ? m[0].length : 2;
       continue;
@@ -124,7 +123,7 @@ export const writePause = (ms: number) => (ms === 1000 ? '\\p' : `{{sleep:${ms}}
 export const readSnippet = (src: string) => cut(body(src))[1].trim();
 export const readCaptured = (src: string) => body(src).trim().slice(1);
 
-const valueNames: Record<string, string> = { '\\v': 'Clipboard', username: 'Username', password: 'Password', enable: 'Enable password', host: 'Host', port: 'Port', name: 'Session name', date: 'Date', time: 'Time', clipboard: 'Clipboard', selection: 'Selection' };
+const valueNames: Record<string, string> = { username: 'Username', host: 'Host', port: 'Port', name: 'Session name', date: 'Date', time: 'Time', selection: 'Selection' };
 
 /** The color of a kind of bubble, a name of the palette. */
 export const tokenColor: Record<TokenKind, string> = {
@@ -147,7 +146,7 @@ export function tokenLabel(t: Token, pattern: (p: string) => string): string {
     case 'break':
       return 'Break';
     case 'value':
-      return valueNames[t.src === '\\v' ? t.src : body(t.src).trim().toLowerCase()];
+      return valueNames[body(t.src).trim().toLowerCase()];
     case 'captured':
       return readCaptured(t.src);
     case 'ask': {

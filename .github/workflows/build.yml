@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  BUILD_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.8' }}
+  BUILD_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.9' }}
 jobs:
   test:
     runs-on: ubuntu-24.04

@@ -36,6 +36,7 @@ type buttonEditor struct {
 	keys           bool // identity of the field for the shortcut
 	shown          string
 	preview        app.MacroPreview
+	checked, found string // the text that was looked at for a password, and where that is
 	scripts        loaded[app.ScriptList]
 }
 
@@ -321,9 +322,6 @@ var anyAsk = options("", "In production and for several sessions", "many", "Only
 
 func (e *buttonEditor) form(f *form, b *model.Button) {
 	f.profileWarning("Buttons are")
-	if b.Action == "send" || b.Action == "" {
-		f.note("Use {{password}} or a prompt instead of typing a password into a macro.")
-	}
 	f.row(
 		flex(1, 110, func(f *form) { f.text("Label", &b.Label) }),
 		flex(2, 150, func(f *form) { f.text("Tooltip", &b.Tooltip) }),
@@ -356,6 +354,7 @@ func (e *buttonEditor) form(f *form, b *model.Button) {
 		if e.preview.Error != "" {
 			f.fails(sentence(e.preview.Error))
 		}
+		e.written(f, b)
 		f.gap = 14
 		if cur.Kind != "text" {
 			e.tag(f, b, cur)
@@ -383,8 +382,20 @@ func (e *buttonEditor) form(f *form, b *model.Button) {
 		}
 	}))
 	if b.Action == "insert" {
+		e.written(f, b)
 		f.note("Types one line as it is and leaves the cursor behind it. It does nothing while you type into several sessions.")
 	}
+}
+
+// written warns about a password in the text.
+func (e *buttonEditor) written(f *form, b *model.Button) {
+	if key := b.Action + "\x00" + b.Value; key != e.checked {
+		e.checked, e.found = key, app.WrittenPassword(f.a, *b)
+	}
+	if e.found == "" {
+		return
+	}
+	f.fails("There seems to be a password in “" + e.found + "”. A button cannot have one, because everybody could read it here and on the screen. Take it out, and type it in the terminal.")
 }
 
 func (e *buttonEditor) shortcut(f *form, b *model.Button) {
@@ -505,8 +516,8 @@ var insertions = []struct {
 	list [][2]string
 }{
 	{"Keys", [][2]string{{"Enter", `\r`}, {"New line", `\n`}, {"Tab", `\t`}, {"Escape", `\e`}, {"Ctrl+C", `\x03`}, {"Ctrl+Z", `\x1a`}, {"Break", "{{break}}"}, {"Pause", `\p`}}},
-	{"Values", [][2]string{{"Username", "{{username}}"}, {"Password", "{{password}}"}, {"Enable password", "{{enable}}"}, {"Host", "{{host}}"}, {"Date", "{{date}}"}, {"Clipboard", "{{clipboard}}"}, {"Selection", "{{selection}}"}}},
-	{"Ask", [][2]string{{"Ask for a value…", "{{?Value}}"}, {"Pick from a list…", "{{?Choose|first|second}}"}, {"Hidden value…", "{{?!Secret}}"}}},
+	{"Values", [][2]string{{"Username", "{{username}}"}, {"Host", "{{host}}"}, {"Date", "{{date}}"}, {"Selection", "{{selection}}"}}},
+	{"Ask", [][2]string{{"Ask for a value…", "{{?Value}}"}, {"Pick from a list…", "{{?Choose|first|second}}"}, {"Hidden value…", "{{?!Password}}"}}},
 	{"Output", [][2]string{{"Wait for text…", "{{wait:text}}"}, {"Capture text…", `{{wait 5 or continue:(?<value>\S+)}}`}, {"Captured value", "{{$value}}"}, {"If / else…", "{{if:text}}{{else}}{{end}}"}}},
 	{"Repeat", [][2]string{{"For each in a list…", "{{for item:a,b,c}}{{$item}}{{end}}"}, {"For a range…", "{{for n:1-4}}{{$n}}{{end}}"}}},
 }
@@ -747,6 +758,12 @@ func (e *buttonEditor) tag(f *form, b *model.Button, t macro.Token) {
 		f.note("What a Wait or an If kept under this name.")
 	default:
 		title(t.Label(patternWords))(f)
+		if text := macro.ValueText(t.Src); t.Kind == "value" && text != "" {
+			f.plain(text)
+			if now := f.current(); now != nil {
+				f.note(app.ValueSource(f.a, now.info.ID, macro.ValueName(t.Src)))
+			}
+		}
 		switch t.Kind {
 		case "end":
 			f.note("Closes the nearest If or Repeat.")
@@ -853,7 +870,7 @@ func captured(p string, lines []string) (found bool, names [][2]string) {
 	return true, names
 }
 
-var stepTone = map[string]string{"ask": "info", "wait": "warn", "if": "keyword", "else": "keyword", "for": "route"}
+var stepTone = map[string]string{"ask": "info", "wait": "warn", "secret": "info", "if": "keyword", "else": "keyword", "for": "route"}
 
 func (e *buttonEditor) steps(c canvas, b *model.Button) {
 	if key := e.bar.ID + digits(e.sel) + "\x00" + b.Value; key != e.shown {
@@ -880,28 +897,38 @@ func (e *buttonEditor) steps(c canvas, b *model.Button) {
 		sec := func(ms int64) string { return strconv.FormatFloat(float64(ms)/1000, 'f', -1, 64) + " s" }
 		for _, s := range e.preview.Steps {
 			text := s.Text
+			name := capital(s.Kind)
 			switch s.Kind {
+			case "secret":
+				name, text = "Send", withEnter(text)+", once the device asks for a password"
 			case "wait":
 				text = "up to " + sec(s.Ms) + " for " + patternWords(s.Text) + firstIf(s.Soft, ", then carry on", "")
 			case "sleep":
 				text = sec(s.Ms)
 			case "if":
-				name, rest, ok := strings.Cut(s.Text, "› ")
+				of, rest, ok := strings.Cut(s.Text, "› ")
 				switch {
-				case !ok || !strings.HasPrefix(name, "‹"):
+				case !ok || !strings.HasPrefix(of, "‹"):
 					text = "the output has " + patternWords(s.Text)
 				case rest == ".":
-					text = name + "› was found"
+					text = of + "› was found"
 				default:
-					text = name + "› is " + patternWords(rest)
+					text = of + "› is " + patternWords(rest)
 				}
 			}
-			step(capital(s.Kind), stepTone[s.Kind], text, s.Depth)
+			step(name, stepTone[s.Kind], text, s.Depth)
 		}
 		if len(e.preview.Steps) == 0 && e.preview.Error == "" {
 			f.note("Nothing yet.")
 		}
 	})
+}
+
+func withEnter(line string) string {
+	if s := strings.TrimRight(line, "\r\n"); s != line {
+		return s + " and Enter"
+	}
+	return line
 }
 
 // guide explains the tags.

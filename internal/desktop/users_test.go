@@ -5,10 +5,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 
 	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/model"
@@ -228,10 +231,10 @@ func TestLocalUserSignIn(t *testing.T) {
 	after.a.Shutdown()
 	after.ProfileKey().Close()
 	reset := usersWindow(t, dir, one, r)
-	reset.click("Reset user…")
-	reset.expect("Reset user · Morgan")
-	reset.write("RESET")
-	reset.click("Erase profile")
+	reset.click("Delete profile…")
+	reset.expect("Morgan")
+	reset.write("DELETE")
+	reset.click("Delete profile")
 	reset.wait("one user left", func() bool { return reset.reads("Guest") && !reset.reads("Morgan") })
 	if _, err := os.Stat(one); !os.IsNotExist(err) {
 		t.Fatal("reset left user folder")
@@ -544,9 +547,14 @@ func TestPerUserSecurity(t *testing.T) {
 	v.click("Request a one-time SSH maintenance exception")
 	v.expect("Modern SSH is tried first")
 	v.cancel()
-	for _, id := range []string{"broadcast", "copy-all", "tunnels", "servers", "exchange", "config", "log", "buttons", "history", "export", "scripts", "automation"} {
+	for _, id := range []string{"broadcast", "copy-all", "tunnels", "servers", "exchange", "config", "log", "history", "export", "scripts", "automation"} {
 		if v.usable(commandByID[id]) {
 			t.Fatal("enabled", id)
+		}
+	}
+	for _, id := range []string{"buttons", "bar"} {
+		if c := commandByID[id]; c != nil && !v.usable(c) {
+			t.Fatal("disabled", id)
 		}
 	}
 	terminal := &tab{ui: v.UI}
@@ -568,6 +576,172 @@ func TestPerUserSecurity(t *testing.T) {
 	if v.sees("Encrypted sync") || v.sees("Export readable copy…") || v.sees("Triggers") {
 		t.Fatal("restricted settings available")
 	}
+}
+
+// An open profile is deleted from its own settings: the program closes it and
+// goes straight to the question.
+func TestDeleteOpenProfile(t *testing.T) {
+	dir, r := t.TempDir(), profileRing{}
+	var folders []string
+	for _, name := range []string{"Bench", "Lab"} {
+		v, err := vault.CreateUser(dir, name, "", r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		folders = append(folders, v.Directory())
+		v.Close()
+	}
+	p := usersWindow(t, dir, folders[1], r)
+	p.click("Open profile")
+	attachUser(t, p)
+	p.setting("Profile security")
+	// The button is at the lower edge of the page.
+	x, y := p.place("Change security preset…")
+	p.point(pointer.Move, 0, x, y, 0)
+	p.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, PointerID: 1, Position: p.mouse, Scroll: f32.Pt(0, 200*p.scale)})
+	p.look()
+	p.click("Delete profile…")
+	p.expect("Nothing is deleted before that.")
+	p.click("Close and continue")
+	if !p.RestartForProfile() || !p.Quitting() {
+		t.Fatal("the profile stays open")
+	}
+	p.a.Shutdown()
+	p.ProfileKey().Close()
+
+	next := func() *person {
+		u := New(func() {}, testCache())
+		u.instanceRing = r
+		t.Cleanup(u.Stop)
+		if err := u.PrepareUsers(dir, folders[1], p.RestartForProfile()); err != nil {
+			t.Fatal(err)
+		}
+		return at(t, u)
+	}
+	q := next()
+	q.expect("Delete this profile?")
+	q.expect(folders[1])
+	q.click("Cancel")
+	q.expect("Sign in to GigaPuTTY")
+	if _, err := os.Stat(folders[1]); err != nil {
+		t.Fatal("deleted without an answer: ", err)
+	}
+	q = next()
+	q.write("DELETE")
+	q.click("Delete profile")
+	q.wait("only Bench is left", func() bool { return q.reads("Bench") && !q.reads("Delete this profile?") })
+	if _, err := os.Stat(folders[1]); !os.IsNotExist(err) {
+		t.Fatal("the folder is still there: ", err)
+	}
+	if _, err := os.Stat(filepath.Join(folders[0], "profile.key")); err != nil {
+		t.Fatal("the other profile is gone: ", err)
+	}
+}
+
+// Nobody gets a hidden password out of its field.
+func TestPasswordFieldsCannotBeCopied(t *testing.T) {
+	p := usersWindow(t, t.TempDir(), "", profileRing{})
+	copied := func(field, text string, name key.Name) string {
+		t.Helper()
+		p.fill(field, text)
+		p.key("A", key.ModShortcut)
+		p.key(name, key.ModShortcut)
+		_, b, _ := p.router.WriteClipboard()
+		return string(b)
+	}
+	if got := copied("Profile name", "Bench", "C"); got != "Bench" {
+		t.Fatalf("a name cannot be copied: %q", got)
+	}
+	for _, name := range []key.Name{"C", "X"} {
+		if got := copied("Master passphrase", "Core-Switch-145", name); got != "" {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	p.fill("Repeat master passphrase", "Core-Switch-145")
+	p.expect("All requirements met.") // and nothing was cut
+}
+
+// The buttons are there to be used, also with STIG hardening.
+func TestButtonsWithHardening(t *testing.T) {
+	const pass, enable = "X5+9vmRW2#kD8wZx", "Right-one-1"
+	dir, r := t.TempDir(), profileRing{}
+	a, err := vault.CreateUser(dir, "Operator", pass, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	open := func() *person {
+		p := usersWindow(t, dir, a.Directory(), r)
+		p.write(pass)
+		p.click("Sign in")
+		attachUser(t, p)
+		return p
+	}
+	var answers []string
+	var mu sync.Mutex
+	session, _ := simulatedSwitch(t, switchConfig{prompts: true, enable: func(s string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		answers = append(answers, s)
+		return s == enable
+	}})
+	// The key of the device has to be known before.
+	p := open()
+	p.signIn(p.launch(session, false))
+	p.setting("Profile security")
+	p.click("Change security preset…")
+	p.click("STIG hardening")
+	p.expect("Buttons, macros and snippets work when you start them.")
+	p.click("Apply and reopen")
+	p.a.Shutdown()
+	p.ProfileKey().Close()
+
+	v := open()
+	if !v.security.Strict() {
+		t.Fatal("not hardened")
+	}
+	terminal := v.launch(session, false)
+	v.signIn(terminal)
+	v.wait("a prompt", func() bool { return strings.HasSuffix(strings.TrimSpace(terminal.all()), "lab-switch#") })
+	terminal.bar = "cisco-ios"
+	v.look()
+	v.click("Int brief")
+	v.wait("the command", func() bool { return strings.Contains(terminal.all(), "lab-switch# show ip interface brief") })
+	// Enable has no password. It is typed in the terminal, which hides it.
+	v.click("Enable")
+	v.wait("the question", func() bool { return strings.HasSuffix(strings.TrimSpace(terminal.all()), "assword:") })
+	if v.top() != nil {
+		t.Error("the button asks for a password")
+	}
+	v.focus = terminal
+	v.look()
+	v.write(enable)
+	v.key(key.NameReturn, 0)
+	v.wait("the answer", func() bool { mu.Lock(); defer mu.Unlock(); return len(answers) > 0 })
+	mu.Lock()
+	if !slices.Equal(answers, []string{enable}) {
+		t.Errorf("%q", answers)
+	}
+	mu.Unlock()
+	if strings.Contains(terminal.all(), enable) {
+		t.Error("the password is on the screen")
+	}
+	v.wait("the prompt", func() bool { return strings.HasSuffix(strings.TrimSpace(terminal.all()), "lab-switch#") })
+
+	// A button with a password in it is neither saved nor sent.
+	v.UI.press(model.Button{Label: "Bad", Action: "insert", Value: "snmp-server community Hunter2!"})
+	v.expect("There is a password in the text")
+	v.command("buttons")
+	v.look()
+	v.click("Button")
+	v.expect("What it does")
+	v.fill("Label", "Bad")
+	v.click("Sends text or a macro")
+	v.click("Inserts text without Enter")
+	v.fill("Text to type into this terminal", "snmp-server community Hunter2!")
+	v.expect("A button cannot have one")
+	v.click("Save")
+	v.expect("Bad: there is a password in the text")
 }
 
 func TestLocalShellSecurityControls(t *testing.T) {

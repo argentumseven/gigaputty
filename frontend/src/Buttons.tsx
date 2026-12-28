@@ -366,7 +366,7 @@ export function Bar() {
 
 const insertions: [string, [string, string][]][] = [
   ['Keys', [['Enter', '\\r'], ['New line', '\\n'], ['Tab', '\\t'], ['Escape', '\\e'], ['Ctrl+C', '\\x03'], ['Ctrl+Z', '\\x1a'], ['Break', '{{break}}'], ['Pause', '\\p']]],
-  ['Values', [['Username', '{{username}}'], ['Password', '{{password}}'], ['Enable password', '{{enable}}'], ['Host', '{{host}}'], ['Date', '{{date}}'], ['Clipboard', '{{clipboard}}'], ['Selection', '{{selection}}']]],
+  ['Values', [['Username', '{{username}}'], ['Host', '{{host}}'], ['Date', '{{date}}'], ['Selection', '{{selection}}']]],
   ['Ask', [['Ask for a value…', '{{?Value}}'], ['Pick from a list…', '{{?Choose|first|second}}'], ['Hidden value…', '{{?!Secret}}']]],
   ['Output', [['Wait for text…', '{{wait:text}}'], ['Capture text…', '{{wait 5 or continue:(?<value>\\S+)}}'], ['Captured value', '{{$value}}'], ['If / else…', '{{if:text}}{{else}}{{end}}']]],
   ['Repeat', [['For each in a list…', '{{for item:a,b,c}}{{$item}}{{end}}'], ['For a range…', '{{for n:1-4}}{{$n}}{{end}}']]],

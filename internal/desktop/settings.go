@@ -132,7 +132,7 @@ func (u *UI) settings(name string) {
 	add("Access", "Known hosts", hosts.draw, true)
 	add("Access", "Certificates", auth.draw, true)
 	add("Automatic", "Triggers", (&triggersPage{}).draw, !u.security.Strict())
-	add("Automatic", "Snippets", (&snippetsPage{}).draw, !u.security.Strict())
+	add("Automatic", "Snippets", (&snippetsPage{}).draw, true)
 	add("Help", "Quick guide", pageGuide, true)
 	add("Help", "License", pageLicense, true)
 	d.closed = func() { u.catching = ""; u.saveSettings(); go u.a.StopSecurityKey() }

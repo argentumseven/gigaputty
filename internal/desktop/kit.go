@@ -523,6 +523,11 @@ func (c canvas) field(e *widget.Editor, x, y, w, h int, o opt) {
 		c.shows(x+off, y+1, w-off-6, h-2, 0, "", first(e.Text(), o.hint))
 	}
 	c.area(x+off, y+1, w-off-6, h-2, func(c canvas) {
+		for e.Mask != 0 { // the editor would copy what is behind the dots
+			if _, ok := c.gtx.Event(key.Filter{Focus: e, Required: key.ModShortcut, Optional: key.ModShift, Name: "C"}, key.Filter{Focus: e, Required: key.ModShortcut, Optional: key.ModShift, Name: "X"}); !ok {
+				break
+			}
+		}
 		for {
 			ev, ok := e.Update(c.gtx)
 			if !ok {

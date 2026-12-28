@@ -411,7 +411,7 @@ func (s *sender) back(ctx context.Context, from textstream.Pos, sent string, end
 		if time.Since(begun) > patience+10*time.Second {
 			quiet = patience // it writes messages all the time, but not this
 		}
-		if quiet >= patience {
+		if quietFor(patience, quiet, more) {
 			return Wrong{Sent: sent, Came: came(text)}
 		}
 		select {
@@ -538,7 +538,7 @@ func (s *sender) enter(ctx context.Context, enter, last bool) error {
 		default:
 			patience = longest // it works
 		}
-		if quiet >= patience {
+		if quietFor(patience, quiet, more) {
 			if s.strict && s.t.stream.Mark().Line <= pos.Line {
 				return fmt.Errorf("timed out waiting for a response after line %d. Check the console before retrying", s.done)
 			}
