@@ -2,6 +2,8 @@ package desktop
 
 import (
 	"image"
+	"io"
+	"net"
 	"slices"
 	"strings"
 	"testing"
@@ -14,19 +16,47 @@ import (
 	"github.com/argentumseven/gigaputty/internal/model"
 )
 
-// recognized opens sessions of systems that are known already.
+// What some systems say about themselves.
+var banners = map[string]string{
+	"cisco-ios":     "Cisco IOS XE Software, Version 17.09.04a\r\n\r\nsw-01#",
+	"linux-admin":   "Welcome to Ubuntu 24.04.3 LTS (GNU/Linux 6.8.0-88-generic x86_64)\r\n\r\nops@web-01:~$ ",
+	"juniper-junos": "--- JUNOS 23.4R2-S3.9 Kernel 64-bit\r\n\r\nnetops@fw-01> ",
+}
+
+// recognized opens connections to devices, and waits until the program knows
+// what they are.
 func (p *person) recognized(kinds ...string) []*tab {
 	p.t.Helper()
 	var out []*tab
-	for i, k := range kinds {
-		t := p.open(k + "-" + digits(i))[0]
-		p.wait("the attempt to end", func() bool { return t.info.State == "closed" })
-		t.info.Detected = k
-		t.restyle()
+	for i, kind := range kinds {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			p.t.Fatal(err)
+		}
+		p.t.Cleanup(func() { l.Close() })
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				p.t.Cleanup(func() { c.Close() })
+				_, _ = io.WriteString(c, banners[kind])
+			}
+		}()
+		t := p.launch(model.Session{Protocol: "raw", Name: kind + "-" + digits(i), Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port}, false)
+		p.wait(kind+" to be recognized", func() bool { return t.info.Detected == kind })
 		out = append(out, t)
 	}
-	p.look()
 	return out
+}
+
+// settled waits until what was chosen is saved, and every window knows it.
+func (p *person) settled() {
+	p.t.Helper()
+	p.wait("the settings to be saved", func() bool { return p.before == nil })
+	p.drain()
+	p.look()
 }
 
 func levelOf(t *tab, id string) int {
@@ -64,8 +94,8 @@ func TestDepthIsKeptForEachSystem(t *testing.T) {
 	p.setSubject("cisco-ios", func(r *model.RuleSet) { r.Off = true })
 	p.levels(0, 0, 1, 0, 1, 3)
 
-	p.saveSettings()
-	p.drain()
+	p.settled()
+	p.levels(0, 0, 1, 0, 1, 3)
 	q := New(func() {}, testCache())
 	again, err := app.New(q, app.Options{Dir: p.state.Dir}) // the program is started once more
 	if err != nil {
@@ -78,9 +108,6 @@ func TestDepthIsKeptForEachSystem(t *testing.T) {
 			t.Errorf("after a restart %+v, not %+v", got, want)
 		}
 	}
-	for i, x := range p.ws().ordered() { // nothing real has said what it is
-		x.info.Detected = kinds[i]
-	}
 	p.setSubject("cisco-ios", func(r *model.RuleSet) { r.Off = false })
 	p.levels(5, 5, 1, 5, 1, 3)
 }
@@ -91,8 +118,8 @@ func TestHighlightingOffEverywhere(t *testing.T) {
 	p.setSubject("cisco-ios", func(r *model.RuleSet) { r.Level = 4 })
 	chosen := p.open("by hand")[0]
 	p.wait("the attempt to end", func() bool { return chosen.info.State == "closed" })
-	chosen.info.Session.Highlight = model.HighlightOptions{Mode: "sets", Sets: []model.RuleSet{{ID: "juniper-junos", Level: 5}}}
-	bar := p.fittingBar(chosen)
+	p.highlight(chosen, model.HighlightOptions{Mode: "sets", Sets: []model.RuleSet{{ID: "juniper-junos", Level: 5}}})
+	bar := p.fittingBar(chosen).ID
 	p.command("color-all")
 	p.look()
 	for _, x := range append(list, chosen) {
@@ -103,8 +130,8 @@ func TestHighlightingOffEverywhere(t *testing.T) {
 	if !p.sees("Highlighting is off") {
 		t.Error("nothing says why there are no colors: " + p.all())
 	}
-	if p.fittingBar(chosen) != bar {
-		t.Error("another button bar without colors")
+	if now := p.fittingBar(chosen).ID; now != bar || bar != "juniper" {
+		t.Errorf("button bar %s without colors, %s before", now, bar)
 	}
 	p.command("color-all")
 	p.look()
@@ -137,6 +164,47 @@ func TestHighlightingOffEverywhere(t *testing.T) {
 	}
 }
 
+// What a connection said before its colors were changed does not bring the old
+// ones back, and of many quick changes the last one counts.
+func TestOldNewsKeepsTheColors(t *testing.T) {
+	p := sit(t)
+	saved, err := p.a.SaveSession(model.Session{Name: "saved", Protocol: "raw", Host: "127.0.0.1", Port: 1}, app.Passwords{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.look()
+	for _, x := range []*tab{p.recognized("cisco-ios")[0], p.launch(saved, false)} {
+		p.wait("the state to settle", func() bool { return x.info.State == "open" || x.info.State == "closed" })
+		for n := range 40 {
+			level := 1 + n%5
+			p.Emit("tab", x.info) // on its way
+			p.highlight(x, model.HighlightOptions{Mode: "sets", Sets: []model.RuleSet{{ID: "juniper-junos", Level: level, Own: true}}})
+			p.drain()
+			if got := levelOf(x, "juniper-junos"); got != level {
+				t.Fatalf("%s: change %d is gone: %d, not %d", x.title(), n, got, level)
+			}
+		}
+		p.wait("the colors to be stored", func() bool { return x.coloring == nil })
+		if got := levelOf(x, "juniper-junos"); got != 5 {
+			t.Errorf("%s: %d is left of the last change", x.title(), got)
+		}
+	}
+	if err := p.a.EditSessions(nil, app.SessionPatch{}); err != nil { // tells everything once more
+		t.Fatal(err)
+	}
+	p.look()
+	for _, x := range p.tabs {
+		if got := levelOf(x, "juniper-junos"); got != 5 {
+			t.Errorf("%s: %d is stored", x.title(), got)
+		}
+	}
+	for _, s := range p.a.State().Sessions {
+		if s.ID == saved.ID && (len(s.Highlight.Sets) != 1 || s.Highlight.Sets[0].Level != 5) {
+			t.Errorf("saved as %+v", s.Highlight)
+		}
+	}
+}
+
 // A session can have its own, and goes along with the others again.
 func TestOneSessionHasItsOwnDepth(t *testing.T) {
 	p := sit(t)
@@ -160,6 +228,8 @@ func TestOneSessionHasItsOwnDepth(t *testing.T) {
 	p.levels(5, 5)
 	p.click("Only in this session")
 	slide(.03)
+	p.levels(5, 1)
+	p.settled()
 	p.levels(5, 1)
 	if !b.stack()[0].Own || !b.stack()[0].detected {
 		t.Fatalf("%+v", b.stack())
@@ -190,10 +260,12 @@ func TestOneSessionHasItsOwnDepth(t *testing.T) {
 func TestLevelsOfEarlierVersions(t *testing.T) {
 	p := sit(t)
 	list := p.recognized("cisco-ios", "cisco-ios", "cisco-ios")
-	list[0].info.Session.Highlight = model.HighlightOptions{Mode: "auto", Level: 2}
-	list[1].info.Session.Highlight = model.HighlightOptions{Mode: "sets", Sets: []model.RuleSet{{ID: "cisco-ios", Level: 3}}}
-	list[2].info.Session.Highlight = model.HighlightOptions{Mode: "sets", Sets: []model.RuleSet{{ID: "cisco-ios", Level: 4}}}
+	p.highlight(list[0], model.HighlightOptions{Mode: "auto", Level: 2})
+	p.highlight(list[1], model.HighlightOptions{Mode: "sets", Sets: []model.RuleSet{{ID: "cisco-ios", Level: 3}}})
+	p.highlight(list[2], model.HighlightOptions{Mode: "sets", Sets: []model.RuleSet{{ID: "cisco-ios", Level: 4}}})
 	p.setSubject("cisco-ios", func(r *model.RuleSet) { r.Level = 5 })
+	p.levels(2, 5, 4)
+	p.settled() // connections that are not saved keep their own as well
 	p.levels(2, 5, 4)
 }
 

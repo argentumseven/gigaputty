@@ -159,6 +159,20 @@ func (t *Tab) emit() {
 	t.app.shell.Emit("tab", t.info())
 }
 
+// SetHighlight changes what colors an open connection. One that is saved keeps
+// it with its session instead, see EditSessions.
+func (a *App) SetHighlight(id string, h model.HighlightOptions) error {
+	t, err := a.tab(id)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	t.session.Highlight = h
+	t.mu.Unlock()
+	t.emit()
+	return nil
+}
+
 func (a *App) tab(id string) (*Tab, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

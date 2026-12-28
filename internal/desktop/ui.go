@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"os/exec"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -532,7 +533,10 @@ func (u *UI) Emit(name string, data any) {
 				t.ended = time.Now()
 			}
 			t.info = info
-			if before.Detected != info.Detected || before.Session.ID != info.Session.ID {
+			if t.coloring != nil {
+				t.info.Session.Highlight = *t.coloring
+			}
+			if before.Detected != info.Detected || before.Session.ID != info.Session.ID || !reflect.DeepEqual(before.Session.Highlight, t.info.Session.Highlight) {
 				t.restyle()
 			}
 			if info.State == "closed" {

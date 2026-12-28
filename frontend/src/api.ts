@@ -274,6 +274,7 @@ export const api = {
   SendRequest: (id: string, tab: string) => call<Answer | null>('SendRequest', [id, tab]),
   SerialPorts: () => call<SerialPort[]>('SerialPorts', []),
   Servers: () => call<ServerView>('Servers', []),
+  SetHighlight: (id: string, h: HighlightOptions) => call<void>('SetHighlight', [id, h]),
   SetInventorySchedules: (on: boolean) => call<void>('SetInventorySchedules', [on]),
   SetLocalAPI: (c: APIChange) => call<void>('SetLocalAPI', [c]),
   SetPaletteColor: (name: string, dark: string, light: string) => call<void>('SetPaletteColor', [name, dark, light]),

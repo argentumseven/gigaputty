@@ -29,7 +29,8 @@ import (
 type tab struct {
 	ui                              *UI
 	info                            app.TabInfo
-	blank                           bool // an empty tile
+	coloring                        *model.HighlightOptions // chosen, and not stored yet
+	blank                           bool                    // an empty tile
 	launch                          *launcher
 	alert                           bool // something happened that is worth a look
 	seq                             int  // goes up with everything that comes in

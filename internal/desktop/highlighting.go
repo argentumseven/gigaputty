@@ -207,9 +207,36 @@ func (u *UI) wears(t *tab, list []activeSet) {
 func (u *UI) highlight(t *tab, h model.HighlightOptions) {
 	t.info.Session.Highlight = h
 	t.restyle()
-	if id := t.info.Session.ID; id != "" {
-		u.task(func() error { return u.a.EditSessions([]string{id}, app.SessionPatch{Highlight: &h}) })
+	saving := t.coloring != nil
+	t.coloring = &h
+	if !saving {
+		u.keepColors(t)
 	}
+}
+
+// keepColors stores what colors a terminal, one change after the other. Until
+// then nothing that was said before the change puts the old colors back.
+func (u *UI) keepColors(t *tab) {
+	h, id, session := t.coloring, t.info.ID, t.info.Session.ID
+	go func() {
+		defer u.rescue()
+		var err error
+		if session != "" {
+			err = u.a.EditSessions([]string{session}, app.SessionPatch{Highlight: h})
+		} else {
+			err = u.a.SetHighlight(id, *h)
+		}
+		u.post(func() {
+			if t.coloring != h {
+				u.keepColors(t) // changed again meanwhile
+				return
+			}
+			t.coloring = nil
+			if u.tabs[id] == t { // it may be closed by now
+				u.problem(err)
+			}
+		})
+	}()
 }
 
 func (c canvas) highlightPane(k *keep) {
