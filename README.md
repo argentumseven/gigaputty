@@ -13,15 +13,20 @@ developers, and not endorsed by them.
 
 | System | Download |
 | --- | --- |
-| Windows 10 or 11, x64 | [Portable EXE](https://github.com/argentumseven/gigaputty/releases/latest/download/GigaPuTTY.exe) · [ZIP with documentation](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-windows-amd64.zip) |
+| Windows 10 or 11, x64 | [Portable EXE](https://github.com/argentumseven/gigaputty/raw/main/download/GigaPuTTY.exe) · [Latest release as a ZIP, with documentation](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-windows-amd64.zip) |
 | Windows on ARM64 | [Portable ZIP](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-windows-arm64.zip) |
 | Linux x64, Ubuntu 24.04+ or Debian 13+ | [Debian package (.deb)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-amd64.deb) |
 | Linux x64, recent Fedora or RHEL 10 | [RPM package (.rpm)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-x86_64.rpm) |
 | Linux x64, portable | [Archive (.tar.gz)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-amd64.tar.gz) |
 | macOS, Apple silicon | [App (.zip)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-darwin-arm64.zip) |
 
+The portable EXE is built from the code in this repository and can be newer than
+the latest release. It has a [checksum of its own](https://github.com/argentumseven/gigaputty/raw/main/download/GigaPuTTY.exe.sha256), but
+no signed build provenance. Where you need that, take the
+[EXE of the latest release](https://github.com/argentumseven/gigaputty/releases/latest/download/GigaPuTTY.exe).
+
 [Latest release and change notes](https://github.com/argentumseven/gigaputty/releases/latest) ·
-[SHA-256 checksums](https://github.com/argentumseven/gigaputty/releases/latest/download/SHA256SUMS.txt) ·
+[SHA-256 checksums of the release](https://github.com/argentumseven/gigaputty/releases/latest/download/SHA256SUMS.txt) ·
 [Apache 2.0 license](LICENSE) ·
 [Windows component licenses](https://github.com/argentumseven/gigaputty/releases/latest/download/LICENSES.txt)
 
