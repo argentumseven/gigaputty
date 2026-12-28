@@ -158,6 +158,22 @@ func init() {
 			})
 		}},
 		command{id: "buttons", name: "Edit buttons and macros…", icon: "edit", run: func(u *UI, t *tab) { u.editBar("", "") }},
+		command{id: "color-all", name: "Turn highlighting on or off in every session", icon: "eye", run: func(u *UI, _ *tab) {
+			on := u.colorless()
+			u.colorAll(on)
+			u.toast("Highlighting is " + firstIf(on, "on again.", "off in every session."))
+		}},
+		command{id: "color-kind", name: "Turn highlighting on or off for this kind of system", icon: "eye", when: func(_ *UI, t *tab) bool { return t.topSet() != "" }, run: func(u *UI, t *tab) {
+			id, off := t.topSet(), !t.stack()[0].Off
+			if t.stack()[0].Own { // the session goes along with the others again
+				l := t.stack()
+				l[0].Own = false
+				u.wears(t, l)
+			}
+			u.setSubject(id, func(r *model.RuleSet) { r.Off = off })
+			u.toast(u.setName(id) + firstIf(off, " is not colored any more, in every session.", " is colored again."))
+		}},
+		command{id: "color-session", name: "Turn highlighting on or off in this session only", icon: "eye", when: func(u *UI, t *tab) bool { return t != nil && !u.colorless() }, run: func(u *UI, t *tab) { u.colorHere(t, t.colorMode() == "off") }},
 		command{id: "rules", name: "Edit highlighting rules…", icon: "eye", run: func(u *UI, t *tab) {
 			id := "cisco-ios"
 			if t != nil {
@@ -187,7 +203,7 @@ func init() {
 var otherWords = map[string]string{
 	"tunnels": "tunnel port forwarding forward socks proxy reach", "files": "sftp scp ftp ftps tftp upload download copy", "transfer": "xmodem ymodem zmodem tftp scp upload download", "servers": "tftp ftp syslog http https server",
 	"open": "private quick connect address serial telnet console com port ssh rlogin", "broadcast": "send to all sessions multi exec cluster synchronize broadcast several multiple devices chat group", "break": "rommon password recovery ctrl+break", "log": "capture record session log", "log-start": "capture record", "find": "search grep",
-	"config": "backup running-config save", "session-settings": "save bookmark edit properties", "compare": "diff", "record": "macro", "buttons": "macro toolbar", "rules": "keyword regex colors syntax", "highlighting": "keyword regex colors syntax",
+	"config": "backup running-config save", "session-settings": "save bookmark edit properties", "compare": "diff", "record": "macro", "buttons": "macro toolbar", "rules": "keyword regex colors syntax", "highlighting": "keyword regex colors syntax", "color-all": "disable enable colors coloring syntax global", "color-kind": "disable enable colors coloring cisco juniper linux windows", "color-session": "disable enable colors coloring",
 	"appearance": "theme color palette skin", "mode": "dark light theme", "import": "putty openssh csv registry xml ini", "export": "csv backup", "exchange": "import export move", "clear": "cls clear screen scrollback",
 	"history": "commands typed shell history", "quiet": "notify silence done alert", "play": "replay recording asciinema", "settings": "preferences options about version", "guide": "help manual documentation", "scripts": "python javascript js", "libraries": "script scripts library packages modules pip wheel whl install python version", "automation": "ansible terraform netbox aws proxmox api awx vault",
 	"bigger": "zoom in font size", "smaller": "zoom out font size", "fill": "maximize zoom restore full screen fullscreen", "sidebar": "hosts tree", "split-right": "vertical tile pane", "split-below": "horizontal tile pane", "purge": "delete history forget", "vault-lock": "passwords",
@@ -197,8 +213,9 @@ var otherWords = map[string]string{
 
 // settingsWords are the pages of the settings, with what else they are found by.
 var settingsWords = map[string]string{
-	"License":  "about apache 2.0 licence copyright legal terms",
-	"Terminal": "font size cursor bell scrollback lines encoding charset backspace utf-8 colors size emulation", "Layout and tools": "panes toolbar hide preset restore tabs start window font motion", "Mouse and paste": "right click copy select middle clipboard", "Connections": "timeout keepalive ciphers algorithms legacy protocol ssh idle proxy jump host kex cipher",
+	"License":      "about apache 2.0 licence copyright legal terms",
+	"Highlighting": "colors coloring depth thoroughness level disable off keyword regex syntax cisco juniper linux windows vendor",
+	"Terminal":     "font size cursor bell scrollback lines encoding charset backspace utf-8 colors size emulation", "Layout and tools": "panes toolbar hide preset restore tabs start window font motion", "Mouse and paste": "right click copy select middle clipboard", "Connections": "timeout keepalive ciphers algorithms legacy protocol ssh idle proxy jump host kex cipher",
 	"Shortcuts": "keyboard keys hotkeys keymap", "Logs": "logging folder timestamps", "Storage": "disk clean space retention", "Passwords": "unlock lock protect vault credential passphrase keyring master password saved", "Logins": "credentials user accounts", "SSH keys": "private public key generate ed25519 rsa agent ssh-keygen yubikey fido security key",
 	"Profile security": "auto login automatic sign-in startup default stig hardening security preset custom memory disk master passphrase password profile encryption protect disk lock idle timeout inactivity reset erase start fresh", "Known hosts": "host keys fingerprints", "Certificates": "x.509 ca authority smart card piv cac", "Triggers": "automatic alert expect wait", "Snippets": "text templates",
 }

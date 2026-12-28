@@ -745,7 +745,7 @@ func (e *sessionEditor) look(f *form) {
 			f.choose("Highlighting", now, opts, func(v string) {
 				x.Highlight = model.HighlightOptions{}
 				if id, ok := strings.CutPrefix(v, "set:"); ok {
-					x.Highlight = model.HighlightOptions{Mode: "sets", Sets: []model.RuleSet{{ID: id, Level: 3}}}
+					x.Highlight = model.HighlightOptions{Mode: "sets", Sets: []model.RuleSet{{ID: id}}}
 				} else if v == "off" {
 					x.Highlight.Mode = "off"
 				}

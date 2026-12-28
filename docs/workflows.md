@@ -28,7 +28,8 @@ after a change to compare results. Configuration output can contain secrets.
 
 **Server administration.** Select the server layout and open a test host
 with Alt+Q. Use Ctrl+1 or Ctrl+2 for another tile. Alt+A opens a second
-connection. A tool can reuse an open SSH client when the saved ID and
+connection. To compare two hosts, drag a name from the bar above the tiles
+beside the other tile. A tool can reuse an open SSH client when the saved ID and
 configuration still match. Temporary, deleted and pending tabs are excluded.
 Changing the saved profile can require reopening the tool connection.
 Enable tmux reattachment only on hosts where the command is available.

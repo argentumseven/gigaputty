@@ -42,8 +42,9 @@ func (u *UI) fittingBar(t *tab) *model.ButtonBar {
 			return b
 		}
 		if kind == "" {
-			if refs := t.refs(); len(refs) > 0 {
-				kind = refs[0].ID
+			// Also when nothing is colored.
+			if sets := t.info.Session.Highlight.Sets; len(sets) > 0 {
+				kind = sets[0].ID
 			}
 		}
 		for _, f := range families {

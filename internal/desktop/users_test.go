@@ -520,6 +520,15 @@ func TestPerUserSecurity(t *testing.T) {
 	if !v.security.Strict() || v.state.Settings.VaultLockMin != 10 {
 		t.Fatal("hardening did not persist")
 	}
+	// What is colored stays a matter of taste, and is kept here as well.
+	for _, n := range []int{5, 2} {
+		v.setSubject("cisco-ios", func(r *model.RuleSet) { r.Level = n })
+		v.saveSettings()
+		v.look()
+		if len(v.toasts) > 0 || v.a.State().Settings.Highlight.Subjects == nil || v.a.State().Settings.Highlight.Subjects[0].Level != n {
+			t.Fatalf("the depth %d is not kept: %v", n, v.toasts)
+		}
+	}
 	v.setting("Profile security")
 	v.click("Change master passphrase…")
 	v.expect("At least 15 characters")

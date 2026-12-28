@@ -118,6 +118,7 @@ func (u *UI) settings(name string) {
 	}
 	keys, hosts, auth := &keysPage{}, &hostsPage{}, &authorityPage{}
 	add("", "Terminal", u.pageTerminal, true)
+	add("", "Highlighting", u.pageColors, true)
 	add("", "Layout and tools", u.pageLayout, true)
 	add("", "Mouse and paste", u.pageMouse, true)
 	add("", "Connections", u.pageConnections, true)
@@ -173,7 +174,6 @@ func (u *UI) pageTerminal(f *form) {
 	}), flex(1, 120, func(f *form) {
 		f.choose("Lines kept", digits(lines), numbers(float64(lines), 2000, 10000, 20000, 50000, 200000), func(n string) { term(func(t *model.TerminalOptions) { t.Scrollback, _ = strconv.Atoi(n) }) })
 	}))
-	f.toggled("Highlight text that the server colored itself, too", v.OverANSI, func(on bool) { u.set(func(s *model.Settings) { s.OverANSI = on }) })
 	f.head("What the other side sees", "A session can have its own. Old devices sometimes need that.")
 	f.row(flex(1, 150, func(f *form) {
 		f.choose("Terminal type", first(t.Type, "xterm-256color"), plain("xterm-256color", "xterm", "vt220", "vt100", "linux", "ansi"), func(n string) { term(func(t *model.TerminalOptions) { t.Type = n }) })
@@ -972,6 +972,7 @@ func pageLicense(f *form) {
 func pageGuide(f *form) {
 	for _, s := range [][]string{
 		{"Connect and check", "Alt+Q opens quick connect. Type ops@switch:2222 or ssh://ops@[2001:db8::1]:22, or choose a saved session with the arrow keys. Check the address, the production marker and the host key before you enter a password. Changes of a session count from the next connection on."},
+		{"Arrange what is open", "Every session has a tile of its own. Those that do not fit wait by name in the bar above the tiles. Click a name to show it there, or drag it to a side of a tile to see both. Alt+Z fills the workspace with one tile.", "Highlighting at the bottom of the window shows what colors the output. How much is colored is kept for each kind of system. Right click it to turn the colors off, everywhere or for one kind of system."},
 		{"Send to a console", "Strict mode checks that every line came back whole before it presses Enter. When a device redraws or hides what is typed, look at the prompt. Trying a line again sends Ctrl+U first. Fixed delays and sending at once cannot check anything. Neither an echo nor a prompt proves that the device accepted a command.", "While you type into several sessions, the line at the bottom of the window says so and ends it. A session that reconnects does not get the shared keys any more."},
 		{"Language models on your own computer", "In a shell, press Alt+X and search for AI tools (shell) for buttons that start them and list models. Once the program runs, switch to the bar for it. Choose the bar by the program, also when two of them run the same model.", "Pencil buttons type a text and leave Enter to you. They need a terminal of their own, so they do not work while you type into several."},
 		{"Privacy", "Private tabs save no passwords, logs, commands or recent connections and are not brought back. Shared logins and SSH keys still work in them. What is on the screen stays there until the tab is closed. Trusted host keys, exports, scripts, the history on the server, the clipboard and records of the system can outlive a tab. Settings, Storage shows everything the program keeps."},

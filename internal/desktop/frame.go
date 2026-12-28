@@ -443,7 +443,7 @@ func (c canvas) footer() {
 	x := 4
 	const h = 29
 	// piece draws something at x and goes on behind it.
-	piece := func(id, icon, name, tip string, fg ink, fn func()) {
+	piece := func(id, icon, name, tip string, fg ink, fn func(), menu ...func()) {
 		tw, _ := c.measure(name, 12, false, 0)
 		pw := tw + 14
 		if icon != "" {
@@ -452,7 +452,11 @@ func (c canvas) footer() {
 		if x+pw > w {
 			return
 		}
-		if fn != nil && c.hit("foot-"+id, x, 3, pw, h-6, tip, fn) {
+		more := touch{click: fn}
+		if len(menu) > 0 {
+			more.menu = menu[0]
+		}
+		if fn != nil && c.touch("foot-"+id, x, 3, pw, h-6, tip, more) {
 			c.box(x, 3, pw, h-6, min(c.radius, 5), c.hover)
 			fg = c.fg
 		}
@@ -472,7 +476,15 @@ func (c canvas) footer() {
 	}
 	piece("side", "folder", "Sessions", joined(firstIf(c.hideSide || c.squeezed, "Show", "Hide")+" the session list", c.keysFor("sidebar")), state(!c.hideSide && !c.squeezed), c.toggleSide)
 	piece("bar", "script", "Buttons", firstIf(c.hideBar, "Show", "Hide")+" the button bar", state(!c.hideBar), c.toggleBar)
-	piece("eye", "eye", "Highlighting", joined(firstIf(c.pane == "eye", "Hide", "Show")+" the highlighting pane", c.keysFor("highlighting")), state(c.pane == "eye"), func() { c.togglePane("eye") })
+	colors, tip := "Highlighting", joined(firstIf(c.pane == "eye", "Hide", "Show")+" the highlighting pane", c.keysFor("highlighting"))+"\nRight click to turn it on or off"
+	if t := c.current(); c.colorless() {
+		colors = "Highlighting is off"
+	} else if t != nil && t.colorMode() == "off" {
+		colors = "Highlighting is off here"
+	} else if id := t.topSet(); id != "" && t.stack()[0].Off {
+		colors = "Highlighting is off for this system"
+	}
+	piece("eye", "eye", colors, tip, state(c.pane == "eye"), func() { c.togglePane("eye") }, c.colorsMenu)
 	c.box(x+4, 7, 1, 15, 0, c.border)
 	x += 11
 	up, logs := 0, 0

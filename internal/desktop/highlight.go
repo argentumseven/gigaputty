@@ -10,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/argentumseven/gigaputty/internal/keywords"
-	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/rx"
 )
 
@@ -44,25 +43,10 @@ func (s span) apply(f *face, mode int) {
 	}
 }
 
+// refs are the rule sets that color a terminal.
 func (t *tab) refs() []keywords.Ref {
-	g, o := t.ui.state.Settings.Highlight, t.info.Session.Highlight
-	mode := first(o.Mode, g.Mode, "auto")
-	if mode == "off" {
-		return nil
-	}
-	sets := o.Sets
-	if sets == nil {
-		sets = g.Sets
-	}
 	var refs []keywords.Ref
-	if mode == "auto" && t.info.Detected != "" && !slices.ContainsFunc(sets, func(v model.RuleSet) bool { return v.ID == t.info.Detected }) {
-		level := o.Level
-		if level == 0 {
-			level = g.Level
-		}
-		refs = append(refs, keywords.Ref{ID: t.info.Detected, Level: level})
-	}
-	for _, s := range sets {
+	for _, s := range t.stack() {
 		if !s.Off {
 			refs = append(refs, keywords.Ref{ID: s.ID, Level: s.Level})
 		}

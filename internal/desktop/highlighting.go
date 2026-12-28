@@ -88,10 +88,77 @@ type activeSet struct {
 	detected bool
 }
 
+// own tells whether a session has its own idea of a rule set. Earlier versions
+// kept every level there, also the usual one that nobody chose.
+func own(r model.RuleSet) bool {
+	return r.Own || r.Off || r.Level != 0 && r.Level != keywords.DefaultLevel
+}
+
+// subject is what the profile says about a rule set, for every session.
+func (u *UI) subject(id string) model.RuleSet {
+	h := u.state.Settings.Highlight
+	out := model.RuleSet{ID: id, Level: h.Level}
+	for _, s := range h.Subjects {
+		if s.ID == id {
+			out.Off, out.Level = s.Off, firstInt(s.Level == 0, out.Level, s.Level)
+		}
+	}
+	out.Level = min(max(firstInt(out.Level == 0, keywords.DefaultLevel, out.Level), 1), keywords.MaxLevel)
+	return out
+}
+
+func (u *UI) setSubject(id string, change func(*model.RuleSet)) {
+	u.set(func(s *model.Settings) {
+		list := s.Highlight.Subjects
+		i := slices.IndexFunc(list, func(r model.RuleSet) bool { return r.ID == id })
+		if i < 0 {
+			i, list = len(list), append(list, model.RuleSet{ID: id})
+		}
+		change(&list[i])
+		if list = slices.DeleteFunc(list, func(r model.RuleSet) bool { return r.Level == 0 && !r.Off }); len(list) == 0 {
+			list = nil
+		}
+		s.Highlight.Subjects = list
+	})
+}
+
+// colorless tells whether highlighting is off in every session.
+func (u *UI) colorless() bool { return u.state.Settings.Highlight.Mode == "off" }
+
+func (u *UI) colorAll(on bool) {
+	u.set(func(s *model.Settings) { s.Highlight.Mode = firstIf(on, "auto", "off") })
+}
+
+// colorMode is auto, sets or off.
+func (t *tab) colorMode() string {
+	if t.ui.colorless() {
+		return "off"
+	}
+	return first(t.info.Session.Highlight.Mode, t.ui.state.Settings.Highlight.Mode, "auto")
+}
+
+// colorHere switches the highlighting of one session.
+func (u *UI) colorHere(t *tab, on bool) {
+	h, d := t.info.Session.Highlight, t.info.Detected
+	has := d == "" || slices.ContainsFunc(h.Sets, func(r model.RuleSet) bool { return r.ID == d })
+	switch {
+	case on && len(h.Sets) > 0:
+		h.Mode = firstIf(has, "auto", "sets")
+	case on:
+		h.Mode = ""
+	default:
+		if t.colorMode() == "auto" && len(h.Sets) > 0 && !has {
+			h.Sets = append([]model.RuleSet{{ID: d}}, h.Sets...) // the way back to recognizing it
+		}
+		h.Mode = "off"
+	}
+	u.highlight(t, h)
+}
+
 // stack are the rule sets of a terminal, also those that are switched off.
 func (t *tab) stack() []activeSet {
 	g, o := t.ui.state.Settings.Highlight, t.info.Session.Highlight
-	mode := first(o.Mode, g.Mode, "auto")
+	mode := t.colorMode()
 	if mode == "off" {
 		return nil
 	}
@@ -99,14 +166,41 @@ func (t *tab) stack() []activeSet {
 	if sets == nil {
 		sets = g.Sets
 	}
-	var out []activeSet
-	if mode == "auto" && t.info.Detected != "" && !slices.ContainsFunc(sets, func(v model.RuleSet) bool { return v.ID == t.info.Detected }) {
-		out = append(out, activeSet{model.RuleSet{ID: t.info.Detected, Level: firstInt(o.Level == 0, g.Level, o.Level)}, true})
+	if d := t.info.Detected; mode == "auto" && d != "" && !slices.ContainsFunc(sets, func(v model.RuleSet) bool { return v.ID == d }) {
+		sets = append([]model.RuleSet{{ID: d, Level: o.Level}}, sets...)
 	}
+	var out []activeSet
 	for _, s := range sets {
-		out = append(out, activeSet{RuleSet: s})
+		a := activeSet{t.ui.subject(s.ID), s.ID == t.info.Detected}
+		if own(s) {
+			a.Off, a.Own, a.Level = s.Off, true, firstInt(s.Level == 0, a.Level, s.Level)
+		}
+		out = append(out, a)
 	}
 	return out
+}
+
+// wears changes the rule sets of a terminal. While the one of the device is
+// among them, another system is recognized as well.
+func (u *UI) wears(t *tab, list []activeSet) {
+	h, d := model.HighlightOptions{Mode: "sets", Sets: []model.RuleSet{}}, t.info.Detected
+	has := slices.ContainsFunc(list, func(a activeSet) bool { return a.ID == d })
+	if t.colorMode() == "auto" && (d == "" || has) {
+		h.Mode = "auto"
+	}
+	for i, a := range list {
+		if h.Mode == "auto" && i == 0 && a.ID == d && !a.Own {
+			continue // it is there by itself
+		}
+		if !a.Own {
+			a.RuleSet = model.RuleSet{ID: a.ID}
+		}
+		h.Sets = append(h.Sets, a.RuleSet)
+	}
+	if h.Mode == "auto" && len(h.Sets) == 0 {
+		h = model.HighlightOptions{}
+	}
+	u.highlight(t, h)
 }
 
 // highlight changes the rule sets of a terminal, and of its session.
@@ -124,33 +218,26 @@ func (c canvas) highlightPane(k *keep) {
 	c.paneHead("Highlighting", firstTitle(t))
 	c.scrolled(k, "pane", 0, paneTop, w, c.height()-paneTop, 13, func(f *form) {
 		if t == nil {
-			f.note("Open a session to choose its rule sets.")
+			f.gap = 10
+			f.toggled("In every session", !u.colorless(), u.colorAll)
+			f.note("Open a session to see and change what colors it.")
+			f.buttons(btn{name: "Every system…", fn: func() { u.settings("Highlighting") }})
 			return
 		}
 		f.gap = 10
+		f.toggled("In every session", !u.colorless(), u.colorAll)
+		if u.colorless() {
+			f.note("Nothing is colored. What you chose for each system is kept for when it is on again.")
+			f.buttons(btn{name: "Every system…", fn: func() { u.settings("Highlighting") }})
+			return
+		}
 		stack := t.stack()
-		off := first(t.info.Session.Highlight.Mode, u.state.Settings.Highlight.Mode) == "off"
-		put := func(list []activeSet) {
-			h := model.HighlightOptions{Mode: "sets", Sets: []model.RuleSet{}}
-			for _, s := range list {
-				h.Sets = append(h.Sets, s.RuleSet)
-			}
-			u.highlight(t, h)
+		off := t.colorMode() == "off"
+		put := func(list []activeSet) { u.wears(t, list) }
+		f.toggled("In this session", !off, func(on bool) { u.colorHere(t, on) })
+		if len(stack) > 1 {
+			f.note("The top set wins where two overlap.")
 		}
-		name := "On"
-		if off {
-			name = "Off for this session"
-		} else if len(stack) > 1 {
-			name = "The top set wins where two overlap"
-		}
-		f.toggled(name, !off, func(on bool) {
-			h := t.info.Session.Highlight
-			h.Mode = "off"
-			if on {
-				h.Mode = firstIf(len(h.Sets) > 0, "sets", "auto")
-			}
-			u.highlight(t, h)
-		})
 		for i, r := range stack {
 			f.setCard(t, stack, i, r, put)
 		}
@@ -164,6 +251,9 @@ func (c canvas) highlightPane(k *keep) {
 		bw := f.textW("Load .ini…") + 24
 		var opts []option
 		opts = append(opts, option{name: "Add a set…"})
+		if t.colorMode() == "sets" {
+			opts = append(opts, option{value: "auto", name: "Recognize the device"})
+		}
 		for _, g := range setGroups(u.rules.Sets) {
 			head := false
 			for _, s := range g.sets {
@@ -178,19 +268,26 @@ func (c canvas) highlightPane(k *keep) {
 			}
 		}
 		f.dropdown("add", f.x, y, f.w-bw-8, "", opts, func(id string) {
-			if id != "" {
-				put(append(slices.Clone(stack), activeSet{RuleSet: model.RuleSet{ID: id, Level: 3}}))
+			switch id {
+			case "":
+			case "auto":
+				h := t.info.Session.Highlight
+				h.Mode = "auto"
+				u.highlight(t, h)
+			default:
+				put(append(slices.Clone(stack), activeSet{RuleSet: model.RuleSet{ID: id}}))
 			}
 		})
 		f.press(btn{name: "Load .ini…", fn: func() {
 			u.loadSets(func(ids []string) {
 				var l []activeSet
 				for _, id := range ids {
-					l = append(l, activeSet{RuleSet: model.RuleSet{ID: id, Level: 3}})
+					l = append(l, activeSet{RuleSet: model.RuleSet{ID: id}})
 				}
 				put(append(l, stack...))
 			})
 		}}, f.x+f.w-bw, y, bw, 31)
+		f.buttons(btn{name: "Every system…", tip: "How much is colored for each kind of system, or nothing", fn: func() { u.settings("Highlighting") }})
 		f.head("On screen now", "")
 		counts := map[string]int{}
 		if t.scheme != nil {
@@ -239,10 +336,15 @@ func (f *form) setCard(t *tab, stack []activeSet, i int, r activeSet, put func([
 			kind = "Built in"
 		}
 	}
-	level := firstInt(r.Level == 0, keywords.DefaultLevel, r.Level)
-	change := func(fn func(*activeSet)) {
+	level := r.Level
+	// A choice holds wherever the set is used, unless it is for this session.
+	change := func(fn func(*model.RuleSet)) {
+		if !r.Own {
+			u.setSubject(r.ID, fn)
+			return
+		}
 		l := slices.Clone(stack)
-		fn(&l[i])
+		fn(&l[i].RuleSet)
 		put(l)
 	}
 	f.box(func(f *form) {
@@ -261,7 +363,7 @@ func (f *form) setCard(t *tab, stack []activeSet, i int, r activeSet, put func([
 			fg = f.sub
 		}
 		f.strong(x, y, f.x+f.w-x-40, 20, fg, name)
-		f.hit(f.id("on"), f.x+f.w-34, y, 34, 20, firstIf(r.Off, "Use it", "Do not use it"), func() { change(func(a *activeSet) { a.Off = !a.Off }) })
+		f.hit(f.id("on"), f.x+f.w-34, y, 34, 20, firstIf(r.Off, "Color with it", "Do not color with it")+firstIf(r.Own, ", in this session", ", in every session"), func() { change(func(a *model.RuleSet) { a.Off = !r.Off }) })
 		f.drawSwitch(f.x+f.w-32, y+1, !r.Off)
 		f.gap = 7
 		y = f.next(18)
@@ -270,14 +372,12 @@ func (f *form) setCard(t *tab, stack []activeSet, i int, r activeSet, put func([
 		w := f.textW(count)
 		f.text1(f.x+f.w-w, y, w+2, 18, f.sub, count)
 		f.gap = 3
-		f.slide("", level, 1, keywords.MaxLevel, func(n int) {
-			if r.detected && i == 0 && len(stack) == 1 {
-				h := t.info.Session.Highlight
-				h.Level = n
-				u.highlight(t, h)
-				return
-			}
-			change(func(a *activeSet) { a.Level = n })
+		f.slide("", level, 1, keywords.MaxLevel, func(n int) { change(func(a *model.RuleSet) { a.Level = n }) })
+		f.gap = 7
+		f.toggled("Only in this session", r.Own, func(on bool) {
+			l := slices.Clone(stack)
+			l[i].Own = on
+			put(l)
 		})
 		f.gap = 7
 		y = f.next(25)
@@ -287,6 +387,107 @@ func (f *form) setCard(t *tab, stack []activeSet, i int, r activeSet, put func([
 		w = f.textW("Advanced…") + 20
 		f.press(btn{name: "Advanced…", fn: func() { u.editRules(r.ID) }}, x-w-6, y, w, 25)
 	})
+}
+
+// pageColors says for every system how much of its output is colored. That is
+// kept in the profile, and holds for the sessions of today and later ones.
+func (u *UI) pageColors(f *form) {
+	v := u.state.Settings
+	f.toggled("Color what devices and systems print", !u.colorless(), u.colorAll)
+	f.toggled("Highlight text that the server colored itself, too", v.OverANSI, func(on bool) { u.set(func(s *model.Settings) { s.OverANSI = on }) })
+	f.head("Every system", "How much is colored, from problems only to everything. It holds in every session with that system, now and later. A session can have its own in the highlighting pane.")
+	if u.colorless() {
+		f.warns("Highlighting is off in every session. What you choose here counts when it is on again.")
+	}
+	used := map[string]int{}
+	for _, t := range u.tabsInOrder() {
+		if d := t.info.Detected; d != "" {
+			used[d]++
+		}
+	}
+	name := min(275, f.w*2/5)
+	slide := min(190, f.w/3)
+	groups := []setGroup{{name: "Open now"}}
+	for _, g := range setGroups(u.rules.Sets) {
+		rest := setGroup{name: g.name}
+		for _, s := range g.sets {
+			to := &rest
+			if used[s.ID] > 0 {
+				to = &groups[0]
+			}
+			to.sets = append(to.sets, s)
+		}
+		groups = append(groups, rest)
+	}
+	for _, g := range groups {
+		if len(g.sets) == 0 {
+			continue
+		}
+		f.gap = 14
+		y := f.next(20)
+		f.small(f.x, y, f.w, 20, f.sub, g.name)
+		f.gap = 4
+		for _, s := range g.sets {
+			r := u.subject(s.ID)
+			y := f.next(30)
+			fg := f.fg
+			if r.Off {
+				fg = f.sub
+			}
+			if f.hit(f.id("on:"+s.ID), f.x-3, y, 42+name, 30, firstIf(r.Off, "Color ", "Do not color ")+s.Name+", in every session", func() { u.setSubject(s.ID, func(x *model.RuleSet) { x.Off = !r.Off }) }) {
+				f.canvas.box(f.x-3, y, 42+name, 30, min(f.radius, 6), f.hover)
+			}
+			f.drawSwitch(f.x, y+6, !r.Off)
+			f.text1(f.x+42, y, name-8, 30, fg, s.Name)
+			x := f.x + 42 + name
+			f.slider("depth:"+s.ID, x, y+4, slide, r.Level, 1, keywords.MaxLevel, func(n int) {
+				u.setSubject(s.ID, func(x *model.RuleSet) { x.Level = n })
+			})
+			x += slide + 14
+			f.text1(x, y, 82, 30, fg, levels[r.Level-1])
+			if n := used[s.ID]; n > 0 && x+82+90 < f.x+f.w {
+				open := digits(n) + " open"
+				w := f.textW(open)
+				f.text1(f.x+f.w-w, y, w+2, 30, f.sub, open)
+			}
+		}
+	}
+	f.gap = 14
+	f.buttons(btn{name: "Edit the rules…", fn: func() { u.command("rules") }}, btn{name: "Back to the usual", off: len(v.Highlight.Subjects) == 0, tip: "Every system on, and as thorough as in a new profile", fn: func() {
+		u.set(func(s *model.Settings) { s.Highlight.Subjects, s.Highlight.Level = nil, 0 })
+	}})
+}
+
+// topSet is the rule set that counts most in a terminal.
+func (t *tab) topSet() string {
+	if t == nil {
+		return ""
+	}
+	if l := t.stack(); len(l) > 0 {
+		return l[0].ID
+	}
+	return ""
+}
+
+func (u *UI) setName(id string) string {
+	if s := u.set1(id); s != nil {
+		return s.Name
+	}
+	return id
+}
+
+// colorsMenu switches highlighting where it is needed: everywhere, for one
+// system, or in one session.
+func (u *UI) colorsMenu() {
+	t := u.current()
+	items := []entry{heading("Highlighting"), {name: "In every session", kind: 't', on: !u.colorless(), run: func() { u.command("color-all") }}}
+	if id := t.topSet(); id != "" {
+		items = append(items, entry{name: "For " + u.setName(id), kind: 't', on: !t.stack()[0].Off, run: func() { u.command("color-kind") }})
+	}
+	if t != nil && !u.colorless() {
+		items = append(items, entry{name: "In " + t.title(), kind: 't', on: t.colorMode() != "off", run: func() { u.command("color-session") }})
+	}
+	u.openMenu(append(items, ruleLine, entry{name: "Every system…", icon: "gear", run: func() { u.settings("Highlighting") }}, u.item("highlighting"), u.item("rules"))...)
 }
 
 func (u *UI) loadSets(fn func(ids []string)) {

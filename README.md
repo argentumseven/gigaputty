@@ -36,7 +36,9 @@ invented.
 ### Connect and arrange
 
 Double-click a session, or press **Alt+Q** and type an address. Every connection
-gets a tile. Drag tiles by their header, or pick a layout at the top. **Alt+Z**
+gets a tile of its own. When there is no room for one more, the others wait by
+name in a bar above the tiles. Click a name to show it, or drag it beside a tile
+to see both. Drag tiles by their header, or pick a layout at the top. **Alt+Z**
 fills the window with one of them. Devices in production and critical ones are
 marked.
 
@@ -46,8 +48,10 @@ marked.
 
 The program recognizes the system and colors its output: faults red, warnings
 yellow, what works green. There are rules for network equipment of many vendors,
-firewalls, Linux and Windows. The slider sets how thorough they are. Change every
-rule and color, or load your own `.ini` sets.
+firewalls, Linux and Windows. The slider sets how thorough they are, for each
+kind of system on its own, and your profile remembers it. Right-click
+**Highlighting** at the bottom to turn the colors off everywhere or for one kind
+of system. Change every rule and color, or load your own `.ini` sets.
 
 ### Buttons and macros
 
@@ -201,8 +205,11 @@ Windows 10 builds and X11 window managers can follow the light or dark
 preference. Wayland decorations depend on the compositor.
 
 Drag the header of a tile to move it: to an edge of another tile to split
-there, or to its middle to stack them as tabs. The layouts in the toolbar
-arrange all tiles at once. The palette also has the editor for themes and
+there, or to its middle to swap the two. Drop it on the header of another tile
+only if both should share that tile as tabs. A button on the header gives each
+of them a place of its own again. The layouts in the toolbar give every session
+its own tile. Those that would get too small wait in the bar above, and
+**Show all** in that bar brings them back. The palette also has the editor for themes and
 colors, the comparison of outputs and the replay of recorded sessions.
 
 ## SSH tunneling

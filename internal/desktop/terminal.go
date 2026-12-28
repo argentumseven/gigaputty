@@ -681,7 +681,7 @@ func (t *tab) waits(now time.Time) (until time.Time, ok bool) {
 		return time.Time{}, false
 	}
 	until = t.firstText.Add(firstText)
-	mode := first(t.info.Session.Highlight.Mode, t.ui.state.Settings.Highlight.Mode, "auto")
+	mode := t.colorMode()
 	if t.info.Detected != "" || t.info.State != "open" || mode != "auto" || !now.Before(until) {
 		t.shown = true
 		return time.Time{}, false
