@@ -1,19 +1,21 @@
 version: 2
+# Dependabot requires a schedule. A zero limit stops routine version PRs.
+# GitHub uses a separate limit for security updates.
 updates:
   - package-ecosystem: github-actions
     directory: /
+    open-pull-requests-limit: 0
     schedule:
       interval: weekly
   - package-ecosystem: gomod
     directory: /
+    open-pull-requests-limit: 0
     schedule:
       interval: weekly
   - package-ecosystem: npm
     directories:
       - /frontend
       - /test/window
+    open-pull-requests-limit: 0
     schedule:
       interval: weekly
-    groups:
-      node-dependencies:
-        update-types: [minor, patch]

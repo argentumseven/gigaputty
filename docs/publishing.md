@@ -47,8 +47,20 @@ The owner exception applies only to who can update `main` and create a tag.
 The checks and history protections apply to the owner too. The setup also
 enables immutable releases, Dependabot alerts and security updates, secret
 scanning and push protection. Immutability applies to **future releases**.
-It does not change already published assets. Weekly dependency updates are
-configured separately in [Dependabot](../.github/dependabot.yml).
+It does not change already published assets.
+
+## Dependency security updates
+
+The [Dependabot configuration](../.github/dependabot.yml) sets
+`open-pull-requests-limit: 0` for GitHub Actions, Go and npm. This disables
+routine version pull requests. GitHub handles security alerts and security
+pull requests separately. Review each proposed fix before merging it.
+
+GigaPuTTY maintains [its own SSH fork](../internal/xssh/FORK.md). Updating
+`golang.org/x/crypto` leaves the fork's source unchanged. When an SSH
+advisory applies, review the upstream fix, port it to `internal/xssh` as
+needed and test both paths. The version check in [test/upstream.sh](../test/upstream.sh)
+only compares the recorded base with `go.mod`.
 
 ## Push a change to main
 
