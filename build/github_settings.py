@@ -2,6 +2,9 @@
 
 import argparse
 import json
+import os
+from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -11,14 +14,40 @@ REPO_ID = 1510372518
 ACTIONS_ID = 15368  # GitHub Actions, the source of the validation check
 
 
+def find_gh():
+    if sys.platform == "win32":
+        # PowerShell can still have the PATH from before the MSI install.
+        for key in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"):
+            folder = os.environ.get(key)
+            if folder:
+                exe = Path(folder) / "GitHub CLI" / "gh.exe"
+                if exe.is_file():
+                    return str(exe)
+    cli = shutil.which("gh")
+    if cli:
+        return cli
+    install = ("Run winget install --id GitHub.cli -e in PowerShell, then reopen PowerShell."
+               if sys.platform == "win32" else "Install GitHub CLI from https://cli.github.com/")
+    raise SystemExit(f"GitHub CLI (gh) was not found. {install}\n"
+                     "Then run gh auth login --hostname github.com --web and retry this script.")
+
+
 def api(path, method="GET", data=None):
-    args = ["gh", "api", "--hostname", "github.com", "--method", method, path]
+    args = [find_gh(), "api", "--hostname", "github.com", "--method", method, path]
     if data is not None:
         args += ["--input", "-"]
-    result = subprocess.run(args, text=True, input=json.dumps(data) if data is not None else None,
+    result = subprocess.run(args, encoding="utf-8", input=json.dumps(data) if data is not None else None,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if result.returncode:
-        raise RuntimeError(f"{method} {path} failed. {result.stderr.strip()}")
+        details = result.stderr.strip()
+        if result.stdout.strip():
+            try:
+                payload = json.loads(result.stdout)
+                if isinstance(payload, dict) and payload.get("errors"):
+                    details += " " + json.dumps(payload["errors"])
+            except ValueError:
+                pass
+        raise RuntimeError(f"{method} {path} failed. {details}")
     return json.loads(result.stdout) if result.stdout.strip() else {}
 
 
@@ -108,9 +137,9 @@ def configure(apply):
             operation(*args)
         except RuntimeError as error:
             errors.append(name)
-            print(f"Unverified — {name}. {error}", file=sys.stderr)
+            print(f"Unverified - {name}. {error}", file=sys.stderr)
         else:
-            print(f"Verified — {name}")
+            print(f"Verified - {name}")
 
     for name in ("immutable-releases", "vulnerability-alerts", "automated-security-fixes"):
         attempt(name, feature, "/" + name, apply)

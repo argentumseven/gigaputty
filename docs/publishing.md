@@ -11,6 +11,20 @@ Run it on a computer where `gh` is signed in as the repository owner with
 **Administration** access. GitHub App connections can allow pushes but deny
 settings changes. Keep admin credentials out of the repository and Actions.
 
+On Windows, if you need GitHub CLI, run these commands in PowerShell. Using
+the installation path lets you sign in from the same window after installation.
+
+```powershell
+winget install --id GitHub.cli -e
+& "$env:ProgramFiles\GitHub CLI\gh.exe" auth login --hostname github.com --web --git-protocol https
+```
+
+The settings script checks the standard Windows installation folders even
+before your terminal picks up the updated `PATH`. For other `gh` commands,
+open a new terminal after installation.
+
+Apply the settings and verify them from the repository root.
+
 ```sh
 python3 build/github_settings.py --apply
 python3 build/github_settings.py
@@ -55,7 +69,10 @@ git push origin HEAD:refs/heads/main
 ```
 
 Any amended or rebased commit needs a new check. Never force-push.
-A branch push runs tests and builds packages without publishing.
+After confirming the commit is on `main`, delete your temporary branch
+with `git push origin --delete checks/my-change`. Branch and pull request
+builds never publish. Dependabot updates run the full pull request build
+once, skipping a duplicate push build.
 
 ## Publish a version
 

@@ -1,7 +1,8 @@
 name: Build
 on:
   push:
-    branches: ['**']
+    # Each Dependabot PR already runs the full build on the proposed merge.
+    branches: ['**', '!dependabot/**']
     tags: ['v*']
   pull_request:
 permissions:

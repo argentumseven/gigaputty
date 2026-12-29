@@ -72,6 +72,21 @@ class ReleaseGuard(unittest.TestCase):
 
 
 class GitHubSettings(unittest.TestCase):
+    def test_windows_install_before_path_refresh(self):
+        with patch.object(settings.sys, "platform", "win32"), \
+                patch.dict(settings.os.environ, {"ProgramW6432": "/example"}, clear=True), \
+                patch.object(settings.Path, "is_file", return_value=True), \
+                patch.object(settings.shutil, "which", return_value=None):
+            self.assertEqual(settings.Path(settings.find_gh()),
+                             settings.Path("/example") / "GitHub CLI" / "gh.exe")
+
+    def test_windows_missing_cli_has_install_instructions(self):
+        with patch.object(settings.sys, "platform", "win32"), \
+                patch.dict(settings.os.environ, {}, clear=True), \
+                patch.object(settings.shutil, "which", return_value=None), \
+                self.assertRaisesRegex(SystemExit, "winget install --id GitHub.cli"):
+            settings.find_gh()
+
     def test_owner_cannot_bypass_history_or_validation(self):
         rules = {p["target"]: p for p in settings.POLICIES if not p["bypass_actors"]}
         self.assertEqual({r["type"] for r in rules["tag"]["rules"]}, {"update", "deletion"})
