@@ -27,8 +27,10 @@ type Ansible interface {
 
 // Watch receives what a run does.
 type Watch struct {
-	Text func(string) // output
-	Note func(string) // what it is doing, like the number of the job
+	// Authorize runs after resolving the current inventory, before launch.
+	Authorize func(hosts []Known, check bool) error
+	Text      func(string) // output
+	Note      func(string) // what it is doing, like the number of the job
 	// Report is called at the end, unless the server keeps the details itself.
 	// It may be nil.
 	Report func(*Report)
@@ -58,6 +60,7 @@ type Template struct {
 
 // TemplateDetail is what the start needs.
 type TemplateDetail struct {
+	inventory int
 	Template
 	Questions []Question `json:"questions"`
 	Hosts     []Known    `json:"hosts"`
@@ -108,10 +111,15 @@ func (l *Launch) limit() (string, error) {
 		}
 		return "", errors.New("choose at least one session to run on")
 	}
+	if l.All {
+		return "", errors.New("choose either specific hosts or the entire inventory")
+	}
+	seen := make(map[string]bool)
 	for _, h := range l.Hosts {
-		if !hostName.MatchString(h) || strings.Contains(h, ",") {
+		if !hostName.MatchString(h) || strings.TrimSpace(h) != h || h == "all" || h == "ungrouped" || seen[h] {
 			return "", fmt.Errorf("the host name %q cannot be used to limit a run", h)
 		}
+		seen[h] = true
 	}
 	s := strings.Join(l.Hosts, ",")
 	if len(l.Hosts) == 1 && strings.Contains(s, ":") {
@@ -240,6 +248,9 @@ func pages[T any](ctx context.Context, a *AWX, p string, q url.Values) ([]T, err
 		}
 		if err := a.c.Do(ctx, http.MethodGet, p, q, nil, &v); err != nil {
 			return nil, err
+		}
+		if v.Results == nil {
+			return nil, errors.New("the controller returned an incomplete inventory or job list")
 		}
 		out = append(out, v.Results...)
 		p = v.Next
@@ -376,7 +387,7 @@ func (a *AWX) Template(ctx context.Context, id string) (*TemplateDetail, error) 
 	if err := a.do(ctx, http.MethodGet, p, nil, nil, &t); err != nil {
 		return nil, err
 	}
-	d := &TemplateDetail{Template: a.template(&t), Questions: []Question{}, Hosts: []Known{}}
+	d := &TemplateDetail{inventory: t.Inventory, Template: a.template(&t), Questions: []Question{}, Hosts: []Known{}}
 	var l struct {
 		Passwords []string `json:"passwords_needed_to_start"`
 		Variables []string `json:"variables_needed_to_start"`
@@ -389,6 +400,9 @@ func (a *AWX) Template(ctx context.Context, id string) (*TemplateDetail, error) 
 		return nil, errors.New("this template has no inventory of its own. Start it in the browser")
 	}
 	for _, n := range l.Passwords {
+		if strings.TrimSpace(n) == "" {
+			return nil, errors.New("the controller returned an empty credential field name")
+		}
 		d.Questions = append(d.Questions, Question{Variable: n, Label: strings.ToUpper(n[:1]) + strings.ReplaceAll(n[1:], "_", " "), Kind: "password", Required: true, Password: true})
 	}
 	if t.Survey {
@@ -545,6 +559,32 @@ func (a *AWX) Launch(ctx context.Context, l Launch, w Watch) (Result, error) {
 		Limit   string         `json:"limit"`
 		Ignored map[string]any `json:"ignored_fields"`
 	}
+	targets := d.Hosts
+	if limit != "" {
+		if d.inventory == 0 || len(d.Hosts) == 0 {
+			return Result{}, errInventory
+		}
+		groups, err := pages[struct{ Name string }](ctx, a, "inventories/"+strconv.Itoa(d.inventory)+"/groups/", url.Values{"order_by": {"name"}})
+		if err != nil {
+			return Result{}, fmt.Errorf("cannot verify inventory groups: %w", err)
+		}
+		names := map[string]bool{}
+		for _, g := range groups {
+			if g.Name == "" {
+				return Result{}, errInventory
+			}
+			names[g.Name] = true
+		}
+		targets, err = resolveTargets(l.Hosts, d.Hosts, names)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	if w.Authorize != nil {
+		if err := w.Authorize(targets, l.DryRun || d.Checks); err != nil {
+			return Result{}, err
+		}
+	}
 	if err := a.do(ctx, http.MethodPost, "job_templates/"+path(l.Template)+"/launch/", nil, in, &job); err != nil {
 		return Result{}, err
 	}
@@ -552,21 +592,40 @@ func (a *AWX) Launch(ctx context.Context, l Launch, w Watch) (Result, error) {
 	if job.Type == "workflow_job" { // it is cut into slices
 		kinds = "workflow_jobs"
 	}
-	id := strconv.Itoa(max(job.Job, job.ID))
-	cancel := func() {
-		ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer stop()
-		a.do(ctx, http.MethodPost, kinds+"/"+id+"/cancel/", nil, map[string]any{}, nil)
+	if job.Job <= 0 && job.ID <= 0 {
+		return Result{}, errors.New("the controller did not identify the launched job. Check it in the controller immediately")
 	}
-	_, a1 := job.Ignored["limit"]
-	_, a2 := job.Ignored["job_type"]
-	if a1 || a2 || l.DryRun && job.JobType != "" && job.JobType != "check" || limit != "" && job.Limit != "" && job.Limit != limit {
-		cancel()
-		return Result{}, fmt.Errorf("the controller did not take over the dry run or the choice of hosts. Job %s was canceled right away, look at it in the controller", id)
+	id := strconv.Itoa(job.Job)
+	if job.Job <= 0 {
+		id = strconv.Itoa(job.ID)
 	}
 	w.Note("Job " + id)
 	if w.ID != nil && kinds == "jobs" {
 		w.ID(id)
+	}
+	resource := kinds + "/" + id + "/"
+	cancel := func() Result { return a.cancelJob(ctx, resource, id) }
+	_, ignoredLimit := job.Ignored["limit"]
+	_, ignoredType := job.Ignored["job_type"]
+	check := l.DryRun || d.Checks
+	if !ignoredLimit && !ignoredType && (check && job.JobType == "" || limit != "" && job.Limit == "") {
+		// Some controller versions send only the job number after launch.
+		var current struct {
+			JobType string `json:"job_type"`
+			Limit   string
+		}
+		if err := a.do(ctx, http.MethodGet, resource, nil, nil, &current); err == nil {
+			if job.JobType == "" {
+				job.JobType = current.JobType
+			}
+			if job.Limit == "" {
+				job.Limit = current.Limit
+			}
+		}
+	}
+	if ignoredLimit || ignoredType || check && job.JobType != "check" || limit != "" && job.Limit != limit {
+		res := cancel()
+		return res, fmt.Errorf("the controller did not confirm the requested hosts or check mode. %s", res.Text)
 	}
 	if kinds == "workflow_jobs" {
 		return Result{"running", "Job " + id + " runs in slices. Follow it in the browser"}, nil
@@ -574,7 +633,7 @@ func (a *AWX) Launch(ctx context.Context, l Launch, w Watch) (Result, error) {
 	return a.follow(ctx, id, cancel, w)
 }
 
-func (a *AWX) follow(ctx context.Context, id string, cancel func(), w Watch) (Result, error) {
+func (a *AWX) follow(ctx context.Context, id string, cancel func() Result, w Watch) (Result, error) {
 	var t tally
 	line, patience := 0, 30
 	for {
@@ -594,8 +653,7 @@ func (a *AWX) follow(ctx context.Context, id string, cancel func(), w Watch) (Re
 			err = a.do(ctx, http.MethodGet, "jobs/"+id+"/stdout/", url.Values{"format": {"json"}, "start_line": {strconv.Itoa(line)}}, nil, &out)
 		}
 		if ctx.Err() != nil {
-			cancel()
-			return Result{"stopped", "Canceled"}, ctx.Err()
+			return cancel(), ctx.Err()
 		}
 		if err != nil {
 			if patience--; patience < 0 || isStatus(err, 401, 403, 404) {
@@ -855,6 +913,9 @@ func (p *Playbooks) Templates(ctx context.Context) ([]Template, error) {
 }
 
 func (p *Playbooks) list(ctx context.Context) ([]Host, error) {
+	return p.inventoryList(ctx, nil)
+}
+func (p *Playbooks) inventoryList(ctx context.Context, groupNames map[string]bool) ([]Host, error) {
 	b, err := output(ctx, p.Run, p.Dir, p.inventory(p.tool("ansible-inventory"), "--list")...)
 	if err != nil {
 		return nil, err
@@ -876,7 +937,13 @@ func (p *Playbooks) list(ctx context.Context) ([]Host, error) {
 		var g struct {
 			Hosts []string `json:"hosts"`
 		}
-		if name != "_meta" && json.Unmarshal(r, &g) == nil {
+		if name != "_meta" {
+			if json.Unmarshal(r, &g) != nil {
+				return nil, errInventory
+			}
+			if groupNames != nil {
+				groupNames[name] = true
+			}
 			for _, h := range g.Hosts {
 				groups[h] = append(groups[h], name)
 			}
@@ -941,6 +1008,35 @@ func (p *Playbooks) Launch(ctx context.Context, l Launch, w Watch) (Result, erro
 	}
 	if l.Diff {
 		args = append(args, "--diff")
+	}
+	var targets []Known
+	if limit != "" {
+		groups := map[string]bool{}
+		list, err := p.inventoryList(ctx, groups)
+		if err != nil {
+			return Result{}, err
+		}
+		var inventory []Known
+		for _, h := range list {
+			inventory = append(inventory, Known{h.Name, h.Addr[""]})
+		}
+		targets, err = resolveTargets(l.Hosts, inventory, groups)
+		if err != nil {
+			return Result{}, err
+		}
+		probe := append(slices.Clone(args), "--list-hosts", "--", l.Template)
+		out, err := output(ctx, p.Run, p.Dir, probe...)
+		if err != nil {
+			return Result{}, fmt.Errorf("cannot verify playbook targets: %w", err)
+		}
+		if err := verifyHostList(out, l.Hosts); err != nil {
+			return Result{}, err
+		}
+	}
+	if w.Authorize != nil {
+		if err := w.Authorize(targets, l.DryRun); err != nil {
+			return Result{}, err
+		}
 	}
 	args = append(args, "--", l.Template)
 	w.Note("On " + p.Run.Where())

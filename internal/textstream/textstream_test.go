@@ -149,3 +149,11 @@ func TestLinesAndDrop(t *testing.T) {
 		t.Error(first, lines, oldest)
 	}
 }
+
+func TestNegativeColumn(t *testing.T) {
+	var s Stream
+	s.Write([]byte("example"))
+	if got := s.Since(Pos{0, -1}); got != "example" {
+		t.Fatal(got)
+	}
+}

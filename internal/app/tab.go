@@ -41,12 +41,13 @@ const (
 
 // Tab is one terminal.
 type Tab struct {
-	temporary   bool
-	private     bool
-	maintenance bool // one interactive SSH attempt, never part of a saved session
-	supplied    sync.Map
-	ID          string
-	app         *App
+	readApproval, readLogged *apiScope // protected by mu
+	temporary                bool
+	private                  bool
+	maintenance              bool // one interactive SSH attempt, never part of a saved session
+	supplied                 sync.Map
+	ID                       string
+	app                      *App
 
 	emitMu sync.Mutex
 
@@ -370,6 +371,10 @@ func relabel(live, saved *model.Session) {
 func (a *App) refresh() {
 	a.refreshMu.Lock()
 	defer a.refreshMu.Unlock()
+	// Classifications also apply to tabs opened by address. Invalidate
+	// old approvals, including requests pending while labels are updated.
+	a.links.api.revision.Add(1)
+	defer a.links.api.revision.Add(1)
 	tree, err := a.store.Sessions()
 	byID := make(map[string]*model.Session, len(tree.Sessions))
 	for i := range tree.Sessions {
@@ -984,25 +989,35 @@ func (a *App) CloseTab(tab string) {
 	if err != nil {
 		return
 	}
+	a.closeTab(t, nil)
+}
+
+func (a *App) closeTab(t *Tab, scope *apiScope) bool {
+	if !t.closeIf(scope) {
+		return false
+	}
+	tab := t.ID
 	a.mu.Lock()
 	delete(a.tabs, tab)
 	triggers := a.triggers
 	a.mu.Unlock()
-	a.links.api.reads.Delete(tab)
 	for _, tr := range triggers {
 		tr.mu.Lock()
 		delete(tr.last, tab)
 		tr.mu.Unlock()
 	}
-	t.close()
 	a.shell.Emit("closed", tab)
+	return true
 }
 
-func (t *Tab) close() {
+func (t *Tab) close() { t.closeIf(nil) }
+
+// The approval check and closing flag share the reconnect lock.
+func (t *Tab) closeIf(scope *apiScope) bool {
 	t.mu.Lock()
-	if t.closed {
+	if t.closed || scope != nil && *scope != t.apiScope() {
 		t.mu.Unlock()
-		return
+		return false
 	}
 	t.closed = true
 	conn, cancel := t.conn, t.cancel
@@ -1030,6 +1045,7 @@ func (t *Tab) close() {
 	t.stream.Drop()
 	t.mu.Unlock()
 	t.app.scrubSoon()
+	return true
 }
 
 var errNotConnected = errors.New("not connected")

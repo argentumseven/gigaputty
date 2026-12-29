@@ -260,6 +260,7 @@ func TestPlaybookHereAndThere(t *testing.T) {
 	a, w := open(t)
 	bin := tools(t, map[string]string{
 		"ansible-playbook": `case "$*" in *--version*) echo "ansible-playbook [core 2.21.0]"; exit;; esac
+case "$*" in *--list-hosts*) printf '    hosts (1):\n      sw1\n'; exit;; esac
 case "$*" in *slow*) sh -c 'echo "PLAY [Backup] ***"; exec sleep 30'; exit;; esac
 echo "PLAY [Backup] ***"
 echo "args: $*"
@@ -315,6 +316,7 @@ echo "sw1 : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescu
 		}
 		// Stopping kills it, also on the other side.
 		begin := time.Now()
+		w.says("confirm", true)
 		if id, err = a.RunTemplate(c.ID, "slow", automation.Launch{Template: "slow.yml", All: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -786,5 +788,107 @@ func TestLocalAddressValidation(t *testing.T) {
 	}
 	if v, err := parseAddress("ops@[::1]:2222"); err != nil || v.Port != 2222 || v.Host != "::1" {
 		t.Fatal(v, err)
+	}
+}
+
+func TestAPIProductionScope(t *testing.T) {
+	a, w := open(t)
+	s, err := a.SaveSession(deviceTerminal(t), Passwords{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := connect(t, a, w, s)
+	tab, _ := a.tab(id)
+	request := func(query string) *apiCall {
+		r := httptest.NewRequest(http.MethodGet, "/output"+query, nil)
+		r.SetPathValue("tab", id)
+		return &apiCall{a: a, r: r}
+	}
+	for _, bad := range []string{"-1:0", "0:-1", "0:5garbage", "1", "1:1:2"} {
+		if _, err := request("?since=" + bad).output(); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	if _, err = request("").output(); err != nil {
+		t.Fatal(err)
+	}
+	label := func(production bool) {
+		s.Production = production
+		if _, err := a.SaveSession(s, Passwords{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	label(true)
+	w.says("confirm", false)
+	if _, err = request("").output(); err != errRefused {
+		t.Fatal("read after promotion", err)
+	}
+	if _, err = request("").close(); err != errRefused {
+		t.Fatal("unapproved close", err)
+	}
+	if tab.info().State != "open" {
+		t.Fatal("closed despite denial")
+	}
+	w.says("confirm", true)
+	n := len(w.questions())
+	for range 2 {
+		if _, err = request("").output(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(w.questions()) != n+1 {
+		t.Fatal("should ask exactly once for the production connection")
+	}
+	label(false)
+	label(true)
+	w.says("confirm", false)
+	if _, err = request("").output(); err != errRefused {
+		t.Fatal("reused stale approval", err)
+	}
+	c := request("")
+	if _, _, err := c.tab(); err != nil {
+		t.Fatal(err)
+	}
+	a.Disconnect(id)
+	w.wait("disconnect", func() bool { return w.tabs[id].State == "closed" })
+	if err = a.Start(id, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	w.wait("new connection", func() bool { return w.tabs[id].State == "open" && w.tabs[id].Generation > c.gen })
+	if a.closeTab(tab, &c.apiScope) {
+		t.Fatal("stale close applied to replacement")
+	}
+	w.says("confirm", true)
+	if _, err = request("").close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.tab(id); err == nil {
+		t.Fatal("approved close did not remove tab")
+	}
+}
+
+func TestPlaybookProductionApproval(t *testing.T) {
+	a, w := open(t)
+	s := deviceTerminal(t)
+	s.Name, s.Production = "switch", true
+	if _, err := a.SaveSession(s, Passwords{}); err != nil {
+		t.Fatal(err)
+	}
+	w.says("confirm", false)
+	for _, dry := range []bool{true, false} {
+		for _, target := range []automation.Known{{Name: "alias", Addr: s.Host}, {Name: "switch"}} {
+			if err := a.authorizePlaybook(t.Context(), "check.yml", []automation.Known{target}, false, dry); err == nil {
+				t.Fatal("ran without approval", dry)
+			}
+		}
+		if err := a.authorizePlaybook(t.Context(), "check.yml", nil, true, dry); err == nil {
+			t.Fatal("all hosts without approval")
+		}
+	}
+	if prompts := w.questions(); len(prompts) != 6 || !strings.Contains(prompts[0], "override check mode") {
+		t.Fatal(prompts)
+	}
+	if err := a.authorizePlaybook(t.Context(), "check.yml", []automation.Known{{Name: "test"}}, false, true); err != nil {
+		t.Fatal(err)
 	}
 }

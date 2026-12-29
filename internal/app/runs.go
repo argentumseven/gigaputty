@@ -200,6 +200,10 @@ func (a *App) run(l *link, key, name, kind string, e Activity, fn func(context.C
 		wg.Wait()
 		mu.Lock()
 		switch {
+		case res.State == "failed" && res.Text != "" && ctx.Err() != nil:
+			// A controller can keep running after the operator presses Stop.
+			text.WriteString("\n" + res.Text + "\n")
+			all.WriteString("\n" + res.Text + "\n")
 		case ctx.Err() != nil || errors.Is(err, context.Canceled):
 			res = automation.Result{State: "stopped", Text: or(res.Text, "Stopped")}
 		case err != nil:
@@ -209,7 +213,7 @@ func (a *App) run(l *link, key, name, kind string, e Activity, fn func(context.C
 		}
 		r.State, r.End, dirty = res.State, time.Now(), true
 		if r.State == "running" { // it goes on without us
-			r.State = "stopped"
+			r.State = "detached"
 		}
 		r.Note = strings.Trim(r.Note+", "+res.Text, ", ")
 		past := automation.Past{ID: r.ID, Kind: kind, State: r.State, Text: res.Text, At: r.Start, Seconds: r.End.Sub(r.Start).Seconds()}
@@ -294,8 +298,65 @@ func (a *App) RunTemplate(id, name string, launch automation.Launch) (string, er
 		target = name
 	}
 	return a.run(l, launch.Template, name, kind, Activity{What: what, Target: target + " on " + on}, func(ctx context.Context, w automation.Watch) (automation.Result, error) {
+		w.Authorize = func(hosts []automation.Known, check bool) error {
+			return a.authorizePlaybook(ctx, launch.Template, hosts, launch.All, check)
+		}
 		return l.ansible.Launch(ctx, launch, w)
 	}), nil
+}
+
+// Both interfaces use the inventory resolved by the runner. A non-production
+// alias must not hide another production session for the same target.
+func (a *App) authorizePlaybook(ctx context.Context, template string, hosts []automation.Known, all, check bool) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	tree, err := a.store.Sessions()
+	if err != nil {
+		return err
+	}
+	prod := map[string]bool{}
+	for _, s := range tree.Sessions {
+		if s.Production {
+			prod[strings.ToLower(s.Host)], prod[strings.ToLower(s.Name)] = true, true
+		}
+	}
+	for _, t := range a.allTabs() {
+		s := t.info().Session
+		if s.Production {
+			prod[strings.ToLower(s.Host)], prod[strings.ToLower(s.Name)] = true, true
+		}
+	}
+	delete(prod, "")
+	var names, production []string
+	for _, h := range hosts {
+		names = append(names, h.Name)
+		if prod[strings.ToLower(h.Name)] || prod[strings.ToLower(h.Addr)] {
+			production = append(production, h.Name)
+		}
+	}
+	if !all && len(production) == 0 {
+		return nil
+	}
+	target := strings.Join(names, ", ")
+	if all {
+		target = "all hosts selected by the template or playbook"
+	}
+	text := "This run can change " + target + "."
+	if check {
+		text = "Check mode targets " + target + ". Tasks can override check mode and make real changes."
+	}
+	if len(production) > 0 {
+		text += "\nProduction hosts include " + strings.Join(production, ", ") + "."
+	}
+	var ok bool
+	if err := a.ask(ctx, "", "confirm", map[string]any{"title": "Run " + template + "?", "text": text, "ok": "Run", "danger": true}, &ok); err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("playbook run declined")
+	}
+	return ctx.Err()
 }
 
 // ---- Terraform

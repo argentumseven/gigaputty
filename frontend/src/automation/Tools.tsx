@@ -73,8 +73,7 @@ function Launch({ c, t, busy, detail: [d, error, reload], only }: { c: Connectio
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [starting, setStarting] = useState(false);
   const open = Object.values(s.tabs).filter((x) => x.state === 'open' && !['local', 'serial'].includes(x.session.protocol)).map((x) => x.session);
-  // Without the list of hosts, the names of the sessions have to do.
-  const hosts = d?.hosts?.length ? d.hosts : open.map((x): Known => ({ name: x.name, addr: x.host }));
+  const hosts: Known[] = d?.hosts ?? [];
   useEffect(() => {
     if (!d) return;
     setOn([...new Set(open.flatMap((x) => hosts.filter((h) => fits(x, h)).slice(0, 1).map((h) => h.name)))]);
@@ -104,10 +103,7 @@ function Launch({ c, t, busy, detail: [d, error, reload], only }: { c: Connectio
     await attempt(api.RunTemplate(c.id, t.name, { template: t.id, hosts: everywhere ? [] : on, all: everywhere, dryRun: check && !d.checks ? true : check, diff: diff && d.diff, answers }));
     setStarting(false);
   };
-  const go = () => {
-    if (check || (!production.length && !everywhere)) return void start();
-    set({ popup: { kind: 'confirm', title: `Run ${t.name}?`, text: `${everywhere ? `It changes ${d.limit ? 'all hosts of the inventory' : d.always || 'every host of the template'}` : `It changes ${on.join(', ')}`}.${production.length ? `\nProduction: ${production.slice(0, 12).join(', ')}${production.length > 12 ? ' …' : ''}` : ''}`, ok: 'Run', danger: production.length > 0, run: () => void start() } });
-  };
+  const go = () => void start();
   const lacking = (d.questions ?? []).find((q) => q.required && !answers[q.variable]);
   const n = everywhere ? 'all hosts' : String(on.length);
   return (
@@ -137,12 +133,12 @@ function Launch({ c, t, busy, detail: [d, error, reload], only }: { c: Connectio
         </Field>
       ))}
       <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
-        {d.checks ? <span>Always a dry run, changes nothing</span> : d.dryRun ? <Switch on={dry} onChange={setDry}>Dry run, change nothing</Switch> : <span className="warn">This template cannot make a dry run</span>}
+        {d.checks ? <span>Always uses check mode</span> : d.dryRun ? <Switch on={dry} onChange={setDry}>Check mode (dry run)</Switch> : <span className="warn">This template cannot make a dry run</span>}
         {d.diff && <Switch on={diff} onChange={setDiff}>Show differences</Switch>}
       </div>
       <div ref={row} style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
         <Btn pri disabled={busy || starting || !!lacking || (!everywhere && !on.length)} onClick={go}>{check ? 'Dry run' : 'Run'} on {n}</Btn>
-        <span className="g">{busy ? 'It is running.' : lacking ? `${lacking.label} is needed.` : !everywhere && !on.length ? 'Open a session, or choose one above.' : check ? 'Nothing is changed on the devices.' : production.length ? `${production.length} ${production.length === 1 ? 'is' : 'are'} production, so you confirm first.` : everywhere ? 'You confirm first.' : ''}</span>
+        <span className="g">{busy ? 'It is running.' : lacking ? `${lacking.label} is needed.` : !everywhere && !on.length ? 'Choose a verified inventory host.' : check ? 'Tasks may override check mode and make real changes.' : production.length ? `${production.length} ${production.length === 1 ? 'is' : 'are'} production, so you confirm first.` : everywhere ? 'You confirm first.' : ''}</span>
       </div>
     </>
   );

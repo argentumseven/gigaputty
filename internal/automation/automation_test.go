@@ -164,6 +164,7 @@ func awxRoutes(ask bool) map[string]route {
 		"GET /api/v2/job_templates/7/launch/": text(`{"passwords_needed_to_start": ["ssh_password"], "variables_needed_to_start": ["servers"]}`),
 		"GET /api/v2/job_templates/7/survey_spec/": text(`{"spec": [{"question_name": "Servers", "variable": "servers", "type": "text", "required": true, "default": "10.0.0.6"},
 			{"question_name": "Mode", "variable": "mode", "type": "multiplechoice", "choices": ["a", "b"]}, {"question_name": "Count", "variable": "n", "type": "integer", "default": 3}]}`),
+		"GET /api/v2/inventories/3/groups/": text("{\"results\":[]}"),
 		"GET /api/v2/inventories/3/hosts/": func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
 			if r.URL.Query().Get("page") == "2" {
 				io.WriteString(w, `{"next": null, "results": [{"id": 2, "name": "dist-sw-2f", "enabled": true, "variables": "{\"ansible_host\": \"172.16.0.9\"}"}, {"id": 3, "name": "off", "enabled": false}]}`)
@@ -331,7 +332,7 @@ func TestAWXCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(50*time.Millisecond, cancel)
 	r, err := a.Launch(ctx, Launch{Template: "7", Hosts: []string{"core-sw-01"}, Answers: map[string]string{"servers": "x", "ssh_password": "pw"}}, new(log).watch())
-	if !errors.Is(err, context.Canceled) || r.State != "stopped" || f.called("POST /api/v2/jobs/4821/cancel/") != 1 {
+	if !errors.Is(err, context.Canceled) || r.State != "failed" || !strings.Contains(r.Text, "unconfirmed") || f.called("POST /api/v2/jobs/4821/cancel/") != 1 {
 		t.Errorf("%v %v %q", r, err, f.calls)
 	}
 }
@@ -715,6 +716,7 @@ func TestPlaybooks(t *testing.T) {
 		"ansible-inventory": `echo "[WARNING]: something" >&2
 echo '{"_meta": {"hostvars": {"core-sw-01": {"ansible_host": "172.16.0.5", "ansible_port": 2222, "ansible_user": "{{ vault_user }}"}}}, "all": {"children": ["core"]}, "core": {"hosts": ["core-sw-01", "core-sw-02"]}}'`,
 		"ansible-playbook": `if [ "$1" = --version ]; then echo "ansible-playbook [core 2.17.1]"; exit; fi
+case "$*" in *--list-hosts*) printf '    hosts (2):\n      core-sw-01\n      core-sw-02\n'; exit;; esac
 echo "args: $*" >&2
 case "$*" in *slow*) trap 'echo interrupted; exit 130' INT; echo ready; while :; do sleep 0.05; done;; esac
 echo "PLAY RECAP ***"

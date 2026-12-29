@@ -293,10 +293,8 @@ func (b *workbench) launchForm(f *form, w *automationWindow, x *app.ConnectionVi
 	}
 	slices.SortFunc(open, func(a, b model.Session) int { return natural(a.Name, b.Name) })
 	hosts := d.Hosts
-	if len(hosts) == 0 { // the names of the sessions have to do
-		for _, s := range open {
-			hosts = append(hosts, automation.Known{Name: s.Name, Addr: s.Host})
-		}
+	if len(hosts) == 0 && d.Limit {
+		f.warns("No inventory hosts available. Refresh the inventory to select individual hosts.")
 	}
 	if l.for_ != d {
 		*l = launch{for_: d, answers: map[string]*string{}}
@@ -406,11 +404,14 @@ func (b *workbench) launchForm(f *form, w *automationWindow, x *app.ConnectionVi
 	dry := d.Checks || !l.live && d.DryRun
 	switch {
 	case d.Checks:
-		f.plain("Always a dry run, changes nothing.")
+		f.plain("This template always uses check mode.")
 	case d.DryRun:
-		f.toggled("Dry run, change nothing", !l.live, func(on bool) { l.live = !on })
+		f.toggled("Check mode (dry run)", !l.live, func(on bool) { l.live = !on })
 	default:
 		f.warns("This template cannot make a dry run.")
+	}
+	if dry {
+		f.warns("Tasks can override check mode and make real changes.")
 	}
 	if d.Diff {
 		f.toggled("Show differences", !l.plain, func(on bool) { l.plain = !on })
@@ -451,13 +452,11 @@ func (b *workbench) launchForm(f *form, w *automationWindow, x *app.ConnectionVi
 	case lacking != "":
 		why = lacking + " is needed"
 	case !everywhere && len(l.on) == 0:
-		why = "Open a session, or choose a host above"
+		why = "Choose a verified inventory host"
 	}
 	say := why
 	if why == "" {
 		switch {
-		case dry:
-			say = "Nothing is changed on the devices"
 		case len(production) > 0:
 			say = many(len(production), "is production", "are production") + ", so you confirm first"
 			say = strings.Replace(say, "one is", "One is", 1)
@@ -471,20 +470,7 @@ func (b *workbench) launchForm(f *form, w *automationWindow, x *app.ConnectionVi
 		name += " on " + n
 	}
 	b2 := btn{name: name, pri: true, why: why, off: l.starting, fn: func() {
-		if dry || len(production) == 0 && !everywhere {
-			start()
-			return
-		}
-		text := "It changes " + strings.Join(l.on, ", ")
-		if everywhere {
-			text = "It changes " + firstIf(d.Limit, "all hosts of the inventory", first(d.Always, "every host of the template"))
-		}
-		text += "."
-		if m := len(production); m > 0 {
-			text += "\nProduction: " + strings.Join(production[:min(m, 12)], ", ") + firstIf(m > 12, " …", "")
-		}
-		q := u.confirm("Run "+now.name+"?", text, "Run", start)
-		q.danger = len(production) > 0
+		start()
 	}}
 	y := f.next(29)
 	bw := f.widthOf(b2)

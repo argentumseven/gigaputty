@@ -336,7 +336,7 @@ func (s *Stream) from(p Pos) []string {
 	out := append(append([]string(nil), s.lines[i:]...), string(s.line))
 	if p.Line >= s.base {
 		r := []rune(out[0])
-		out[0] = string(r[min(p.Col, len(r)):])
+		out[0] = string(r[min(max(p.Col, 0), len(r)):])
 	}
 	return out
 }

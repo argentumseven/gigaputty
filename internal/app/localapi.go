@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/argentumseven/gigaputty/internal/model"
@@ -36,9 +37,9 @@ type localAPI struct {
 	address  string
 	problem  string
 
-	saving sync.Mutex
-	asking sync.Mutex
-	reads  sync.Map // tabs in production whose output may be read
+	saving   sync.Mutex
+	asking   sync.Mutex
+	revision atomic.Uint64 // invalidate grants when sessions or the API token change
 }
 
 // APIView is the state of the local interface.
@@ -141,7 +142,7 @@ func (a *App) stopAPI() {
 
 func (a *App) startAPI() {
 	a.stopAPI()
-	a.links.api.reads.Clear()
+	a.links.api.revision.Add(1)
 	v, err := a.store.Automation()
 	if err != nil || a.allowed("localAPI") != nil || !v.API.On || v.API.Hash == "" {
 		return
@@ -177,11 +178,17 @@ var errRefused = refuse(http.StatusForbidden, "the user did not allow it")
 
 func refuse(status int, text string) error { return &apiError{status, text} }
 
+// A grant must never survive a reconnect, reclassification or token change.
+type apiScope struct {
+	gen      int
+	revision uint64
+}
+
 type apiCall struct {
 	a   *App
 	r   *http.Request
 	may model.LocalAPI
-	gen int
+	apiScope
 	log Activity
 }
 
@@ -277,11 +284,16 @@ func (c *apiCall) tab() (*Tab, *model.Session, error) {
 	}
 	t.mu.Lock()
 	s, life := t.session, t.life
-	c.gen = t.gen
+	c.apiScope = t.apiScope()
 	t.mu.Unlock()
 	c.r = c.r.WithContext(bindAttempt(c.r.Context(), t, life))
 	c.log.Target = or(s.Name, s.Host)
 	return t, &s, nil
+}
+
+// Caller holds t.mu.
+func (t *Tab) apiScope() apiScope {
+	return apiScope{t.gen, t.app.links.api.revision.Load()}
 }
 
 // production also knows a device that was opened by its address.
@@ -306,6 +318,10 @@ func (c *apiCall) allow(tab string, s *model.Session, what, code string) error {
 	if !c.a.production(s) {
 		return nil
 	}
+	return c.confirm(tab, s, what, code)
+}
+
+func (c *apiCall) confirm(tab string, s *model.Session, what, code string) error {
 	c.a.links.api.asking.Lock()
 	defer c.a.links.api.asking.Unlock()
 	ok := false
@@ -405,11 +421,16 @@ func (c *apiCall) open() (any, error) {
 }
 
 func (c *apiCall) close() (any, error) {
-	t, _, err := c.tab()
+	t, s, err := c.tab()
 	if err != nil {
 		return nil, err
 	}
-	c.a.CloseTab(t.ID)
+	if err := c.allow(t.ID, s, "close "+c.log.Target, ""); err != nil {
+		return nil, err
+	}
+	if !c.a.closeTab(t, &c.apiScope) {
+		return nil, errNotConnected
+	}
 	return map[string]bool{"ok": true}, nil
 }
 
@@ -418,29 +439,56 @@ func (c *apiCall) output() (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if gen, asked := c.a.links.api.reads.Load(t.ID); !asked || gen != c.gen {
-		if err := c.allow(t.ID, s, "read the output of "+c.log.Target, ""); err != nil {
+	q := c.r.URL.Query()
+	var pos textstream.Pos
+	if q.Has("since") {
+		line, col, ok := strings.Cut(q.Get("since"), ":")
+		var e1, e2 error
+		pos.Line, e1 = strconv.Atoi(line)
+		pos.Col, e2 = strconv.Atoi(col)
+		if !ok || e1 != nil || e2 != nil || pos.Line < 0 || pos.Col < 0 {
+			return nil, refuse(http.StatusBadRequest, "since must be a nonnegative line:column pair")
+		}
+	}
+	t.mu.Lock()
+	approved := t.readApproval != nil && *t.readApproval == c.apiScope
+	t.mu.Unlock()
+	needsApproval := !approved && c.a.production(s)
+	if needsApproval {
+		if err := c.confirm(t.ID, s, "read the output of "+c.log.Target, ""); err != nil {
 			return nil, err
 		}
-		c.a.links.api.reads.Store(t.ID, c.gen)
-		c.log.What = "Read the output"
-		c.a.note(c.log)
 	}
-	q := c.r.URL.Query()
 	mark := t.stream.Mark()
-	var pos textstream.Pos
 	text := ""
-	if _, err := fmt.Sscanf(q.Get("since"), "%d:%d", &pos.Line, &pos.Col); err == nil {
+	if q.Has("since") {
 		text = t.stream.Since(pos)
 	} else {
 		n, _ := strconv.Atoi(q.Get("lines"))
 		text = t.stream.Tail(orN(max(n, 0), 200))
 	}
-	info := t.info()
-	if info.Generation != c.gen {
+	t.mu.Lock()
+	if t.closed || t.apiScope() != c.apiScope {
+		t.mu.Unlock()
 		return nil, errNotConnected
 	}
-	return map[string]any{"text": text, "next": fmt.Sprintf("%d:%d", mark.Line, mark.Col), "state": info.State}, nil
+	// Keep logging separate. An ordinary read never authorizes a later one.
+	if needsApproval {
+		scope := c.apiScope
+		t.readApproval = &scope
+	}
+	logRead := needsApproval || t.readLogged == nil || *t.readLogged != c.apiScope
+	if logRead {
+		scope := c.apiScope
+		t.readLogged = &scope
+	}
+	state := t.state
+	t.mu.Unlock()
+	if logRead {
+		c.log.What = "Read the output"
+		c.a.note(c.log)
+	}
+	return map[string]any{"text": text, "next": fmt.Sprintf("%d:%d", mark.Line, mark.Col), "state": state}, nil
 }
 
 func (c *apiCall) send() (any, error) {
