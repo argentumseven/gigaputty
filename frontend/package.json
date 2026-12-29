@@ -10,7 +10,7 @@
     "e2e": "playwright test"
   },
   "dependencies": {
-    "@fontsource/atkinson-hyperlegible": "^5.3.1",
+    "@fontsource/atkinson-hyperlegible": "^6.0.0",
     "@fontsource/barlow": "^5.3.1",
     "@fontsource/cascadia-code": "^5.3.1",
     "@fontsource/commit-mono": "^5.3.1",
