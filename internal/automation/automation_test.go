@@ -330,8 +330,11 @@ func TestAWXCancel(t *testing.T) {
 	a := NewAWX(client(t, f), "", "tok")
 	a.every = time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
-	time.AfterFunc(50*time.Millisecond, cancel)
-	r, err := a.Launch(ctx, Launch{Template: "7", Hosts: []string{"core-sw-01"}, Answers: map[string]string{"servers": "x", "ssh_password": "pw"}}, new(log).watch())
+	defer cancel()
+	w := new(log).watch()
+	// Cancellation must happen after the controller has assigned a job.
+	w.ID = func(string) { cancel() }
+	r, err := a.Launch(ctx, Launch{Template: "7", Hosts: []string{"core-sw-01"}, Answers: map[string]string{"servers": "x", "ssh_password": "pw"}}, w)
 	if !errors.Is(err, context.Canceled) || r.State != "failed" || !strings.Contains(r.Text, "unconfirmed") || f.called("POST /api/v2/jobs/4821/cancel/") != 1 {
 		t.Errorf("%v %v %q", r, err, f.calls)
 	}

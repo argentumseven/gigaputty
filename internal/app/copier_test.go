@@ -25,6 +25,11 @@ func trialCopy(from, to fileSet) *copier {
 }
 
 type unsafeListing struct{ localSet }
+
+// The fixture stores data locally but presents remote names. On Windows
+// filepath.Base would strip a backslash before the copier could reject it.
+func (unsafeListing) base(p string) string { return remoteSet{}.base(p) }
+
 type renamedInfo struct {
 	os.FileInfo
 	n string
