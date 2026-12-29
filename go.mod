@@ -12,7 +12,7 @@ require (
 	github.com/coder/websocket v1.8.17
 	github.com/creack/pty v1.1.24
 	github.com/davidmz/go-pageant v1.1.0
-	github.com/dlclark/regexp2/v2 v2.16.1
+	github.com/dlclark/regexp2/v2 v2.16.2
 	github.com/dop251/goja v0.0.0-20261224144934-61795315d335
 	github.com/fclairamb/ftpserverlib v0.35.1
 	github.com/go-text/typesetting v0.3.5
