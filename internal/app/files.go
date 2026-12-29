@@ -59,10 +59,11 @@ func listing(p, parent string, infos []os.FileInfo) Listing {
 
 // remoteFS is a file system on a server.
 type remoteFS interface {
+	create(p string, at int64) (io.WriteCloser, error)
+	stat(p string) (os.FileInfo, error)
 	fileSet
 	home() (string, error)
 	abs(p string) (string, error)
-	lstat(p string) (os.FileInfo, error)
 	removeDir(p string) error
 	chmod(p string, m os.FileMode) error
 	// fork returns a file system for one long transfer, so that browsing
@@ -254,10 +255,7 @@ func (a *App) RenameRemote(tab, from, to string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.lstat(to); err == nil {
-		return fmt.Errorf("%s already exists", to)
-	}
-	return f.rename(from, to)
+	return f.rename(from, to, false)
 }
 
 func (a *App) ChmodRemote(tab, p, octal string) error {
@@ -387,63 +385,16 @@ func (a *App) WriteRemote(tab, p, old, text string) error {
 
 // fileSet hides whether files are here or on the server.
 type fileSet interface {
-	stat(p string) (os.FileInfo, error)
+	lstat(p string) (os.FileInfo, error)
+	stage(p string, at int64) (io.WriteCloser, error)
 	list(p string) ([]os.FileInfo, error)
 	mkdir(p string) error
 	open(p string, at int64) (io.ReadCloser, error)
-	create(p string, at int64) (io.WriteCloser, error)
-	rename(from, to string) error
+	rename(from, to string, replace bool) error
 	remove(p string) error
 	join(a, b string) string
 	base(p string) string
 	finish(p string, i os.FileInfo)
-}
-
-type localSet struct{}
-
-func (localSet) stat(p string) (os.FileInfo, error) { return os.Stat(p) }
-func (localSet) list(p string) (out []os.FileInfo, err error) {
-	des, err := os.ReadDir(p)
-	for _, d := range des {
-		if i, err := os.Stat(filepath.Join(p, d.Name())); err == nil {
-			out = append(out, named{i, d.Name()})
-		}
-	}
-	return out, err
-}
-
-type named struct {
-	os.FileInfo
-	name string
-}
-
-func (n named) Name() string { return n.name }
-
-func (localSet) mkdir(p string) error { return os.MkdirAll(p, 0o755) }
-func (localSet) open(p string, at int64) (io.ReadCloser, error) {
-	f, err := os.Open(p)
-	if err == nil {
-		_, err = f.Seek(at, io.SeekStart)
-	}
-	return f, err
-}
-func (localSet) create(p string, at int64) (io.WriteCloser, error) {
-	flag := os.O_WRONLY | os.O_CREATE
-	if at == 0 {
-		flag |= os.O_TRUNC
-	}
-	f, err := os.OpenFile(p, flag, 0o644)
-	if err == nil && at > 0 {
-		_, err = f.Seek(at, io.SeekStart)
-	}
-	return f, err
-}
-func (localSet) rename(a, b string) error { return os.Rename(a, b) }
-func (localSet) remove(p string) error    { return os.Remove(p) }
-func (localSet) join(a, b string) string  { return filepath.Join(a, b) }
-func (localSet) base(p string) string     { return filepath.Base(p) }
-func (localSet) finish(p string, i os.FileInfo) {
-	os.Chtimes(p, i.ModTime(), i.ModTime())
 }
 
 type remoteSet struct{ c *sftp.Client }
@@ -454,7 +405,10 @@ func (r remoteSet) mkdir(p string) error                 { return r.c.MkdirAll(p
 func (r remoteSet) open(p string, at int64) (io.ReadCloser, error) {
 	f, err := r.c.Open(p)
 	if err == nil && at > 0 {
-		_, err = f.Seek(at, io.SeekStart)
+		if _, err = f.Seek(at, io.SeekStart); err != nil {
+			f.Close()
+			return nil, err
+		}
 	}
 	return f, err
 }
@@ -465,15 +419,32 @@ func (r remoteSet) create(p string, at int64) (io.WriteCloser, error) {
 	}
 	f, err := r.c.OpenFile(p, flag)
 	if err == nil && at > 0 {
-		_, err = f.Seek(at, io.SeekStart)
+		if _, err = f.Seek(at, io.SeekStart); err != nil {
+			f.Close()
+			return nil, err
+		}
 	}
 	return f, err
 }
-func (r remoteSet) rename(a, b string) error {
-	if err := r.c.PosixRename(a, b); err == nil {
-		return nil
+func (r remoteSet) stage(p string, at int64) (io.WriteCloser, error) {
+	if at == 0 {
+		return r.c.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
 	}
-	r.c.Remove(b)
+	return r.create(p, at)
+}
+func (r remoteSet) rename(a, b string, replace bool) error {
+	if _, ok := r.c.HasExtension("posix-rename@openssh.com"); replace && ok {
+		return r.c.PosixRename(a, b)
+	}
+	if !replace {
+		if _, err := r.lstat(b); err == nil {
+			return os.ErrExist
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	// Ordinary SFTP rename must refuse an existing destination. A server
+	// without atomic replacement can still accept a new name.
 	return r.c.Rename(a, b)
 }
 func (r remoteSet) remove(p string) error   { return r.c.Remove(p) }
@@ -495,113 +466,6 @@ func (r remoteSet) fork(context.Context) (remoteFS, func(), error) {
 	return r, func() {}, nil // SFTP runs requests side by side
 }
 
-// Conflict policies of Upload and Download.
-const (
-	keepBoth  = "rename"
-	overwrite = "overwrite"
-	skip      = "skip"
-)
-
-type copier struct {
-	ctx      context.Context
-	from, to fileSet
-	policy   string
-	progress func(name string, done, size int64)
-	copied   int
-	skipped  int
-}
-
-func (c *copier) copy(src, dst string, i os.FileInfo) error {
-	if err := c.ctx.Err(); err != nil {
-		return err
-	}
-	if i.IsDir() {
-		if err := c.to.mkdir(dst); err != nil {
-			return fmt.Errorf("%s: %w", dst, err)
-		}
-		list, err := c.from.list(src)
-		if err != nil {
-			return fmt.Errorf("%s: %w", src, err)
-		}
-		for _, x := range list {
-			// Names come from the other side.
-			if n := x.Name(); n == ".." || strings.ContainsAny(n, "/\x00") || runtime.GOOS == "windows" && strings.ContainsAny(n, `\:`) {
-				return fmt.Errorf("%s: unsafe file name %q", src, n)
-			}
-			if x.Mode()&os.ModeSymlink != 0 {
-				st, err := c.from.stat(c.from.join(src, x.Name()))
-				if err != nil || st.IsDir() { // could be a loop
-					c.skipped++
-					continue
-				}
-				x = named{st, x.Name()}
-			}
-			if err := c.copy(c.from.join(src, x.Name()), c.to.join(dst, x.Name()), x); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	if !i.Mode().IsRegular() {
-		c.skipped++
-		return nil
-	}
-	if _, err := c.to.stat(dst); err == nil {
-		switch c.policy {
-		case skip:
-			c.skipped++
-			return nil
-		case keepBoth:
-			ext := path.Ext(dst)
-			base := strings.TrimSuffix(dst, ext)
-			for n := 2; n < 1000; n++ {
-				if dst = fmt.Sprintf("%s (%d)%s", base, n, ext); !c.exists(dst) {
-					break
-				}
-			}
-		}
-	}
-	// Written under a temporary name, so that a broken transfer never looks
-	// complete and can be continued.
-	part := dst + ".gppart"
-	var at int64
-	if st, err := c.to.stat(part); err == nil && st.Size() <= i.Size() && st.ModTime().After(i.ModTime()) {
-		at = st.Size()
-	}
-	r, err := c.from.open(src, at)
-	if err != nil {
-		return fmt.Errorf("%s: %w", src, err)
-	}
-	defer r.Close()
-	w, err := c.to.create(part, at)
-	if err != nil {
-		return fmt.Errorf("%s: %w", dst, err)
-	}
-	name := c.from.base(src)
-	c.progress(name, at, i.Size())
-	done := at
-	_, err = io.Copy(w, readerFunc(func(b []byte) (int, error) {
-		if err := c.ctx.Err(); err != nil {
-			return 0, err
-		}
-		n, err := r.Read(b)
-		done += int64(n)
-		c.progress(name, done, max(i.Size(), done))
-		return n, err
-	}))
-	if err := errors.Join(err, w.Close()); err != nil {
-		return fmt.Errorf("%s: %w", src, err)
-	}
-	if err := c.to.rename(part, dst); err != nil {
-		return fmt.Errorf("%s: %w", dst, err)
-	}
-	c.to.finish(dst, i)
-	c.copied++
-	return nil
-}
-
-func (c *copier) exists(p string) bool { _, err := c.to.stat(p); return err == nil }
-
 type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(b []byte) (int, error) { return f(b) }
@@ -611,23 +475,39 @@ func (a *App) copyFiles(tab string, up bool, paths []string, dir, policy string,
 	if err != nil {
 		return nil, err
 	}
+	t.mu.Lock()
+	gen, life := t.gen, t.life
+	peer := fmt.Sprintf("%q/%q/%q/%q", t.session.Protocol, endpoint(t.session), t.session.Username, t.connInfo.HostKeySHA256)
+	t.mu.Unlock()
+	if generation != 0 && generation != gen {
+		return nil, errNotConnected
+	}
+	policy = or(policy, keepBoth)
+	if policy != keepBoth && policy != skip && policy != overwrite {
+		return nil, errors.New("choose rename, skip or overwrite for existing files")
+	}
+	base, title := path.Base, "Download"
+	if up {
+		base, title = filepath.Base, "Upload"
+	}
+	for _, p := range paths {
+		if err := checkTransferName(base(p)); err != nil {
+			return nil, err
+		}
+	}
 	f, err := a.remote(tab)
 	if err != nil {
 		return nil, err
 	}
 	t.mu.Lock()
-	gen, life := t.gen, t.life
+	changed := t.closed || t.gen != gen
 	t.mu.Unlock()
-	if generation != 0 && generation != gen {
+	if changed {
 		return nil, errNotConnected
 	}
-	c := &copier{from: f, to: localSet{}, policy: or(policy, keepBoth)}
-	title := "Download"
-	if up {
-		c.from, c.to, title = localSet{}, f, "Upload"
-	}
+	c := &copier{policy: policy}
 	if len(paths) == 1 {
-		title += " " + c.from.base(paths[0])
+		title += " " + base(paths[0])
 	} else {
 		title += fmt.Sprintf(" %d items", len(paths))
 	}
@@ -637,19 +517,40 @@ func (a *App) copyFiles(tab string, up bool, paths []string, dir, policy string,
 			return err
 		}
 		defer release()
+		c.ctx = ctx
+		c.progress = func(name string, done, size int64) { a.progress(j, name, done, size) }
 		if up {
 			c.to = fs
 		} else {
-			c.from = fs
-		}
-		c.ctx = ctx
-		c.progress = func(name string, done, size int64) { a.progress(j, name, done, size) }
-		for _, p := range paths {
-			i, err := c.from.stat(p)
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				return err
+			}
+			root, err := os.OpenRoot(dir)
 			if err != nil {
 				return err
 			}
-			if err := c.copy(p, c.to.join(dir, c.from.base(p)), i); err != nil {
+			defer root.Close()
+			c.from, c.to = fs, localSet{root}
+		}
+		for _, p := range paths {
+			c.identity = peer
+			if up {
+				full, err := filepath.Abs(p)
+				if err != nil {
+					return err
+				}
+				root, err := os.OpenRoot(filepath.Dir(full))
+				if err != nil {
+					return err
+				}
+				c.from = localSet{root}
+				c.identity += "/" + filepath.Dir(full)
+				err = c.selected(filepath.Base(full), dir)
+				root.Close()
+				if err != nil {
+					return err
+				}
+			} else if err := c.selected(p, "."); err != nil {
 				return err
 			}
 		}

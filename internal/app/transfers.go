@@ -61,7 +61,7 @@ func (f *receivedFile) Close() error {
 func (d *dirSink) Create(name string, _ int64, mod time.Time) (io.WriteCloser, error) {
 	// The name comes from the other side: only its last element counts.
 	name = filepath.Base(strings.ReplaceAll(name, `\`, "/"))
-	if name == "." || name == ".." || name == "/" || strings.ContainsAny(name, "\x00:") {
+	if checkTransferName(name) != nil {
 		name = "received"
 	}
 	f, err := createNew(filepath.Join(d.dir, name))

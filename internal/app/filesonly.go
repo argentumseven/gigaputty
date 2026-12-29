@@ -328,13 +328,22 @@ func (s *ftpSet) create(p string, at int64) (io.WriteCloser, error) {
 	return st, nil
 }
 
-func (s *ftpSet) rename(from, to string) error {
+func (s *ftpSet) stage(p string, at int64) (io.WriteCloser, error) {
+	return s.create(p, at)
+}
+
+func (s *ftpSet) rename(from, to string, replace bool) error {
+	// FTP has no atomic no-replace flag. Recheck immediately before RNFR,
+	// and never delete a destination if the server refuses RNTO.
+	if !replace {
+		if _, err := s.lstat(to); err == nil {
+			return os.ErrExist
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.c.Rename(from, to); err == nil {
-		return nil
-	}
-	s.c.Delete(to) // some servers do not replace files
 	return s.c.Rename(from, to)
 }
 func (s *ftpSet) remove(p string) error    { s.mu.Lock(); defer s.mu.Unlock(); return s.c.Delete(p) }
