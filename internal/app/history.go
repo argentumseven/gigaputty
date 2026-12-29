@@ -3,12 +3,12 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/argentumseven/gigaputty/internal/capture"
 	"github.com/argentumseven/gigaputty/internal/history"
+	"github.com/argentumseven/gigaputty/internal/textstream"
 )
 
 // The history of a device can have passwords and keys in it. So it is only
@@ -19,22 +19,69 @@ import (
 type veil int
 
 const (
-	seen   veil = iota
-	hidden      // only the one who asked for it
-	screen      // the window as well, but not the log
+	seen    veil = iota
+	hidden       // only the one who asked for it
+	blocked      // no prompt returned after an interrupted history request
 )
 
-// mark remembers where in the output something was typed. The caller holds t.mu.
-func (t *Tab) mark(text string) {
-	if text = reports.ReplaceAllString(text, ""); text == "" || t.keeps() == keepOff || t.veil != seen || t.stream.FullScreen() {
+// Keep only whether the question is already being answered. The secret
+// sender must not append a stored password to a partially typed answer.
+func answerInProgress(text string) bool {
+	return strings.LastIndexAny(text, "\r\n\x03\x15") != len(text)-1
+}
+
+// trackInput remembers command boundaries, leaving pager navigation out of
+// both history and the unfinished command. The caller holds t.mu.
+func (t *Tab) trackInput(text string, secret bool) {
+	// Ignore the entire answer, even if a username is echoed a character at
+	// a time or a password happens to spell a recognized command.
+	if t.veil != seen {
 		return
 	}
-	pos := t.stream.Mark()
+	if text = reports.ReplaceAllString(text, ""); text == "" {
+		return
+	}
+	if secret || t.answering {
+		t.answering = answerInProgress(text)
+		t.begun = ""
+		return
+	}
+	if t.begun == "" || strings.ContainsAny(text, "\r\n") {
+		pos, line, alt := t.stream.InputLine()
+		if t.begun == "" && (history.AskingForCredentials(line) || asksLogin.MatchString(line)) {
+			t.answering = answerInProgress(text)
+			return
+		}
+		if alt || capture.AtPager(line) {
+			return
+		}
+		if t.begun == "" {
+			t.begunAt = pos.Line
+		}
+		if t.keeps() != keepOff {
+			t.mark(pos, text)
+		}
+	}
+	t.begun = begun(t.begun, text)
+}
+
+func (t *Tab) mark(pos textstream.Pos, text string) {
+	// Space can arrive while the next page is still being drawn. It can't
+	// establish a prompt by itself, even if the pager is no longer visible.
+	if strings.Trim(text, " ") == "" {
+		return
+	}
 	last := func() *history.Spot {
 		if n := len(t.spots); n > 0 && t.spots[n-1].Line == pos.Line {
 			return &t.spots[n-1]
 		}
 		return nil
+	}
+	// A bare Enter without command input can advance a page while it is
+	// redrawing, answer a question, or just repeat the prompt. Don't carry
+	// that Enter forward to a prompt-looking line in the device output.
+	if t.begun == "" && last() == nil && strings.Trim(text, " \r\n") == "" {
+		return
 	}
 	if s := last(); t.begun == "" && s == nil && text[0] != '\r' && text[0] != '\n' {
 		t.spots = append(t.spots, history.Spot{Line: pos.Line, Col: pos.Col})
@@ -54,8 +101,6 @@ func (t *Tab) mark(text string) {
 // HistoryPlan is how a device can be asked for its history.
 type HistoryPlan struct {
 	Sources []history.Source `json:"sources"`
-	// Line is the last line. The device is only asked when it is a prompt.
-	Line string `json:"line"`
 	// Why is the reason that nothing can be asked now.
 	Why string `json:"why,omitempty"`
 	// Unsure is set when the line does not look like a prompt that is known.
@@ -74,11 +119,11 @@ func (a *App) PlanHistory(tab string) (HistoryPlan, error) {
 	line := t.stream.Current()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	p := HistoryPlan{Sources: history.Sources(t.detected, t.bar, line), Line: strings.TrimSpace(line)}
+	p := HistoryPlan{Sources: history.Sources(t.detected, t.bar, line)}
 	if err := t.free(line); err != nil {
 		p.Why = err.Error()
 	} else {
-		p.Unsure = !history.IsPrompt(line) && line != t.sure
+		p.Unsure = !history.IsPrompt(line)
 	}
 	return p, nil
 }
@@ -90,10 +135,12 @@ func (t *Tab) free(line string) error {
 		return errNotConnected
 	case t.stream.FullScreen():
 		return errors.New("a program has the whole screen. Leave it first")
-	case asksLogin.MatchString(line):
-		return fmt.Errorf("the device is asking for a login: %s", strings.TrimSpace(line))
-	case history.Asks(line): // Enter would be the answer
-		return fmt.Errorf("the device asks something: %s", strings.TrimSpace(line))
+	case t.veil == blocked:
+		return errHistoryBlocked
+	case t.answering || asksLogin.MatchString(line) || history.AskingForCredentials(line):
+		return errors.New("the device is asking for a login")
+	case history.Asks(line) || capture.AtPager(line): // Enter would be the answer
+		return errors.New("the device asks something")
 	case t.begun != "" && (t.stream.Mark().Line == t.begunAt || !history.IsPrompt(line)): // one key can be an answer by itself, and then the next prompt is there
 		return errors.New("something is typed there without Enter. Run it, or clear the line with Ctrl+U, and try again")
 	}
@@ -103,7 +150,6 @@ func (t *Tab) free(line string) error {
 // DeviceHistory is what a device has kept.
 type DeviceHistory struct {
 	Entries []history.Typed `json:"entries"`
-	Prompt  string          `json:"prompt"` // where it was asked, which tells the user
 }
 
 // AskHistory types a command into an open session and returns the list that the
@@ -122,11 +168,11 @@ func (a *App) AskHistory(tab, command string, sure bool) (*DeviceHistory, error)
 	}
 	var out *DeviceHistory
 	j := a.start(a.ctx, t.ID, "history", "Ask for the command history", func(ctx context.Context, j *job) error {
-		text, prompt, err := t.ask(ctx, command, sure)
+		text, err := t.ask(ctx, command, sure)
 		if err != nil {
 			return err
 		}
-		out = &DeviceHistory{Entries: history.Device(text, command), Prompt: strings.TrimSpace(prompt)}
+		out = &DeviceHistory{Entries: history.Device(text, command)}
 		return nil
 	})
 	<-j.ended
@@ -137,59 +183,78 @@ func (a *App) AskHistory(tab, command string, sure bool) (*DeviceHistory, error)
 }
 
 // ask runs one command in the session without showing it.
-func (t *Tab) ask(ctx context.Context, command string, sure bool) (text, prompt string, err error) {
+func (t *Tab) ask(ctx context.Context, command string, sure bool) (text string, err error) {
 	if !t.sendMu.TryLock() {
-		return "", "", errors.New("something else is being sent to this session, wait for its end")
+		return "", errors.New("something else is being sent to this session, wait for its end")
 	}
 	defer t.sendMu.Unlock()
 	line := t.stream.Current()
-	r := &capture.Terminal{Send: t.write, Patience: 20 * time.Second}
 	t.mu.Lock()
 	err = t.free(line)
 	if err == nil && t.veil != seen {
 		err = errors.New("the answer to the last question is still coming")
 	}
-	if err == nil && !sure && !history.IsPrompt(line) && line != t.sure {
-		err = fmt.Errorf("the last line is no prompt: %s", or(strings.TrimSpace(line), "it is empty"))
+	if err == nil && !sure && !history.IsPrompt(line) {
+		err = errors.New("check that the terminal is at a prompt first")
 	}
 	if err != nil {
 		t.mu.Unlock()
-		return "", "", err
+		return "", err
 	}
-	if sure {
-		t.sure = line
-	}
-	t.reader, t.veil, t.held = r, hidden, nil
+	// Bind prompt probes, cancellation and any delayed input to this connection.
+	life := bindAttempt(context.Background(), t, t.life)
+	r := &capture.Terminal{Send: func(s string) error { return t.writeContext(life, s) }, Patience: 20 * time.Second}
+	t.reader, t.veil = r, hidden
 	t.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	if prompt, err = r.Prompt(ctx); err == nil {
+	prompt, err := r.Prompt(ctx)
+	if err == nil {
 		text, err = r.Run(ctx, prompt, command)
 	}
 	var no capture.Refused
-	if err != nil && !errors.As(err, &no) {
-		t.giveUp(r, prompt)
-		return "", "", err
+	ready := err == nil || errors.As(err, &no)
+	if !ready {
+		ready = t.giveUp(r, prompt)
 	}
-	t.uncover(seen)
-	return text, prompt, err
-}
-
-// uncover shows what comes from now on, and sends what was typed meanwhile.
-func (t *Tab) uncover(v veil) {
 	t.mu.Lock()
+	if t.reader != r || t.veil != hidden {
+		t.mu.Unlock()
+		return "", errNotConnected
+	}
 	late := t.late
-	t.reader, t.veil, t.held, t.late = nil, v, nil, ""
+	t.reader, t.veil, t.late = nil, seen, ""
+	if !ready && prompt != "" && t.conn != nil {
+		// A silent interval does not prove the device has stopped sending
+		// secrets. Don't resume logging or type queued input into that reply.
+		t.veil = blocked
+		t.mu.Unlock()
+		return "", errHistoryBlocked
+	}
 	t.mu.Unlock()
-	if late != "" {
-		t.write(late)
+	if ready && late != "" {
+		r.Send(late)
+	}
+	// Capture errors include the raw command, prompt or lines from the reply.
+	// Never include those in job errors, notifications or the history pane.
+	switch {
+	case err == nil:
+		return text, nil
+	case errors.As(err, &no):
+		return "", errors.New("Invalid input. The device refused the history command")
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	default:
+		return "", errors.New("could not complete the device history request")
 	}
 }
 
-// giveUp ends a question that has no end by itself. What came is shown, so that
-// nobody works blindly, but stays out of the log until the device is quiet.
-func (t *Tab) giveUp(r *capture.Terminal, prompt string) {
+var errHistoryBlocked = errors.New("the prompt did not return after the history request. Reconnect to resume this session")
+
+// giveUp discards the interrupted reply, including late output. A failed
+// probe has not run the history command yet.
+func (t *Tab) giveUp(r *capture.Terminal, prompt string) bool {
 	r.Leave()
 	quiet := func(longest time.Duration) bool {
 		for end := time.Now().Add(longest); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
@@ -199,57 +264,28 @@ func (t *Tab) giveUp(r *capture.Terminal, prompt string) {
 		}
 		return false
 	}
-	if quiet(2 * time.Second); prompt != "" && !r.At(prompt) { // only what was started here
-		t.write("\x03")
-		quiet(2 * time.Second)
+	quiet(2 * time.Second)
+	if prompt == "" {
+		return false
 	}
-	t.mu.Lock()
-	held, stopped := t.held, t.conn == nil
-	t.mu.Unlock()
-	t.show(held)
-	if stopped {
-		t.uncover(seen)
-		return
-	}
-	t.uncover(screen)
-	go func() {
-		// The reader is gone, so the time of the last output counts.
-		for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-			t.mu.Lock()
-			still := time.Since(t.came) > time.Second
-			t.mu.Unlock()
-			if still {
-				break
+	if !r.At(prompt) {
+		r.Send("\x03")
+		for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			if r.At(prompt) && r.Quiet() > 500*time.Millisecond {
+				return true
 			}
 		}
-		t.mu.Lock()
-		if t.veil == screen {
-			t.veil = seen
-		}
-		t.mu.Unlock()
-	}()
+	}
+	return r.At(prompt)
 }
 
-// covered handles output while a history is fetched. It returns true when that
-// was all.
+// covered bypasses scrollback, rules and logging for a private response.
 func (t *Tab) covered(text []byte) bool {
 	t.mu.Lock()
 	v, r := t.veil, t.reader
-	if v == seen {
-		t.mu.Unlock()
-		return false
-	}
-	t.came = time.Now()
-	if v == hidden {
-		if t.held = append(t.held, text...); len(t.held) > 1<<20 {
-			t.held = append([]byte(nil), t.held[len(t.held)-1<<19:]...)
-		}
-	}
 	t.mu.Unlock()
-	if v == screen {
-		t.show(text)
-	} else if r != nil {
+	if v == hidden && r != nil {
 		r.Write(text)
 	}
-	return true
+	return v != seen
 }

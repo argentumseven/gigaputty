@@ -778,6 +778,8 @@ func (c canvas) terminal(t *tab) {
 	for r := range rows {
 		line := &view[r]
 		row := r - offset
+		h := t.ui.typed
+		located := h != nil && h.t == t && h.marked && !t.vt.IsAltScreen() && h.markRow == t.lineOf(row)
 		cells = cells[:0]
 		idx, at, spans := 0, line.at, line.spans
 		if seek != nil && (r == 0 || line.at == 0) {
@@ -798,6 +800,9 @@ func (c canvas) terminal(t *tab) {
 			}
 			if idx < len(spans) && spans[idx].start <= at && allowHighlight(s, c.state.Settings.OverANSI) {
 				spans[idx].apply(&f, mode)
+			}
+			if located {
+				f.bg = blend(f.bg, c.accent, .22)
 			}
 			for hit < len(hits) && at >= hits[hit][1] {
 				hit++

@@ -4,7 +4,7 @@ import "github.com/argentumseven/gigaputty/internal/model"
 
 // typed searches the commands that were given.
 func typed() model.Button {
-	return c("History…", "history", "Search the commands of this session and of the device, with who gave them and where in the configuration")
+	return c("History…", "history", "Find commands by name or configuration level and jump to their output")
 }
 
 // toFile is the button that every device with a configuration has.

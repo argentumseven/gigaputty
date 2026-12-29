@@ -1,6 +1,7 @@
 package history
 
 import (
+	"hash/maphash"
 	"maps"
 	"regexp"
 	"slices"
@@ -29,13 +30,37 @@ type Typed struct {
 	Refused string `json:"refused,omitempty"`
 	// Cut is set when the device showed only a part of a long command.
 	Cut bool `json:"cut,omitempty"`
-	// Line is the whole line in the window, and After how many of the same follow.
-	Line  string `json:"line,omitempty"`
-	After int    `json:"after,omitempty"`
+	// RowsBack counts completed logical lines. Zero means no scrollback link.
+	// Never pass the original echo (including the prompt) to history clients.
+	Origin   int    `json:"origin,omitempty"` // one-based in this live session
+	RowsBack int    `json:"rowsBack,omitempty"`
+	Hidden   bool   `json:"hidden,omitempty"`
+	After    int    `json:"-"` // number of identical completed lines that follow
+	stamp    uint64 // process-local, only for locating an echo in a live terminal
 	// Shell is set for a command of a shell, which keeps a history itself.
 	Shell bool `json:"shell,omitempty"`
 
 	at int // the line, counted from the first one of the session
+}
+
+// SessionRow identifies this occurrence even after scrollback drops its text
+// or another copy of the same command is entered. It is local to this tab.
+func (e Typed) SessionRow() int { return e.at }
+
+var echoSeed = maphash.MakeSeed()
+
+func fingerprint(line string) uint64 {
+	return maphash.String(echoSeed, strings.TrimRight(line, " "))
+}
+
+// MatchesLine compares a visible terminal row without storing or exporting its text.
+func (e Typed) MatchesLine(line string) bool {
+	return e.RowsBack > 0 && e.stamp == fingerprint(line)
+}
+
+// HiddenLocation is an in-memory terminal position with no associated command.
+func HiddenLocation(row int) Typed {
+	return Typed{at: row, Command: HiddenCommand, Hidden: true}
 }
 
 // Line is one line of the output.
@@ -74,6 +99,10 @@ type state struct {
 // spots are where commands began, counted from the first line. now is the line
 // without an end.
 func Window(lines []Line, spots []Spot, now string, cols int) []Typed {
+	return protect(parseWindow(lines, spots, now, cols))
+}
+
+func parseWindow(lines []Line, spots []Spot, now string, cols int) []Typed {
 	var s state
 	out := s.read(lines, spots, now, cols, 0, len(lines))
 	locate(out, lines, 0)
@@ -110,6 +139,17 @@ func (s *state) read(lines []Line, spots []Spot, now string, cols, from, until i
 			}
 		}
 		if col, ok := begins[i]; ok || len(own) > 0 {
+			// A customized device prompt can be used on its first occurrence,
+			// before it returns after a long answer. Require input and Enter
+			// on this very line. Don't teach this prefix to unrelated output.
+			if ok && enters[i] > 0 && col > 0 && col < 200 {
+				if r := []rune(text); col < len(r) {
+					pre := strings.TrimSpace(string(r[:col]))
+					if inputPrompt(pre) {
+						return prompt{kind: shell, own: true, start: col, command: strings.TrimSpace(string(r[col:]))}, true
+					}
+				}
+			}
 			for _, pre := range own {
 				if n := len(pre); len(text) >= n && plain(text[:n]) == pre && (!ok || len([]rune(text[:n])) <= col) {
 					p := prompt{kind: shell, own: true, command: strings.TrimSpace(text[n:]), start: len([]rune(text[:n]))}
@@ -243,6 +283,16 @@ func (s *state) read(lines []Line, spots []Spot, now string, cols, from, until i
 	return out
 }
 
+// A terminal can customize its prompt before the first command, including
+// prompts with spaces, a clock, a virtual environment or a Unicode arrow.
+func inputPrompt(pre string) bool {
+	if pre == "" || Asks(pre) || AskingForCredentials(pre) || capture.AtPager(pre) {
+		return false
+	}
+	return strings.ContainsAny(pre[len(pre)-1:], ">#$%]") ||
+		strings.HasSuffix(pre, "❯") || strings.HasSuffix(pre, "➜") || strings.HasSuffix(pre, "λ")
+}
+
 // consoleMessage is what a system writes on its console at any time, also right
 // behind a prompt.
 var consoleMessage = regexp.MustCompile(`(?:[*.]?[A-Z][a-z]{2} +\d+ [\d :.]+(?: ?\w{2,5})?: )?%[\w-]+-\d-\w+:.*$|\[ *\d+\.\d{6}\] .*$`)
@@ -269,13 +319,17 @@ func complaint(answer []Line) string {
 // locate tells for every command how the window finds its line again: by its
 // text, counted from the end. base is the number of the first line.
 func locate(list []Typed, lines []Line, base int) {
-	seen := map[string]int{}
+	for i := range list {
+		list[i].Origin = list[i].at + 1
+	}
+	seen := map[uint64]int{}
 	k := len(list) - 1
 	for i := len(lines) - 1; i >= 0 && k >= 0; i-- {
+		stamp := fingerprint(lines[i].Text)
 		for ; k >= 0 && list[k].at == base+i; k-- {
-			list[k].Line, list[k].After = lines[i].Text, seen[lines[i].Text]
+			list[k].RowsBack, list[k].stamp, list[k].After = len(lines)-i, stamp, seen[stamp]
 		}
-		seen[lines[i].Text]++
+		seen[stamp]++
 	}
 }
 
@@ -311,7 +365,7 @@ func (s *state) believe(lines []Line, spots []Spot, now string) (real map[string
 		}
 		if r := []rune(text); s.Col > 0 && s.Col <= len(r) {
 			pre := string(r[:s.Col])
-			if t := strings.TrimSpace(pre); t != "" && len(pre) < 200 && !question.MatchString(pre) && !strings.HasSuffix(t, ":") {
+			if t := strings.TrimSpace(pre); t != "" && len(pre) < 200 && !question.MatchString(pre) && !capture.AtPager(t) && !strings.HasSuffix(t, ":") {
 				count[plain(pre)]++
 			}
 		}

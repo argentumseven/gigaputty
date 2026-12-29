@@ -7,27 +7,32 @@ const list: Typed[] = [
   { command: 'interface Gi1/0/3', host: 'sw-01', level: 'config' },
   { command: 'shutdown', host: 'sw-01', level: 'config', path: ['interface Gi1/0/3'], known: true },
   { command: 'description old', host: 'sw-01', level: 'config', path: ['interface Gi1/0/3'], known: true },
-  { command: 'systemctl restart nginx', user: 'root', host: 'web-01', level: 'root', dir: '/etc' },
-  { command: 'psql', user: 'ops', level: 'as postgres' },
+  { command: 'systemctl restart nginx', user: 'root', host: 'web-01', level: 'privileged', dir: '/etc' },
+  { command: 'psql', user: 'ops', level: 'privileged' },
 ];
 
 test('finds a command by the port it was given at, in any order', () => {
   expect(list.filter((e) => fits(e, words('shut gi1/0/3'))).map((e) => e.command)).toEqual(['shutdown']);
-  expect(list.filter((e) => fits(e, words('GI1/0/3 sw-01'))).length).toBe(3);
-  expect(list.filter((e) => fits(e, words('root nginx'))).length).toBe(1);
+  expect(list.filter((e) => fits(e, words('GI1/0/3 sw-01'))).length).toBe(0);
+  expect(list.filter((e) => fits(e, words('root nginx'))).length).toBe(0);
   expect(list.filter((e) => fits(e, words('  '))).length).toBe(6);
 });
-test('only the configuration, or only as somebody else', () => {
+test('only the configuration, or only privileged commands', () => {
   expect(list.filter((e) => allowed(e, 'config')).length).toBe(3);
-  expect(list.filter((e) => allowed(e, 'root')).map((e) => e.command)).toEqual(['systemctl restart nginx', 'psql']);
+  expect(list.filter((e) => allowed(e, 'root')).map((e) => e.command)).toEqual(['configure terminal', 'systemctl restart nginx', 'psql']);
 });
 test('commands at one place are together', () => {
   const g = groups(list);
-  expect(g.map((x) => [x.who, x.way.join('/'), x.list.length])).toEqual([['sw-01, enabled', '', 1], ['sw-01, configuration', '', 1], ['sw-01, configuration', 'interface Gi1/0/3', 2], ['root@web-01', '/etc', 1], ['ops, as postgres', '', 1]]);
+  expect(g.map((x) => [x.who, x.way.join('/'), x.list.length])).toEqual([['privileged', '', 1], ['configuration', '', 1], ['configuration', 'interface Gi1/0/3', 2], ['privileged', '', 2]]);
 });
 test('the latest first, each once, but not when it was elsewhere', () => {
   expect(once([{ command: 'a' }, { command: 'b' }, { command: 'a' }]).map((e) => e.command)).toEqual(['a', 'b']);
   expect(once([{ command: 'shutdown', path: ['interface 1'] }, { command: 'shutdown', path: ['interface 2'] }]).length).toBe(2);
+});
+test('hidden commands retain separate positions and cannot be copied with context', () => {
+  const e = { command: 'COMMAND HIDDEN', hidden: true };
+  expect(once([e, e])).toHaveLength(2);
+  expect(withWay(e)).toBe('');
 });
 test('a command with the way to it', () => expect(withWay(list[2])).toBe('interface Gi1/0/3\n shutdown\n'));
 test('what was searched is marked', () => {

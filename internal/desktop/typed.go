@@ -13,13 +13,14 @@ import (
 // counted from 1.
 type given struct {
 	history.Typed
+	index int
 	visit int
 }
 
 func givens(list []history.Typed, visit int) []given {
 	out := make([]given, len(list))
 	for i, e := range list {
-		out[i] = given{e, visit}
+		out[i] = given{Typed: e, index: i, visit: visit}
 	}
 	return out
 }
@@ -27,24 +28,22 @@ func givens(list []history.Typed, visit int) []given {
 func rightsName(e history.Typed) string {
 	switch e.Level {
 	case "user":
-		return "not enabled"
-	case "enable":
-		return "enabled"
+		return "operational"
 	case "config":
 		return "configuration"
-	case "root":
-		return firstIf(e.User == "root", "", "as root")
+	case "enable", "privileged":
+		return "privileged"
 	}
-	return e.Level
+	return ""
 }
 
 // fitsWords is true when all words are there, in any order, in the command or
-// in where and by whom it was given.
+// its configuration context.
 func fitsWords(e history.Typed, words []string) bool {
 	if len(words) == 0 {
 		return true
 	}
-	about := append([]string{e.Command, e.User, e.Host, e.Dir, e.Level, rightsName(e), e.When, firstIf(e.Refused != "", "refused", "")}, e.Path...)
+	about := append([]string{e.Command, rightsName(e), e.When, firstIf(e.Refused != "", "refused", "")}, e.Path...)
 	text := strings.ToLower(strings.Join(about, "\n"))
 	for _, w := range words {
 		if !strings.Contains(text, w) {
@@ -60,12 +59,12 @@ func atLevel(e history.Typed, only string) bool {
 	case "config":
 		return e.Level == "config"
 	case "root":
-		return e.Level == "root" || strings.HasPrefix(e.Level, "as ")
+		return e.Level == "privileged" || e.Level == "enable"
 	}
 	return true
 }
 
-// where is who gave commands that follow each other, and where.
+// where groups consecutive commands at one privilege or configuration level.
 type where struct {
 	visit int // set at the first place of an earlier session
 	who   string
@@ -77,17 +76,8 @@ func places(list []given) []where {
 	var out []where
 	last, key := 0, ""
 	for i, e := range list {
-		who := e.User
-		if e.Host != "" {
-			who = firstIf(e.User != "", e.User+"@"+e.Host, e.Host)
-		}
-		if l := rightsName(e.Typed); l != "" {
-			who = firstIf(who != "", who+", "+l, l)
-		}
-		way := append([]string{}, e.Path...)
-		if e.Dir != "" {
-			way = append(way, e.Dir)
-		}
+		who := rightsName(e.Typed)
+		way := e.Path
 		k := who + "\x00" + strings.Join(way, "\x00")
 		if i > 0 && k == key && e.visit == last {
 			out[len(out)-1].list = append(out[len(out)-1].list, e)
@@ -103,15 +93,15 @@ func places(list []given) []where {
 	return out
 }
 
-// onceEach returns the latest first, and every command once. The same command
-// by somebody else or at another place is another one.
+// onceEach keeps each visible command once per context, newest first.
+// Hidden labels may represent different commands.
 func onceEach(list []history.Typed) []history.Typed {
 	seen := map[string]bool{}
 	var out []history.Typed
 	for i := len(list) - 1; i >= 0; i-- {
 		e := list[i]
-		k := strings.Join(append([]string{e.Command, e.User, e.Level, e.Dir}, e.Path...), "\x00")
-		if !seen[k] {
+		k := strings.Join(append([]string{e.Command, e.Level}, e.Path...), "\x00")
+		if e.Hidden || !seen[k] {
 			seen[k] = true
 			out = append(out, e)
 		}
@@ -122,6 +112,9 @@ func onceEach(list []history.Typed) []history.Typed {
 // withWay is a command with the commands that lead to its level, each one
 // deeper than the one before.
 func withWay(e history.Typed) string {
+	if e.Hidden {
+		return ""
+	}
 	var b strings.Builder
 	for i, s := range append(append([]string{}, e.Path...), e.Command) {
 		b.WriteString(strings.Repeat(" ", i) + s + "\n")

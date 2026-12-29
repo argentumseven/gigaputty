@@ -26,7 +26,7 @@ func TestSaved(t *testing.T) {
 		}
 	}
 	list := func(n int) []Typed {
-		return []Typed{{Command: fmt.Sprintf("username a%d secret Hunter2", n), Host: "sw-01", Level: "config", Path: []string{"interface Gi1/0/3"}, Known: true, At: int64(n)}}
+		return []Typed{{Command: fmt.Sprintf("show vlan id %d", n), Host: "sw-01", Level: "config", Path: []string{"interface Gi1/0/3"}, Known: true, At: int64(n)}}
 	}
 	must(s.Add(key.Public(), nil, "abc", Visit{"t1", list(1)}))
 	must(s.Add(key.Public(), nil, "abc", Visit{"t2", list(2)}))
@@ -42,7 +42,7 @@ func TestSaved(t *testing.T) {
 		b, _ := base64.StdEncoding.DecodeString(l)
 		raw += string(b)
 	}
-	for _, x := range []string{"Hunter2", "sw-01", "Gi1/0", "command"} {
+	for _, x := range []string{"show vlan", "interface", "Gi1/0", "command"} {
 		if strings.Contains(string(data)+raw, x) {
 			t.Errorf("%s can be read", x)
 		}
@@ -109,9 +109,12 @@ func TestSavedLimits(t *testing.T) {
 		t.Fatal(lines(), visits)
 	}
 	// Without it the oldest parts go when the file is too large.
-	big := []Typed{{Command: strings.Repeat("y", 1<<20)}}
+	big := make([]Typed, 9000)
+	for i := range big {
+		big[i] = Typed{Command: "show ip interface brief", Level: "config", Path: []string{"interface Gi1/0/3"}, Known: true}
+	}
 	for i := range 6 {
-		big[0].At = int64(1000 + i)
+		big[len(big)-1].At = int64(1000 + i)
 		if err := s.Add(key.Public(), nil, "abc", Visit{"b", big}); err != nil {
 			t.Fatal(err)
 		}
@@ -130,7 +133,7 @@ func TestPortableHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := Saved{filepath.Join(from, "commands")}
-	if err := before.Add(orig.Public(), nil, "session1", Visit{"test", []Typed{{Command: "private command"}}}); err != nil {
+	if err := before.Add(orig.Public(), nil, "session1", Visit{"test", []Typed{{Command: "show interfaces terse"}}}); err != nil {
 		t.Fatal(err)
 	}
 	src, err := os.OpenRoot(from)
@@ -153,7 +156,7 @@ func TestPortableHistory(t *testing.T) {
 	}
 	after := Saved{filepath.Join(to, "commands")}
 	got, bad, err := after.Read(fresh, "session1")
-	if err != nil || bad != 0 || len(got) != 1 || len(got[0].List) != 1 || got[0].List[0].Command != "private command" {
+	if err != nil || bad != 0 || len(got) != 1 || len(got[0].List) != 1 || got[0].List[0].Command != "show interfaces terse" {
 		t.Fatal("missing history", err)
 	}
 	if _, bad, err := after.Read(orig, "session1"); err != nil || bad != 1 {

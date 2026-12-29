@@ -483,7 +483,10 @@ func TestEarlierCommands(t *testing.T) {
 	p.wait("the echo", func() bool { return strings.Contains(v.all(), "show the first thing") })
 	p.a.Input(v.info.ID, "\r")
 	p.togglePane("history")
-	p.expect("show the first thing")
+	p.expect("show …")
+	if p.sees("show the first thing") {
+		t.Fatal("history exposed an unknown argument")
+	}
 	p.a.CloseTab(v.info.ID)
 	p.wait("the end", func() bool { return p.current() == nil })
 
@@ -493,17 +496,20 @@ func TestEarlierCommands(t *testing.T) {
 	if p.pane != "history" {
 		t.Fatal("the pane is gone")
 	}
-	if p.sees("show the first thing") {
+	if p.sees("show …") {
 		t.Error("a command of another session is among those of this one")
 	}
 	p.click("Earlier")
-	p.expect("show the first thing")
+	p.expect("show …")
+	if p.sees("show the first thing") {
+		t.Fatal("history exposed an unknown argument")
+	}
 	if err := p.a.VaultLock(); err != nil {
 		t.Fatal(err)
 	}
 	p.wait("the lock", func() bool { return p.state.Vault.Locked })
 	p.look()
-	if p.sees("show the first thing") {
+	if p.sees("show …") {
 		t.Error("still there after locking the vault")
 	}
 	if err := p.a.VaultUnlock("Only 4 this test!"); err != nil {
@@ -512,12 +518,15 @@ func TestEarlierCommands(t *testing.T) {
 	p.wait("the vault", func() bool { return !p.state.Vault.Locked })
 	p.click("This session")
 	p.click("Earlier")
-	p.expect("show the first thing")
+	p.expect("show …")
+	if p.sees("show the first thing") {
+		t.Fatal("history exposed an unknown argument")
+	}
 	p.purgeAll()
 	p.look()
 	p.click("Purge all")
 	p.wait("the end of the question", func() bool { return p.top() == nil })
-	p.wait("nothing left", func() bool { return !p.sees("show the first thing") })
+	p.wait("nothing left", func() bool { return !p.sees("show …") })
 	p.click("This session")
 	p.click("Earlier")
 	p.expect("Nothing was saved of earlier sessions yet.")

@@ -9,7 +9,7 @@ import (
 // sent with Enter but those that end with a tab.
 func parse(text string, cols int) []Typed {
 	lines, spots, now := transcript(text)
-	return Window(lines, spots, now, cols)
+	return parseWindow(lines, spots, now, cols)
 }
 
 func transcript(text string) (lines []Line, spots []Spot, now string) {
@@ -342,7 +342,7 @@ func TestOwnPrompt(t *testing.T) {
 	lines := []Line{{"➜  ~ ls", 1}, {"a  b", 2}, {"➜  ~ cd /tmp", 3}, {"Password: ", 4}, {"➜  ~ pwd", 5}, {"/tmp", 6}, {"mysql> select 1;", 7}}
 	spots := []Spot{{Line: 0, Col: 5}, {Line: 0, Enters: 1}, {Line: 2, Col: 5}, {Line: 2, Enters: 1}, {Line: 3, Col: 10}, {Line: 3, Enters: 1}, {Line: 4, Enters: 1}, {Line: 6, Col: 7}, {Line: 6, Enters: 1}}
 	got := []string{}
-	for _, e := range Window(lines, spots, "mysql> ", 0) {
+	for _, e := range parseWindow(lines, spots, "mysql> ", 0) {
 		got = append(got, e.Command)
 	}
 	if s := strings.Join(got, "|"); s != "ls|cd /tmp|pwd|select 1;" {
@@ -353,7 +353,7 @@ func TestOwnPrompt(t *testing.T) {
 // What is pasted goes out at once, before the first of it comes back.
 func TestPasted(t *testing.T) {
 	lines := []Line{{"sw-01(config)#interface Gi1/0/1", 1}, {"sw-01(config-if)#interface Gi1/0/10", 1}, {"sw-01(config-if)#interface Gi1/0/100", 1}, {"sw-01(config-if)#shut", 2}, {"sw-01(config-if)#shutdown", 3}}
-	e := Window(lines, []Spot{{Line: 0, Col: 14}, {Line: 0, Enters: 3}, {Line: 4, Enters: 1}}, "sw-01(config-if)#", 0)
+	e := parseWindow(lines, []Spot{{Line: 0, Col: 14}, {Line: 0, Enters: 3}, {Line: 4, Enters: 1}}, "sw-01(config-if)#", 0)
 	if len(e) != 4 || show(e[3]) != "config [interface Gi1/0/100]: shutdown" {
 		t.Errorf("%+v", e)
 	}

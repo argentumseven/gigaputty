@@ -120,7 +120,7 @@ func read(line string) (p prompt, ok bool) {
 	}
 	if m := reShell.FindStringSubmatch(line); m != nil {
 		// A router with "user@host#" has no folder, and its commands stand behind a blank as well.
-		bare := m[4] == "" && m[5] == "" && m[1] == "" && !strings.Contains(line, ":")
+		bare := m[4] == "" && m[5] == "" && m[1] == "" && !strings.Contains(line[:len(line)-len(m[7])], ":")
 		if !bare || m[6] != "#" {
 			p.user, p.host, p.dir = m[2], m[3], strings.TrimSpace(m[4]+m[5])
 			return rest(shell, m[6], m[7])
@@ -209,3 +209,15 @@ var userWord = regexp.MustCompile(`(?i)(?:^|\s|\()(?:log ?in|user ?name|user|ben
 
 // AsksUser tells whether a device asks for the name of the user, which it shows.
 func AsksUser(line string) bool { return userWord.MatchString(strings.TrimRight(line, " ")) }
+
+// AskingForCredentials is deliberately broader than AsksSecret. It may
+// suppress history for an unusual prompt, but never authorizes autofill.
+func AskingForCredentials(line string) bool {
+	line = strings.TrimSpace(line)
+	if AsksUser(line) || AsksSecret(line) {
+		return true
+	}
+	return authQuestion.MatchString(line)
+}
+
+var authQuestion = regexp.MustCompile(`(?i)(?:^|[ (])(?:log[ -]?in(?: as)?|user[ -]?name|user id|name \([^)]*\)|pass(?:word|phrase|code)|enable secret|pin|otp|(?:mfa|2fa|verification|access|token|security) code)(?: (?:for|to) [^:\r\n]{1,120})?\s*[:：>#?]$`)

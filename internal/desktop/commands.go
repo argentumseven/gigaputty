@@ -259,8 +259,10 @@ func (u *UI) settingsItem(t *tab) entry {
 func (u *UI) usable(c *command) bool {
 	if u.security.Strict() {
 		switch c.id {
-		case "broadcast", "copy-all", "history", "config", "log", "log-start", "log-to", "tunnels", "export", "export-notes", "exchange":
+		case "broadcast", "copy-all", "config", "log", "log-start", "log-to", "tunnels", "export", "export-notes", "exchange":
 			return false
+		case "history":
+			return u.historyPositions(u.current())
 		case "transfer":
 			t := u.current()
 			if t == nil || len(u.waysOf(t)) == 0 {

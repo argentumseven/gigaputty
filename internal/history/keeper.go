@@ -102,7 +102,7 @@ func (k *Keeper) Take(base int, lines []Line, spots []Spot, now string, cols, ol
 		near := relative(spots, base)
 		var found []record
 		for _, e := range next.read(lines, near, now, cols, from-base, until-base) {
-			found = append(found, record{e.at + base, e})
+			found = append(found, record{e.at + base, protected(e)})
 		}
 		k.add(found, false)
 		// What was typed in the lines that wait is counted when it is their turn.
@@ -154,7 +154,7 @@ func (k *Keeper) All(base int, lines []Line, spots []Spot, now string, cols int)
 	}
 	for _, e := range s.read(lines, relative(spots, base), now, cols, min(max(k.from-base, 0), len(lines)), len(lines)) {
 		e.at += base
-		out = append(out, e)
+		out = append(out, protected(e))
 	}
 	locate(out, lines, base)
 	return out

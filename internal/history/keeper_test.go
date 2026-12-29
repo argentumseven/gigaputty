@@ -51,8 +51,8 @@ func TestKeeper(t *testing.T) {
 						t.Fatalf("in parts of %d lines, %d in memory:\n%s\n\nwant\n%s", step, memory, a, b)
 					}
 					for i, e := range got { // the window can only go to what is there
-						if there := kept[i].at >= base; there != (e.Line != "") || there && (e.Line != kept[i].Line || e.After != kept[i].After) {
-							t.Fatalf("%s: line %q, %d after", e.Command, e.Line, e.After)
+						if there := kept[i].at >= base; there != (e.RowsBack > 0) || there && (e.RowsBack != kept[i].RowsBack || !e.MatchesLine(lines[e.at].Text) || e.After != kept[i].After) {
+							t.Fatalf("%s: line %d, %d after", e.Command, e.RowsBack, e.After)
 						}
 					}
 				}
@@ -89,7 +89,7 @@ func TestKeeperLong(t *testing.T) {
 	var k Keeper
 	base := feed(&k, lines, spots, 4000, 21000)
 	got := k.All(base, lines[base:], spots, "sw-01#", 0)
-	if len(got) != 1 || got[0].Command != "show tech" || got[0].Line != "" {
+	if len(got) != 1 || got[0].Command != "show tech" || got[0].RowsBack != 0 {
 		t.Fatal(texts(got))
 	}
 }
@@ -141,7 +141,7 @@ func TestKeeperMany(t *testing.T) {
 	const n = 25000
 	for i := range n {
 		spots = append(spots, Spot{Line: len(lines), Col: 6}, Spot{Line: len(lines), Enters: 1})
-		lines = append(lines, Line{Text: fmt.Sprintf("sw-01#show vlan id %d", i)}, Line{Text: "ok"})
+		lines = append(lines, Line{Text: fmt.Sprintf("sw-01#show route 10.0.%d.%d", i/256, i%256)}, Line{Text: "ok"})
 	}
 	// Only the lines near the end matter, so that the test is quick.
 	for i := 0; i < len(lines); i += 500 {
@@ -150,11 +150,11 @@ func TestKeeperMany(t *testing.T) {
 		k.Take(from, lines[from:to], spots[from:to], "sw-01#", 0, max(0, to-100), to == len(lines))
 	}
 	got := k.All(len(lines)-10, lines[len(lines)-10:], spots, "sw-01#", 0)
-	if len(k.blocks) > mostIn+1 || len(got) < mostKept || len(got) > mostKept+mostKept/16+500 || got[len(got)-1].Command != fmt.Sprintf("show vlan id %d", n-1) {
+	if len(k.blocks) > mostIn+1 || len(got) < mostKept || len(got) > mostKept+mostKept/16+500 || got[len(got)-1].Command != fmt.Sprintf("show route 10.0.%d.%d", (n-1)/256, (n-1)%256) {
 		t.Fatalf("%d blocks, %d commands", len(k.blocks), len(got))
 	}
 	for i := 1; i < len(got); i++ {
-		if len(got[i].Command) < len(got[i-1].Command) {
+		if got[i].at <= got[i-1].at {
 			t.Fatal("not in order")
 		}
 	}
@@ -198,7 +198,7 @@ func TestConsoleMessages(t *testing.T) {
 				}
 			}
 		}
-		whole := Window(lines, spots, now, 0)
+		whole := parseWindow(lines, spots, now, 0)
 		var k Keeper // and in small parts
 		for n := 1; n <= len(lines); n++ {
 			line := now // the one without an end at that time, before something is typed
@@ -211,7 +211,7 @@ func TestConsoleMessages(t *testing.T) {
 			k.Take(k.From(), lines[k.From():n], spots, line, 0, 0, n == len(lines))
 		}
 		parts2 := k.All(0, lines, spots, now, 0)
-		if a, b := strings.Join(texts(whole), "\n"), strings.Join(texts(parts2), "\n"); a != b {
+		if a, b := strings.Join(texts(protect(slices.Clone(whole))), "\n"), strings.Join(texts(parts2), "\n"); a != b {
 			t.Errorf("at once:\n%s\nin parts:\n%s", a, b)
 		}
 		var out []string

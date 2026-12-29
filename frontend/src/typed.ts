@@ -4,21 +4,21 @@ import type { Typed, Visit } from './api';
 export const words = (text: string) => text.toLowerCase().split(/\s+/).filter(Boolean);
 
 /** Everything about a command that can be searched. */
-const about = (e: Typed) => [e.command, e.user, e.host, e.dir, e.level, levelWord(e), ...(e.path ?? []), e.when, e.refused && 'refused'].filter(Boolean).join('\n').toLowerCase();
-/** All words must be there, in any order, in the command or in where and by whom it was given. */
+const about = (e: Typed) => [e.command, levelWord(e), ...(e.path ?? []), e.when, e.refused && 'refused'].filter(Boolean).join('\n').toLowerCase();
+/** All words must be there, in any order, in the command or its configuration context. */
 export const fits = (e: Typed, w: string[]) => !w.length || ((text) => w.every((x) => text.includes(x)))(about(e));
 
 /** Which commands are shown. */
 export type Only = 'all' | 'config' | 'root';
-export const allowed = (e: Typed, only: Only) => only === 'all' || (only === 'root' ? e.level === 'root' || (e.level ?? '').startsWith('as ') : e.level === 'config');
+export const allowed = (e: Typed, only: Only) => only === 'all' || (only === 'root' ? (e.level === 'privileged' || e.level === 'enable') : e.level === 'config');
 
 export function levelWord(e: Typed): string {
   switch (e.level) {
-    case 'user': return 'not enabled';
-    case 'enable': return 'enabled';
+    case 'user': return 'operational';
     case 'config': return 'configuration';
-    case 'root': return e.user === 'root' ? '' : 'as root';
-    default: return e.level ?? '';
+    case 'enable':
+    case 'privileged': return 'privileged';
+    default: return '';
   }
 }
 
@@ -28,8 +28,8 @@ export function groups(list: Typed[], of?: (e: Typed) => Visit | undefined): Gro
   let last: Visit | undefined;
   const out: Group[] = [];
   for (const e of list) {
-    const who = [e.user && e.host ? `${e.user}@${e.host}` : e.user || e.host, levelWord(e)].filter(Boolean).join(', ');
-    const way = [...(e.path ?? []), ...(e.dir ? [e.dir] : [])];
+    const who = levelWord(e);
+    const way = e.path ?? [];
     const key = JSON.stringify([who, way]);
     const v = of?.(e);
     if (out.at(-1)?.key === key && v === last) out.at(-1)!.list.push(e);
@@ -43,14 +43,14 @@ export function groups(list: Typed[], of?: (e: Typed) => Visit | undefined): Gro
 export function once(list: Typed[]): Typed[] {
   const seen = new Set<string>();
   return list.toReversed().filter((e) => {
-    // The same command by somebody else or at another place is another one.
-    const k = JSON.stringify([e.command, e.user, e.level, e.path, e.dir]);
+    if (e.hidden) return true;
+    const k = JSON.stringify([e.command, e.level, e.path]);
     return !seen.has(k) && seen.add(k);
   });
 }
 
 /** A command with the commands that lead to its level, each one deeper than the one before. */
-export const withWay = (e: Typed) => [...(e.path ?? []), e.command].map((c, i) => ' '.repeat(i) + c).join('\n') + '\n';
+export const withWay = (e: Typed) => e.hidden ? '' : [...(e.path ?? []), e.command].map((c, i) => ' '.repeat(i) + c).join('\n') + '\n';
 
 const two = (n: number) => String(n).padStart(2, '0');
 /** The time of day, with the date when it was another day. */

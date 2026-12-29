@@ -209,18 +209,17 @@ export class Term {
   }
 
   private shown: { dispose(): void }[] = [];
-  /** Goes to a line, counted from the end when there are several of the same, and marks it. */
-  showLine(x: { text: string; after: number } | null): boolean {
+  /** Count completed logical lines, excluding the unfinished command. */
+  showLine(rowsBack: number | null): boolean {
     for (const d of this.shown.splice(0)) d.dispose();
     const b = this.term.buffer.active;
-    if (!x || !x.text || b.type !== 'normal') return false;
-    let n = x.after;
-    for (let end = b.length - 1; end >= 0; end--) {
+    if (!rowsBack || b.type !== 'normal') return false;
+    let cursor = b.baseY + b.cursorY;
+    while (cursor > 0 && b.getLine(cursor)?.isWrapped) cursor--;
+    for (let end = cursor - 1; end >= 0; end--) {
       let y = end;
       while (y > 0 && b.getLine(y)?.isWrapped) y--;
-      let text = '';
-      for (let k = y; k <= end; k++) text += b.getLine(k)!.translateToString(k === end);
-      if (text.trimEnd() === x.text && n-- === 0) {
+      if (--rowsBack === 0) {
         this.term.scrollToLine(Math.max(0, y - 3));
         for (let k = y; k <= end; k++) {
           const m = this.term.registerMarker(k - b.baseY - b.cursorY);

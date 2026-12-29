@@ -27,7 +27,7 @@ export interface Credential { id: string; name: string; username: string; identi
 export interface CredentialStore { name: string; works: boolean; problem?: string; }
 export interface Detail { output: string; report?: Report; }
 export interface DeviceCommand { title: string; text: string; }
-export interface DeviceHistory { entries: Typed[] | null; prompt: string; }
+export interface DeviceHistory { entries: Typed[] | null; }
 export interface EarlierCommands { visits: Visit[] | null; damaged?: number; }
 export interface Entry { name: string; dir?: boolean; link?: boolean; size: number; time: number; mode: string; }
 export interface Event { t: number; k: string; d: string; }
@@ -40,7 +40,7 @@ export interface Health { state: string; text: string; }
 export interface HelpEntry { syntax: string; text: string; example?: string; result?: string; }
 export interface HelpSection { title: string; entries: HelpEntry[] | null; }
 export interface HighlightOptions { mode?: string; sets?: RuleSet[]; level?: number; subjects?: RuleSet[]; }
-export interface HistoryPlan { sources: Source[] | null; line: string; why?: string; unsure?: boolean; }
+export interface HistoryPlan { sources: Source[] | null; why?: string; unsure?: boolean; }
 export interface HostKey { host: string; type: string; line: string; }
 export interface HostResult { name: string; state: string; changed: number; steps: Step[] | null; }
 export interface Include { id: string; from?: number; }
@@ -122,7 +122,7 @@ export interface TerminalOptions { type?: string; encoding?: string; scrollback?
 export interface TextFile { name: string; text: string; }
 export interface Theme { name: string; colors: Record<string, string> | null; }
 export interface Trigger { id: string; name: string; pattern: string; matchCase?: boolean; action: string; value?: string; cooldownSec?: number; disabled?: boolean; }
-export interface Typed { command: string; user?: string; host?: string; level?: string; path?: string[]; known?: boolean; dir?: string; at?: number; when?: string; refused?: string; cut?: boolean; line?: string; after?: number; shell?: boolean; }
+export interface Typed { command: string; user?: string; host?: string; level?: string; path?: string[]; known?: boolean; dir?: string; at?: number; when?: string; refused?: string; cut?: boolean; origin?: number; rowsBack?: number; hidden?: boolean; shell?: boolean; }
 export interface Visit { tab: string; list: Typed[] | null; }
 export interface Workspace { id: string; name: string; state: string; text: string; at?: string; url?: string; }
 export interface X509Authority { id: string; subject: string; issuer: string; until: number; expired?: boolean; }

@@ -20,7 +20,7 @@ developers, and not endorsed by them.
 | Linux x64, portable | [Archive (.tar.gz)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-amd64.tar.gz) |
 | macOS, Apple silicon | [App (.zip)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-darwin-arm64.zip) |
 
-Every download above comes from the latest release.
+The links above track the latest release. [What changed in v0.1.11](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.11)
 
 [Release notes](https://github.com/argentumseven/gigaputty/releases/latest) ·
 [SHA-256 checksums of the release](https://github.com/argentumseven/gigaputty/releases/latest/download/SHA256SUMS.txt) ·
@@ -65,11 +65,11 @@ shows a macro as bubbles to click and tries it on sample output.
 
 ### Command history
 
-![The history of a session beside the terminal, with the configuration level of every command](docs/images/history.png)
+![Selecting show route in command history highlights its original line in a simulated Junos session](docs/images/history.png)
 
-**Ctrl+F5** shows which commands were typed, when, and at which configuration
-level. They are encrypted in memory and gone when the session closes, unless you
-choose otherwise.
+**Ctrl+F5** finds commands and jumps back to their output. The list hides
+sensitive entries and unrecognized arguments. See [command history](#command-history-1)
+for what can be copied, saved or recovered after scrollback fills up.
 
 ### Files
 
@@ -384,7 +384,7 @@ The license includes an express patent grant from contributors.
 When redistributing GigaPuTTY, include the license, keep applicable notices
 and identify files you changed.
 
-GigaPuTTY v0.1.10 includes the full text offline in **Settings → License**
+GigaPuTTY v0.1.11 includes the full text offline in **Settings → License**
 and in `LICENSE` alongside the packaged README. Third-party code, fonts
 and libraries keep their own licenses. See `LICENSES.txt` in the distribution
 and the notices alongside those components in the source tree.
@@ -668,8 +668,10 @@ always apply to every user.
   trusted cable and console. The preset also blocks proxies, jump hosts, SSH
   agent use and forwarding, local shells and servers, saved credentials,
   automatic login steps, scripts, automation, the API, broadcasting input,
-  terminal links, session CSV export, settings sync, command history, tab
-  restoration, logging and session recording. Pasting requires confirmation.
+  terminal links, session CSV export, settings sync, command recording,
+  device history requests, tab restoration, logging and session recording.
+  **Ctrl+F5** can still jump to recent terminal locations without reading
+  command text. Pasting requires confirmation.
   Buttons, macros and snippets work when you start them. See
   [passwords in buttons](#passwords-in-buttons).
 
@@ -811,11 +813,37 @@ bulk imports.
 
 ## Command history
 
-**Ctrl+F5** searches command history. Detected commands can include the
-user, privilege level and configuration context. Select one to insert it at
-the prompt for review. **Ask the device** shows a command to
-review and send through the current connection. No separate connection is
-opened. Retention depends on the session and application settings.
+Open **Ctrl+F5 → This session**. Select a row to jump to the original
+line in the terminal. **Put at the prompt** inserts a visible command for
+review without pressing Enter. Repeated commands have separate locations.
+Paging through output with Space, Enter or Q should leave the list unchanged.
+
+- GigaPuTTY recognizes fixed commands shipped with the button bars and
+  common network, shell and PowerShell commands. For example, `show route`
+  and `show interfaces ge-0/0/1 extensive` can appear in full.
+- The list omits login replies, prompt text, account names, directories and
+  raw device errors. Sensitive, incomplete and unknown commands appear as
+  **COMMAND HIDDEN**. Where only the verb is recognized, a label such as
+  `show …` hides the arguments. Neither kind can be copied, searched by the
+  hidden text, or placed at the prompt. **Copy visible commands** skips both.
+- A jump can reveal whatever the terminal originally displayed. It does
+  not automatically select hidden text. When the original line leaves
+  scrollback, the link expires. A retained device command can still be
+  reused. Shell entries expire with their output. Earlier visits and
+  imported device lists have no link to this terminal.
+- **STIG hardening** keeps command collection and device queries disabled.
+  The native terminal can show up to 40 recent **COMMAND HIDDEN** locations
+  using its existing in-memory row numbers. The trash button clears those
+  locations. Private sessions and administrator policy can disable them.
+- **On the device → Ask the device** fetches and filters a list over the
+  current connection. Review the proposed command before sending it.
+  GigaPuTTY discards interrupted responses. If the prompt never returns,
+  reconnect to resume safely.
+
+History filtering is separate from the terminal and session logging. A device
+can echo sensitive text or store its own history. A secret entered as a valid
+command can be indistinguishable from that command. Use **Not at all** for
+sessions where no commands should be collected.
 
 - **Until the session is closed.** This is the default. They are encrypted in
   memory (XChaCha20-Poly1305) with a key for each session. The app skips saving
@@ -823,7 +851,9 @@ opened. Retention depends on the session and application settings.
 - **Between sessions.** They are also saved on disk, encrypted with ML-KEM-1024
   and P-384 together, HKDF-SHA384 and AES-256-GCM (RFC 9180). This option
   is for saved sessions. The history key unlocks with your encrypted profile.
-  The temporary-credentials preset disables saved history.
+  The temporary-credentials preset disables saved history. New saves and
+  portable exports contain filtered entries. Older encrypted histories are
+  filtered when read. Purge old history to remove the original records.
 - **Not at all.** The app skips collecting command history for that tab.
 
 The trash button of the pane purges the commands of a session, and **Settings →
@@ -832,7 +862,6 @@ made by scripts, external programs, other computers or the device itself.
 Scrollback is readable in process memory. Hibernation, crash dumps, swap and
 backups can retain sensitive data. Encrypt the disk and restrict profile access.
 
-The terminal may show a partial reply if a history request fails.
 Copying text puts it on the system clipboard.
 
 ## Consoles
@@ -989,7 +1018,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.10-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.11-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.

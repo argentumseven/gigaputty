@@ -71,11 +71,11 @@ func TestCommandsOnAConsole(t *testing.T) {
 			c.message()
 			give(a, w, id, "down")
 			give(a, w, id, "end", "username a secret Hunter2")
-			want := []string{"enable: conf t", "config: interface Gi1/0/3", "config: interface Gi1/0/3 > shutdown (cut)", "config: interface Gi1/0/3 > end", "enable: username a secret Hunter2"}
+			want := []string{"enable: conf t", "config: interface Gi1/0/3", ": COMMAND HIDDEN", "config: interface Gi1/0/3 > end", ": COMMAND HIDDEN"}
 			alike(t, commands(a, id), want...)
 			a.Input(id, "long x\r")
 			w.wait("the long answer", func() bool { return strings.HasSuffix(w.text(id), "29999 x\r\nsw-01#") })
-			want = append(want, "enable: long x")
+			want = append(want, ": COMMAND HIDDEN")
 			alike(t, commands(a, id), want...)
 			tab, _ := a.tab(id)
 			if _, _, oldest := tab.stream.Lines(0); oldest < 1000 {
@@ -260,8 +260,8 @@ func TestSavedCommands(t *testing.T) {
 		return out, x
 	}
 	got, x := list()
-	alike(t, got, "conf t", "interface Gi1/0/3", "end", "username a secret Hunter2", "--")
-	if e := x.Visits[0].List[2]; e.Level != "config" || !slices.Equal(e.Path, []string{"interface Gi1/0/3"}) || time.Since(time.UnixMilli(e.At)) > time.Minute || e.Line != "" {
+	alike(t, got, "conf t", "interface Gi1/0/3", "end", "COMMAND HIDDEN", "--")
+	if e := x.Visits[0].List[2]; e.Level != "config" || !slices.Equal(e.Path, []string{"interface Gi1/0/3"}) || time.Since(time.UnixMilli(e.At)) > time.Minute || e.RowsBack != 0 {
 		t.Errorf("%+v", e)
 	}
 	// What this tab has saved is not among the earlier ones.
@@ -271,7 +271,7 @@ func TestSavedCommands(t *testing.T) {
 	tab.mu.Unlock()
 	tab.save()
 	got, _ = list()
-	alike(t, got, "conf t", "interface Gi1/0/3", "end", "username a secret Hunter2", "--")
+	alike(t, got, "conf t", "interface Gi1/0/3", "end", "COMMAND HIDDEN", "--")
 	key, _ := a.vault.Get(commandKey)
 	k, err := history.ParseKey(key)
 	if err != nil {

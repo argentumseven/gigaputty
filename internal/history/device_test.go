@@ -38,7 +38,7 @@ Sat Oct  5 01:40:06 2024 admin enable: copy running-config startup-config`},
 		{"nothing", "\n", ""},
 	} {
 		got := []string{}
-		for _, e := range Device(x.text, "show history") {
+		for _, e := range parseDevice(x.text, "show history") {
 			got = append(got, strings.TrimSpace(e.When+" "+show(e)))
 		}
 		if g := strings.Join(got, "\n"); g != x.want {
@@ -54,6 +54,12 @@ func TestSources(t *testing.T) {
 		{"cisco-ios", "cisco-nxos", "nx-01# ", "show accounting log"},
 		{"cisco-ios", "cisco-nxos", "nx-01(config)# ", "show accounting log"},
 		{"cisco-asa", "cisco-ftd", "> ", "history 0"},
+		{"network-generic", "juniper", "root> ", "show cli history"},
+		{"", "juniper-srx", "root# ", "run show cli history"},
+		{"", "huawei", "<core-1>", "display history-command"},
+		{"", "cisco-ios-router", "r(config)#", "do show history"},
+		{"", "f5", "admin@(ltm)(tmos)# ", "show cli history"},
+		{"", "mikrotik", "[admin@router] > ", "/system history print detail without-paging"},
 		{"juniper-junos", "juniper-srx", "admin@fw-01> ", "show cli history"},
 		{"juniper-junos", "", "root@fw-01% ", Shell},
 		{"juniper-junos", "", "admin@fw-01# ", "run show cli history"},

@@ -325,6 +325,18 @@ func (s *Stream) Mark() Pos {
 func (s *Stream) Cursor() Pos {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.cursor()
+}
+
+// InputLine snapshots the cursor and its row together. A pager can be erased
+// and replaced by the first line of the next page between separate reads.
+func (s *Stream) InputLine() (pos Pos, line string, alternate bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cursor(), string(s.line), s.alt
+}
+
+func (s *Stream) cursor() Pos {
 	return Pos{s.base + len(s.lines), min(s.col, len(s.line))}
 }
 

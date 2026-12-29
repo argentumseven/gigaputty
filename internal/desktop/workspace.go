@@ -62,7 +62,7 @@ func (u *UI) showTool(id string) bool {
 	case id == "servers":
 		return !u.hideServers
 	case id == "history":
-		return !u.security.Strict() && u.preset != "admin"
+		return (!u.security.Strict() || u.historyPositions(u.current())) && u.preset != "admin"
 	}
 	return true
 }

@@ -1,7 +1,4 @@
-// The commands of a session: what was typed since it was opened, what was saved of
-// earlier ones when the user wants that, and what the device has kept. A history
-// can have passwords in it. Here it is only in this pane, and gone when the pane
-// closes or another session is shown.
+// Only filtered entries and terminal positions cross the history bridge.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type DeviceHistory, type EarlierCommands, type HistoryPlan, type TabInfo, type Typed, type Visit } from './api';
 import { copy } from './bridge';
@@ -18,7 +15,7 @@ export function HistoryPane() {
     <aside className="tile" aria-label="Command history" style={{ width: Math.max(panels.paneWidth, 380), flex: 'none' }}>
       <div className="hd" style={{ height: 40, paddingRight: 6 }}>
         <strong style={{ fontWeight: 600, fontSize: 15 }}>Command history</strong>
-        <span className="g cut" style={{ flex: 1 }}>{t?.session.name}</span>
+        <span className="g cut" style={{ flex: 1 }}></span>
         <IconBtn icon="right" label="Hide this pane" onClick={hide} />
       </div>
       {t && !['sftp', 'ftp', 'ftps'].includes(t.session.protocol) ? <History key={t.id} t={t} /> : <p className="g" style={{ padding: '0 13px' }}>Open a session to see its commands.</p>}
@@ -51,10 +48,10 @@ export function PurgeDialog({ tab }: { tab: string }) {
     close();
     if (!(await attempt(api.PurgeCommands(tab, output).then(() => true)))) return;
     if (output) termOf(tab)?.term.clear();
-    toast(`The commands of ${t.session.name} are gone.`);
+    toast('Commands purged.');
   };
   return (
-    <Modal title={`Purge the commands of ${t.session.name}?`} onClose={close} onSubmit={() => void go()} foot={<><Btn onClick={close}>Cancel</Btn><Btn pri type="submit" style={{ background: 'var(--prod)', color: '#fff' }}>Purge</Btn></>}>
+    <Modal title="Purge the commands of this session?" onClose={close} onSubmit={() => void go()} foot={<><Btn onClick={close}>Cancel</Btn><Btn pri type="submit" style={{ background: 'var(--prod)', color: '#fff' }}>Purge</Btn></>}>
       <span>They are destroyed in memory, and on disk if some were saved. They cannot be brought back. What the device itself has kept stays there.</span>
       <Switch on={output} onChange={setOutput}>Clear the output in this window too. The commands can be read there</Switch>
     </Modal>
@@ -128,19 +125,31 @@ function History({ t }: { t: TabInfo }) {
   const w = useMemo(() => words(text), [text]);
   const list = useMemo(() => all.filter((e) => allowed(e, now) && fits(e, w)), [all, now, w]);
   const shown = list.slice(0, most);
+  const copyable = list.filter((e) => !e.hidden);
   useEffect(() => setMost(step), [from, text, now]);
 
   // The same command is another object after each reading.
   const has = from === 'window' || (from === 'earlier' ? !!past : !!theirs);
-  const id = (e: Typed | null) => e && JSON.stringify([e.line, e.after, e.at, e.when, e.command, e.path, e.user]);
+  const id = (e: Typed | null) => e && (from === 'window' ? e.origin : all.indexOf(e));
+  const seek = useRef(0);
+  useEffect(() => () => { seek.current++; }, [from, t.id]);
   const pick = (e: Typed | null, show = true) => {
+    const request = ++seek.current;
     setAt(e);
     if (show && from === 'window') {
-      const found = termOf(t.id)?.showLine(e?.line ? { text: e.line, after: e.after ?? 0 } : null);
-      if (e?.line && !found) toast('Its output is no longer in the window.');
+      const term = termOf(t.id);
+      term?.showLine(null);
+      if (!e?.origin || !e.rowsBack) return;
+      // Resolve the position again if new output arrived since the last render.
+      void api.Commands(t.id).then((x) => {
+        if (request !== seek.current || term !== termOf(t.id)) return;
+        const current = x.list?.find((item) => item.origin === e.origin);
+        if (!term?.showLine(current?.rowsBack ?? null)) toast('No longer in scrollback.');
+      }).catch(() => {});
     }
   };
   const put = (e: Typed) => {
+    if (e.hidden) return;
     if (e.cut) return toast('The device has shown only a part of this command.');
     void termOf(t.id)?.paste(e.command);
     termOf(t.id)?.term.focus();
@@ -155,11 +164,12 @@ function History({ t }: { t: TabInfo }) {
   const menu = (ev: React.MouseEvent, e: Typed) => {
     ev.preventDefault();
     pick(e, false);
+    if (e.hidden && (from !== 'window' || !e.rowsBack)) return;
     openMenu(ev, 'Command', [
-      from === 'window' && !!e.line && { name: 'Show in the window', icon: 'search', run: () => pick(e) },
-      { name: 'Put at the prompt', icon: 'note', off: e.cut, run: () => put(e) },
-      { name: 'Copy', icon: 'copy', run: () => copy(e.command) },
-      !!e.path?.length && e.known && { name: 'Copy with context', icon: 'copy', run: () => copy(withWay(e)) },
+      from === 'window' && !!e.rowsBack && { name: 'Show in the window', icon: 'search', run: () => pick(e) },
+      !e.hidden && { name: 'Put at the prompt', icon: 'note', off: e.cut, run: () => put(e) },
+      !e.hidden && { name: 'Copy', icon: 'copy', run: () => copy(e.command) },
+      !e.hidden && !!e.path?.length && e.known && { name: 'Copy with context', icon: 'copy', run: () => copy(withWay(e)) },
     ]);
   };
 
@@ -179,21 +189,21 @@ function History({ t }: { t: TabInfo }) {
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <span className="f seek" style={{ flex: 1, minWidth: 0 }}>
               <Ic n="search" s={13} />
-              <input ref={field} aria-label="Search the commands" placeholder="Words, a port, a user" value={text} spellCheck={false} autoComplete="off" onChange={(e) => (setText(e.target.value), setAt(null))} />
+              <input ref={field} aria-label="Search the commands" placeholder="Command or interface" value={text} spellCheck={false} autoComplete="off" onChange={(e) => (setText(e.target.value), setAt(null))} />
               {text && <button type="button" className="g" aria-label="Clear the search" onClick={() => (setText(''), field.current?.focus())}><Ic n="x" s={11} /></button>}
             </span>
-            {kinds.length > 0 && <Select label="Which level" style={{ width: 132 }} value={now} onChange={(v) => setOnly(v as Only)} options={[['all', 'All levels'], ...kinds.map((k): [string, string] => [k, k === 'config' ? 'Configuration' : 'As another user'])]} />}
+            {kinds.length > 0 && <Select label="Which level" style={{ width: 132 }} value={now} onChange={(v) => setOnly(v as Only)} options={[['all', 'All levels'], ...kinds.map((k): [string, string] => [k, k === 'config' ? 'Configuration' : 'Privileged'])]} />}
           </div>
         )}
       </div>
       {has && <div className="g" style={{ padding: '0 8px 4px 13px', display: 'flex', alignItems: 'center', gap: 2, minHeight: 28, flex: 'none' }}>
         <span style={{ flex: 1 }}>Newest first</span>
         <span aria-live="polite" style={{ paddingRight: 6 }}>{list.length === all.length ? `${all.length}` : `${list.length} of ${all.length}`}</span>
-        {list.length > 0 && <IconBtn icon="copy" label="Copy this list" onClick={() => copy(list.toReversed().map((e) => e.command).join('\n') + '\n')} />}
+        {copyable.length > 0 && <IconBtn icon="copy" label="Copy visible commands, skipping hidden entries" onClick={() => copy(copyable.toReversed().map((e) => e.command).join('\n') + '\n')} />}
         {from !== 'device' && <IconBtn icon="trash" label="Purge the commands of this session" onClick={() => set({ popup: { kind: 'purge', tab: t.id } })} />}
       </div>}
       <div ref={box} className="past" role="listbox" aria-label="Commands" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '0 8px 10px' }}>
-        {from === 'window' && !all.length && <p className="g" style={{ padding: '0 5px' }}>{t.commands !== 'off' ? 'Commands appear here as you type them, with the user and the level of the configuration they were given at.' : `${off ? 'The administrator of this computer has turned off that commands are kept.' : 'The commands of this session are not kept.'} The device may have a list of its own.`}</p>}
+        {from === 'window' && !all.length && <p className="g" style={{ padding: '0 5px' }}>{t.commands !== 'off' ? 'Commands appear after Enter. Sensitive or unrecognized text is hidden.' : `${off ? 'The administrator of this computer has turned off that commands are kept.' : 'The commands of this session are not kept.'} The device may have a list of its own.`}</p>}
         {from === 'earlier' && past && !all.length && <p className="g" style={{ padding: '0 5px' }}>Nothing was saved of earlier sessions yet.</p>}
         {from === 'earlier' && !past && problem && <div style={{ padding: '0 5px', display: 'flex', flexDirection: 'column', gap: 9, alignItems: 'flex-start' }}><span className="g">They cannot be read: {problem}.</span><Btn icon="lock" onClick={readPast}>Unlock and show them</Btn></div>}
         {from === 'earlier' && !!past?.damaged && <p className="warn" style={{ padding: '0 5px' }}>{past.damaged === 1 ? 'One part' : `${past.damaged} parts`} of what was saved cannot be read. It was damaged, or sealed with a key that is gone.</p>}
@@ -217,12 +227,12 @@ function History({ t }: { t: TabInfo }) {
                     {e.refused && <span className="no" title={e.refused}>refused</span>}
                     <time className="g">{e.at ? clock(e.at) : e.when}</time>
                   </div>
-                  {on && (
+                  {on && from === 'window' && !e.rowsBack && <span className="g">No longer in scrollback.</span>}
+                  {on && !e.hidden && (
                     <div className="acts">
                       <Btn icon="note" disabled={e.cut} onClick={(ev) => (ev.stopPropagation(), put(e))}>Put at the prompt</Btn>
                       <Btn icon="copy" onClick={(ev) => (ev.stopPropagation(), copy(e.command))}>Copy</Btn>
                       {!!e.path?.length && e.known && <Btn onClick={(ev) => (ev.stopPropagation(), copy(withWay(e)))}>Copy with context</Btn>}
-                      {from === 'window' && !e.line && <span className="g">Its output is not in memory any more.</span>}
                     </div>
                   )}
                 </div>
@@ -291,7 +301,7 @@ function Ask({ t, got, onGot }: { t: TabInfo; got: DeviceHistory | null; onGot: 
   const source = plan.sources?.find((x) => x.command === command);
   if (got) return (
     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-      <span className="g cut" style={{ flex: 1 }} title={command}>{refused ? 'It has none. What you have typed here is under This session.' : <>Asked at <span className="m">{got.prompt}</span></>}</span>
+      <span className="g cut" style={{ flex: 1 }} title={command}>{refused ? 'It has none. What you have typed here is under This session.' : 'Device history'}</span>
       <Btn onClick={() => (setError(''), onGot(null))}>Ask again</Btn>
     </div>
   );
@@ -300,7 +310,7 @@ function Ask({ t, got, onGot }: { t: TabInfo; got: DeviceHistory | null; onGot: 
       {(plan.sources?.length ?? 0) > 1 && <div className="full"><Seg label="Which list" value={source?.command ?? ''} onChange={(v) => setCommand(v)} options={plan.sources!.map((x) => [x.command, x.name])} /></div>}
       <Text mono label="Command that shows the history" value={command} onChange={setCommand} placeholder="Command that shows the history" />
       <span className="g">{source ? `${source.note}. ` : !plan.sources?.length ? 'No command is known for this system. What you type here is remembered under This session. ' : ''}The command is typed into this session for you. The answer appears only here, not in the terminal or the log, and is gone when you close this pane.</span>
-      {plan.why ? <span className="warn">{plan.why[0].toUpperCase() + plan.why.slice(1)}.</span> : plan.unsure ? <span className="warn">The last line is <span className="m">{plan.line || 'empty'}</span>. Ask only if that is the prompt.</span> : null}
+      {plan.why ? <span className="warn">{plan.why[0].toUpperCase() + plan.why.slice(1)}.</span> : plan.unsure ? <span className="warn">Check that the terminal is at a command prompt before asking.</span> : null}
       {error && <span className="warn" style={{ overflowWrap: 'anywhere' }}>{error[0].toUpperCase() + error.slice(1)}</span>}
       <div><Btn pri type="submit" disabled={busy || !!plan.why || !command.trim()}>{busy ? 'Asking…' : plan.unsure && !plan.why ? 'It is the prompt, ask' : 'Ask the device'}</Btn></div>
     </form>

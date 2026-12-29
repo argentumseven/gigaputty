@@ -254,6 +254,12 @@ var pager = regexp.MustCompile(`(?i)^\s*(?:` +
 // Pages tells whether a line asks for the next page.
 func Pages(line string) bool { return pager.MatchString(line) }
 
+// Additional manual navigation prompts for input tracking. Unlike Pages,
+// this never causes the capture engine to send a key to the device.
+var manualPager = regexp.MustCompile(`(?i)^\s*(?:(?:lines? \d+(?:-\d+)? )?\(END\)|-{1,8}\s*(?:more|next page)\b.{0,100}|more\s*(?:\.\.\.|\[|\().{0,90}|--\s*\[?q (?:quit|to quit).{0,100}|---\(more(?: \d+%)?\)---.{0,60})\s*$`)
+
+func AtPager(line string) bool { return Pages(line) || manualPager.MatchString(line) }
+
 var (
 	pagerEnd = regexp.MustCompile(`^\s*(?:\(END\)|.*\(END\))\s*$`)
 	askAll   = regexp.MustCompile(`(?i)^\s*display all \d+ (?:items|possibilities)\?? ?\(y/n\)\s*$`)

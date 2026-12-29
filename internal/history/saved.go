@@ -117,6 +117,16 @@ func (s Saved) path(session string) (string, error) {
 	return filepath.Join(s.Dir, session+".sealed"), nil
 }
 
+// A portable copy or an earlier visit has no link into a live terminal.
+// Apply the same display policy on read, including pre-filter history files.
+func forStorage(list []Typed) []Typed {
+	for i, e := range list {
+		e.at, e.stamp, e.After, e.RowsBack, e.Origin = 0, 0, 0, 0, 0
+		list[i] = protected(e)
+	}
+	return list
+}
+
 // Add saves commands of a session. key puts many small parts together, and can
 // be nil.
 func (s Saved) Add(to hpke.PublicKey, key *Key, session string, run Visit) error {
@@ -124,6 +134,7 @@ func (s Saved) Add(to hpke.PublicKey, key *Key, session string, run Visit) error
 	if err != nil {
 		return err
 	}
+	run.List = forStorage(slices.Clone(run.List))
 	part, err := seal(to, session, []Visit{run})
 	if err != nil {
 		return err
@@ -158,6 +169,7 @@ func (k *Key) all(lines []string, session string) (visits []Visit, damaged int) 
 			continue
 		}
 		for _, r := range some {
+			forStorage(r.List)
 			if i := slices.IndexFunc(visits, func(x Visit) bool { return x.Tab == r.Tab }); i >= 0 {
 				visits[i].List = append(visits[i].List, r.List...)
 			} else {
@@ -269,6 +281,9 @@ func Transfer(src, dst *os.Root, oldKey string) (string, error) {
 			visits, err := old.open(line, session)
 			if err != nil {
 				return "", err
+			}
+			for i := range visits {
+				forStorage(visits[i].List)
 			}
 			part, err := seal(next.Public(), session, visits)
 			if err != nil {

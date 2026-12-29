@@ -186,7 +186,7 @@ func (e *macroEnv) place(ctx context.Context, line macro.Line) (place, error) {
 func (t *Tab) untouched() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.begun != "" && t.stream.Mark().Line == t.begunAt {
+	if t.answering || t.begun != "" && t.stream.Mark().Line == t.begunAt {
 		return errors.New("something is typed at the question already. Clear it with Ctrl+U, and try again")
 	}
 	return nil

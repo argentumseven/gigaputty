@@ -9,6 +9,8 @@ import (
 
 	"charm.land/cvt"
 
+	"github.com/argentumseven/gigaputty/internal/capture"
+	"github.com/argentumseven/gigaputty/internal/history"
 	"github.com/argentumseven/gigaputty/internal/model"
 )
 
@@ -20,6 +22,10 @@ func (t *tab) wipe() {
 	t.vt.ClearScrollback()
 	t.vt.Write([]byte("\x1b[2J\x1b[3J\x1b[H"))
 	t.marks = nil
+	t.seq++
+	if h := t.ui.typed; h != nil && h.t == t {
+		h.unmark()
+	}
 	t.selected = false
 	t.painted = rowCache{}
 	t.restyle()
@@ -36,8 +42,6 @@ func (t *tab) selectAll() {
 func (t *tab) lineOf(row int) int { return t.vt.gone + t.vt.ScrollbackLen() + row }
 func (t *tab) rowOf(line int) int { return line - t.vt.gone - t.vt.ScrollbackLen() }
 
-var pager = regexp.MustCompile(`(?i)--\s*more\s*--`)
-
 // mark remembers the line in which something was sent. A pager that goes on is
 // no new command.
 func (t *tab) mark() {
@@ -45,11 +49,14 @@ func (t *tab) mark() {
 		return
 	}
 	y := t.vt.CursorPosition().Y
-	if _, s := t.readRow(y, t.cols, nil); pager.MatchString(s) {
+	if _, s := t.readRow(y, t.cols, nil); capture.AtPager(s) || history.Asks(s) || history.AskingForCredentials(s) {
 		return
 	}
 	n := t.lineOf(y)
 	t.marks = append(slices.DeleteFunc(t.marks, func(m int) bool { return m >= n }), n)
+	if h := t.ui.typed; h != nil && h.t == t && h.positions {
+		h.fresh = false
+	}
 	if len(t.marks) > 40 {
 		t.marks = t.marks[1:]
 	}
@@ -100,30 +107,34 @@ func (t *tab) lastOutput() (title, text string, ok bool) {
 	return "", "", false
 }
 
-// showLine goes to a line, counted from the end when there are several of the
-// same, and marks it.
-func (t *tab) showLine(text string, after int) bool {
-	if t.vt == nil || t.vt.IsAltScreen() || text == "" {
-		return false
+// locateLine resolves an occurrence without putting its prompt or command
+// into the terminal selection (which can be copied to the clipboard).
+func (t *tab) locateLine(e history.Typed) (int, bool) {
+	if t.vt == nil || t.vt.IsAltScreen() || e.RowsBack == 0 {
+		return 0, false
 	}
 	top := -t.vt.ScrollbackLen()
-	for end := t.rows - 1; end >= top; end-- {
+	// History counts only finished lines. A command typed again at the
+	// current prompt has no Enter yet, even when it wraps across rows.
+	end := t.vt.CursorPosition().Y
+	for end > top && t.continues(end-1, t.cols) {
+		end--
+	}
+	after := e.After
+	for end--; end >= top; end-- {
 		y := end
 		for y > top && t.continues(y-1, t.cols) {
 			y--
 		}
-		if strings.TrimRight(t.rowsText(y, end+1), " \n") == strings.TrimRight(text, " ") {
+		if e.MatchesLine(strings.TrimRight(t.rowsText(y, end+1), " \n")) {
 			if after == 0 {
-				t.from, t.to, t.selected = image.Pt(0, y), image.Pt(t.cols-1, end), true
-				t.vt.SetScrollOffset(max(0, min(t.rows/3-y, -top)))
-				t.ui.wake()
-				return true
+				return t.lineOf(y), true
 			}
 			after--
 		}
 		end = y
 	}
-	return false
+	return 0, false
 }
 
 // ---- find

@@ -97,7 +97,7 @@ func (t *Tab) purge() {
 	end := t.stream.Mark().Line
 	t.kept.Forget(end)
 	t.spots = nil
-	t.begun = ""
+	t.begun, t.answering = "", false
 	t.unsaved = ""
 }
 

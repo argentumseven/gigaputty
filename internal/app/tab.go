@@ -51,51 +51,50 @@ type Tab struct {
 
 	emitMu sync.Mutex
 
-	mu       sync.Mutex
-	session  model.Session // frozen connection options until the next attempt
-	pending  *model.Session
-	life     context.Context
-	deleted  bool
-	settings model.Settings
-	term     model.TerminalOptions // session options over the global ones
-	state    string                // new, connecting, open, closed
-	status   string
-	hint     bool // the status is something for the user to do
-	err      string
-	conn     transport.Conn
-	connInfo transport.Info
-	cancel   context.CancelFunc
-	cols     int
-	rows     int
-	detected string
-	bar      string // the buttons that fit, when the rules do not tell
-	log      *termlog.Log
-	since    time.Time
-	lastSent time.Time
-	gen      int // connection attempts, so that old goroutines keep quiet
-	closed   bool
-	user     string   // the name given while connecting, when the session has none
-	typedIn  sync.Map // keys of the passwords that a macro has asked for
-	ended    bool     // the program or the server ended it in the usual way
-	port     *xfer.Port
-	halt     func() // stops the transfer of port
-	recorder *recorder
-	reader   *capture.Terminal // reads along while a configuration is saved
-	begun    string            // typed, but not sent off with Enter
-	begunAt  int               // the line where that was
-	onTyped  func()            // called when somebody types meanwhile
-	sending  func()            // stops a text that goes out line by line
-	told     time.Time         // when the user heard that keys do not get through
-	spots    []history.Spot    // where in the stream something was typed
-	kept     history.Keeper    // the commands
-	run      string            // what this tab is called among the saved commands
-	unsaved  string            // why they are not saved
-	sure     string            // a prompt of an unknown form that the user has confirmed
-	veil     veil              // who sees the output now
-	held     []byte            // what nobody has seen
-	late     string            // keys that wait until the veil is gone
-	came     time.Time         // the last output behind a veil
-	got      sync.Map          // user name and passwords from a vault server
+	mu        sync.Mutex
+	session   model.Session // frozen connection options until the next attempt
+	pending   *model.Session
+	life      context.Context
+	deleted   bool
+	settings  model.Settings
+	term      model.TerminalOptions // session options over the global ones
+	state     string                // new, connecting, open, closed
+	status    string
+	hint      bool // the status is something for the user to do
+	err       string
+	conn      transport.Conn
+	connInfo  transport.Info
+	cancel    context.CancelFunc
+	cols      int
+	rows      int
+	detected  string
+	bar       string // the buttons that fit, when the rules do not tell
+	log       *termlog.Log
+	since     time.Time
+	lastSent  time.Time
+	gen       int // connection attempts, so that old goroutines keep quiet
+	closed    bool
+	user      string   // the name given while connecting, when the session has none
+	typedIn   sync.Map // keys of the passwords that a macro has asked for
+	ended     bool     // the program or the server ended it in the usual way
+	port      *xfer.Port
+	halt      func() // stops the transfer of port
+	recorder  *recorder
+	reader    *capture.Terminal // reads along while a configuration is saved
+	begun     string            // typed, but not sent off with Enter
+	begunAt   int               // the line where that was
+	onTyped   func()            // called when somebody types meanwhile
+	sending   func()            // stops a text that goes out line by line
+	told      time.Time         // when the user heard that keys do not get through
+	spots     []history.Spot    // where in the stream something was typed
+	kept      history.Keeper    // the commands
+	run       string            // what this tab is called among the saved commands
+	unsaved   string            // why they are not saved
+	answering bool              // a login or password reply is being typed
+	veil      veil              // who sees the output now
+	late      string            // keys that wait until the veil is gone
+
+	got sync.Map // user name and passwords from a vault server
 
 	sendMu sync.Mutex // one writer at a time
 	stream textstream.Stream
@@ -664,7 +663,7 @@ func (t *Tab) connect(tries, expected int) {
 	t.conn, t.connInfo, t.state, t.status, t.since, t.lastSent = conn, conn.Info(), "open", "", time.Now(), time.Now()
 	t.begun = ""
 	t.detected, t.bar = t.known()
-	t.veil, t.held, t.late = seen, nil, ""
+	t.veil, t.answering, t.late = seen, false, ""
 	cols, rows, logging := t.cols, t.rows, !t.app.security.Strict() && !t.private && or(t.session.Logging.Auto, t.settings.Logging.Auto) == "on" && t.log == nil
 	steps, made := t.session.LoginSteps, t.session
 	t.mu.Unlock()
@@ -1088,21 +1087,17 @@ func (t *Tab) writeContext(ctx context.Context, text string) error {
 			echo = !e.RemoteEcho()
 		}
 	}
-	t.mark(text)
-	echo = echo && t.veil != hidden
-	typed := text
-	if ctx.Value(unseen{}) != nil {
-		echo, typed = false, strings.Map(func(r rune) rune {
-			if r == '\r' || r == '\n' {
-				return r
-			}
-			return '*'
-		}, text)
+	if t.veil == blocked {
+		t.mu.Unlock()
+		return errHistoryBlocked
 	}
-	if t.lastSent = time.Now(); t.begun == "" {
-		t.begunAt = t.stream.Mark().Line
+	echo = echo && t.veil == seen
+	secret := ctx.Value(unseen{}) != nil
+	if secret {
+		echo = false
 	}
-	t.begun = begun(t.begun, typed)
+	t.lastSent = time.Now()
+	t.trackInput(text, secret)
 	t.mu.Unlock()
 	if conn == nil {
 		return errNotConnected

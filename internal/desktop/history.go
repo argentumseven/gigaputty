@@ -14,20 +14,23 @@ import (
 	"github.com/argentumseven/gigaputty/internal/model"
 )
 
-// historyPane shows the commands of a session: what was typed since it was
-// opened, what was saved of earlier ones when the user wants that, and what the
-// device has kept. A history can have passwords in it. Here it is only in this
-// pane, and gone when the pane closes or another session is shown.
+// historyPane only receives filtered entries. In STIG mode it can navigate
+// the terminal's existing positions without reading or keeping commands.
 type historyPane struct {
-	t       *tab
-	k       *keep
-	from    string // window, earlier or device
-	text    string // what is searched
-	only    string // all, config or root
-	at      string // the chosen command
-	focused bool
-	marked  bool // its output is marked in the terminal
-	foot    int  // height of the lower part
+	t         *tab
+	positions bool // STIG mode, local scroll positions only
+	strict    bool
+	k         *keep
+	from      string // window, earlier or device
+	text      string // what is searched
+	only      string // all, config or root
+	at        string // the chosen command
+	focused   bool
+	marked    bool // the terminal draws a marker, without making a selection
+	markRow   int  // absolute first physical row of the command
+	seek      bool // wait for current occurrence counts before jumping
+	missing   bool // terminal scrollback can be shorter than the command log
+	foot      int  // height of the lower part
 
 	mine    []history.Typed
 	unsaved string
@@ -64,11 +67,19 @@ type typedRow struct {
 	key  string
 }
 
+// STIG permits navigating the open terminal, never collecting commands.
+// Private sessions and machine policy take precedence over these shortcuts.
+func (u *UI) historyPositions(t *tab) bool {
+	return u.security.Strict() && t != nil && !t.info.Private && !t.info.Deleted &&
+		!model.FilesOnly(t.info.Session.Protocol) && !slices.Contains(app.MachineRestrictions(u.a), "commandHistory")
+}
+
 func (u *UI) history(t *tab) *historyPane {
 	h := u.typed
-	if h == nil || h.t != t {
+	if h == nil || h.t != t || h.strict != u.security.Strict() || h.positions != u.historyPositions(t) {
 		u.dropHistory()
 		h = &historyPane{t: t, k: newKeep(), from: "window", only: "all"}
+		h.strict, h.positions = u.security.Strict(), u.historyPositions(t)
 		u.typed = h
 	}
 	return h
@@ -83,13 +94,16 @@ func (u *UI) dropHistory() {
 }
 
 func (h *historyPane) unmark() {
-	if h.marked {
-		h.t.selected, h.marked = false, false
-	}
+	h.seek, h.missing = false, false
+	h.marked = false
 }
 
 func (h *historyPane) key(e given) string {
-	return strings.Join([]string{e.Line, digits(e.After), digits(e.visit), clockTime(e.At, time.UnixMilli(e.At)), e.When, e.Command, strings.Join(e.Path, "\x01"), e.User}, "\x00")
+	if h.from == "window" {
+		// Locations change as old rows expire or a command is repeated.
+		return digits(e.SessionRow())
+	}
+	return digits(e.visit) + "/" + digits(e.index)
 }
 
 // read fetches what was typed, not more often than it can be done with ease.
@@ -98,23 +112,43 @@ func (h *historyPane) read(c canvas) {
 	if h.from != "window" || h.busy || h.fresh && h.seq == t.seq {
 		return
 	}
+	if h.strict && !h.positions {
+		return
+	}
+	if h.positions {
+		h.readPositions()
+		return
+	}
 	if at := h.readAt.Add(max(500*time.Millisecond, 10*h.took)); c.gtx.Now.Before(at) {
 		c.wakeAt(at)
 		return
 	}
 	h.busy, h.fresh, h.seq = true, true, t.seq
+	id := t.info.ID
 	go func() {
 		began := time.Now()
-		l, err := u.a.Commands(t.info.ID)
+		l, err := u.a.Commands(id)
 		took := time.Since(began)
 		u.post(func() {
 			h.busy, h.took, h.readAt = false, took, time.Now()
-			if err == nil {
+			if err == nil && u.typed == h && h.from == "window" {
 				h.mine, h.unsaved, h.stale = l.List, l.Unsaved, true
 				slices.Reverse(h.mine)
+				h.findCommand()
 			}
 		})
 	}()
+}
+
+// readPositions reuses the last-output bookmarks. Rows that have scrolled
+// away stay disabled until the oldest bookmark is dropped or the tab closes.
+func (h *historyPane) readPositions() {
+	h.mine = h.mine[:0]
+	for _, line := range slices.Backward(h.t.marks) {
+		h.mine = append(h.mine, history.HiddenLocation(line))
+	}
+	h.seq, h.fresh, h.stale = h.t.seq, true, true
+	h.findCommand()
 }
 
 // readEarlier asks for the vault when that is locked.
@@ -123,10 +157,14 @@ func (h *historyPane) readEarlier(u *UI) {
 		return
 	}
 	h.reading, h.trouble = true, ""
+	id := h.t.info.ID
 	go func() {
-		l, err := u.a.EarlierCommands(h.t.info.ID)
+		l, err := u.a.EarlierCommands(id)
 		u.post(func() {
 			h.reading, h.stale = false, true
+			if u.typed != h || h.from != "earlier" || u.state.Vault.Locked {
+				return
+			}
 			if err != nil {
 				h.earlier, h.trouble = nil, err.Error()
 				return
@@ -147,9 +185,13 @@ func (h *historyPane) look(c canvas) {
 		return
 	}
 	h.planAt, h.planOn = t.seq, c.gtx.Now
+	id, seq := t.info.ID, t.seq
 	go func() {
-		p, err := u.a.PlanHistory(t.info.ID)
+		p, err := u.a.PlanHistory(id)
 		u.post(func() {
+			if u.typed != h || h.planAt != seq {
+				return
+			}
 			if err != nil {
 				h.failed = err.Error()
 				p.Why = "it cannot be asked now"
@@ -235,24 +277,71 @@ func (h *historyPane) commands() (out []given) {
 	return
 }
 
-func (h *historyPane) choose(u *UI, r typedRow, show bool) {
+func (h *historyPane) copyable() string {
+	var b strings.Builder
+	for _, e := range slices.Backward(h.commands()) {
+		if !e.Hidden {
+			b.WriteString(e.Command + "\n")
+		}
+	}
+	return b.String()
+}
+
+func (h *historyPane) choose(r typedRow, show bool) {
+	if show || h.at != r.key {
+		h.unmark()
+	}
 	h.at = r.key
-	if !show || h.from != "window" {
+	h.seek = show && h.from == "window" && (h.positions || r.e.RowsBack > 0)
+	h.findCommand()
+}
+
+// Use the current count of identical lines, never the count from an old row
+// or a menu opened before another copy of the command appeared.
+func (h *historyPane) findCommand() {
+	if !h.seek || h.busy || h.seq != h.t.seq {
 		return
 	}
-	h.unmark()
-	if r.e.Line == "" {
+	h.seek, h.missing = false, true
+	t := h.t
+	if t.vt == nil || t.vt.IsAltScreen() {
 		return
 	}
-	if h.t.showLine(r.e.Line, r.e.After) {
-		h.marked = true
-	} else {
-		u.toast("Its output is no longer in the window")
+	for _, e := range h.mine {
+		if digits(e.SessionRow()) != h.at {
+			continue
+		}
+		var row int
+		var ok bool
+		if h.positions {
+			row = e.SessionRow()
+			ok = row >= t.vt.gone && slices.Contains(t.marks, row)
+		} else {
+			row, ok = t.locateLine(e)
+		}
+		if ok {
+			h.marked, h.missing, h.markRow = true, false, row
+			t.selected = false
+			t.vt.SetScrollOffset(max(0, min(t.rows/3-t.rowOf(row), t.vt.ScrollbackLen())))
+			t.ui.wake()
+		}
+		return
 	}
+}
+
+func (h *historyPane) expired(r typedRow) bool {
+	if h.positions {
+		return h.t.vt == nil || r.e.SessionRow() < h.t.vt.gone || !slices.Contains(h.t.marks, r.e.SessionRow())
+	}
+	return h.from == "window" && (r.e.RowsBack == 0 || r.key == h.at &&
+		(h.missing || h.marked && h.t.vt != nil && h.markRow < h.t.vt.gone))
 }
 
 // put types a command at the prompt, without Enter.
 func (h *historyPane) put(u *UI, e given) {
+	if e.Hidden {
+		return
+	}
 	if e.Cut {
 		u.toast("The device has shown only a part of this command")
 		return
@@ -260,11 +349,11 @@ func (h *historyPane) put(u *UI, e given) {
 	u.typeInto(h.t, e.Command)
 }
 
-func (h *historyPane) move(u *UI, by int) {
+func (h *historyPane) move(by int) {
 	at := slices.IndexFunc(h.rows, func(r typedRow) bool { return r.kind == 'c' && r.key == h.at })
 	for i := at + by; i >= 0 && i < len(h.rows); i += by {
 		if h.rows[i].kind == 'c' {
-			h.choose(u, h.rows[i], true)
+			h.choose(h.rows[i], true)
 			h.k.scroll("typed").scrollTo(i)
 			return
 		}
@@ -304,7 +393,7 @@ func (u *UI) hidePane() {
 func (c canvas) historyPane() {
 	u, t := c.UI, c.current()
 	w, ht := c.width(), c.height()
-	c.paneHead("Command history", firstTitle(t))
+	c.paneHead("Command history", "")
 	if t == nil || model.FilesOnly(t.info.Session.Protocol) {
 		f := c.form(newKeep(), 13, paneTop+13, w-26)
 		f.note("Open a session to see its commands.")
@@ -325,49 +414,64 @@ func (c canvas) historyPane() {
 
 	f := c.form(h.k, 13, paneTop+11, w-26)
 	f.gap = 9
-	from := []option{{value: "window", name: "This session"}}
-	if t.info.Commands == "saved" {
-		from = append(from, option{value: "earlier", name: "Earlier"})
-	}
-	from = append(from, option{value: "device", name: "On the device"})
-	f.switchAt("from", f.x, f.next(31), f.w, h.from, from, func(v string) {
-		h.from, h.at = v, ""
-		h.unmark()
-		if h.from == "earlier" {
-			h.readEarlier(u)
+	if h.strict {
+		if h.positions {
+			f.note("STIG mode shows recent locations only. Select a row to go to the original terminal output.")
 		} else {
-			h.earlier = nil
+			f.note("Command history is disabled for this session.")
+			return
 		}
-		h.sort()
-	})
+	} else {
+		from := []option{{value: "window", name: "This session"}}
+		if t.info.Commands == "saved" {
+			from = append(from, option{value: "earlier", name: "Earlier"})
+		}
+		from = append(from, option{value: "device", name: "On the device"})
+		f.switchAt("from", f.x, f.next(31), f.w, h.from, from, func(v string) {
+			h.from, h.at, h.fresh = v, "", false
+			h.unmark()
+			if h.from == "earlier" {
+				h.readEarlier(u)
+			} else {
+				h.earlier = nil
+			}
+			h.sort()
+		})
+	}
 	if h.from == "device" {
 		h.look(c)
 		h.question(f)
 	}
 	has := h.from == "window" || h.from == "earlier" && h.earlier != nil || h.from == "device" && h.theirs != nil
 	if has {
-		h.search(f)
+		if !h.positions {
+			h.search(f)
+		}
 		y := f.next(27)
 		f.small(f.x, y, 120, 27, c.sub, "Newest first")
-		n := len(h.commands())
+		cmds := h.commands()
+		n := len(cmds)
 		count := digits(n)
 		if n != h.all {
 			count += " of " + digits(h.all)
 		}
 		x := f.x + f.w
-		if h.from != "device" {
+		if h.positions {
+			x -= 27
+			c.tool("typed-purge", x, y, 27, "trash", "Clear terminal locations", false, func() {
+				t.marks = nil
+				u.dropHistory()
+			})
+		} else if h.from != "device" {
 			x -= 27
 			c.tool("typed-purge", x, y, 27, "trash", "Purge the commands of this session", false, func() { u.purge(t) })
 		}
-		if n > 0 {
+		if slices.ContainsFunc(cmds, func(e given) bool { return !e.Hidden }) {
 			x -= 27
-			c.tool("typed-copy", x, y, 27, "copy", "Copy this list", false, func() {
-				var b strings.Builder
-				l := h.commands()
-				for i := len(l) - 1; i >= 0; i-- {
-					b.WriteString(l[i].Command + "\n")
+			c.tool("typed-copy", x, y, 27, "copy", "Copy visible commands, skipping hidden entries", false, func() {
+				if text := h.copyable(); text != "" {
+					u.copy(text)
 				}
-				u.copy(b.String())
 			})
 		}
 		tw, _ := c.measure(count, 12, false, 0)
@@ -375,7 +479,7 @@ func (c canvas) historyPane() {
 	}
 	top := f.y + 4
 	bottom := ht
-	if h.from != "device" && !u.isOff("commandHistory") {
+	if h.from != "device" && !h.strict && !u.isOff("commandHistory") {
 		bottom -= h.foot
 		c.box(0, bottom, w, 1, 0, c.border)
 		g := c.form(h.k, 13, bottom+11, w-26)
@@ -400,7 +504,7 @@ func (h *historyPane) search(f *form) {
 	if len(h.levels) > 0 {
 		opts := options("all", "All levels")
 		for _, l := range h.levels {
-			opts = append(opts, option{value: l, name: firstIf(l == "config", "Configuration", "As another user")})
+			opts = append(opts, option{value: l, name: firstIf(l == "config", "Configuration", "Privileged")})
 		}
 		w -= 140
 		only := h.only
@@ -419,9 +523,9 @@ func (h *historyPane) search(f *form) {
 		if k, ok := e.(key.Event); ok && k.State == key.Press {
 			switch k.Name {
 			case key.NameUpArrow:
-				h.move(u, -1)
+				h.move(-1)
 			case key.NameDownArrow:
-				h.move(u, 1)
+				h.move(1)
 			default:
 				if h.text == "" {
 					f.later(u.hidePane)
@@ -431,14 +535,14 @@ func (h *historyPane) search(f *form) {
 			}
 		}
 	}
-	f.field(b.ed, f.x, y, w, 31, opt{hint: "Words, a port, a user", icon: "search", submit: func() {
+	f.field(b.ed, f.x, y, w, 31, opt{hint: "Command or interface", icon: "search", submit: func() {
 		for _, r := range h.rows {
 			if r.kind == 'c' && r.key == h.at {
 				h.put(u, r.e)
 				return
 			}
 		}
-		h.move(u, 1)
+		h.move(1)
 	}})
 	f.sync(b, &h.text)
 	if h.text != "" {
@@ -453,8 +557,10 @@ func (h *historyPane) none(f *form) {
 	switch {
 	case h.from == "window" && h.all > 0, h.from == "earlier" && h.all > 0, h.from == "device" && h.all > 0:
 		f.note("No command has all of these words.")
+	case h.positions:
+		f.note("No command locations yet.")
 	case h.from == "window" && t.info.Commands != "off":
-		f.note("Commands appear here as you type them, with the user and the level of the configuration they were given at.")
+		f.note("Commands appear after Enter. Sensitive or unrecognized text is hidden.")
 	case h.from == "window":
 		f.note(firstIf(u.isOff("commandHistory"), "The administrator of this computer has turned off that commands are kept.", "The commands of this session are not kept.") + " The device may have a list of its own.")
 	case h.from == "earlier" && h.reading:
@@ -486,7 +592,9 @@ func (h *historyPane) row(c canvas, i, w int) int {
 	on := r.key == h.at
 	words := h.words()
 	var time1 string
-	if e.At > 0 {
+	if h.positions {
+		time1 = "Line " + digits(e.SessionRow()+1)
+	} else if e.At > 0 {
 		time1 = clockTime(e.At, c.gtx.Now)
 	} else {
 		time1 = e.When
@@ -504,21 +612,33 @@ func (h *historyPane) row(c canvas, i, w int) int {
 		lines = max(18, n)
 	}
 	high := lines + 8
+	expired := h.expired(r)
+	if on && expired {
+		high += 20
+	}
 	id := "typed" + h.t.info.ID + digits(i)
 	if on {
-		high += 34
+		if !e.Hidden {
+			high += 34
+		}
 		c.box(pad, 0, w-2*pad, high, min(c.radius, 5), c.active)
 	}
 	inner := c
 	inner.reach = false
 	if inner.touch(id, pad, 0, w-2*pad, high, e.Refused, touch{
-		click:  func() { h.choose(u, r, true) },
+		click:  func() { h.choose(r, true) },
 		double: func() { h.put(u, e) },
 		menu: func() {
-			h.choose(u, r, false)
+			h.choose(r, false)
 			items := []entry{heading("Command")}
-			if h.from == "window" && e.Line != "" {
-				items = append(items, entry{name: "Show in the window", icon: "search", run: func() { h.choose(u, r, true) }})
+			if h.from == "window" && !expired {
+				items = append(items, entry{name: "Show in the window", icon: "search", run: func() { h.choose(r, true) }})
+			}
+			if e.Hidden {
+				if len(items) > 1 {
+					u.openMenu(items...)
+				}
+				return
 			}
 			items = append(items, entry{name: "Put at the prompt", icon: "note", off: e.Cut, run: func() { h.put(u, e) }}, entry{name: "Copy", icon: "copy", run: func() { u.copy(e.Command) }})
 			if len(e.Path) > 0 && e.Known {
@@ -543,6 +663,13 @@ func (h *historyPane) row(c canvas, i, w int) int {
 	}
 	c.small(w-pad-6-tw, 4, tw+3, 18, c.sub, time1)
 	if on {
+		if expired {
+			c.small(left, lines+5, w-2*left, 18, c.sub, firstIf(e.Hidden, "No longer in scrollback.", "No longer in scrollback. Command kept."))
+			lines += 20
+		}
+		if e.Hidden {
+			return high
+		}
 		f := c.form(h.k, left, lines+9, w-2*left)
 		list := []btn{{name: "Put at the prompt", off: e.Cut, fn: func() { h.put(u, e) }}, {name: "Copy", fn: func() { u.copy(e.Command) }}}
 		if len(e.Path) > 0 && e.Known {
@@ -561,7 +688,7 @@ func (h *historyPane) row(c canvas, i, w int) int {
 	return high
 }
 
-// placeRow says who gave the commands below it, and at which level.
+// placeRow shows the privilege and configuration level.
 func (h *historyPane) placeRow(c canvas, p where, w int) int {
 	const pad, line = 8, 18
 	words := h.words()
@@ -641,7 +768,7 @@ func (h *historyPane) question(f *form) {
 		b := btn{name: "Ask again", fn: func() { h.theirs, h.failed, h.stale = nil, "", true }}
 		bw := f.widthOf(b)
 		f.press(b, f.x+f.w-bw, y, bw, 29)
-		s := "Asked at " + h.theirs.Prompt
+		s := "Device history"
 		if len(h.theirs.Entries) == 0 {
 			s = "It has none. What you typed is under This session."
 		}
@@ -670,8 +797,9 @@ func (h *historyPane) question(f *form) {
 			return
 		}
 		h.asking, h.failed = true, ""
+		id, cmd := t.info.ID, h.ask
 		go func() {
-			got, err := u.a.AskHistory(t.info.ID, h.ask, p.Unsure)
+			got, err := u.a.AskHistory(id, cmd, p.Unsure)
 			u.post(func() {
 				h.asking = false
 				if err != nil {
@@ -693,7 +821,7 @@ func (h *historyPane) question(f *form) {
 	if p.Why != "" {
 		f.warns(sentence(p.Why) + ".")
 	} else if p.Unsure {
-		f.warns("The last line is “" + first(p.Line, "empty") + "”. Ask only if that is the prompt.")
+		f.warns("Check that the terminal is at a command prompt before asking.")
 	}
 	if h.failed != "" {
 		f.warns(sentence(h.failed) + ".")
@@ -756,7 +884,7 @@ func (h *historyPane) keeping(f *form) {
 
 // purge destroys the commands of one session, and its output when that is wanted.
 func (u *UI) purge(t *tab) {
-	d := u.show("Purge the commands of " + t.title() + "?")
+	d := u.show("Purge the commands of this session?")
 	d.width, d.danger, d.safe = 500, true, true
 	output := false
 	d.body = func(f *form) {
@@ -771,7 +899,15 @@ func (u *UI) purge(t *tab) {
 			if err := u.a.PurgeCommands(t.info.ID, output); err != nil {
 				return err
 			}
-			u.post(func() { u.toast("The commands of " + t.title() + " are gone") })
+			u.post(func() {
+				for _, other := range u.tabs {
+					if other == t || t.info.Session.ID != "" && t.info.Session.ID == other.info.Session.ID {
+						other.marks = nil
+					}
+				}
+				u.dropHistory()
+				u.toast("Commands purged")
+			})
 			return nil
 		})
 		return nil

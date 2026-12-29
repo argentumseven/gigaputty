@@ -21,29 +21,39 @@ var (
 	thisLogin = "What was typed since the login"
 	shells    = []Source{
 		{"Shell history", "What the shell has kept for this user", Shell},
-		{"Run with sudo", "By every user, with the folder. You must be allowed to read the journal", ` journalctl -q --no-pager -o short-iso _COMM=sudo | grep COMMAND=`},
+		{"Run with sudo", "Commands from the system journal. You must be allowed to read the journal", ` journalctl -q --no-pager -o short-iso _COMM=sudo | grep COMMAND=`},
 	}
 	sources = map[string][]Source{
-		"cisco-ios":         {{"This login", thisLogin, "show history"}, {"Configuration", "Who changed what and at which level, if the device keeps an archive log", "show archive log config all"}},
-		"cisco-nxos":        {{"Configuration", "Who changed what, when and at which level", "show accounting log"}, {"This user", "What this user has typed", "show cli history unformatted"}},
+		"cisco-ios":         {{"This login", thisLogin, "show history"}, {"Configuration", "Changes by configuration level, if the device keeps an archive log", "show archive log config all"}},
+		"cisco-nxos":        {{"Configuration", "Changes by time and configuration level", "show accounting log"}, {"This user", "What this user has typed", "show cli history unformatted"}},
 		"cisco-iosxr":       {{"This login", thisLogin, "show history"}},
 		"cisco-asa":         {{"This login", thisLogin, "show history"}},
 		"cisco-ftd":         {{"This login", thisLogin, "history 0"}},
 		"arista-eos":        {{"This login", thisLogin, "show history"}},
-		"juniper-junos":     {{"This login", thisLogin, "show cli history"}, {"All users", "Who typed what and when, if the device keeps this file", "show log interactive-commands"}},
+		"juniper-junos":     {{"This login", thisLogin, "show cli history"}, {"All users", "Command timestamps, if the device keeps this file", "show log interactive-commands"}},
 		"f5-bigip":          {{"This user", "What this user has typed", "show cli history"}},
 		"checkpoint-gaia":   {{"This user", "What this user has typed", "history"}},
 		"huawei-comware":    {{"This login", thisLogin, "display history-command"}},
 		"comware":           {{"This login", thisLogin, "display history-command"}, {"All users", "Everybody who is logged in", "display history-command all"}},
 		"nokia-sros":        {{"This login", thisLogin, "history"}},
 		"extreme-exos":      {{"This login", thisLogin, "history"}},
-		"mikrotik-routeros": {{"Changes", "Who changed what, with the commands that undo it", "/system history print detail without-paging"}},
+		"mikrotik-routeros": {{"Changes", "Configuration changes and undo commands", "/system history print detail without-paging"}},
 		"frr":               {{"This login", thisLogin, "show history"}},
-		"dell-os10":         {{"All users", "Who typed what and when", "show command-history"}},
+		"dell-os10":         {{"All users", "Command timestamps", "show command-history"}},
 		"aruba-hpe":         {{"This login", thisLogin, "show history"}},
 		"network-generic":   {{"This login", thisLogin, "show history"}},
 	}
 )
+
+// The bar can be more specific than the detected family, or set before a
+// version banner is available. Keep aliases tied to the same command list.
+var historyFamily = map[string]string{
+	"juniper": "juniper-junos", "juniper-srx": "juniper-junos",
+	"cisco-ios-router": "cisco-ios", "cisco-ios-wireless": "cisco-ios",
+	"arista": "arista-eos", "f5": "f5-bigip", "checkpoint": "checkpoint-gaia",
+	"huawei": "huawei-comware", "nokia": "nokia-sros", "mikrotik": "mikrotik-routeros",
+	"aruba-cx": "aruba-hpe", "aruba-sw": "aruba-hpe", "aruba-wireless": "aruba-hpe",
+}
 
 // Sources are the commands for a system. What waits for a command now matters
 // more than what was recognized: many devices have a shell inside.
@@ -62,6 +72,9 @@ func Sources(system, bar, line string) []Source {
 		}
 	}
 	for _, id := range []string{bar, system} {
+		if family := historyFamily[id]; family != "" {
+			id = family
+		}
 		if s, ok := sources[id]; ok {
 			return inside(s, id, line)
 		}
@@ -86,7 +99,7 @@ func inside(list []Source, system, line string) []Source {
 			word = "do "
 		}
 	case "juniper-junos":
-		if p.kind == junos && p.sign == "#" {
+		if p.sign == "#" && (p.kind == junos || p.kind == cisco) {
 			word = "run "
 		}
 	}
@@ -116,6 +129,10 @@ var (
 // Device reads the answer to such a command, the oldest first. asked is the
 // command itself, which is no entry.
 func Device(answer, asked string) []Typed {
+	return protect(parseDevice(answer, asked))
+}
+
+func parseDevice(answer, asked string) []Typed {
 	lines := strings.Split(strings.TrimRight(answer, "\n"), "\n")
 	count := func(re *regexp.Regexp) (n int) {
 		for _, l := range lines {

@@ -216,7 +216,13 @@ func (u *UI) purgeAll() {
 		u.task(func() error {
 			err := u.a.PurgeAllCommands()
 			if err == nil {
-				u.post(func() { u.toast("All remembered commands are gone") })
+				u.post(func() {
+					for _, t := range u.tabs {
+						t.marks = nil
+					}
+					u.dropHistory()
+					u.toast("All remembered commands are gone")
+				})
 			}
 			return err
 		})
