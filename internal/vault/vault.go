@@ -18,8 +18,8 @@
 // with what it is, so that none can take the place of another. The
 // parameters in the file are part of what is sealed, so nobody can weaken or
 // mix them unnoticed. Sizes are padded, so the length of a password cannot be
-// seen. While the vault is open its key lies in memory that is not swapped to
-// disk and not part of crash dumps, and Lock wipes it.
+// seen. The vault requests locked key memory and crash dump protection where
+// available. MemoryWarning reports page protection failures. Lock wipes the key.
 //
 // What it cannot do: a program that runs as the same user, or as the
 // administrator, while the vault is open can get at what this program can

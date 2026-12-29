@@ -233,6 +233,9 @@ func (u *UI) ProfileKey() *vault.Profile { return u.profileKey }
 func (u *UI) RestartForProfile() bool    { return u.restartProfile }
 
 func (u *UI) profileSettings(f *form) {
+	if warning := vault.MemoryWarning(); warning != "" {
+		f.warns(warning)
+	}
 	if u.userRoot != "" {
 		f.head("User · "+first(u.profileKey.UserName(), "Temporary workspace"), "Settings, sessions, credentials and the security preset belong to this user.")
 		if u.profileKey.Portable() {

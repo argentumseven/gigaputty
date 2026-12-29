@@ -11,9 +11,12 @@ import (
 func getPage() ([]byte, func()) {
 	b, err := unix.Mmap(-1, 0, os.Getpagesize(), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_ANON|unix.MAP_PRIVATE)
 	if err != nil {
-		return make([]byte, 4096), func() {}
+		degradedMemory.Store(true)
+		return make([]byte, os.Getpagesize()), func() {}
 	}
-	unix.Mlock(b) // fails only when the user may not lock any memory
+	if err := unix.Mlock(b); err != nil {
+		degradedMemory.Store(true)
+	}
 	keepOutOfDumps(b)
 	return b, func() { unix.Munmap(b) }
 }

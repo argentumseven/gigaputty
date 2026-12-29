@@ -37,8 +37,11 @@ func (c *SSHClient) Info() Info { return c.info }
 
 // Close stops all forwards and disconnects.
 func (c *SSHClient) Close() error {
+	// Remote listener Close waits for a reply. Interrupt the transport
+	// first, including any outstanding forwarding requests.
+	err := c.Client.Close()
 	c.Forwards.StopAll()
-	return c.Client.Close()
+	return err
 }
 
 // Run executes a command and returns its combined output.
@@ -186,17 +189,16 @@ func connectSSH(ctx context.Context, o *Options, dial dialFunc, addr, preset str
 		cfg.GexMinBits = ssh.GexLegacyMinBits
 	}
 	// Bound the handshake, but not the time the user needs to answer prompts.
-	var timedOut atomic.Bool
-	timer := time.AfterFunc(o.handshakeTimeout(), func() { timedOut.Store(true); nc.Close() })
-	defer timer.Stop()
+	timer := time.AfterFunc(o.handshakeTimeout(), func() { nc.Close() })
+	auth.network = timer
 	cfg.HostKeyCallback = func(_ string, _ net.Addr, key ssh.PublicKey) error {
-		timer.Stop()
 		if stage == duringSignIn { // rekey: x/crypto calls back again, the key was checked already
 			if info.HostKeySHA256 != fingerprintSHA256(key.Marshal()) {
 				return errors.New("the server changed its host key while connected")
 			}
 			return nil
 		}
+		defer auth.interacting()()
 		if err := o.Hosts.check(ctx, o, addr, key); err != nil {
 			return err
 		}
@@ -207,13 +209,19 @@ func connectSSH(ctx context.Context, o *Options, dial dialFunc, addr, preset str
 	}
 	auth.begin()
 	conn, chans, reqs, err := ssh.NewClientConn(nc, addr, cfg)
+	timedOut := !timer.Stop()
+	auth.network = nil
+	if timedOut || ctx.Err() != nil {
+		nc.Close()
+		if ctx.Err() != nil {
+			return nil, ErrCanceled
+		}
+		err = errSilent
+	}
 	if err != nil {
 		nc.Close()
 		if auth.canceled || errors.Is(err, ErrCanceled) {
 			return nil, ErrCanceled
-		}
-		if timedOut.Load() {
-			err = errSilent
 		}
 		return nil, explain(err, addr, stage, o.Session.Username, nc.line(), auth.allowed)
 	}
@@ -254,17 +262,30 @@ func openSSH(ctx context.Context, o *Options) (Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Authentication has completed but the session channel, PTY, shell and
+	// initial remote listeners all still require network round trips.
+	interrupt := func() { client.Client.Close() }
+	stop := context.AfterFunc(ctx, interrupt)
+	timer := time.AfterFunc(o.handshakeTimeout(), interrupt)
 	c, err := openShell(client, o)
+	if err == nil {
+		for _, f := range o.Session.SSH.Forwards {
+			if !f.Manual {
+				if err := client.Forwards.Start(f); err != nil {
+					o.Prompter.Status(fmt.Sprintf("SSH tunnel %s: %v", describeForward(f), err))
+				}
+			}
+		}
+	}
+	if !timer.Stop() {
+		err = errSilent
+	}
+	if !stop() || ctx.Err() != nil {
+		err = ErrCanceled
+	}
 	if err != nil {
 		client.Close()
 		return nil, err
-	}
-	for _, f := range o.Session.SSH.Forwards {
-		if !f.Manual {
-			if err := client.Forwards.Start(f); err != nil {
-				o.Prompter.Status(fmt.Sprintf("SSH tunnel %s: %v", describeForward(f), err))
-			}
-		}
 	}
 	return c, nil
 }
@@ -421,8 +442,7 @@ func (c *SSHConn) NoOp() error {
 
 func (c *SSHConn) Close() (err error) {
 	c.once.Do(func() {
-		c.ch.Close()
-		err = c.Client.Close()
+		err = c.Client.Close() // interrupts channel writes as well as reads
 	})
 	return err
 }

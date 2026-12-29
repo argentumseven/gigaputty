@@ -52,6 +52,7 @@ func asksPassword(text string) bool {
 }
 
 type authenticator struct {
+	network *time.Timer // active only during SSH-2 connection setup
 	o       *Options
 	ctx     context.Context
 	strong  bool // no signatures with SHA-1
@@ -83,6 +84,17 @@ func (a *authenticator) close() {
 	}
 }
 
+// SSH calls these methods synchronously. User input, token prompts and
+// waiting for an OTP have their own cancellation through a.ctx. Give the
+// peer a fresh network timeout when the callback returns.
+func (a *authenticator) interacting() func() {
+	timer := a.network
+	if timer == nil || !timer.Stop() {
+		return func() {}
+	}
+	return func() { timer.Reset(a.o.handshakeTimeout()) }
+}
+
 // begin starts over for a new connection.
 func (a *authenticator) begin() {
 	a.tries, a.allowed, a.canceled, a.coded, a.methods, a.notes, a.offered = 0, nil, false, false, nil, nil, nil
@@ -97,6 +109,7 @@ func (a *authenticator) note(format string, args ...any) {
 
 // user is asked for once the server has proved who it is.
 func (a *authenticator) user() (string, error) {
+	defer a.interacting()()
 	l, err := a.o.login(a.ctx, true)
 	if err != nil {
 		return "", a.stop(err)
@@ -138,6 +151,7 @@ func (a *authenticator) order() []method {
 
 // next chooses how to go on signing in.
 func (a *authenticator) next(c *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
+	defer a.interacting()()
 	if a.canceled {
 		return nil, ErrCanceled
 	}
@@ -160,6 +174,7 @@ func (a *authenticator) next(c *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
 }
 
 func (a *authenticator) signers() ([]ssh.Signer, error) {
+	defer a.interacting()()
 	out := slices.Clone(a.o.Signers)
 	s := a.o.Session
 	if s.SSH.NoPublicKey {
@@ -376,6 +391,7 @@ func (a *authenticator) passphrase(file string) func(retry bool) (string, error)
 }
 
 func (a *authenticator) nextPassword() (string, error) {
+	defer a.interacting()()
 	a.tries++
 	if a.tries == 1 {
 		if a.given {
@@ -398,6 +414,7 @@ func (a *authenticator) nextPassword() (string, error) {
 }
 
 func (a *authenticator) challenge(name, instruction string, questions []string, echos []bool) ([]string, error) {
+	defer a.interacting()()
 	if len(questions) == 0 {
 		// "Approve the request on your phone", for example.
 		if text := strings.TrimSpace(name + " " + instruction); text != "" {

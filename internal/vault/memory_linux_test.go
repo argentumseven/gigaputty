@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -182,5 +183,27 @@ func TestHarden(t *testing.T) {
 	Harden()
 	if n, err := unix.PrctlRetInt(unix.PR_GET_DUMPABLE, 0, 0, 0, 0); n != 0 || err != nil {
 		t.Errorf("%d %v", n, err)
+	}
+}
+
+func TestUnavailableMemoryLock(t *testing.T) {
+	if os.Getenv("GP_TEST_NO_MEMLOCK") == "1" {
+		if err := unix.Setrlimit(unix.RLIMIT_MEMLOCK, &unix.Rlimit{}); err != nil {
+			t.Fatal(err)
+		}
+		h := hide([]byte("temporary"))
+		defer h.free()
+		if MemoryWarning() == "" {
+			if err := unix.Mlock(h.page); err == nil {
+				t.Skip("process may override the memory locking limit")
+			}
+			t.Fatal("missing memory protection warning")
+		}
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestUnavailableMemoryLock$")
+	cmd.Env = append(os.Environ(), "GP_TEST_NO_MEMLOCK=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatal(string(out), err)
 	}
 }

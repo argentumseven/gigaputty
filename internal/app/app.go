@@ -235,6 +235,9 @@ func (a *App) State() State {
 	if a.allowed("localShells") != nil {
 		s.Shells = nil
 	}
+	if warning := vault.MemoryWarning(); warning != "" {
+		s.Problems = append(s.Problems, warning)
+	}
 	if a.admin.Problem != "" {
 		s.Problems = append(s.Problems, a.admin.Problem)
 	}

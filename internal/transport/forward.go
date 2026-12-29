@@ -23,6 +23,7 @@ type ForwardManager struct {
 	client *ssh.Client
 	mu     sync.Mutex
 	active map[string]*forward
+	closed bool
 }
 
 // ForwardStatus is a snapshot for the UI.
@@ -105,29 +106,48 @@ func orLocalhost(h string) string {
 
 // Start begins listening. The spec must have a unique ID.
 func (m *ForwardManager) Start(spec model.PortForward) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.active[spec.ID]; ok {
-		return errors.New("already running")
-	}
 	if spec.Kind != "dynamic" && (spec.DestHost == "" || spec.DestPort == 0) {
 		return errors.New("no destination")
 	}
 	bind := net.JoinHostPort(orLocalhost(spec.BindHost), strconv.Itoa(spec.BindPort))
 	f := &forward{spec: spec}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return net.ErrClosed
+	}
+	if _, exists := m.active[spec.ID]; exists {
+		m.mu.Unlock()
+		return errors.New("already running")
+	}
+	// Reserve the ID without holding the lock while a peer responds.
+	m.active[spec.ID] = f
+	m.mu.Unlock()
+	var listener net.Listener
 	var err error
 	switch spec.Kind {
 	case "local", "dynamic":
-		f.l, err = net.Listen("tcp", bind)
+		listener, err = net.Listen("tcp", bind)
 	case "remote":
-		f.l, err = m.client.Listen("tcp", bind)
+		listener, err = m.client.Listen("tcp", bind)
 	default:
 		err = fmt.Errorf("unknown SSH tunnel type %q", spec.Kind)
 	}
+	m.mu.Lock()
+	if m.active[spec.ID] != f {
+		m.mu.Unlock()
+		if listener != nil {
+			listener.Close()
+		}
+		return net.ErrClosed
+	}
 	if err != nil {
+		delete(m.active, spec.ID)
+		m.mu.Unlock()
 		return err
 	}
-	m.active[spec.ID] = f
+	f.l = listener
+	m.mu.Unlock()
 	go m.serve(f)
 	return nil
 }
@@ -294,22 +314,40 @@ func readCString(r io.Reader) (string, error) {
 // Stop ends one forward and the connections through it.
 func (m *ForwardManager) Stop(id string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	f, ok := m.active[id]
+	delete(m.active, id)
+	m.mu.Unlock()
 	if !ok {
 		return errors.New("not running")
 	}
-	delete(m.active, id)
-	return f.stop()
+	if f.l == nil {
+		return nil
+	} // Start will discard the pending listener
+	if f.spec.Kind != "remote" {
+		return f.stop()
+	}
+	done := make(chan error, 1)
+	go func() { done <- f.stop() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		m.client.Close()
+		return errors.New("the server did not confirm tunnel shutdown. Disconnected SSH")
+	}
 }
 
-// StopAll ends all forwards.
+// StopAll retires this connection's listeners after the transport closes.
 func (m *ForwardManager) StopAll() {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	for id, f := range m.active {
-		f.stop()
-		delete(m.active, id)
+	m.closed = true
+	active := m.active
+	m.active = nil
+	m.mu.Unlock()
+	for _, f := range active {
+		if f.l != nil {
+			f.stop()
+		}
 	}
 }
 
@@ -319,6 +357,9 @@ func (m *ForwardManager) List() []ForwardStatus {
 	defer m.mu.Unlock()
 	out := []ForwardStatus{}
 	for _, f := range m.active {
+		if f.l == nil {
+			continue
+		}
 		s := ForwardStatus{
 			PortForward: f.spec, Connections: f.total.Load(), Open: f.open.Load(),
 			BytesOut: f.bytesUp.Load(), BytesIn: f.bytesIn.Load(),

@@ -11,9 +11,12 @@ func getPage() ([]byte, func()) {
 	n := uintptr(os.Getpagesize())
 	addr, err := windows.VirtualAlloc(0, n, windows.MEM_COMMIT|windows.MEM_RESERVE, windows.PAGE_READWRITE)
 	if err != nil {
+		degradedMemory.Store(true)
 		return make([]byte, n), func() {}
 	}
-	windows.VirtualLock(addr, n)
+	if err := windows.VirtualLock(addr, n); err != nil {
+		degradedMemory.Store(true)
+	}
 	return unsafe.Slice(*(**byte)(unsafe.Pointer(&addr)), n), func() { windows.VirtualFree(addr, 0, windows.MEM_RELEASE) }
 }
 

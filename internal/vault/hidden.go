@@ -6,14 +6,24 @@ import (
 	"reflect"
 	"runtime"
 	"runtime/debug"
+	"sync/atomic"
 	"unsafe"
 
 	"golang.org/x/crypto/argon2"
 )
 
-// hidden is a key outside of the memory that Go manages: it is never moved or
-// copied there, not swapped to disk, not part of a crash dump, and wiped when
-// it is not needed any more.
+var degradedMemory atomic.Bool
+
+// MemoryWarning records a failure for the rest of this process, including
+// a failure on an earlier key whose page has already been wiped.
+func MemoryWarning() string {
+	if degradedMemory.Load() {
+		return "The system could not fully protect key memory. Key material may reach swap or a crash dump. Check memory locking limits and disk encryption before handling sensitive credentials."
+	}
+	return ""
+}
+
+// hidden uses a dedicated page when possible and wipes it on release.
 type hidden struct {
 	page []byte
 	drop func()
