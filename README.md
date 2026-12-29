@@ -20,9 +20,8 @@ developers, and not endorsed by them.
 | Linux x64, portable | [Archive (.tar.gz)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-amd64.tar.gz) |
 | macOS, Apple silicon | [App (.zip)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-darwin-arm64.zip) |
 
-The portable EXE is built from the code in this repository and can be newer than
-the latest release. It has a [checksum of its own](https://github.com/argentumseven/gigaputty/raw/main/download/GigaPuTTY.exe.sha256), but
-no signed build provenance. Where you need that, take the
+The portable EXE above comes from `main` and has a [separate checksum](https://github.com/argentumseven/gigaputty/raw/main/download/GigaPuTTY.exe.sha256).
+It may be newer than the latest release. For GitHub build provenance, use the
 [EXE of the latest release](https://github.com/argentumseven/gigaputty/releases/latest/download/GigaPuTTY.exe).
 
 [Latest release and change notes](https://github.com/argentumseven/gigaputty/releases/latest) ·
@@ -273,6 +272,19 @@ Selecting a method sends nothing to the device. The terminal stays open.
 Plain FTP exposes credentials and data. TFTP has no encryption or authentication.
 Use them only on a trusted network.
 
+**Copying folders and files over SFTP and FTP.** Downloads start in a new
+temporary file under the chosen folder. An interrupted download starts over.
+Uploads can reuse a partial file only when its source, destination and metadata
+match and the saved bytes match the source prefix. The client reads back the
+staged file to verify its contents before renaming it. This adds network traffic
+and requires read access on upload destinations. The folder copier skips
+symbolic links.
+
+If a server refuses to replace an existing file, the client keeps the original.
+Choose another name or use **Keep both**. FTP cannot reserve a name atomically.
+Avoid concurrent writers to the same FTP folder. On local filesystems without
+hard links, saving without replacement may fail safely.
+
 **Server passwords.** Generated transfer commands leave passwords out of
 URLs so terminal history and macros do not capture them. Copy the password
 separately from the running server and supply it at the client's password
@@ -374,7 +386,7 @@ The license includes an express patent grant from contributors.
 When redistributing GigaPuTTY, include the license, keep applicable notices
 and identify files you changed.
 
-GigaPuTTY v0.1.9 includes the full text offline in **Settings → License**
+GigaPuTTY v0.1.10 includes the full text offline in **Settings → License**
 and in `LICENSE` alongside the packaged README. Third-party code, fonts
 and libraries keep their own licenses. See `LICENSES.txt` in the distribution
 and the notices alongside those components in the source tree.
@@ -730,8 +742,23 @@ macros and inventory commands. A matching output trigger can send fixed text.
 Dynamic replies, scripts and production sends through these triggers require
 approval. Review agent forwarding and certificate prompts separately.
 Only enable the loopback API with the capabilities a caller needs. Protect
-its bearer token and rotate it if exposed. Stop file servers when done and
-limit the shared folder and listening address.
+its bearer token and rotate it if exposed. Closing a production tab through the
+API requires approval. Reading its output requires separate approval, which
+expires on reconnect, reclassification or token rotation. Stop file servers
+when done and limit the shared folder and listening address.
+
+**Ansible check mode can change devices.** Tasks may override check mode.
+Production and all-host runs require approval even in check mode. Select hosts
+from the inventory. GigaPuTTY checks for group names and missing hosts before
+starting a restricted run. For command-line playbooks it also checks the
+output of `--list-hosts`. If the inventory is unavailable, restore access
+and refresh it. Choosing all hosts broadens the scope.
+
+Review the playbook for delegated tasks and inventory changes. A host limit
+does not restrict where a task can delegate work. If AWX ignores a limit or
+check mode, GigaPuTTY requests cancellation and checks the job status. Check
+the job number in the controller immediately if cancellation fails or remains
+unconfirmed. Even confirmed cancellation cannot undo completed tasks.
 
 Run output can contain secrets. The app holds it in memory. Remote controllers
 have their own retention policies. A local CLI plan lives under
@@ -964,7 +991,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.9-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.10-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.

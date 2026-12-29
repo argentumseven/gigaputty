@@ -46,6 +46,17 @@ or inspect an unlocked process. A passphrase improves protection against
 offline access. Anyone at sign-in can deliberately erase a selected user.
 Do not share the same system login between mutually untrusted people.
 
+## Memory protection
+
+GigaPuTTY requests locked memory for key pages and wipes those pages when
+released. The operating system can refuse a lock, for example when the
+account reaches its memory locking limit. A failure to allocate or protect
+a page raises a warning at startup or in **Settings → Profile security**.
+The warning stays visible there until the process exits. Check the system's
+memory limits, swap protection and crash dump settings before handling
+sensitive credentials. These controls cannot guarantee that every temporary
+copy made by the runtime, a library or a child process stays out of swap.
+
 ## Internal presets
 
 Administrator policy is the floor for every profile. Changing the local
