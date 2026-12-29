@@ -12,7 +12,7 @@
   "dependencies": {
     "@fontsource/atkinson-hyperlegible": "^5.3.1",
     "@fontsource/barlow": "^5.3.1",
-    "@fontsource/cascadia-code": "^5.3.1",
+    "@fontsource/cascadia-code": "^6.0.0",
     "@fontsource/commit-mono": "^5.3.1",
     "@fontsource/fira-code": "^5.3.1",
     "@fontsource/geist-mono": "^5.3.1",
