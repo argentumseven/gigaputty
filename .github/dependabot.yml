@@ -1,0 +1,19 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directories:
+      - /frontend
+      - /test/window
+    schedule:
+      interval: weekly
+    groups:
+      node-dependencies:
+        update-types: [minor, patch]

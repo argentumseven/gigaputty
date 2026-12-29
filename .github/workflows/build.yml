@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: { go-version-file: go.mod }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -23,6 +24,8 @@ jobs:
       - name: The generated interface is current
         run: go run ./internal/gen && git diff --exit-code frontend/src/api.ts
       - run: test -z "$(gofmt -l assets.go frontend/assets.go cmd internal)"
+      - name: Test the release and repository policies
+        run: python3 -B -m unittest discover -s test -p '*_test.py'
       - run: go mod verify
       - run: sh test/upstream.sh --updates
       - run: go vet -tags novulkan ./...
@@ -57,6 +60,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: { go-version-file: go.mod }
       - run: go test -v ./internal/vault
@@ -66,6 +70,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: { go-version-file: go.mod }
       - run: go test -v -count=2 -run 'Local|Store' ./internal/transport
@@ -74,6 +79,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: { go-version-file: go.mod }
       - name: Run Windows tests
@@ -102,6 +108,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: { go-version-file: go.mod }
       - if: matrix.os == 'linux'
@@ -155,6 +162,7 @@ jobs:
     runs-on: ${{ (github.run_attempt == 1 || startsWith(github.ref, 'refs/tags/')) && 'macos-latest' || 'macos-26-intel' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: { go-version-file: go.mod }
       - name: Check local macOS shells and storage
@@ -183,6 +191,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { name: gigaputty-windows-amd64, path: program }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -196,9 +205,28 @@ jobs:
           ./test/window/native.ps1 $exe.FullName $arm.FullName
           ./test/window/measure.ps1 $exe.FullName -Quiet
 
+  # This read-only job must succeed before a runner can sign or publish.
+  release-source:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.event.created && !github.event.deleted
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - name: Require the owner's tag on the validated main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B build/release_guard.py
+
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: validation
+    needs: [validation, release-source]
+    if: >-
+      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      needs.validation.result == 'success' && needs.release-source.result == 'success'
+    concurrency: publish-gigaputty
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -223,6 +251,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Stop if either ref moved while the platform builds ran.
+          for ref in heads/main "tags/$GITHUB_REF_NAME"; do
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/$ref" --jq .sha)" = "$GITHUB_SHA"
+          done
           gh release create "$GITHUB_REF_NAME" --verify-tag --latest \
             --title "GigaPuTTY $GITHUB_REF_NAME" \
             --notes-file "docs/releases/$GITHUB_REF_NAME.md" release/*

@@ -13,18 +13,16 @@ developers, and not endorsed by them.
 
 | System | Download |
 | --- | --- |
-| Windows 10 or 11, x64 | [Portable EXE](https://github.com/argentumseven/gigaputty/raw/main/download/GigaPuTTY.exe) · [Latest release as a ZIP, with documentation](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-windows-amd64.zip) |
+| Windows 10 or 11, x64 | [Portable EXE](https://github.com/argentumseven/gigaputty/releases/latest/download/GigaPuTTY.exe) · [ZIP with documentation](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-windows-amd64.zip) |
 | Windows on ARM64 | [Portable ZIP](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-windows-arm64.zip) |
 | Linux x64, Ubuntu 24.04+ or Debian 13+ | [Debian package (.deb)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-amd64.deb) |
 | Linux x64, recent Fedora or RHEL 10 | [RPM package (.rpm)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-x86_64.rpm) |
 | Linux x64, portable | [Archive (.tar.gz)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-amd64.tar.gz) |
 | macOS, Apple silicon | [App (.zip)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-darwin-arm64.zip) |
 
-The portable EXE above comes from `main` and has a [separate checksum](https://github.com/argentumseven/gigaputty/raw/main/download/GigaPuTTY.exe.sha256).
-It may be newer than the latest release. For GitHub build provenance, use the
-[EXE of the latest release](https://github.com/argentumseven/gigaputty/releases/latest/download/GigaPuTTY.exe).
+Every download above comes from the latest release.
 
-[Latest release and change notes](https://github.com/argentumseven/gigaputty/releases/latest) ·
+[Release notes](https://github.com/argentumseven/gigaputty/releases/latest) ·
 [SHA-256 checksums of the release](https://github.com/argentumseven/gigaputty/releases/latest/download/SHA256SUMS.txt) ·
 [Apache 2.0 license](LICENSE) ·
 [Windows component licenses](https://github.com/argentumseven/gigaputty/releases/latest/download/LICENSES.txt)
@@ -1003,9 +1001,8 @@ separate from the native executable and portable archives.
 
 ## Publishing a release
 
-For a new version, add change notes under `docs/releases/vX.Y.Z.md`, update
-the default build version and push the matching `vX.Y.Z` tag on the reviewed
-commit. The [build workflow](.github/workflows/build.yml) checks the platform
-builds and native windows before publishing. GitHub Actions signs the build
-provenance using its short-lived identity. No private signing key is needed.
-Ordinary branch pushes run validation without publishing a release.
+Follow the [maintainer guide](docs/publishing.md) to validate a commit, push
+it to `main` and publish a version. The [build workflow](.github/workflows/build.yml)
+requires a successful build of the same commit on `main` and reruns the
+platform and window checks for the tag. GitHub Actions signs the build
+provenance using its short-lived identity. Branch pushes never publish a release.
