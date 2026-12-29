@@ -30,6 +30,7 @@ type SSHClient struct {
 	*ssh.Client
 	Forwards *ForwardManager
 	info     Info
+	route    *route // with the jump hosts, if there are any
 }
 
 // Info returns the negotiated parameters.
@@ -41,6 +42,9 @@ func (c *SSHClient) Close() error {
 	// first, including any outstanding forwarding requests.
 	err := c.Client.Close()
 	c.Forwards.StopAll()
+	if c.route != nil {
+		c.route.Close()
+	}
 	return err
 }
 
@@ -58,11 +62,23 @@ func (c *SSHClient) Run(cmd string, stdin io.Reader) (string, error) {
 
 // DialSSH opens a connection without a shell.
 func DialSSH(ctx context.Context, o *Options) (*SSHClient, error) {
-	d, err := buildDialer(ctx, o)
+	r, err := buildDialer(ctx, o)
 	if err != nil {
 		return nil, err
 	}
-	return dialSSH(ctx, o, d)
+	c, err := dialSSH(ctx, o, r.dial)
+	if err != nil {
+		r.Close()
+		return nil, err
+	}
+	if len(r.hops) > 0 {
+		c.route = r
+		go func() { // also when the server ends the connection
+			c.Wait()
+			r.Close()
+		}()
+	}
+	return c, nil
 }
 
 func dialSSH(ctx context.Context, o *Options, dial dialFunc) (*SSHClient, error) {
@@ -99,7 +115,7 @@ func dialSSH(ctx context.Context, o *Options, dial dialFunc) (*SSHClient, error)
 		q := WeakQuestion{Host: addr}
 		var neg *ssh.AlgorithmNegotiationError
 		var ver *ssh.UnsupportedVersionError
-		allow := func() {}
+		var allow func()
 		switch {
 		case errors.As(err, &ver):
 			if o.SSH1Policy != nil {

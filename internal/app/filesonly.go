@@ -95,6 +95,17 @@ type ftpSet struct {
 	info   transport.Info
 }
 
+// The FTP library leaves its final-reply timeout on the control socket.
+// Give each command a fresh, finite deadline after user inactivity.
+type ftpControl struct{ net.Conn }
+
+func (c ftpControl) Write(b []byte) (int, error) {
+	if err := c.SetDeadline(time.Now().Add(time.Minute)); err != nil {
+		return 0, err
+	}
+	return c.Conn.Write(b)
+}
+
 func dialFTP(ctx context.Context, o *transport.Options) (*ftpSet, error) {
 	d, err := transport.NewDialer(ctx, o)
 	if err != nil {
@@ -126,6 +137,9 @@ func dialFTP(ctx context.Context, o *transport.Options) (*ftpSet, error) {
 			}
 			first := control
 			control = false
+			if first {
+				c = ftpControl{c}
+			}
 			if cfg == nil || first && !implicit {
 				return c, nil // plain, or secured by the library after AUTH TLS
 			}

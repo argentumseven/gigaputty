@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/argentumseven/gigaputty/internal/disk"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/textstream"
 	"github.com/argentumseven/gigaputty/internal/vault"
@@ -83,7 +84,7 @@ var ErrSpace = errors.New("the disk is almost full")
 // Variables for the tests.
 var (
 	largest   int64 = maxFile
-	diskSpace       = space
+	diskSpace       = disk.Space
 )
 
 func roomFor(path string) error {

@@ -686,24 +686,34 @@ func Expand(list string) ([]string, error) {
 	var out []string
 	for _, item := range strings.FieldsFunc(list, func(c rune) bool { return c == ',' || unicode.IsSpace(c) }) {
 		m := reRange.FindStringSubmatch(item)
+		if len(out) >= maxRounds {
+			return nil, fmt.Errorf("more than %d entries", maxRounds)
+		}
 		if m == nil {
 			out = append(out, item)
 			continue
 		}
+		if len(m[2]) > 18 || len(m[3]) > 18 {
+			return nil, fmt.Errorf("range endpoints cannot exceed 18 digits")
+		}
 		from, err1 := strconv.Atoi(m[2])
 		to, err2 := strconv.Atoi(m[3])
-		if err1 != nil || err2 != nil || to < from {
+		if err1 != nil || err2 != nil {
+			return nil, fmt.Errorf("range endpoint is too large")
+		}
+		if to < from {
 			out = append(out, item)
 			continue
 		}
-		if len(out)+to-from >= maxRounds {
+		if to-from >= maxRounds-len(out) {
 			return nil, fmt.Errorf("%q is more than %d entries", item, maxRounds)
 		}
 		width := 0
 		if m[2][0] == '0' {
 			width = len(m[2])
 		}
-		for n := from; n <= to; n++ {
+		for offset := 0; offset <= to-from; offset++ {
+			n := from + offset
 			out = append(out, fmt.Sprintf("%s%0*d", m[1], width, n))
 		}
 	}
@@ -746,6 +756,7 @@ type preview struct {
 	answers, vars map[string]string
 	buf           []piece
 	out           []Item
+	rounds        int
 }
 
 func (p *preview) add(i Item) {
@@ -825,7 +836,8 @@ func (p *preview) walk(steps []*step, depth int) {
 			list, known := p.text(s.of)
 			if items, err := Expand(list); known && err == nil {
 				for _, v := range items {
-					if len(p.out) >= maxPreview {
+					// Without Enter or a wait nothing gets to out for long.
+					if p.rounds++; p.rounds > maxRounds || len(p.out) >= maxPreview {
 						return
 					}
 					p.vars[s.text] = v

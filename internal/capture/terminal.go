@@ -45,6 +45,8 @@ const raw = 1 << 24
 // MaxSize is the most that one copy may have.
 const MaxSize = 64 << 20
 
+const maxLine = 1 << 20
+
 // Write receives what the device sends.
 func (t *Terminal) Write(p []byte) {
 	t.mu.Lock()
@@ -153,7 +155,7 @@ func (t *Terminal) char(r rune) {
 		t.line = append(t.line, r)
 	}
 	t.col++
-	if len(t.line) > 1<<20 {
+	if len(t.line) > maxLine {
 		t.big, t.line, t.col = true, t.line[:0], 0
 	}
 }
@@ -205,7 +207,7 @@ func (t *Terminal) escape(r rune) {
 	}
 	switch r {
 	case 'C':
-		t.col += one
+		t.col = min(t.col+one, maxLine)
 	case 'D':
 		t.back(max(t.col-one, 0))
 	case 'G':

@@ -46,23 +46,24 @@ func (s *Server) hostKey(file string, make func() (any, error)) (ssh.Signer, err
 }
 
 func (s *Server) scp(addr string) error {
-	good, old := ssh.SupportedAlgorithms(), ssh.InsecureAlgorithms()
+	good := ssh.SupportedAlgorithms()
 	cfg := &ssh.ServerConfig{
 		MaxAuthTries: 4,
 		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
-			if s.allowed(c.User(), string(pass)) {
+			err := s.login(c.RemoteAddr().String(), c.User(), string(pass))
+			if err == nil {
 				return nil, nil
 			}
-			err := errors.New("wrong user name or password")
 			s.event(c.RemoteAddr().String(), "denied", c.User(), 0, err)
 			return nil, err
 		},
 	}
-	// The client's order decides, so old devices get in without weakening
-	// anything for newer ones.
-	cfg.KeyExchanges = append(good.KeyExchanges, old.KeyExchanges...)
-	cfg.Ciphers = append(good.Ciphers, old.Ciphers...)
-	cfg.MACs = append(good.MACs, old.MACs...)
+	cfg.KeyExchanges, cfg.Ciphers, cfg.MACs = good.KeyExchanges, good.Ciphers, good.MACs
+	if s.OldAlgorithms {
+		// No DES, RC4, group 1 or MD5, even during maintenance.
+		cfg.KeyExchanges = append(cfg.KeyExchanges, ssh.InsecureKeyExchangeDH14SHA1)
+		cfg.Ciphers = append(cfg.Ciphers, ssh.InsecureCipherAES128CBC)
+	}
 	ed, err := s.hostKey(filepath.Join(s.KeyDir, "server_ed25519"), func() (any, error) {
 		_, k, err := ed25519.GenerateKey(rand.Reader)
 		return k, err
@@ -74,6 +75,15 @@ func (s *Server) scp(addr string) error {
 	if err != nil {
 		return err
 	}
+	if !s.OldAlgorithms { // no signatures with SHA-1
+		as, ok := rs.(ssh.AlgorithmSigner)
+		if !ok {
+			return errors.New("the RSA host key cannot choose how it signs")
+		}
+		if rs, err = ssh.NewSignerWithAlgorithms(as, []string{ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSASHA512}); err != nil {
+			return err
+		}
+	}
 	cfg.AddHostKey(ed)
 	cfg.AddHostKey(rs)
 	l, err := net.Listen("tcp", addr)
@@ -82,19 +92,18 @@ func (s *Server) scp(addr string) error {
 	}
 	s.Listening = l.Addr().String()
 	s.stop = func() { l.Close() }
+	l = s.limit(l)
 	go func() {
-		slots := make(chan struct{}, 32)
 		for {
 			c, err := l.Accept()
 			if err != nil {
 				return
 			}
-			select {
-			case slots <- struct{}{}:
-				go func() { s.serveSSH(c, cfg); <-slots }()
-			default:
+			if s.OldAlgorithms && !net.ParseIP(hostOf(c.RemoteAddr().String())).Equal(net.ParseIP(s.LegacyPeer)) {
 				c.Close()
+				continue
 			}
+			go s.guard(c.RemoteAddr().String(), func() { s.serveSSH(c, cfg) })
 		}
 	}()
 	return nil
@@ -123,7 +132,7 @@ func (s *Server) serveSSH(nc net.Conn, cfg *ssh.ServerConfig) {
 		if err != nil {
 			return
 		}
-		go func() {
+		go s.guard(peer, func() {
 			defer ch.Close()
 			for r := range reqs {
 				var p struct{ Value string }
@@ -132,7 +141,7 @@ func (s *Server) serveSSH(nc net.Conn, cfg *ssh.ServerConfig) {
 					if ssh.Unmarshal(r.Payload, &p) == nil && p.Value == "sftp" {
 						r.Reply(true, nil)
 						go ssh.DiscardRequests(reqs)
-						h := &sftpHandler{s: s, peer: peer}
+						h := &sftpHandler{s: s, peer: peer, sent: &uploads{}}
 						srv := sftp.NewRequestServer(ch, sftp.Handlers{FileGet: h, FilePut: h, FileCmd: h, FileList: h})
 						srv.Serve()
 						srv.Close()
@@ -162,7 +171,7 @@ func (s *Server) serveSSH(nc net.Conn, cfg *ssh.ServerConfig) {
 				}
 				r.Reply(false, nil)
 			}
-		}()
+		})
 	}
 }
 
@@ -202,8 +211,8 @@ func (s *Server) scpCopy(ch ssh.Channel, peer string, from bool, name string) er
 	ack := func() error {
 		b, err := r.ReadByte()
 		if err == nil && b != 0 {
-			msg, _ := r.ReadString('\n')
-			err = errors.New(strings.TrimSpace(msg))
+			msg, _ := r.ReadSlice('\n') // no more than the buffer holds
+			err = errors.New(strings.TrimSpace(string(msg)))
 		}
 		return err
 	}
@@ -234,10 +243,14 @@ func (s *Server) scpCopy(ch ssh.Channel, peer string, from bool, name string) er
 	}
 	ch.Write([]byte{0})
 	for {
-		l, err := r.ReadString('\n')
+		b, err := r.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			return fail(errors.New("unexpected request"))
+		}
 		if err != nil {
 			return nil // no more files
 		}
+		l := string(b)
 		if l[0] == 'T' {
 			ch.Write([]byte{0})
 			continue
@@ -254,7 +267,7 @@ func (s *Server) scpCopy(ch ssh.Channel, peer string, from bool, name string) er
 		if i, err := s.root.Stat(or(clean(name), ".")); err == nil && i.IsDir() {
 			dst = path.Join(name, path.Base(p[2]))
 		}
-		u, err := s.create(dst, peer)
+		u, err := s.create(dst, peer, nil)
 		if err != nil {
 			return fail(err)
 		}
@@ -273,6 +286,7 @@ func (s *Server) scpCopy(ch ssh.Channel, peer string, from bool, name string) er
 type sftpHandler struct {
 	s    *Server
 	peer string
+	sent *uploads
 }
 
 type countingReader struct { // read by several goroutines
@@ -318,7 +332,7 @@ func (h *sftpHandler) Filewrite(r *sftp.Request) (io.WriterAt, error) {
 	if r.Pflags().Append {
 		return nil, sftp.ErrSSHFxOpUnsupported
 	}
-	u, err := h.s.create(r.Filepath, h.peer)
+	u, err := h.s.create(r.Filepath, h.peer, h.sent)
 	if err != nil {
 		h.s.event(h.peer, "denied", r.Filepath, 0, err)
 		if errors.Is(err, errReadOnly) {
@@ -330,7 +344,7 @@ func (h *sftpHandler) Filewrite(r *sftp.Request) (io.WriterAt, error) {
 }
 
 func (h *sftpHandler) Filecmd(r *sftp.Request) error {
-	fs := &rootFs{s: h.s, peer: h.peer}
+	fs := &rootFs{s: h.s, peer: h.peer, sent: h.sent}
 	switch r.Method {
 	case "Rename", "PosixRename":
 		return fs.Rename(r.Filepath, r.Target)

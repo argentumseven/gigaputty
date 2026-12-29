@@ -19,7 +19,7 @@ func (s *Server) ftp(addr string) error {
 		return err
 	}
 	s.Listening = l.Addr().String()
-	srv := ftpserver.NewFtpServer(&ftpDriver{s: s, l: l})
+	srv := ftpserver.NewFtpServer(&ftpDriver{s: s, l: s.limit(l)})
 	if err := srv.Listen(); err != nil {
 		l.Close()
 		return err
@@ -61,18 +61,18 @@ func (d *ftpDriver) ClientDisconnected(cc ftpserver.ClientContext) {
 }
 func (d *ftpDriver) GetTLSConfig() (*tls.Config, error) { return nil, errors.New("not configured") }
 func (d *ftpDriver) AuthUser(cc ftpserver.ClientContext, user, pass string) (ftpserver.ClientDriver, error) {
-	if !d.s.allowed(user, pass) {
-		err := errors.New("wrong user name or password")
+	if err := d.s.login(cc.RemoteAddr().String(), user, pass); err != nil {
 		d.s.event(cc.RemoteAddr().String(), "denied", user, 0, err)
 		return nil, err
 	}
-	return &rootFs{s: d.s, peer: cc.RemoteAddr().String()}, nil
+	return &rootFs{s: d.s, peer: cc.RemoteAddr().String(), sent: &uploads{}}, nil
 }
 
 // rootFs is the folder as seen by an FTP client.
 type rootFs struct {
 	s    *Server
 	peer string
+	sent *uploads
 }
 
 func (r *rootFs) Name() string { return "folder" }
@@ -104,7 +104,7 @@ func (r *rootFs) OpenFile(name string, flag int, _ os.FileMode) (afero.File, err
 		if flag&os.O_APPEND != 0 || flag&os.O_TRUNC == 0 {
 			return nil, errors.New("continuing an upload is not supported")
 		}
-		u, err := r.s.create(name, r.peer)
+		u, err := r.s.create(name, r.peer, r.sent)
 		if err != nil {
 			r.s.event(r.peer, "denied", name, 0, err)
 			return nil, err
@@ -176,12 +176,25 @@ func (r *rootFs) Rename(from, to string) error {
 	if err := r.writable(); err != nil {
 		return err
 	}
-	if _, err := r.s.root.Lstat(clean(to)); err == nil {
-		if err := r.mayReplace(); err != nil {
-			return err
+	r.s.filesMu.Lock()
+	defer r.s.filesMu.Unlock()
+	if !r.s.Overwrite {
+		info, err := r.s.root.Lstat(clean(from))
+		if err != nil {
+			return plain(err)
+		}
+		if !r.sent.has(clean(from), info) {
+			return os.ErrPermission
+		}
+		if _, err = r.s.root.Lstat(clean(to)); !os.IsNotExist(err) {
+			return os.ErrPermission
 		}
 	}
-	return plainOrNil(r.s.root.Rename(clean(from), clean(to)))
+	err := r.s.root.Rename(clean(from), clean(to))
+	if err == nil {
+		r.sent.moved(clean(from), clean(to))
+	}
+	return plainOrNil(err)
 }
 func (r *rootFs) Stat(name string) (os.FileInfo, error) {
 	i, err := r.s.root.Stat(or(clean(name), "."))

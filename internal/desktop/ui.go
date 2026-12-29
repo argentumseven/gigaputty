@@ -52,6 +52,9 @@ type UI struct {
 	wake                           func()
 	mu                             sync.Mutex
 	queue                          []func()
+	drains                         int           // how often the queue was emptied
+	posted                         chan struct{} // tells watch about work
+	owner                          sync.Mutex    // held by whoever may use the window, see Hold
 	done                           chan struct{}
 	theme                          *material.Theme
 	dots                           dotTexture
@@ -87,6 +90,7 @@ type UI struct {
 	tipPlace             image.Rectangle
 	tipHold              image.Point // no tips until the mouse leaves this place
 	toasts               []note
+	unseen               bool // work is done without a frame
 	carry                *carry
 	area                 image.Point // the place for the tiles
 	opened               int         // counts the tabs, for their order in the bar
@@ -179,6 +183,8 @@ type note struct {
 	till time.Time
 	act  string // a button beside the text
 	run  func()
+	made time.Time
+	late bool // said without a window to draw it
 }
 
 type job struct {
@@ -196,7 +202,7 @@ func New(wake func(), cache string) *UI {
 }
 
 func newWindow(wake func(), t *material.Theme) *UI {
-	u := &UI{theme: t, wake: wake, done: make(chan struct{}), buttons: map[string]*hit{}, look: "faceplate", sideWidth: 214, paneWidth: 300, barLines: 1, collapsed: map[string]bool{},
+	u := &UI{theme: t, wake: wake, done: make(chan struct{}), posted: make(chan struct{}, 1), buttons: map[string]*hit{}, look: "faceplate", sideWidth: 214, paneWidth: 300, barLines: 1, collapsed: map[string]bool{},
 		tabs: map[string]*tab{}, spaces: []*space{{name: "Workspace 1"}}, jobs: map[string]job{}, jobSince: map[string]time.Time{}, answers: map[string]app.Answered{}, panes: map[string]*paneState{}, sizes: map[sizeOf]image.Point{}, barPage: map[string]int{}, barDrag: -1}
 	u.start = newLauncher()
 	u.tree.k = newKeep()
@@ -279,14 +285,85 @@ func (u *UI) post(fn func()) {
 	u.queue = append(u.queue, fn)
 	u.mu.Unlock()
 	if first {
+		select {
+		case u.posted <- struct{}{}:
+		default:
+		}
 		u.wake()
 	}
+}
+
+// noFrame is how long work waits for a frame before it is done without one.
+const noFrame = 100 * time.Millisecond
+
+// Hold gives the window to the caller, who alone may use it until release.
+// Only while the caller is in Idle can other work take a turn: a minimized
+// window draws no frames, but its sessions go on. Their output must be read,
+// or the servers soon wait for it.
+func (u *UI) Hold() (release func()) {
+	u.owner.Lock()
+	go u.watch()
+	return u.owner.Unlock
+}
+
+// Idle waits for something that does not use the window.
+func (u *UI) Idle(wait func()) {
+	u.owner.Unlock()
+	defer u.owner.Lock()
+	wait()
+}
+
+func (u *UI) watch() {
+	state := func() (waiting bool, drains int) {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		return len(u.queue) > 0, u.drains
+	}
+	for {
+		select {
+		case <-u.done:
+			return
+		case <-u.posted:
+		}
+		for {
+			waiting, before := state()
+			if !waiting {
+				break
+			}
+			select {
+			case <-u.done:
+				return
+			case <-time.After(noFrame):
+			}
+			if _, now := state(); now != before {
+				continue // frames are drawn
+			}
+			if !u.catchUp() {
+				return
+			}
+		}
+	}
+}
+
+func (u *UI) catchUp() bool {
+	u.owner.Lock()
+	defer u.owner.Unlock()
+	select {
+	case <-u.done:
+		return false
+	default:
+	}
+	u.unseen = true
+	defer func() { u.unseen = false }()
+	u.drain()
+	return true
 }
 
 func (u *UI) drain() {
 	u.mu.Lock()
 	events := u.queue
 	u.queue = nil
+	u.drains++
 	u.mu.Unlock()
 	for _, fn := range events {
 		u.try(fn)
@@ -441,7 +518,8 @@ func (u *UI) say(s string, bad bool) {
 	if bad {
 		life = 9 * time.Second
 	}
-	u.toasts = append(u.toasts, note{text: s, bad: bad, till: time.Now().Add(life)})
+	now := time.Now()
+	u.toasts = append(u.toasts, note{text: s, bad: bad, till: now.Add(life), made: now, late: u.unseen})
 	u.wake()
 }
 
@@ -541,6 +619,9 @@ func (u *UI) Emit(name string, data any) {
 			}
 			if info.State == "closed" {
 				u.uncast(t)
+				if b := info.Block; b != nil && !b.JustBlocked && before.Block != b && u.gate == nil {
+					u.blockedConnection(b)
+				}
 				if info.Ended && before.State != "closed" && (u.state.Settings.OnEnd == "close" || u.state.Settings.OnEnd == "auto" && info.Session.Protocol == "local") {
 					u.a.CloseTab(info.ID)
 				}

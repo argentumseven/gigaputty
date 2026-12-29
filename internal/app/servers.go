@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base32"
 	"errors"
 	"fmt"
 	"io"
@@ -17,8 +19,8 @@ import (
 
 	"github.com/pin/tftp/v3"
 
+	"github.com/argentumseven/gigaputty/internal/fault"
 	"github.com/argentumseven/gigaputty/internal/serve"
-	"github.com/argentumseven/gigaputty/internal/store"
 )
 
 const maxServerLog = 1000
@@ -26,6 +28,7 @@ const maxServerLog = 1000
 // ServerStatus is a file server running on this computer.
 type ServerStatus struct {
 	serve.Options
+	Remaining   int64  `json:"remaining"`
 	Listening   string `json:"listening"`
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Certificate string `json:"certificate,omitempty"`
@@ -47,7 +50,7 @@ func (a *App) Servers() ServerView {
 	v := ServerView{Running: []ServerStatus{}, Log: append([]serve.Event{}, a.serverLog[max(0, len(a.serverLog)-maxServerLog):]...), Addresses: append([]serve.Address{}, serve.Addresses()...), Dir: filepath.Join(a.store.Dir, "shared")}
 	for _, k := range []string{serve.TFTP, serve.FTP, serve.SCP, serve.HTTP, serve.HTTPS, serve.Syslog} {
 		if s := a.servers[k]; s != nil {
-			st := ServerStatus{Options: s.Options, Listening: s.Listening, Fingerprint: s.Fingerprint, Certificate: s.Certificate}
+			st := ServerStatus{Options: s.Options, Remaining: s.Remaining(), Listening: s.Listening, Fingerprint: s.Fingerprint, Certificate: s.Certificate}
 			if s.Minutes > 0 {
 				st.Ends = a.serverStart[k].Add(time.Duration(s.Minutes) * time.Minute).UnixMilli()
 			}
@@ -68,6 +71,11 @@ func (a *App) StartServer(o serve.Options) error {
 	}
 	if !serve.Encrypted(o.Kind) {
 		if err := a.allowed("insecureProtocols"); err != nil {
+			return err
+		}
+	}
+	if o.OldAlgorithms {
+		if err := a.allowed("oldEncryption"); err != nil {
 			return err
 		}
 	}
@@ -133,7 +141,11 @@ func (a *App) StopServer(kind string) {
 
 // NewPassword suggests a password for a server. It has no characters that
 // need quoting on a device.
-func (a *App) NewPassword() string { return store.NewID()[:12] }
+func (a *App) NewPassword() string {
+	b := make([]byte, 10) // 80 bits in 16 characters, as somebody may have to type it
+	rand.Read(b)
+	return strings.ToLower(base32.StdEncoding.EncodeToString(b))
+}
 
 // DeviceCommand is a line to type on a device to reach a server here.
 type DeviceCommand struct {
@@ -347,7 +359,8 @@ func tftpWait[T any](ctx context.Context, host string, step func() (T, error)) (
 	}
 	c := make(chan outcome, 1)
 	go func() {
-		v, err := step()
+		var v T
+		err := fault.Catch(func() (err error) { v, err = step(); return err })
 		c <- outcome{v, err}
 	}()
 	var o outcome

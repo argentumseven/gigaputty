@@ -245,7 +245,10 @@ func (a *App) watchWorkspace() {
 			if a.vault.Profile.ScreenLocked() {
 				ends := a.security.Strict() || a.vault.Profile.IdleSignOut()
 				if ends {
-					IdleEnd(a) // a lock by hand keeps the connections
+					IdleEnd(a)
+					// Cancel the backend immediately. Clearing the credential
+					// caches and scrubbing memory can take several seconds.
+					a.stop()
 				}
 				LockWorkspace(a)
 				if ends {

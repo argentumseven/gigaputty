@@ -188,6 +188,7 @@ const (
 	Reject Decision = ""
 	Once   Decision = "once"
 	Always Decision = "always"
+	Revoke Decision = "revoke" // block the presented key and refuse this connection
 )
 
 // ErrCanceled is returned when the user dismisses a prompt.
@@ -283,19 +284,23 @@ func dialTCP(ctx context.Context, o *Options) (net.Conn, error) {
 		return nil, errors.New("no host name configured")
 	}
 	addr := sessionAddr(o.Session)
-	d, err := buildDialer(ctx, o)
+	r, err := buildDialer(ctx, o)
 	if err != nil {
 		return nil, err
 	}
 	o.Prompter.Status("Connecting to " + addr)
-	nc, err := reach(ctx, o, d, addr)
+	nc, err := reach(ctx, o, r.dial, addr)
 	if err != nil {
+		r.Close()
 		return nil, err
 	}
 	if tc, ok := nc.(*net.TCPConn); ok {
 		tc.SetNoDelay(true)
 		tc.SetKeepAlive(true)
 		tc.SetKeepAlivePeriod(30 * time.Second)
+	}
+	if len(r.hops) > 0 {
+		return &routedConn{Conn: nc, route: r}, nil
 	}
 	return nc, nil
 }

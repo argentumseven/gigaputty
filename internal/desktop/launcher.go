@@ -589,7 +589,7 @@ func (u *UI) palette1() {
 			u.post(func() {
 				for _, s := range list.Files {
 					scripts = append(scripts, found{icon: "script", name: s.Name, note: first(s.About, "Script, "+s.Language), sends: true, run: func() {
-						u.task(func() error { return u.a.RunScriptAt(t.info.ID, t.info.Generation, s.Path, nil) })
+						u.runScript(t, t.info.Generation, s.Path, nil)
 					}})
 				}
 				last = "\x00"

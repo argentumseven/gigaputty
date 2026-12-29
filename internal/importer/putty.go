@@ -410,6 +410,10 @@ func field(to, b []byte) []byte {
 }
 
 func hostKey(addr string, blob []byte) (HostKey, error) {
+	// In the list of known hosts these make a pattern, or several names.
+	if strings.ContainsAny(addr, "*?!,|# \t\r\n") {
+		return HostKey{}, errors.New("the name is not that of one server")
+	}
 	key, err := ssh.ParsePublicKey(blob)
 	if err != nil {
 		return HostKey{}, err

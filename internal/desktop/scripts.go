@@ -208,20 +208,25 @@ func (s *scriptsWindow) save(then func(path string)) {
 
 var words = regexp.MustCompile(`"[^"]*"|\S+`)
 
+func (u *UI) runScript(t *tab, gen int, path string, args []string) {
+	id := t.info.ID
+	u.task(func() error { return u.a.RunScriptAt(id, gen, path, args) })
+}
+
 func (s *scriptsWindow) run() {
 	t := s.u.current()
 	if why := s.why(); why != "" {
 		s.u.say(why, true)
 		return
 	}
-	id, gen := t.info.ID, t.info.Generation
+	gen := t.info.Generation
 	args := words.FindAllString(s.args, -1)
 	for i, a := range args {
 		if len(a) > 1 && a[0] == '"' && a[len(a)-1] == '"' {
 			args[i] = a[1 : len(a)-1]
 		}
 	}
-	start := func(p string) { s.u.task(func() error { return s.u.a.RunScriptAt(id, gen, p, args) }) }
+	start := func(p string) { s.u.runScript(t, gen, p, args) }
 	if s.dirty() || s.path == "" {
 		s.save(start)
 		return

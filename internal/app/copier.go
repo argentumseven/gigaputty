@@ -160,7 +160,7 @@ func (c *copier) copy(src, dst string, i os.FileInfo) error {
 			return errors.New("unknown file conflict policy")
 		}
 	}
-	return c.transfer(src, dst, i)
+	return c.transfer(src, dst, i, existing)
 }
 
 func (c *copier) freeName(dst string) (string, error) {
@@ -235,7 +235,7 @@ func (c *copier) verify(p, name string, n int64, want []byte) error {
 	return nil
 }
 
-func (c *copier) transfer(src, dst string, i os.FileInfo) error {
+func (c *copier) transfer(src, dst string, i, existing os.FileInfo) error {
 	part := c.partial(src, dst, i)
 	_, download := c.to.(localSet)
 	r, err := c.from.open(src, 0)
@@ -283,6 +283,19 @@ func (c *copier) transfer(src, dst string, i os.FileInfo) error {
 		r.Close()
 		return fmt.Errorf("%s: %w", dst, err)
 	}
+	remote, sftpUpload := c.to.(remoteSet)
+	preserve := sftpUpload && c.policy == overwrite && existing != nil
+	if preserve {
+		// Do not expose bytes under the local file's broader permissions.
+		if err := privateUpload(w); err != nil {
+			w.Close()
+			r.Close()
+			if at == 0 {
+				c.to.remove(part)
+			}
+			return fmt.Errorf("cannot secure the temporary file for %s: %w", dst, err)
+		}
+	}
 	if download {
 		// Only remove a file that this operation successfully created.
 		defer c.to.remove(part)
@@ -318,8 +331,15 @@ func (c *copier) transfer(src, dst string, i os.FileInfo) error {
 	if err = c.ctx.Err(); err != nil {
 		return err
 	}
-	c.to.finish(part, i)
-	if err := c.to.rename(part, dst, c.policy == overwrite); err != nil {
+	if preserve {
+		// No partially updated permissions may reach the destination.
+		if err := remote.preserve(part, dst, existing, i.ModTime()); err != nil {
+			return errors.Join(fmt.Errorf("cannot safely replace %s: %w", dst, err), remote.remove(part))
+		}
+	} else {
+		c.to.finish(part, i)
+	}
+	if err := c.to.rename(part, dst, c.policy == overwrite && existing != nil); err != nil {
 		return fmt.Errorf("%s: %w", dst, err)
 	}
 	c.copied++

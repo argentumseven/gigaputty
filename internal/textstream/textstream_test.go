@@ -157,3 +157,20 @@ func TestNegativeColumn(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A device can insert blanks again and again.
+func TestInsertLimit(t *testing.T) {
+	s := &Stream{}
+	s.Write([]byte("ab\x1b[D\x1b[2@"))
+	if got := s.Current(); got != "a  b" {
+		t.Errorf("%q", got)
+	}
+	start := time.Now()
+	s.Write([]byte(strings.Repeat("\x1b[1000@", 20_000)))
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("took %v", took)
+	}
+	if n := len(s.line); n > maxLine {
+		t.Errorf("%d characters in a line", n)
+	}
+}

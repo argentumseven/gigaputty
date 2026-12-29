@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/argentumseven/gigaputty/internal/disk"
@@ -184,7 +185,12 @@ func (a *App) tidy(now time.Time) {
 		files, _ := os.ReadDir(dir)
 		for _, f := range files {
 			if i, err := f.Info(); err == nil && i.Mode().IsRegular() && leftover.MatchString(f.Name()) && now.Sub(i.ModTime()) > 24*time.Hour {
-				os.Remove(filepath.Join(dir, f.Name()))
+				path := filepath.Join(dir, f.Name())
+				if strings.HasSuffix(f.Name(), ".lock") {
+					disk.CleanLock(path)
+				} else {
+					os.Remove(path)
+				}
 			}
 		}
 	}

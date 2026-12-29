@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -347,5 +348,39 @@ func TestHTTPSLifecycle(t *testing.T) {
 	o.Kind = serve.HTTP
 	if a.StartServer(o) == nil {
 		t.Fatal("policy allowed plain HTTP")
+	}
+}
+
+// An upload that replaces a file keeps who may read it, and several calls at
+// once share one SFTP channel.
+func TestReplaceKeepsMode(t *testing.T) {
+	a, w := open(t)
+	id := connect(t, a, w, sshd(t))
+	var wg sync.WaitGroup
+	var all [8]remoteFS
+	for i := range all {
+		wg.Go(func() { all[i], _ = a.remote(id) })
+	}
+	wg.Wait()
+	for _, f := range all {
+		if f == nil || f != all[0] {
+			t.Fatal("more than one SFTP channel", all)
+		}
+	}
+	from, to := filepath.Join(t.TempDir(), "run.sh"), t.TempDir()
+	os.WriteFile(from, []byte("new"), 0o644)
+	os.WriteFile(filepath.Join(to, "run.sh"), []byte("old"), 0o600)
+	os.Chmod(filepath.Join(to, "run.sh"), 0o710)
+	if err := a.Upload(id, []string{from}, to, overwrite); err != nil {
+		t.Fatal(err)
+	}
+	if j := w.finished("Upload run.sh"); j.State != "done" {
+		t.Fatal(j.Error)
+	}
+	b, _ := os.ReadFile(filepath.Join(to, "run.sh"))
+	if st, err := os.Stat(filepath.Join(to, "run.sh")); err != nil {
+		t.Fatal(err)
+	} else if st.Mode().Perm() != 0o710 || string(b) != "new" {
+		t.Error(st.Mode(), string(b), err)
 	}
 }

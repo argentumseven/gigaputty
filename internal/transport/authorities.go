@@ -40,6 +40,7 @@ type X509Authority struct {
 
 // RevocationList is a file that names certificates which do not count any more.
 type RevocationList struct {
+	SHA256  string `json:"sha256,omitempty"`
 	File    string `json:"file"`
 	Issuer  string `json:"issuer,omitempty"`
 	Entries int    `json:"entries"`
@@ -493,7 +494,7 @@ func parseOldList(der []byte) (*x509.RevocationList, *pkix.CertificateList, erro
 	if _, err := asn1.Unmarshal(old.TBSCertList.Raw, &head); err != nil {
 		return nil, nil, errNoList
 	}
-	l := &x509.RevocationList{RawIssuer: head.Issuer.FullBytes, ThisUpdate: old.TBSCertList.ThisUpdate, NextUpdate: old.TBSCertList.NextUpdate, Extensions: old.TBSCertList.Extensions}
+	l := &x509.RevocationList{Raw: der, RawIssuer: head.Issuer.FullBytes, ThisUpdate: old.TBSCertList.ThisUpdate, NextUpdate: old.TBSCertList.NextUpdate, Extensions: old.TBSCertList.Extensions}
 	l.Issuer.FillFromRDNSequence(&old.TBSCertList.Issuer)
 	for _, e := range old.TBSCertList.RevokedCertificates {
 		l.RevokedCertificateEntries = append(l.RevokedCertificateEntries, x509.RevocationListEntry{SerialNumber: e.SerialNumber, RevocationTime: e.RevocationTime, Extensions: e.Extensions})
@@ -553,6 +554,12 @@ type cachedRevocations struct {
 // readRevocations reads a list, or all of them in a folder. Files in a folder
 // that are something else do not matter, but a list that is broken does.
 func readRevocations(path string) ([]*revocations, error) {
+	return loadRevocations(path, false)
+}
+
+// A manual review must re-read the file even if its size and timestamp
+// match the previous copy, e.g. a list restored from removable media.
+func loadRevocations(path string, fresh bool) ([]*revocations, error) {
 	path = expandHome(path)
 	st, err := os.Stat(path)
 	if err != nil {
@@ -580,23 +587,29 @@ func readRevocations(path string) ([]*revocations, error) {
 			out = append(out, &revocations{file: f, err: err})
 			continue
 		}
+		if fresh {
+			delete(revocationFiles, f)
+		}
 		if c, ok := revocationFiles[f]; ok && c.time.Equal(st.ModTime()) && c.size == st.Size() {
 			out = append(out, c.r)
 			continue
 		}
 		data, err := readLimited(f, maxRevocationFile)
+		read := err == nil
 		var r *revocations
-		if err == nil {
+		if read {
 			r, err = parseRevocations(data)
 		}
 		if err != nil {
-			if len(files) > 1 && strings.ToLower(filepath.Ext(f)) == ".pem" {
+			if read && len(files) > 1 && strings.EqualFold(filepath.Ext(f), ".pem") && !bytes.Contains(data, []byte("BEGIN X509 CRL")) {
 				continue // a certificate, for example
 			}
 			r = &revocations{err: err}
 		}
 		r.file = f
-		revocationFiles[f] = cachedRevocations{st.ModTime(), st.Size(), r}
+		if read { // a file that is locked now can be read later
+			revocationFiles[f] = cachedRevocations{st.ModTime(), st.Size(), r}
+		}
 		out = append(out, r)
 	}
 	return out, nil
@@ -604,7 +617,7 @@ func readRevocations(path string) ([]*revocations, error) {
 
 // RevocationLists describes what a file or folder holds.
 func RevocationLists(path string) ([]RevocationList, error) {
-	list, err := readRevocations(path)
+	list, err := loadRevocations(path, true)
 	if err != nil {
 		return nil, err
 	}
@@ -615,6 +628,8 @@ func RevocationLists(path string) ([]RevocationList, error) {
 		if r.err != nil {
 			x.Problem = strings.ToUpper(r.err.Error()[:1]) + r.err.Error()[1:]
 		} else {
+			sum := sha256.Sum256(r.list.Raw)
+			x.SHA256 = hex.EncodeToString(sum[:])
 			x.Issuer, x.Entries, x.Until = or(r.list.Issuer.CommonName, r.list.Issuer.String()), len(r.serials), r.list.NextUpdate.Unix()
 			x.Old = !now.Before(r.list.NextUpdate)
 			if !r.whole {

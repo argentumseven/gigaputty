@@ -148,6 +148,6 @@ func (u *UI) securityDetails(t *tab) {
 	}
 	d.left = []btn{{name: "Copy details", icon: "copy", fn: func() { u.copy(report.String()) }}}
 	if i.HostKeySHA256 != "" {
-		d.left = append(d.left, btn{name: "Copy fingerprint", icon: "key", fn: func() { u.copy(i.HostKeySHA256) }})
+		d.left = append(d.left, btn{name: "Copy fingerprint", icon: "key", fn: func() { u.copy(i.HostKeySHA256) }}, btn{name: "Known hosts", fn: func() { u.showSettings("Known hosts", i.HostKeySHA256) }})
 	}
 }

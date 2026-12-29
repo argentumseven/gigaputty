@@ -78,8 +78,18 @@ type Pos struct{ Line, Col int }
 
 // Write processes UTF-8 output.
 func (s *Stream) Write(p []byte) {
+	done, fn := s.write(p)
+	if fn != nil {
+		for _, l := range done {
+			fn(l)
+		}
+	}
+}
+
+// write returns the lines that were finished, and who wants to know them.
+func (s *Stream) write(p []byte) (done []string, fn func(string)) {
 	s.mu.Lock()
-	var done []string
+	defer s.mu.Unlock()
 	if len(s.partial) > 0 {
 		p = append(s.partial, p...)
 		s.partial = nil
@@ -100,13 +110,7 @@ func (s *Stream) Write(p []byte) {
 		close(s.changed)
 		s.changed = nil
 	}
-	fn := s.OnLine
-	s.mu.Unlock()
-	if fn != nil {
-		for _, l := range done {
-			fn(l)
-		}
-	}
+	return done, s.OnLine
 }
 
 func (s *Stream) put(r rune) (string, bool) {
@@ -247,7 +251,7 @@ func (s *Stream) csi(final byte) {
 	case 'D':
 		s.col = max(s.col-one, row)
 	case 'G':
-		s.col = row + one - 1
+		s.col = min(row+one-1, maxLine)
 	case 'K':
 		from, to := s.col, end
 		if n == 1 {
@@ -267,8 +271,14 @@ func (s *Stream) csi(final byte) {
 		}
 	case '@':
 		if s.col < len(s.line) {
-			tail := append([]rune(nil), s.line[s.col:]...)
-			s.line = append(append(s.line[:s.col], []rune(strings.Repeat(" ", min(one, 1000)))...), tail...)
+			// What is pushed out of the longest line is gone.
+			old := len(s.line)
+			blanks := min(one, 1000, maxLine-s.col)
+			s.line = append(s.line, make([]rune, max(0, min(blanks, maxLine-old)))...)
+			copy(s.line[s.col+blanks:], s.line[s.col:old])
+			for i := range blanks {
+				s.line[s.col+i] = ' '
+			}
 		}
 	case 'X':
 		for i := s.col; i < s.col+one && i < len(s.line); i++ {
@@ -426,30 +436,44 @@ type Match struct {
 	Next   Pos      `json:"-"`
 }
 
-func (s *Stream) find(p Pos, res []*rx.Regexp) *Match {
-	lines := s.from(p)
-	for i, line := range lines {
+// find looks from p on, but not at lines before seen, where nothing was found
+// before. It returns the first line that it has to see again: a finished line
+// does not change any more, the last one can.
+func (s *Stream) find(p Pos, seen int, res []*rx.Regexp) (*Match, int) {
+	end := s.base + len(s.lines)
+	first := max(p.Line, s.base)
+	for i := max(first, seen); i <= end; i++ {
+		var line string
+		if i < end {
+			line = s.lines[i-s.base]
+		} else {
+			line = string(s.line)
+		}
+		if i == p.Line {
+			r := []rune(line)
+			line = string(r[min(max(p.Col, 0), len(r)):])
+		}
 		for k, re := range res {
 			l := line
-			g, end := re.Find(l)
-			if g == nil && i == len(lines)-1 {
+			g, to := re.Find(l)
+			if g == nil && i == end {
 				// Many prompts have a blank at the end, which nobody sees. A line that
 				// is finished does not have it any more.
 				l = strings.TrimRight(l, " ")
-				g, end = re.Find(l)
+				g, to = re.Find(l)
 			}
 			if g == nil {
 				continue
 			}
-			before := append(append([]string(nil), lines[:i]...), strings.TrimSuffix(l[:end], g[0]))
-			next := Pos{Line: max(p.Line, s.base) + i, Col: utf8.RuneCountInString(l[:end])}
-			if i == 0 && p.Line >= s.base {
+			before := append(s.from(p)[:i-first:i-first], strings.TrimSuffix(l[:to], g[0]))
+			next := Pos{Line: i, Col: utf8.RuneCountInString(l[:to])}
+			if i == p.Line {
 				next.Col += p.Col
 			}
-			return &Match{Index: k, Text: g[0], Groups: g, Before: strings.Join(before, "\n"), Next: next}
+			return &Match{Index: k, Text: g[0], Groups: g, Before: strings.Join(before, "\n"), Next: next}, 0
 		}
 	}
-	return nil
+	return nil, end
 }
 
 func (s *Stream) wait() <-chan struct{} {
@@ -470,9 +494,11 @@ func (s *Stream) Next() (line string, quiet time.Duration, more <-chan struct{})
 // Wait blocks until a line after p matches one of the patterns. Patterns see
 // one line at a time.
 func (s *Stream) Wait(ctx context.Context, p Pos, res ...*rx.Regexp) (*Match, error) {
+	seen := 0
 	for {
 		s.mu.Lock()
-		m := s.find(p, res)
+		var m *Match
+		m, seen = s.find(p, seen, res)
 		ch := s.wait()
 		s.mu.Unlock()
 		if m != nil {

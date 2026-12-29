@@ -57,6 +57,34 @@ memory limits, swap protection and crash dump settings before handling
 sensitive credentials. These controls cannot guarantee that every temporary
 copy made by the runtime, a library or a child process stays out of swap.
 
+## SSH host key revocation
+
+Each user has a separate list of trusted and revoked SSH public keys. Under
+**Settings → Known hosts**, verify the SHA-256 fingerprint independently.
+**Forget** removes just the selected grant. **Revoke** removes every local
+grant for the same key, including other addresses and SSH signing authority
+entries. The profile records an OpenSSH `@revoked` entry with the UTC time
+and optional reason. Keep secrets out of that note.
+
+A block applies to new SSH handshakes at every address in this profile,
+including a host using that key in a certificate and OpenSSH certificates
+signed by a blocked authority. It takes precedence over trust in the system
+`known_hosts` file. Disconnect existing sessions and tunnels separately.
+The app rechecks the reviewed keys before accepting a pending prompt.
+
+A failed attempt shows **SSH connection blocked** with a full, copyable
+fingerprint. Use **Review block** for the exact profile entry. If you closed
+the popup, select **Block details** on the disconnected session. A block
+from `~/.ssh/known_hosts` cannot be removed in the profile. If both sources
+block the key, both must be addressed. The app will not retry automatically.
+
+**Forget all** preserves revocations. **Remove block** requires confirmation.
+It does not recreate deleted entries. An independent trust source can accept
+the key immediately. This control cannot change another user's trust files
+or a previously exported backup. Manage X.509 revocation lists separately
+under **Settings → Certificates**. **Reload lists** rereads the local files,
+even if their size and modification time stayed the same.
+
 ## Internal presets
 
 Administrator policy is the floor for every profile. Changing the local

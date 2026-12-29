@@ -54,11 +54,19 @@ type chunk struct {
 // chunks puts text together and keeps each line with a secret apart.
 func chunks(list []piece) (out []chunk) {
 	var line []piece
+	var text strings.Builder // of the last chunk, unless that has a secret
+	shut := func() {
+		if n := len(out); n > 0 && out[n-1].secret == nil {
+			out[n-1].text = text.String()
+		}
+		text.Reset()
+	}
 	end := func() {
 		if len(line) == 0 {
 			return
 		}
 		if slices.ContainsFunc(line, func(p piece) bool { return p.Name != "" }) {
+			shut()
 			c := chunk{}
 			for _, p := range line {
 				if n := len(c.secret); p.Name == "" && n > 0 && c.secret[n-1].Name == "" {
@@ -74,7 +82,7 @@ func chunks(list []piece) (out []chunk) {
 			}
 			c := &out[len(out)-1]
 			for _, p := range line {
-				c.text += p.Text
+				text.WriteString(p.Text)
 				c.own = c.own || p.own && strings.ContainsFunc(p.Text, unicode.IsGraphic)
 			}
 		}
@@ -98,6 +106,7 @@ func chunks(list []piece) (out []chunk) {
 		}
 	}
 	end()
+	shut()
 	return out
 }
 

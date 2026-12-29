@@ -742,7 +742,8 @@ func (u *UI) press(b model.Button) {
 		}
 	}
 	// Hardening does not type into several sessions without a look at them.
-	if !asks(b, tabs) && !(u.security.Strict() && len(tabs) > 1) {
+	// Production script approval belongs to the shared execution path.
+	if b.Action == "script" && len(tabs) == 1 && anyProduction(tabs) || !asks(b, tabs) && !(u.security.Strict() && len(tabs) > 1) {
 		run()
 		return
 	}

@@ -592,7 +592,7 @@ func TestSecretStore(t *testing.T) {
 		"GET /v1/sys/internal/ui/mounts/kv/network/tacacs":   token(text(`{"data": {"path": "kv/", "options": {"version": "2"}}}`)),
 		"GET /v1/kv/data/network/tacacs":                     token(text(`{"data": {"data": {"username": "netops", "password": "s3cret\n"}, "metadata": {"version": 2}}}`)),
 		"GET /v1/sys/internal/ui/mounts/team/one/lab/shared": token(text(`{"data": {"path": "team/one/", "options": null}}`)),
-		"GET /v1/team/one/lab/shared":                        token(text(`{"data": {"enable": "e", "other": 5}}`)),
+		"GET /v1/team/one/lab/shared":                        token(text(`{"data": {"enable": "e", "other": 12345678, "none": null}}`)),
 		"POST /v1/ssh/sign/ops": token(func(w http.ResponseWriter, _ *http.Request, b map[string]any) {
 			key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(b["public_key"].(string)))
 			if err != nil {
@@ -622,7 +622,7 @@ func TestSecretStore(t *testing.T) {
 		t.Error(u, p, err)
 	}
 	logins++ // the token was revoked
-	if m, err = s.Read(t.Context(), "team/one/lab/shared"); err != nil || m["other"] != "5" {
+	if m, err = s.Read(t.Context(), "team/one/lab/shared"); err != nil || m["other"] != "12345678" || len(m) != 2 {
 		t.Error(m, err)
 	}
 	if _, _, err := Pick(m, ""); err == nil || !strings.Contains(err.Error(), "only enable, other") {

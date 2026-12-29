@@ -427,8 +427,22 @@ func (s *filesState) menu(x *fileSide) {
 	}
 	items = append(items, ruleLine, entry{name: "New folder…", icon: "folder", off: !x.read, run: func() { s.newFolder(x) }},
 		entry{name: "Read again", icon: "again", run: func() { s.again(x) }},
-		entry{name: "Show hidden files", kind: 't', on: s.hidden, run: func() { s.hidden = !s.hidden }})
+		entry{name: "Show hidden files", kind: 't', on: s.hidden, run: s.toggleHidden})
 	u.openMenu(items...)
+}
+
+// toggleHidden also drops hidden files from what is chosen: nobody would see
+// that they are deleted or copied along.
+func (s *filesState) toggleHidden() {
+	if s.hidden = !s.hidden; s.hidden {
+		return
+	}
+	for _, x := range []*fileSide{&s.here, &s.there} {
+		x.picked = slices.DeleteFunc(x.picked, func(n string) bool { return strings.HasPrefix(n, ".") })
+		if strings.HasPrefix(x.cursor, ".") {
+			x.cursor = ""
+		}
+	}
 }
 
 // Methods are explicit. Choosing a protocol never probes a device or sends

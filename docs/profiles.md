@@ -151,7 +151,7 @@ one of these:
 
 - Add it to `.ssh/known_hosts` in your home folder, the file that OpenSSH uses.
 - Trust the authority that signs the keys of your devices: **Settings → Known
-  hosts → Authority**.
+  hosts → Add authority**.
 
 The preset does not make a system compliant. The
 [control mapping](security.md#disa-references-and-limits) lists what it covers

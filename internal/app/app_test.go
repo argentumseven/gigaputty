@@ -764,3 +764,26 @@ func TestOutputTriggerNeedsApproval(t *testing.T) {
 		t.Error("untrusted output ran a command")
 	}
 }
+
+func TestScriptTriggerApproval(t *testing.T) {
+	a, w := open(t)
+	path, err := a.SaveScript("check.js", "print('ran')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.SaveTrigger(model.Trigger{Name: "review", Pattern: "^check-now$", Action: "script", Value: path}); err != nil {
+		t.Fatal(err)
+	}
+	id := connect(t, a, w, shell(t))
+	tab, _ := a.tab(id)
+	tab.onLine("check-now")
+	w.wait("trigger declined", func() bool {
+		return slices.ContainsFunc(w.jobs, func(j job) bool { return j.Name == "review" && j.State == "stopped" })
+	})
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	questions := strings.Join(w.asked, " ")
+	if strings.Count(questions, "Allow output trigger") != 1 || !strings.Contains(questions, "check.js") || len(w.prints) != 0 {
+		t.Fatal(questions, w.prints)
+	}
+}

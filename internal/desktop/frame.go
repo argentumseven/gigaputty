@@ -601,6 +601,9 @@ func (c canvas) messages() {
 	now := c.gtx.Now
 	list := c.toasts[:0]
 	for _, n := range c.toasts {
+		if n.late { // its time begins when it can be read
+			n.late, n.till = false, now.Add(n.till.Sub(n.made))
+		}
 		if now.Before(n.till) {
 			list = append(list, n)
 			c.gtx.Execute(op.InvalidateCmd{At: n.till})

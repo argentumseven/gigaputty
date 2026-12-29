@@ -2,6 +2,7 @@ package macro
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -202,5 +203,47 @@ func TestHelpExamples(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// The list can come from a device.
+func TestExpandLimit(t *testing.T) {
+	for l, fine := range map[string]bool{
+		"1,0-999999999999999999": false, "1-9000,1-9000": false,
+		"1,0-9223372036854775807": false, "9223372036854775806-9223372036854775807": false,
+		strings.Repeat("0", 1000) + "1-9000": false,
+	} {
+		done := make(chan error, 1)
+		go func() {
+			list, err := Expand(l)
+			if err == nil && len(list) > 2 {
+				err = fmt.Errorf("%d entries", len(list))
+			}
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if (err == nil) != fine {
+				t.Errorf("%.40s: %v", l, err)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("%s does not end", l)
+		}
+	}
+}
+
+// The preview is made again with every change in the editor.
+func TestPreviewLimit(t *testing.T) {
+	m, err := Parse(`{{for a:1-9000}}{{for b:1-9000}}{{$a}}.{{$b}} {{end}}{{end}}`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	got := m.Preview(nil)
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("took %v", took)
+	}
+	if len(got) != 1 || !strings.HasPrefix(got[0].Text, "1.1 1.2 ") || len(got[0].Text) > 200_000 {
+		t.Errorf("%d items", len(got))
 	}
 }

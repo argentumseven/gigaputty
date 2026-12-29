@@ -97,7 +97,9 @@ func plain(list ...string) []option {
 var charsets = options("utf-8", "UTF-8", "windows-1252", "Windows 1252, Latin 1", "cp437", "DOS 437", "cp850", "DOS 850", "koi8-r", "KOI8-R", "shift_jis", "Shift JIS", "gbk", "GBK", "big5", "Big5", "euc-kr", "EUC-KR")
 
 // settings opens the settings at a page. Everything counts at once.
-func (u *UI) settings(name string) {
+func (u *UI) settings(name string) { u.showSettings(name, "") }
+
+func (u *UI) showSettings(name, fingerprint string) {
 	if d := u.top(); d != nil && d.title == "Settings" {
 		u.turnTo(d, name)
 		return
@@ -116,7 +118,7 @@ func (u *UI) settings(name string) {
 		}
 		return text, text
 	}
-	keys, hosts, auth := &keysPage{}, &hostsPage{}, &authorityPage{}
+	keys, hosts, auth := &keysPage{}, &hostsPage{find: fingerprint}, &authorityPage{}
 	add("", "Terminal", u.pageTerminal, true)
 	add("", "Highlighting", u.pageColors, true)
 	add("", "Layout and tools", u.pageLayout, true)
@@ -748,39 +750,102 @@ func (p *snippetsPage) draw(f *form) {
 
 type hostsPage struct {
 	list          loaded[[]transport.KnownHost]
-	find          string
+	find, filter  string
 	own           bool
 	pattern, keyT string
+}
+
+func hostKind(h transport.KnownHost) string {
+	if h.Revoked {
+		return "Revoked"
+	}
+	if h.Authority {
+		return "Authority"
+	}
+	return "Trusted"
+}
+
+func (f *form) fingerprint(label, value string) {
+	if value == "" {
+		return
+	}
+	f.box(func(f *form) {
+		f.caption(label)
+		f.code(value)
+		f.buttons(btn{name: "Copy fingerprint", icon: "copy", fn: func() { f.UI.copy(value) }})
+	})
+}
+
+func (u *UI) copyFingerprint(value string) btn {
+	return btn{icon: "copy", tip: "Copy full SHA-256 fingerprint", fn: func() { u.copy(value) }}
+}
+
+// The server cannot request this prompt. Only a typed decision from the
+// local host-key checker carries a fingerprint and the source of the block.
+func (u *UI) blockedConnection(b *transport.RevokedHostKey) {
+	d := u.show("SSH connection blocked")
+	d.width, d.no, d.safe = 570, "Close", true
+	d.body = func(f *form) {
+		f.code(b.Address)
+		f.warns(firstIf(b.Authority, "The SSH authority that signed this server's certificate is revoked.", "This server's SSH host key is revoked."))
+		f.fingerprint(firstIf(b.Authority, "Signing authority · SHA-256", "Host key · SHA-256"), b.Fingerprint)
+		if b.InProfile {
+			f.plain("This profile blocks the key at every address. If you blocked it by accident, review the entry and verify the fingerprint independently before removing the block.")
+		}
+		if b.External {
+			f.warns("Your external ~/.ssh/known_hosts file blocks this key. Only the owner of that file can lift this block. A profile change cannot override it.")
+		}
+	}
+	if b.InProfile {
+		d.ok("Review block", func() error {
+			u.later(func() {
+				// Look the row up again. Never unblock by address, position
+				// or a fingerprint parsed from an error message.
+				fetch(u, u.a.KnownHosts, func(rows []transport.KnownHost) {
+					for _, row := range rows {
+						if row.Revoked && row.SHA256 == b.Fingerprint {
+							p := &hostsPage{}
+							p.review(u, row)
+							return
+						}
+					}
+					u.toast("This key is no longer blocked in this profile")
+				})
+			})
+			return nil
+		})
+	}
 }
 
 func (p *hostsPage) draw(f *form) {
 	u := f.UI
 	list, ok := p.list.get(u, u.a.KnownHosts)
-	f.note("The keys of servers that you trusted. When a server shows another one, you get a warning.")
+	f.note("SSH trust for this profile. A revoked key is blocked at every address, including through a trusted authority.")
 	if !ok {
+		if p.list.err != nil {
+			f.buttons(btn{name: "Refresh", fn: p.list.again})
+		}
 		return
 	}
 	var hits []transport.KnownHost
-	servers, authorities := 0, 0
+	totals := map[string]int{}
 	for _, h := range list {
-		if h.Authority {
-			authorities++
-		} else if !h.Revoked {
-			servers++
-		}
-		if matches(h.Hosts+" "+h.KeyType+" "+h.SHA256, p.find) {
+		kind := hostKind(h)
+		totals[kind]++
+		if (p.filter == "" || p.filter == kind) && matches(h.Hosts+" "+h.KeyType+" "+h.SHA256+" "+h.Note+" "+kind, p.find) {
 			hits = append(hits, h)
 		}
 	}
+	servers, authorities := totals["Trusted"], totals["Authority"]
 	wipe := func(all bool) func() {
 		return func() {
 			title := "Forget all " + digits(servers) + " servers?"
 			if all {
-				title = "Forget all of them, also the authorities?"
+				title = "Forget all server keys and SSH authorities?"
 			} else if servers == 1 {
 				title = "Forget the only known server?"
 			}
-			u.confirmDanger(title, "At the next connection each server shows its key again. Compare it then: at that moment nothing else tells you that it is the right server.", "Forget all", func() {
+			u.confirmDanger(title, "Verify server fingerprints again before you trust them. Revoked keys, X.509 certificates and your external known_hosts file are kept.", "Forget all", func() {
 				fetch(u, func() (int, error) { return u.a.ForgetHosts(all) }, func(n int) {
 					u.toast(plural(n, "One key is forgotten", "keys are forgotten"))
 					p.list.again()
@@ -788,22 +853,15 @@ func (p *hostsPage) draw(f *form) {
 			})
 		}
 	}
-	y := f.next(31)
-	b := f.bind(&p.find, false, opt{})
-	f.field(b.ed, f.x, y, 280, 31, opt{hint: "Filter by name, address or key", icon: "search"})
-	f.sync(b, &p.find)
-	if p.find != "" {
-		f.small(f.x+292, y, 110, 31, f.sub, digits(len(hits))+" of "+digits(len(list)))
-	}
-	w := f.textW("Forget all…") + 24
-	f.press(btn{name: "Forget all…", off: len(list) == 0, fn: func() {
+	f.choose("Show", p.filter, options("", "All ("+digits(len(list))+")", "Trusted", "Trusted ("+digits(servers)+")", "Authority", "Authorities ("+digits(authorities)+")", "Revoked", "Revoked ("+digits(totals["Revoked"])+")"), func(v string) { p.filter = v })
+	f.text("Search", &p.find, opt{hint: "Host, fingerprint, key type or reason", icon: "search"})
+	f.buttons(btn{name: "Refresh", fn: p.list.again}, btn{name: "Add authority", icon: "plus", fn: func() { p.own = true }}, btn{name: "Block public key…", fn: func() { p.blockPublic(u) }}, btn{name: "Forget all…", right: true, off: servers+authorities == 0, fn: func() {
 		if authorities == 0 {
 			wipe(false)()
 			return
 		}
-		u.openMenu(entry{name: firstIf(servers == 0, "No servers", "The "+plural(servers, "only server", "servers")), off: servers == 0, run: wipe(false)}, entry{name: "The authorities as well", danger: true, run: wipe(true)})
-	}}, f.x+f.w-w, y, w, 31)
-	f.press(btn{name: "Authority", icon: "plus", fn: func() { p.own = true }}, f.x+f.w-w-112, y, 104, 31)
+		u.openMenu(entry{name: "Server keys only", off: servers == 0, run: wipe(false)}, entry{name: "Server keys and SSH authorities", danger: true, run: wipe(true)})
+	}})
 	if p.own {
 		f.box(func(f *form) {
 			f.note("An SSH authority signs the keys of servers. Trust it once and its servers need no question of their own.")
@@ -816,27 +874,172 @@ func (p *hostsPage) draw(f *form) {
 			}}, btn{name: "Cancel", fn: func() { p.own = false }})
 		})
 	}
-	f.table("hosts", len(hits), table{height: max(260, f.room-f.y-40), none: firstIf(p.find != "", "Nothing found.", "None yet."), tip: func(i int) string { return hits[i].Hosts + "\n" + hits[i].SHA256 }},
-		col{name: "Server", w: 120, fr: 1, mono: true, text: func(i int) string { return hits[i].Hosts }, by: byText(func(i int) string { return hits[i].Hosts })},
-		col{name: "Key", w: 160, dim: true, text: func(i int) string {
-			return firstIf(hits[i].Authority, "authority, ", firstIf(hits[i].Revoked, "revoked, ", "")) + hits[i].KeyType
-		}, by: byText(func(i int) string { return hits[i].KeyType })},
-		col{name: "Fingerprint", w: 120, fr: 1.2, mono: true, dim: true, text: func(i int) string { return hits[i].SHA256 }},
-		col{w: 64, draw: func(c canvas, i, w int) {
-			c.acts("kh"+digits(hits[i].Line), w, btn{name: "Forget", fn: func() {
-				h := hits[i]
-				u.task(func() error { err := u.a.ForgetHost(h.Line, h.SHA256); u.post(p.list.again); return err })
-			}})
+	review := func(i int) { p.review(u, hits[i]) }
+	if p.find != "" && len(hits) == 0 {
+		f.note("No matching key in this profile. Check your system known_hosts file or a signing authority.")
+	}
+	f.table("hosts", len(hits), table{height: max(188, f.room-f.y-28), none: firstIf(p.find != "" || p.filter != "", "No matching keys.", "No keys in this profile yet."), click: review, tip: func(i int) string {
+		return strings.TrimSpace(hits[i].Hosts + "\n" + hits[i].SHA256 + "\n" + hits[i].Note)
+	}},
+		col{name: "Host or scope", w: 100, fr: 1, mono: true, text: func(i int) string { return hits[i].Hosts }, by: byText(func(i int) string { return hits[i].Hosts })},
+		col{name: "Status", w: 92, ink: func(i int) ink {
+			if hits[i].Revoked {
+				return f.canvas.bad
+			}
+			return ink{}
+		}, text: func(i int) string { return hostKind(hits[i]) }, by: byText(func(i int) string { return hostKind(hits[i]) })},
+		col{name: "Key", w: 100, dim: true, text: func(i int) string { return hits[i].KeyType }},
+		col{name: "Fingerprint", w: 98, fr: 1.1, mono: true, dim: true, text: func(i int) string { return hits[i].SHA256 }},
+		col{w: 108, draw: func(c canvas, i, w int) {
+			c.acts("kh"+digits(hits[i].Line), w, u.copyFingerprint(hits[i].SHA256), btn{name: "Review", fn: func() { review(i) }})
 		}})
 }
 
+const blockScope = "This removes all trust entries for this key in the profile and blocks it at every address. Certificates signed by this key will also be refused. Close any existing connections separately."
+
+// Include every matching grant in the profile, even if a search or status
+// filter is hiding it. Keep a long list out of the confirmation buttons.
+func (p *hostsPage) affected(fingerprint string) func(*form) {
+	var names []string
+	for _, h := range p.list.v {
+		if h.SHA256 == fingerprint && !h.Revoked {
+			names = append(names, hostKind(h)+" · "+h.Hosts)
+		}
+	}
+	return func(f *form) {
+		if len(names) == 0 {
+			return
+		}
+		f.caption(plural(len(names), "One matching trust entry", "matching trust entries"))
+		for _, name := range names[:min(3, len(names))] {
+			f.code(name)
+		}
+		if len(names) > 3 {
+			f.note("Search for this fingerprint under All to review the remaining " + digits(len(names)-3) + ".")
+		}
+	}
+}
+
+func (p *hostsPage) blockPublic(u *UI) {
+	d := u.show("Block an SSH public key")
+	d.width = 560
+	var text, reason string
+	d.body = func(f *form) {
+		f.plain("Use a public host key or signing key from a trusted source. Do not paste a private key.")
+		f.text("OpenSSH public key", &text, opt{mono: true, focus: true, hint: "ssh-ed25519 AAAA…"})
+		f.text("Reason (optional)", &reason, opt{hint: "For example, retired device"})
+	}
+	d.ready = func() string {
+		if strings.TrimSpace(text) == "" {
+			return "Paste a public key first."
+		}
+		return firstIf(len(strings.TrimSpace(reason)) > 256, "Use at most 256 bytes for the reason.", "")
+	}
+	d.ok("Review key", func() error {
+		value, note := text, reason
+		key, err := transport.ReadBlockKey(value)
+		if err != nil {
+			return err
+		}
+		u.later(func() {
+			q := u.confirmDanger("Revoke "+key.KeyType+" key?", blockScope, "Revoke key", func() {
+				u.task(func() error {
+					err := app.BlockPublicKey(u.a, value, key.SHA256, note)
+					u.post(func() {
+						if err == nil {
+							p.find = key.SHA256
+							p.filter = "Revoked"
+							u.toast("Key revoked for this profile")
+						}
+						p.list.again()
+					})
+					return err
+				})
+			})
+			q.width, q.safe = 560, true
+			details, affected := withFingerprint(q.body, key.SHA256), p.affected(key.SHA256)
+			q.body = func(f *form) { details(f); affected(f) }
+		})
+		return nil
+	})
+}
+
+func (p *hostsPage) review(u *UI, h transport.KnownHost) {
+	d := u.show("Review SSH key")
+	d.width, d.no = 575, "Close"
+	apply := func(message string, work func() error) {
+		u.finish(d)
+		u.task(func() error {
+			err := work()
+			u.post(func() {
+				p.list.again()
+				if err == nil {
+					u.toast(message)
+				}
+			})
+			return err
+		})
+	}
+	d.body = func(f *form) {
+		f.caption(hostKind(h) + "  ·  " + h.KeyType)
+		f.code(h.Hosts)
+		f.fingerprint("SSH public key · SHA-256", h.SHA256)
+		if h.Revoked {
+			f.warns("Blocked for new SSH connections to every host in this profile.")
+			if h.Note != "" {
+				f.plain(h.Note)
+			}
+		} else if h.Authority {
+			f.plain("This authority can sign host certificates for the listed patterns. Forget it to remove that grant. Revoke it if the signing key has been compromised.")
+		} else {
+			f.plain("Forget removes this entry. Revoke blocks the key everywhere in the profile, including other names for the same device.")
+		}
+	}
+	if h.Revoked {
+		d.foot = []btn{{name: "Remove block…", danger: true, fn: func() {
+			q := u.confirmDanger("Remove this SSH revocation?", "This removes the block without restoring deleted entries. Other trust sources, including your system known_hosts file, may accept the key immediately.", "Remove block", func() { apply("Revocation removed", func() error { return u.a.UnblockHost(h) }) })
+			q.safe = true
+			q.body = withFingerprint(q.body, h.SHA256)
+		}}}
+		return
+	}
+	d.foot = []btn{{name: "Forget…", fn: func() {
+		q := u.confirmDanger("Forget this "+firstIf(h.Authority, "SSH authority", "host key")+"?", "Only the selected entry will be removed. Other authorities or trust files may still accept the key.", "Forget", func() { apply("Entry forgotten", func() error { return u.a.ForgetHost(h) }) })
+		q.safe = true
+		q.body = withFingerprint(q.body, h.SHA256)
+	}}, {name: "Revoke…", danger: true, fn: func() {
+		reason := ""
+		affected := p.affected(h.SHA256)
+		q := u.confirmDanger("Revoke this SSH key?", blockScope, "Revoke key", func() {
+			note := reason
+			apply("Key revoked for this profile", func() error { return u.a.RevokeHost(h, note) })
+		})
+		q.width, q.safe = 560, true
+		q.body = func(f *form) {
+			f.code(h.SHA256)
+			affected(f)
+			f.plain(blockScope)
+			f.text("Reason (optional)", &reason, opt{hint: "For example, retired device"})
+		}
+		q.ready = func() string {
+			return firstIf(len(strings.TrimSpace(reason)) > 256, "Use at most 256 bytes for the reason.", "")
+		}
+	}}}
+}
+
+func withFingerprint(body func(*form), sha string) func(*form) {
+	return func(f *form) { f.code(sha); body(f) }
+}
+
 type authorityPage struct {
-	list  loaded[[]transport.X509Authority]
-	lists []transport.RevocationList
-	read  string // path that was read
-	bad   string
-	path  string
-	fresh bool
+	list    loaded[[]transport.X509Authority]
+	lists   []transport.RevocationList
+	read    string // path that was read
+	bad     string
+	path    string
+	fresh   bool
+	loading bool
+	request int
 }
 
 func onDay(t int64) string { return time.Unix(t, 0).Format("Jan 2, 2006") }
@@ -846,14 +1049,18 @@ func (p *authorityPage) draw(f *form) {
 	v := u.state.Settings.Authorities
 	put := func(change func(*model.AuthorityOptions)) { u.set(func(s *model.Settings) { change(&s.Authorities) }) }
 	if !p.fresh || p.read != v.Lists {
+		p.request++
+		request := p.request
+		p.loading = v.Lists != ""
 		p.fresh, p.read, p.path, p.lists, p.bad = true, v.Lists, v.Lists, nil, ""
 		if v.Lists != "" {
 			go func() {
 				l, err := u.a.RevocationLists(v.Lists)
 				u.post(func() {
-					if p.read != v.Lists {
+					if p.request != request {
 						return
 					}
+					p.loading = false
 					p.lists = l
 					if err != nil {
 						p.bad = sentence(err.Error())
@@ -888,7 +1095,18 @@ func (p *authorityPage) draw(f *form) {
 	if len(list) == 0 {
 		f.note("None yet. PEM, DER and P7B files do.")
 	} else {
-		f.table("authorities", len(list), table{height: 240, tip: func(i int) string { return list[i].Subject + "\nSHA-256 " + list[i].ID }},
+		showCA := func(i int) {
+			a := list[i]
+			d := u.show("Trusted X.509 authority")
+			d.width, d.accept = 590, "Done"
+			d.body = func(f *form) {
+				f.plain(a.Subject)
+				f.plain("Signed by " + a.Issuer)
+				f.plain("Valid until " + onDay(a.Until))
+				f.fingerprint("Authority certificate · SHA-256", a.ID)
+			}
+		}
+		f.table("authorities", len(list), table{height: 240, click: showCA, tip: func(i int) string { return list[i].Subject + "\nSHA-256 " + list[i].ID }},
 			col{name: "Authority", w: 140, fr: 1.4, text: func(i int) string { return list[i].Subject }, by: byText(func(i int) string { return list[i].Subject })},
 			col{name: "Signed by", w: 100, fr: 1, dim: true, text: func(i int) string {
 				return firstIf(list[i].Issuer == list[i].Subject, "itself", list[i].Issuer)
@@ -899,9 +1117,9 @@ func (p *authorityPage) draw(f *form) {
 				}
 				return ink{}
 			}, by: byNumber(func(i int) int64 { return list[i].Until })},
-			col{w: 64, draw: func(c canvas, i, w int) {
+			col{w: 164, draw: func(c canvas, i, w int) {
 				a := list[i]
-				c.acts("ca"+a.ID, w, btn{name: "Forget", fn: func() {
+				c.acts("ca"+a.ID, w, u.copyFingerprint(a.ID), btn{name: "View", fn: func() { showCA(i) }}, btn{name: "Forget", fn: func() {
 					u.confirmDanger("Stop trusting "+a.Subject+"?", "Servers that it vouches for show their key again at the next connection.", "Stop trusting it", func() {
 						u.task(func() error { err := u.a.ForgetX509Authority(a.ID); u.post(p.list.again); return err })
 					})
@@ -931,7 +1149,9 @@ func (p *authorityPage) draw(f *form) {
 	}
 	f.press(btn{name: "File…", fn: pick(false)}, f.x+f.w-152, y, 68, 31)
 	f.press(btn{name: "Folder…", fn: pick(true)}, f.x+f.w-78, y, 78, 31)
-	if p.bad != "" {
+	if p.loading {
+		f.note("Reading local revocation lists…")
+	} else if p.bad != "" {
 		f.fails(strings.TrimSuffix(p.bad, ".") + ". Until this works, servers with certificates are refused.")
 	} else if v.Lists != "" && len(p.lists) == 0 {
 		f.warns("There is no revocation list in it.")
@@ -941,7 +1161,29 @@ func (p *authorityPage) draw(f *form) {
 		for _, x := range l {
 			broken = broken || x.Problem != "" && x.Issuer == ""
 		}
-		f.table("revocation", len(l), table{height: 220, tip: func(i int) string { return l[i].File }},
+		showList := func(i int) {
+			x := l[i]
+			d := u.show("Certificate revocation list")
+			d.width, d.accept = 530, "Done"
+			d.body = func(f *form) {
+				f.code(x.File)
+				f.fingerprint("Revocation list (DER) · SHA-256", x.SHA256)
+				if x.Issuer != "" {
+					f.plain(x.Issuer)
+					f.plain(digits(x.Entries) + " revoked certificates")
+					if x.Until > 0 {
+						f.plain("Next update due " + time.Unix(x.Until, 0).Format("Jan 2, 2006 15:04 MST"))
+					}
+				}
+				if x.Old {
+					f.warns("This list is out of date. Replace the file and reload the lists.")
+				}
+				if x.Problem != "" {
+					f.warns(x.Problem)
+				}
+			}
+		}
+		f.table("revocation", len(l), table{height: 220, click: showList, tip: func(i int) string { return l[i].File }},
 			col{name: "Authority or file", w: 130, fr: 1.3, text: func(i int) string { return first(l[i].Issuer, l[i].File) }, by: byText(func(i int) string { return first(l[i].Issuer, l[i].File) })},
 			col{name: "Revoked", w: 60, num: true, text: func(i int) string { return firstIf(l[i].Issuer != "", digits(l[i].Entries), "") }, by: byNumber(func(i int) int { return l[i].Entries })},
 			col{name: "Next one due", w: 100, dim: true, text: func(i int) string {
@@ -958,6 +1200,14 @@ func (p *authorityPage) draw(f *form) {
 					return f.warn
 				}
 				return ink{}
+			}}, col{w: 98, draw: func(c canvas, i, w int) {
+				view := btn{name: "View", fn: func() { showList(i) }}
+				id := "crl" + digits(i)
+				if l[i].SHA256 == "" {
+					c.acts(id, w, view)
+					return
+				}
+				c.acts(id, w, u.copyFingerprint(l[i].SHA256), view)
 			}})
 		if broken {
 			f.fails("Until every file can be read, servers with certificates are refused.")
@@ -965,7 +1215,10 @@ func (p *authorityPage) draw(f *form) {
 	}
 	if v.Lists != "" {
 		f.note("These files belong to you. The program reads them where they are and keeps no copy, so nothing piles up.")
-		f.link("Do not use them anymore", func() { use("") })
+		f.buttons(btn{name: "Reload lists", off: p.loading, fn: func() { p.fresh = false }}, btn{name: "Stop using these lists…", fn: func() {
+			q := u.confirmDanger("Remove the revocation list path?", "This profile will stop checking these files. If a current list is required, connections may be refused. The files will stay on disk.", "Remove path", func() { use("") })
+			q.safe = true
+		}})
 	}
 	f.toggled("Trust a certificate only when a current list covers it and the authorities above it", v.NeedList, func(on bool) { put(func(a *model.AuthorityOptions) { a.NeedList = on }) })
 }

@@ -1,9 +1,7 @@
 package serve
 
 import (
-	"bufio"
 	"bytes"
-	"fmt"
 	"io"
 	"net"
 	"os"
@@ -51,7 +49,7 @@ func (s *Server) tftp(addr string) error {
 			a := t.RemoteAddr()
 			peer = a.String()
 		}
-		u, err := s.create(name, peer)
+		u, err := s.create(name, peer, nil)
 		if err != nil {
 			s.event(peer, "denied", name, 0, err)
 			return err
@@ -72,16 +70,20 @@ func (s *Server) syslog(addr string) error {
 		return err
 	}
 	s.Listening = pc.LocalAddr().String()
-	s.stop = func() { pc.Close() }
+	done := make(chan struct{})
+	s.stop = func() { pc.Close(); <-done } // the files end before the folder is closed
 	go func() {
-		files := map[string]*bufio.Writer{}
+		defer close(done)
+		book := &logbook{s: s, files: map[string]*logfile{}}
+		defer book.close()
 		buf := make([]byte, 64<<10)
+		filename := strings.NewReplacer(":", "_", "%", "_")
 		for {
-			n, from, err := pc.ReadFrom(buf)
+			n, from, err := book.next(pc, buf)
 			if err != nil {
 				return
 			}
-			host, _, _ := net.SplitHostPort(from.String())
+			host := hostOf(from.String())
 			text := strings.Map(func(r rune) rune {
 				if r < 0x20 && r != '\t' || r == 0x7f {
 					return -1
@@ -90,23 +92,9 @@ func (s *Server) syslog(addr string) error {
 			}, string(bytes.ToValidUTF8(buf[:n], []byte("?"))))
 			sev, text := severity(text)
 			s.log(Event{Time: time.Now().UnixMilli(), Kind: Syslog, Peer: host, Action: "message", Name: text, Level: sev})
-			if s.root == nil {
-				continue
-			}
-			w := files[host]
-			if w == nil && len(files) < 1000 {
-				name := strings.NewReplacer(":", "_", "%", "_").Replace(host) + ".log"
-				f, err := s.root.OpenFile(name, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-				if err != nil {
-					continue
-				}
-				s.track(f)
-				w = bufio.NewWriter(f)
-				files[host] = w
-			}
-			if w != nil {
-				fmt.Fprintf(w, "%s %s\n", time.Now().Format(time.RFC3339), text)
-				w.Flush()
+			if s.root != nil {
+				name := filename.Replace(host)
+				book.add(name, time.Now().Format(time.RFC3339)+" "+text+"\n")
 			}
 		}
 	}()

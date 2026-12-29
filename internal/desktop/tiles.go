@@ -934,7 +934,11 @@ func (c canvas) status(t *tab, w, h int) {
 	}
 	put(btn{name: "Connect", icon: "again", pri: true, tip: "Enter connects again as well", fn: func() { c.selectTab(t); t.start() }})
 	put(btn{name: "Close", fn: func() { c.closeTab(t) }})
-	put(btn{name: "Settings", fn: func() { c.session(t.settings()) }})
+	if b := t.info.Block; b != nil {
+		put(btn{name: "Block details", fn: func() { c.blockedConnection(b) }})
+	} else {
+		put(btn{name: "Settings", fn: func() { c.session(t.settings()) }})
+	}
 }
 
 // ---- find

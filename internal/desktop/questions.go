@@ -55,12 +55,18 @@ func (u *UI) ask(m map[string]any) {
 	case "hostkey":
 		var v transport.HostKeyQuestion
 		decode(q, &v)
-		d.width, d.no = 600, "Do not connect"
+		d.width, d.no = 650, "Do not connect"
+		block := give("Revoke key", transport.Revoke)
+		d.left = []btn{{name: "Block key…", danger: true, fn: func() {
+			q := u.confirmDanger("Block the presented key?", blockScope+" This connection will be refused.", "Block and disconnect", block.fn)
+			q.width, q.safe = 560, true
+			q.body = withFingerprint(q.body, v.SHA256)
+		}}}
 		d.title = "First connection to " + v.Host
 		text := "Compare the fingerprint with the one of the device before you trust it."
 		if v.Changed {
 			d.title = "The key of " + v.Host + " has changed"
-			text = "Someone may be listening in, or the device was replaced or reinstalled. Only go on when you know why the key is new."
+			text = "Verify the new fingerprint independently. Saving replaces the matching host, port and key type. Other key types stay trusted. Block key applies to the presented key."
 			d.safe = true
 			d.foot = []btn{give("Trust the new key", transport.Always), give("Just this once", transport.Once)}
 		} else {
@@ -74,6 +80,7 @@ func (u *UI) ask(m map[string]any) {
 				f.gap = 5
 				f.code(strings.TrimSpace(v.KeyType + "  " + firstIf(v.Bits > 0, digits(v.Bits)+" bits", "")))
 				f.code(v.SHA256)
+				f.buttons(btn{name: "Copy fingerprint", fn: func() { u.copy(v.SHA256) }})
 				if v.MD5 != "" {
 					f.codeIn(f.sub, "MD5 "+v.MD5)
 				}

@@ -20,7 +20,7 @@ developers, and not endorsed by them.
 | Linux x64, portable | [Archive (.tar.gz)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-amd64.tar.gz) |
 | macOS, Apple silicon | [App (.zip)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-darwin-arm64.zip) |
 
-The links above track the latest release. [What changed in v0.1.11](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.11)
+The downloads above track the latest GitHub release. [What changed in v0.1.12](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.12) covers SSH key revocation, fingerprint review and safer file transfers.
 
 [Release notes](https://github.com/argentumseven/gigaputty/releases/latest) ·
 [SHA-256 checksums of the release](https://github.com/argentumseven/gigaputty/releases/latest/download/SHA256SUMS.txt) ·
@@ -288,6 +288,19 @@ URLs so terminal history and macros do not capture them. Copy the password
 separately from the running server and supply it at the client's password
 prompt. A client that cannot prompt may need separate credential setup.
 
+**Limits for local servers.** By default each run can receive 10 GiB.
+Choose a different allowance before starting the server. Check the remaining
+allowance in **Servers on this computer**. Failed sign-ins from one IP address
+can temporarily block other clients sharing that address. Syslog rotates up
+to five 50 MiB files per sender. Those files are plain text in the folder
+you choose. Protect that folder separately.
+
+**Legacy SCP.** For an older device on a trusted maintenance network, choose
+a specific listening address, enable **Allow legacy SSH for one device** and
+enter the device's IP address. This admits older algorithms for up to 15
+minutes. Use a temporary password. The option requires permission to use
+obsolete encryption. STIG hardening disables local servers entirely.
+
 ## HTTPS file server
 
 In **Servers on this computer**, choose **HTTPS** and select a folder and
@@ -384,7 +397,7 @@ The license includes an express patent grant from contributors.
 When redistributing GigaPuTTY, include the license, keep applicable notices
 and identify files you changed.
 
-GigaPuTTY v0.1.11 includes the full text offline in **Settings → License**
+GigaPuTTY v0.1.12 includes the full text offline in **Settings → License**
 and in `LICENSE` alongside the packaged README. Third-party code, fonts
 and libraries keep their own licenses. See `LICENSES.txt` in the distribution
 and the notices alongside those components in the source tree.
@@ -904,6 +917,34 @@ later. For old equipment, obsolete TLS and accepting any certificate are
 separate per-session choices. The administrator can disable these exceptions.
 Avoid cleartext protocols on untrusted networks.
 
+## Reviewing and blocking SSH keys
+
+Open **Settings → Known hosts** or choose **Known hosts** in a connection's
+security details to find its fingerprint. Select a row to see the full SHA-256
+fingerprint. The copy button copies the entire value, even in a narrow window.
+Verify it with the device owner over a separate trusted channel.
+
+- **Forget** removes one trust entry. For a compromised key, choose
+  **Revoke**. Review the fingerprint, add an optional reason and confirm.
+  This removes every local grant for that key and blocks it at every address
+  in the current profile. Revoking an SSH authority also blocks OpenSSH host
+  certificates it signs. Close existing connections separately.
+- To block a key in advance, choose **Block public key** and paste the public
+  key. You can also block a key directly at the SSH trust prompt.
+- Filter by **Revoked** to inspect the date and reason. **Forget all** keeps
+  these blocks. **Remove block** requires confirmation and leaves deleted
+  grants removed. Other trust sources can still recognize the key.
+
+If a revocation stops a connection, **SSH connection blocked** identifies
+the device, fingerprint and source of the block. Choose **Review block** to
+inspect the exact profile entry, then **Remove block** if you verified that
+the block was a mistake. **Close** leaves the block in place. Reconnect
+manually and verify any new trust prompt. An external `~/.ssh/known_hosts`
+block has to be resolved outside GigaPuTTY.
+
+See [SSH host key revocation](docs/security.md#ssh-host-key-revocation)
+for scope and recovery.
+
 ## Certificates and smart cards
 
 X.509 certificates work in both directions, as written in RFC 6187.
@@ -924,7 +965,8 @@ library of the card.
 A server passes without a question when the chain to such an authority, the
 names, dates and purpose meet the configured checks. Supply authorities in
 PEM, DER or P7B and keep local revocation lists current. Revocation checks
-depend on the lists and policy you configure. Review the issuer, host and
+depend on the lists and policy you configure. Choose **Reload lists** after
+replacing a local list. Review the issuer, host and
 fingerprint when a certificate cannot be validated.
 
 The algorithms are `x509v3-ecdsa-sha2-nistp256`, `-nistp384`, `-nistp521`,
@@ -1018,7 +1060,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.11-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.12-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.

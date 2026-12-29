@@ -117,10 +117,11 @@ func NewClient(conn net.Conn, cfg *Config) (*Client, error) {
 
 func (c *Client) handshake(cfg *Config) error {
 	for i := 0; ; i++ {
-		line, err := c.r.ReadString('\n')
+		b, err := c.r.ReadSlice('\n') // no longer than the buffer
 		if err != nil {
 			return fmt.Errorf("ssh1: reading version: %w", err)
 		}
+		line := string(b)
 		if strings.HasPrefix(line, "SSH-") {
 			c.ServerVersion = strings.TrimRight(line, "\r\n")
 			break
@@ -151,10 +152,10 @@ func (c *Client) handshake(cfg *Config) error {
 	cookie := rd.bytes(8)
 	rd.u32()
 	server := &rsa.PublicKey{}
-	server.E, server.N = int(rd.mpint().Int64()), rd.mpint()
+	server.E, server.N = rd.exponent(), rd.mpint()
 	rd.u32()
 	host := &rsa.PublicKey{}
-	host.E, host.N = int(rd.mpint().Int64()), rd.mpint()
+	host.E, host.N = rd.exponent(), rd.mpint()
 	rd.u32() // protocol flags
 	ciphers := rd.u32()
 	c.authMask = rd.u32()
@@ -592,6 +593,17 @@ func (r *reader) str() []byte {
 	}
 	return r.bytes(int(n))
 }
+
+// exponent reads one with the limits of crypto/rsa.
+func (r *reader) exponent() int {
+	e := r.mpint()
+	if e.BitLen() > 31 || e.Int64() < 2 {
+		r.err = errors.New("ssh1: malformed exponent")
+		return 0
+	}
+	return int(e.Int64())
+}
+
 func (r *reader) mpint() *big.Int {
 	bits := int(binary.BigEndian.Uint16(r.bytes(2)))
 	n := (bits + 7) / 8

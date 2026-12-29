@@ -149,15 +149,17 @@ func outputHosts(workspace string, list []Output, want func(*Host) bool) (out []
 // TFE is HCP Terraform or a Terraform Enterprise server.
 type TFE struct {
 	c     *Client
-	org   string
 	every time.Duration
+
+	mu  sync.Mutex // several windows can ask at the same time
+	org string
 }
 
 func NewTFE(c *Client, org, token string) *TFE {
 	c.Header.Set("Authorization", "Bearer "+strings.TrimSpace(token))
 	c.Header.Set("Content-Type", "application/vnd.api+json")
 	c.Header.Set("Accept", "application/vnd.api+json")
-	return &TFE{c, org, 1500 * time.Millisecond}
+	return &TFE{c: c, org: org, every: 1500 * time.Millisecond}
 }
 
 func (t *TFE) do(ctx context.Context, method, p string, q url.Values, in, out any) error {
@@ -236,6 +238,8 @@ type tfWorkspace struct {
 }
 
 func (t *TFE) name(ctx context.Context) (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.org != "" {
 		return t.org, nil
 	}

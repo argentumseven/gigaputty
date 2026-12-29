@@ -89,11 +89,14 @@ export function ServersPane() {
                   <Field label="Listen on, the address that devices use"><Select label="Listen on" value={f.host ?? ''} options={[...addresses, ['', 'All addresses of this computer']]} onChange={(h) => setForm({ ...f, host: h })} /></Field>
                   {['ftp', 'scp', 'http'].includes(kind) && <div style={{ display: 'flex', gap: 9 }}><Field label={kind === 'scp' ? 'User' : 'User, empty for anyone'} style={{ flex: 1 }}><Text mono value={f.user ?? ''} onChange={(user) => setForm({ ...f, user })} /></Field><Field label="Password" style={{ flex: 1 }}><Text mono value={f.password ?? ''} onChange={(password) => setForm({ ...f, password })} /></Field></div>}
                   {kind !== 'syslog' && <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap' }}><Switch on={!!f.write} onChange={(write) => setForm({ ...f, write })}>Accept files</Switch>{f.write && <Switch on={!!f.overwrite} onChange={(overwrite) => setForm({ ...f, overwrite })}>Replace existing</Switch>}</div>}
+                  {f.write && <Field label="Receive at most per run"><Select value={String(f.limitGB ?? 0)} options={[['1', '1 GiB'], ['0', '10 GiB'], ['50', '50 GiB'], ['200', '200 GiB']]} onChange={(m) => setForm({ ...f, limitGB: +m })} /></Field>}
                   {bad && <span className="bad" role="alert" style={{ overflowWrap: 'anywhere' }}>{bad}</span>}
                   <div style={{ display: 'flex', gap: 7, justifyContent: 'flex-end' }}><Btn onClick={() => setForm(null)}>Cancel</Btn><Btn pri type="submit">Start</Btn></div>
                 </form>
               )}
               {r && <>
+                {r.oldAlgorithms && <span className="warn">Legacy SSH enabled for {r.legacyPeer} only</span>}
+                {(r.write || (r.kind === 'syslog' && r.dir)) && <span className="g">{size(r.remaining)} remaining for this run</span>}
                 {r.dir && <span className="g m" style={{ fontSize: 12, overflowWrap: 'anywhere' }}>{r.dir}</span>}
                 {r.user && <span className="g">User <span className="m">{r.user}</span>, password <span className="m">{r.password}</span></span>}
                 {windows && !v?.log?.some((e) => e.kind === kind && e.peer) && <span className="g">Nothing has come in yet. If a device gets no answer, allow this program in the Windows firewall.</span>}

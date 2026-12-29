@@ -550,7 +550,7 @@ func TestMaintenanceSSH(t *testing.T) {
 			p.host, p.secret, p.allow = Reject, "pw", tc.answer
 			o.Allowed = func(*model.Session, []string) { t.Error("saved an exception") }
 			if tc.pin {
-				if err := o.Hosts.append(sessionAddr(o.Session), d.key); err != nil {
+				if err := o.Hosts.remember(sessionAddr(o.Session), d.key, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -578,7 +578,7 @@ func TestMaintenanceSSH(t *testing.T) {
 	modern := startDevice(t, ssh.ServerConfig{}, "pw")
 	o, p := quick(t, modern, "operator")
 	o.Maintenance, o.Session.SSH.Algorithms, p.secret = true, "modern", "pw"
-	if err := o.Hosts.append(sessionAddr(o.Session), modern.key); err != nil {
+	if err := o.Hosts.remember(sessionAddr(o.Session), modern.key, nil); err != nil {
 		t.Fatal(err)
 	}
 	c, err := Open(context.Background(), o)

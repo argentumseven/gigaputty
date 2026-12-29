@@ -4,43 +4,29 @@ import (
 	"context"
 	"crypto/tls"
 	"net"
-	"sync"
 )
 
 // Dialer opens further connections the way the session itself does, through
 // its proxy and jump hosts.
-type Dialer struct {
-	dial dialFunc
-	mu   sync.Mutex
-	hop  *SSHClient
-}
+type Dialer struct{ route *route }
 
 // NewDialer connects the jump hosts of a session.
 func NewDialer(ctx context.Context, o *Options) (*Dialer, error) {
-	d, err := buildDialer(ctx, o)
-	return &Dialer{dial: d}, err
+	r, err := buildDialer(ctx, o)
+	if err != nil {
+		return nil, err
+	}
+	return &Dialer{route: r}, nil
 }
 
-// Dial connects to addr.
+// Dial connects to addr. Closing one connection does not end the others.
 func (d *Dialer) Dial(ctx context.Context, addr string) (net.Conn, error) {
-	c, err := d.dial(ctx, addr)
-	if h, ok := c.(*hopConn); ok && err == nil {
-		// Closing one connection must not end the others.
-		d.mu.Lock()
-		d.hop = h.client
-		d.mu.Unlock()
-		return h.Conn, nil
-	}
-	return c, err
+	return d.route.dial(ctx, addr)
 }
 
 // Close ends the jump host connections.
 func (d *Dialer) Close() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.hop != nil {
-		d.hop.Close()
-	}
+	d.route.Close()
 }
 
 // TLSConfig accepts servers with a valid certificate or one the user trusts.

@@ -24,6 +24,7 @@ import (
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/rx"
 	"github.com/argentumseven/gigaputty/internal/textstream"
+	"github.com/argentumseven/gigaputty/internal/transport"
 )
 
 // Scripts drive a terminal in JavaScript or Python. Both languages see the
@@ -308,6 +309,9 @@ func (s *scriptAPI) open(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	if err = s.a.approveScript(ctx, s.t.ID, s.file, *x, nil); err != nil {
+		return err
+	}
 	t, err := s.a.openTab(ctx, x)
 	if err == nil {
 		s.t, s.own = t, append(s.own, t.ID)
@@ -336,7 +340,16 @@ func (a *App) sessionByName(name string) (*model.Session, error) {
 
 // openTab opens a terminal in the window and waits until it is connected.
 func (a *App) openTab(ctx context.Context, x *model.Session) (*Tab, error) {
-	info, err := a.NewTab(x.ID, x)
+	if x.ID != "" {
+		current, err := a.session(x.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !same(*current, *x) {
+			return nil, errors.New("the saved session changed. Review it before connecting")
+		}
+	}
+	info, err := a.NewTab("", x)
 	if err != nil {
 		return nil, err
 	}
@@ -493,10 +506,39 @@ func (a *App) RunScript(tab, path string, args []string) error {
 
 // RunScriptAt checks the intended connection before opening the script.
 func (a *App) RunScriptAt(tab string, generation int, path string, args []string) error {
-	return a.runScript(a.ctx, tab, generation, path, args)
+	return a.runScript(a.ctx, tab, generation, path, args, nil)
 }
 
-func (a *App) runScript(ctx context.Context, tab string, generation int, path string, args []string) error {
+func (a *App) approveScript(ctx context.Context, tab, file string, target model.Session, via *trigger) error {
+	production := target.Production && target.Protocol != model.ProtoLocal
+	if !production && via == nil {
+		return nil
+	}
+	title, accept := "Run script on production?", "Run the script"
+	name := or(target.Name, target.Host)
+	if production {
+		name += " (production)"
+	}
+	text := "Run " + filepath.Base(file) + " on " + name + "? The script can send commands and access session data."
+	if via != nil {
+		title, accept = "Allow output trigger “"+via.Name+"”?", "Allow once"
+		text = "Terminal output requested a script. Only allow this on a trusted connection. " + text
+	}
+	ok := false
+	q := map[string]any{
+		"title": title, "text": text, "ok": accept, "danger": true,
+		"code": fmt.Sprintf("%s  %s  %d", target.Protocol, target.Host, target.Port),
+	}
+	if err := a.ask(ctx, tab, "confirm", q, &ok); err != nil {
+		return err
+	}
+	if !ok {
+		return transport.ErrCanceled
+	}
+	return nil
+}
+
+func (a *App) runScript(ctx context.Context, tab string, generation int, path string, args []string, via *trigger) error {
 	if err := a.requireOpen(); err != nil {
 		return err
 	}
@@ -508,6 +550,7 @@ func (a *App) runScript(ctx context.Context, tab string, generation int, path st
 		return err
 	}
 	t.mu.Lock()
+	target := t.session
 	life, gen, open := t.life, t.gen, !t.closed && t.state == "open"
 	t.mu.Unlock()
 	if !open || generation != 0 && generation != gen || life == nil || life.Err() != nil || ctx.Err() != nil {
@@ -521,8 +564,26 @@ func (a *App) runScript(ctx context.Context, tab string, generation int, path st
 	if err != nil {
 		return err
 	}
+	// Read the exact source first. A prompt can remain open across an edit.
+	if err := a.approveScript(ctx, tab, path, target, via); err != nil {
+		return err
+	}
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
+	t.mu.Lock()
+	valid := t.gen == gen && t.life == life && !t.closed && t.state == "open" && t.session.Production == target.Production
+	t.mu.Unlock()
+	if !valid || ctx.Err() != nil {
+		return errNotConnected
+	}
 	if args == nil {
 		args = []string{}
+	}
+	if via != nil {
+		// The trigger job ends as soon as the script starts. Keep the
+		// script bound to this connection until its own job finishes.
+		ctx = bindAttempt(life, t, life)
 	}
 	s := &scriptAPI{a: a, t: t, file: path, source: src, args: args, pos: t.stream.Mark()}
 	a.start(ctx, t.ID, "script", filepath.Base(path), func(ctx context.Context, j *job) error {
@@ -643,6 +704,9 @@ func (s *scriptAPI) python(ctx context.Context) error {
 	cmd := exec.CommandContext(ctx, bin, append([]string{"-I", "-B", "-X", "utf8", "-u", "-c", pythonModule, s.file}, s.args...)...)
 	cmd.Dir = filepath.Dir(s.file)
 	hideWindow(cmd)
+	wholeTree(cmd)
+	// Something that it started can hold on to the streams.
+	cmd.WaitDelay = 2 * time.Second
 	in, err1 := cmd.StdinPipe()
 	out, err2 := cmd.StdoutPipe()
 	var stderr strings.Builder
@@ -650,6 +714,7 @@ func (s *scriptAPI) python(ctx context.Context) error {
 	if err := errors.Join(err1, err2, cmd.Start()); err != nil {
 		return err
 	}
+	defer context.AfterFunc(ctx, func() { out.Close() })()
 	r := bufio.NewReader(out)
 	enc := json.NewEncoder(in)
 	// Source travels through the existing pipe, never in argv or a temp file.
@@ -663,6 +728,7 @@ func (s *scriptAPI) python(ctx context.Context) error {
 		_ = cmd.Wait()
 		return err
 	}
+	incomplete := false
 	for {
 		l, err := r.ReadBytes('\n')
 		if len(l) > 0 {
@@ -670,8 +736,19 @@ func (s *scriptAPI) python(ctx context.Context) error {
 				Fn   string            `json:"fn"`
 				Args []json.RawMessage `json:"args"`
 			}
-			if json.Unmarshal(l, &req) != nil || req.Fn == "" { // output of a child process
+			if json.Unmarshal(l, &req) != nil || req.Fn == "" {
 				s.print(strings.TrimRight(string(l), "\r\n"))
+				continue
+			}
+			if req.Fn == "incomplete" {
+				incomplete = true
+				continue
+			}
+			if req.Fn == "printed" { // by a program that the script started
+				var text string
+				if len(req.Args) == 1 && json.Unmarshal(req.Args[0], &text) == nil {
+					s.print(text)
+				}
 				continue
 			}
 			v, err := s.call(ctx, req.Fn, req.Args)
@@ -688,6 +765,12 @@ func (s *scriptAPI) python(ctx context.Context) error {
 	err = cmd.Wait()
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		incomplete, err = true, nil
+	}
+	if incomplete {
+		s.print("Warning: a child program kept an output stream open. Some output may be missing.")
 	}
 	if msg := strings.TrimSpace(stderr.String()); msg != "" {
 		if err != nil {

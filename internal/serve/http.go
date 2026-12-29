@@ -12,6 +12,7 @@ import (
 )
 
 type counter struct {
+	pace steady
 	http.ResponseWriter
 	n      int64
 	status int
@@ -19,6 +20,7 @@ type counter struct {
 
 func (c *counter) WriteHeader(code int) { c.status = code; c.ResponseWriter.WriteHeader(code) }
 func (c *counter) Write(b []byte) (int, error) {
+	c.pace.write()
 	n, err := c.ResponseWriter.Write(b)
 	c.n += int64(n)
 	return n, err
@@ -37,17 +39,27 @@ func (s *Server) http(addr string) error {
 	if err != nil {
 		return err
 	}
+	listening := l.Addr().String()
+	l = s.limit(l)
 	if cfg != nil {
 		l = tls.NewListener(l, cfg)
 	}
-	s.Listening = l.Addr().String()
+	s.Listening = listening
 	files := http.FileServerFS(s.root.FS())
-	srv := &http.Server{ReadHeaderTimeout: 20 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if u, p, _ := r.BasicAuth(); !s.allowed(u, p) {
+	srv := &http.Server{ReadHeaderTimeout: 20 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 64 << 10, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pace := steady{http.NewResponseController(w)}
+		pace.write()
+		u, p, given := r.BasicAuth()
+		denied := errWrong
+		if given || s.User == "" { // programs ask without a password first
+			denied = s.login(r.RemoteAddr, u, p)
+			pace.write()
+		}
+		if denied != nil {
 			w.Header().Set("WWW-Authenticate", `Basic realm="Files"`)
 			http.Error(w, "a user name and password are needed", http.StatusUnauthorized)
-			if u != "" {
-				s.event(r.RemoteAddr, "denied", r.URL.Path, 0, errors.New("wrong password"))
+			if given {
+				s.event(r.RemoteAddr, "denied", r.URL.Path, 0, denied)
 			}
 			return
 		}
@@ -56,7 +68,7 @@ func (s *Server) http(addr string) error {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
-			c := &counter{ResponseWriter: w, status: 200}
+			c := &counter{ResponseWriter: w, status: 200, pace: pace}
 			files.ServeHTTP(c, r)
 			if c.status >= 400 {
 				s.event(r.RemoteAddr, "denied", r.URL.Path, 0, errors.New(http.StatusText(c.status)))
@@ -69,15 +81,18 @@ func (s *Server) http(addr string) error {
 				http.Error(w, "not from a web page", http.StatusForbidden)
 				return
 			}
-			u, err := s.create(r.URL.Path, r.RemoteAddr)
+			u, err := s.create(r.URL.Path, r.RemoteAddr, nil)
 			if err == nil {
-				_, err = io.Copy(u, r.Body)
+				_, err = io.Copy(u, body{r.Body, pace})
 				err = u.finish(err)
+				pace.write()
 			}
 			switch {
 			case errors.Is(err, errReadOnly):
 				s.event(r.RemoteAddr, "denied", r.URL.Path, 0, err)
 				http.Error(w, err.Error(), http.StatusForbidden)
+			case errors.Is(err, errTooMuch) || errors.Is(err, errSpace):
+				http.Error(w, err.Error(), http.StatusInsufficientStorage)
 			case err != nil:
 				http.Error(w, plain(err).Error(), http.StatusInternalServerError)
 			default:
@@ -96,4 +111,15 @@ func (s *Server) http(addr string) error {
 		}
 	}
 	return nil
+}
+
+// body is what a client sends.
+type body struct {
+	io.Reader
+	pace steady
+}
+
+func (b body) Read(p []byte) (int, error) {
+	b.pace.read()
+	return b.Reader.Read(p)
 }

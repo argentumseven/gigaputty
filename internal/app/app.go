@@ -15,8 +15,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/pkg/sftp"
-
 	"github.com/argentumseven/gigaputty/internal/disk"
 	"github.com/argentumseven/gigaputty/internal/keywords"
 	"github.com/argentumseven/gigaputty/internal/model"
@@ -74,7 +72,7 @@ type App struct {
 	stopKey   context.CancelFunc // ends the making of a key on a security key
 	jobs      map[string]*job
 	triggers  []*trigger
-	sftps     map[*transport.SSHClient]*sftp.Client
+	sftps     map[*transport.SSHClient]*openingSFTP
 
 	serverMu    sync.Mutex // serializes start against other starts and shutdown
 	servers     map[string]*serve.Server
@@ -108,7 +106,7 @@ func New(shell Shell, o Options) (*App, error) {
 		vault: vault.Open(filepath.Join(o.Dir, "vault.json"), o.Keyring),
 		hosts: &transport.HostStore{Path: filepath.Join(o.Dir, "known_hosts"), Authorities: filepath.Join(o.Dir, "authorities")},
 		tabs:  map[string]*Tab{}, asks: map[string]chan json.RawMessage{}, jobs: map[string]*job{},
-		sftps: map[*transport.SSHClient]*sftp.Client{}, servers: map[string]*serve.Server{}, serverStart: map[string]time.Time{},
+		sftps: map[*transport.SSHClient]*openingSFTP{}, servers: map[string]*serve.Server{}, serverStart: map[string]time.Time{},
 	}
 	a.hosts.Profile = o.Profile
 	a.vault.Profile = o.Profile

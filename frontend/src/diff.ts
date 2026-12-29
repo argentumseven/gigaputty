@@ -35,14 +35,26 @@ function common(a: number[], b: number[], limit: number): [number, number][] | n
 }
 
 /** Lines that are there once on each side, in an order that both have. They hold large texts together. */
-function anchors(a: number[], b: number[]): [number, number][] {
+function anchors(a: number[], b: number[]): [number, number][] | null {
   const count = new Map<number, [number, number, number, number]>();
   a.forEach((x, i) => { const c = count.get(x) ?? [0, 0, 0, 0]; c[0]++; c[2] = i; count.set(x, c); });
-  b.forEach((x, i) => { const c = count.get(x); if (c) (c[1]++, (c[3] = i)); });
-  const both = [...count.values()].filter((c) => c[0] === 1 && c[1] === 1).sort((x, y) => x[2] - y[2]);
+  let shared = false;
+  b.forEach((x, i) => {
+    const c = count.get(x);
+    if (c) { shared = true; c[1]++; c[3] = i; }
+  });
+  // Disjoint inputs need no edit-distance search, even with repeated lines.
+  if (!shared) return null;
+  const both = [...count.values()].filter((c) => c[0] === 1 && c[1] === 1);
   const tops: number[] = [];
   const back: number[] = [];
   both.forEach((c, i) => {
+    const last = tops.at(-1);
+    if (last === undefined || both[last][3] < c[3]) {
+      back[i] = last ?? -1;
+      tops.push(i);
+      return;
+    }
     let [lo, hi] = [0, tops.length];
     while (lo < hi) both[tops[(lo + hi) >> 1]][3] < c[3] ? (lo = ((lo + hi) >> 1) + 1) : (hi = (lo + hi) >> 1);
     back[i] = lo ? tops[lo - 1] : -1;
@@ -58,26 +70,26 @@ function match(a: string[], b: string[], limit = 1500): [number, number][] {
   const id = (s: string) => ids.get(s) ?? (ids.set(s, ids.size), ids.size - 1);
   const [x, y] = [a.map(id), b.map(id)];
   const out: [number, number][] = [];
-  const part = (a0: number, a1: number, b0: number, b1: number, deep: boolean) => {
+  const part = (a0: number, a1: number, b0: number, b1: number) => {
     while (a0 < a1 && b0 < b1 && x[a0] === y[b0]) out.push([a0++, b0++]);
     const tail: [number, number][] = [];
     while (a0 < a1 && b0 < b1 && x[a1 - 1] === y[b1 - 1]) tail.push([--a1, --b1]);
     if (a0 < a1 && b0 < b1) {
       const [p, q] = [x.slice(a0, a1), y.slice(b0, b1)];
-      const hold = deep ? anchors(p, q) : [];
-      if (hold.length) {
+      const hold = anchors(p, q);
+      if (hold?.length) {
         let [i, j] = [a0, b0];
         for (const [u, w] of hold) {
-          part(i, a0 + u, j, b0 + w, true);
+          if (i < a0 + u && j < b0 + w) part(i, a0 + u, j, b0 + w);
           out.push([a0 + u, b0 + w]);
           [i, j] = [a0 + u + 1, b0 + w + 1];
         }
-        part(i, a1, j, b1, true);
-      } else for (const [u, w] of common(p, q, limit) ?? []) out.push([a0 + u, b0 + w]);
+        if (i < a1 && j < b1) part(i, a1, j, b1);
+      } else if (hold) for (const [u, w] of common(p, q, limit) ?? []) out.push([a0 + u, b0 + w]);
     }
-    out.push(...tail.reverse());
+    for (let n = tail.length - 1; n >= 0; n--) out.push(tail[n]);
   };
-  part(0, x.length, 0, y.length, true);
+  part(0, x.length, 0, y.length);
   return out;
 }
 
@@ -113,7 +125,7 @@ export function compare(a: string[], b: string[], key: (line: string) => string 
   let [i, j] = [0, 0];
   const [x, y] = [a.map(key), b.map(key)];
   for (const [u, w] of [...match(x, y), [a.length, b.length] as [number, number]]) {
-    beside(a, b, i, u, j, w, out);
+    if (i < u || j < w) beside(a, b, i, u, j, w, out);
     if (u < a.length || w < b.length) if (u < a.length && w < b.length) out.push({ a: u + 1, b: w + 1, same: true });
     [i, j] = [u + 1, w + 1];
   }

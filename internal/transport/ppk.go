@@ -102,6 +102,24 @@ func readPPK(data []byte) (*ppkFile, error) {
 	return f, nil
 }
 
+const (
+	maxPPKMemory = 1 << 18 // KiB, 256 MiB
+	maxPPKWork   = 1 << 22 // KiB times passes
+)
+
+// Bound peak allocations when several sessions open the same key together.
+var ppkSlot = make(chan struct{}, 1)
+
+// checkWork refuses a file that would take all memory or run for ages. The
+// numbers come from the file, and a negative one would turn into a huge one.
+func (f *ppkFile) checkWork() error {
+	if f.parallelism < 1 || f.parallelism > 32 || f.passes < 1 || f.passes > 1000 ||
+		f.memory < 8*f.parallelism || f.memory > maxPPKMemory || f.passes > maxPPKWork/f.memory {
+		return errors.New("unreasonable PPK key derivation parameters")
+	}
+	return nil
+}
+
 func parsePPK(data []byte, pass string) (any, error) {
 	f, err := readPPK(data)
 	if err != nil {
@@ -132,9 +150,11 @@ func parsePPK(data []byte, pass string) (any, error) {
 			}
 			key, iv = key[:32], make([]byte, 16)
 		} else {
-			if f.memory > 1<<21 || f.passes > 1000 || f.passes < 1 || f.parallelism < 1 || f.parallelism > 255 {
-				return nil, errors.New("unreasonable PPK key derivation parameters")
+			if err := f.checkWork(); err != nil {
+				return nil, err
 			}
+			ppkSlot <- struct{}{}
+			defer func() { <-ppkSlot }()
 			var d []byte
 			switch f.kdf {
 			case "Argon2id":
@@ -144,6 +164,7 @@ func parsePPK(data []byte, pass string) (any, error) {
 			default:
 				return nil, fmt.Errorf("PPK key derivation %q is not supported", f.kdf)
 			}
+			defer clear(d)
 			key, iv, macKey = d[:32], d[32:48], d[48:]
 		}
 		b, err := aes.NewCipher(key)

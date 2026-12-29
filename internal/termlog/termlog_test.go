@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argentumseven/gigaputty/internal/disk"
 	"github.com/argentumseven/gigaputty/internal/model"
 )
 
@@ -68,7 +69,7 @@ func TestFormats(t *testing.T) {
 func lower(t *testing.T, size int64) {
 	old := largest
 	largest = size
-	t.Cleanup(func() { largest, diskSpace = old, space })
+	t.Cleanup(func() { largest, diskSpace = old, disk.Space })
 }
 
 func TestLargeLogs(t *testing.T) {

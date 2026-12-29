@@ -585,20 +585,57 @@ func (a *App) VaultReset() error {
 
 // Keys and hosts.
 
-func (a *App) KnownHosts() ([]transport.KnownHost, error) { return a.hosts.List() }
-func (a *App) ForgetHost(line int, sha256 string) error {
-	return a.changed("hosts", a.hosts.Remove(line, sha256))
+func (a *App) KnownHosts() ([]transport.KnownHost, error) {
+	if err := a.requireOpen(); err != nil {
+		return nil, err
+	}
+	return a.hosts.List()
+}
+
+// BlockPublicKey is a native, user-initiated action with a reviewed fingerprint.
+func BlockPublicKey(a *App, text, fingerprint, reason string) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
+	return a.changed("hosts", a.hosts.RevokePublic(text, fingerprint, reason))
+}
+
+func (a *App) RevokeHost(row transport.KnownHost, reason string) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
+	return a.changed("hosts", a.hosts.Revoke(row, reason))
+}
+
+func (a *App) UnblockHost(row transport.KnownHost) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
+	return a.changed("hosts", a.hosts.Unblock(row))
+}
+
+func (a *App) ForgetHost(row transport.KnownHost) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
+	return a.changed("hosts", a.hosts.Forget(row))
 }
 
 // ForgetHosts forgets every known server, and returns how many there were. The
 // authorities that vouch for servers stay unless they are included.
 func (a *App) ForgetHosts(authorities bool) (int, error) {
-	n, err := a.hosts.Clear(authorities)
+	if err := a.requireOpen(); err != nil {
+		return 0, err
+	}
+	n, err := a.hosts.ClearSSH(authorities)
 	return n, a.changed("hosts", err)
 }
 
 // AddAuthority trusts servers whose keys are signed by this one.
 func (a *App) AddAuthority(patterns, key string) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
 	return a.changed("hosts", a.hosts.AddAuthority(patterns, key))
 }
 
@@ -673,6 +710,10 @@ func (a *App) ConvertKey(src, dst, passphrase, comment string) (*transport.Gener
 	return transport.ConvertKey(src, dst, passphrase, comment)
 }
 
+// A file that was edited by hand may lack the last line break. The key would
+// then become part of the key before it.
+const installKey = `umask 077; mkdir -p ~/.ssh && IFS= read -r k && { grep -qxF "$k" ~/.ssh/authorized_keys 2>/dev/null || { [ ! -s ~/.ssh/authorized_keys ] || [ -z "$(tail -c 1 ~/.ssh/authorized_keys)" ] || echo >> ~/.ssh/authorized_keys; printf '%s\n' "$k" >> ~/.ssh/authorized_keys; }; }`
+
 // InstallKey adds a public key to authorized_keys of a connected server.
 func (a *App) InstallKey(tab, path string) error {
 	if a.security.Strict() {
@@ -686,8 +727,7 @@ func (a *App) InstallKey(tab, path string) error {
 	if err != nil {
 		return err
 	}
-	const script = `umask 077; mkdir -p ~/.ssh && IFS= read -r k && { grep -qxF "$k" ~/.ssh/authorized_keys 2>/dev/null || printf '%s\n' "$k" >> ~/.ssh/authorized_keys; }`
-	out, err := c.Run(script, strings.NewReader(strings.TrimSpace(pub)+"\n"))
+	out, err := c.Run(installKey, strings.NewReader(strings.TrimSpace(pub)+"\n"))
 	if err != nil {
 		return errors.New(or(strings.TrimSpace(out), err.Error()))
 	}

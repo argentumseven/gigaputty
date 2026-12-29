@@ -42,28 +42,36 @@ func Read(path string) (data []byte, err error) {
 	return data, err
 }
 
-// lock keeps the other windows from writing.
+var errHeld = errors.New("held by another window")
+
+// lock keeps the other windows from writing, however long this one takes. The
+// system gives the lock back when the program ends, even after a crash.
 func lock(path string) (unlock func(), err error) {
-	lock := path + ".lock"
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err == nil {
-			f.Close()
-			return func() { patient(func() error { return os.Remove(lock) }) }, nil
-		}
-		// Windows reports a permission error while the file is being deleted.
-		if !errors.Is(err, fs.ErrExist) && !errors.Is(err, fs.ErrPermission) {
-			return nil, err
-		}
-		if st, serr := os.Stat(lock); serr == nil && time.Since(st.ModTime()) > 10*time.Second {
-			os.Remove(lock) // left behind by a crash
-			continue
+		unlock, err := tryLock(path + ".lock")
+		if err != errHeld {
+			return unlock, err
 		}
 		if time.Now().After(deadline) {
 			return nil, errors.New("configuration is locked by another window")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func rename(from, to string) error {
+	err := patient(func() error { return os.Rename(from, to) })
+	if err == nil {
+		syncDir(filepath.Dir(to))
+	}
+	return err
+}
+
+// CleanLock removes an abandoned lock only if the system grants exclusive access.
+func CleanLock(path string) {
+	if unlock, err := tryLock(path); err == nil {
+		unlock()
 	}
 }
 
@@ -112,7 +120,7 @@ func replace(path string, remove bool, fn func(old []byte) ([]byte, error)) erro
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	return patient(func() error { return os.Rename(f.Name(), path) })
+	return rename(f.Name(), path)
 }
 
 // ReplaceIf applies a reviewed change only if the file is still the one
@@ -152,5 +160,5 @@ func Convert(path string, convert func(io.Reader, io.Writer) (bool, error)) erro
 	if err := errors.Join(src.Close(), dst.Sync(), dst.Close()); err != nil {
 		return err
 	}
-	return patient(func() error { return os.Rename(dst.Name(), path) })
+	return rename(dst.Name(), path)
 }

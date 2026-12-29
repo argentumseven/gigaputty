@@ -47,7 +47,7 @@ func TestHostsOfTwoWindows(t *testing.T) {
 	for i := range 10 {
 		for n, h := range []*HostStore{a, b} {
 			wg.Go(func() {
-				if err := h.append("10."+string(rune('0'+n))+".0."+string(rune('0'+i))+":22", hostKey(t)); err != nil {
+				if err := h.remember("10."+string(rune('0'+n))+".0."+string(rune('0'+i))+":22", hostKey(t), nil); err != nil {
 					t.Error(err)
 				}
 			})
@@ -58,13 +58,34 @@ func TestHostsOfTwoWindows(t *testing.T) {
 	if err != nil || len(list) != 20 {
 		t.Fatal(len(list), err)
 	}
-	if err := a.forget("10.0.0.3:22"); err != nil {
-		t.Error(err)
+	for _, row := range list {
+		if row.Hosts == "10.0.0.3" {
+			if err := a.Forget(row); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	if list, _ = b.List(); len(list) != 19 {
 		t.Error(len(list))
 	}
 	if data, _ := os.ReadFile(path); !strings.HasPrefix(string(data), "# by hand, without a line break\n") {
 		t.Errorf("%q", data[:40])
+	}
+}
+
+// One key must not be trusted for every server.
+func TestAddPattern(t *testing.T) {
+	key := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(hostKey(t))))
+	h := &HostStore{Path: filepath.Join(t.TempDir(), "known_hosts")}
+	for _, host := range []string{"*", "10.0.0.?", "[*]:22", "good.test,*", "!bad.test"} {
+		if h.Add(host+" "+key) == nil {
+			t.Errorf("accepted %q", host)
+		}
+	}
+	if list, _ := h.List(); len(list) != 0 {
+		t.Error(list)
+	}
+	if err := h.Add("good.test,[10.0.0.1]:2222 " + key); err != nil {
+		t.Error(err)
 	}
 }

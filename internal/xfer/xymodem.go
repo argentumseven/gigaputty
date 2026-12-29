@@ -28,7 +28,10 @@ var (
 )
 
 // replyTime is how long a receiver may take for a block.
-var replyTime = 15 * time.Second
+var (
+	replyTime = 15 * time.Second
+	underWay  = time.Second // for a block, when the user stops
+)
 
 // What sendAcked sends.
 const (
@@ -110,7 +113,7 @@ func (p *Port) readBlock(ctx context.Context, crc bool, first time.Duration) (nu
 func (p *Port) receiveBlocks(ctx context.Context, w io.Writer, name string, size int64) error {
 	expect := byte(1)
 	var done int64
-	crc, started, fails := true, false, 0
+	crc, started, fails, ends := true, false, 0, 0
 	for {
 		if !started {
 			c := byte('C')
@@ -142,8 +145,19 @@ func (p *Port) receiveBlocks(ctx context.Context, w io.Writer, name string, size
 				p.Cancel()
 				return errors.New("blocks arrived out of order")
 			}
-			fails = 0
+			fails, ends = 0, 0
 			if err := p.write(ack); err != nil {
+				return err
+			}
+		case errors.Is(err, errEOT) && size >= 0 && done < size:
+			// The end is one byte without a checksum. A damaged one can look
+			// like it, so an early end has to be said again.
+			if ends++; ends > 2 {
+				p.Cancel()
+				return fmt.Errorf("%s ended after %d of %d bytes", name, done, size)
+			}
+			started = true
+			if err := p.write(nak); err != nil {
 				return err
 			}
 		case errors.Is(err, errEOT):
@@ -178,7 +192,7 @@ func (p *Port) stopped(ctx context.Context) {
 	// The other side drops what comes before it has dealt with the block
 	// that is under way.
 	ctx = context.WithoutCancel(ctx)
-	if _, err := p.readByte(ctx, time.Second); err == nil {
+	if _, err := p.readByte(ctx, underWay); err == nil {
 		p.purge(ctx, 50*time.Millisecond)
 	}
 	p.Cancel()

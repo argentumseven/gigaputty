@@ -72,6 +72,14 @@ type remoteFS interface {
 }
 
 // remote returns the files of a tab. SFTP is opened on first use.
+// The first request owns channel setup. Concurrent requests for the same
+// connection await its result without tying up other sessions.
+type openingSFTP struct {
+	ready  chan struct{}
+	client *sftp.Client
+	err    error
+}
+
 func (a *App) remote(tab string) (remoteFS, error) {
 	t, err := a.tab(tab)
 	if err != nil {
@@ -91,24 +99,39 @@ func (a *App) remote(tab string) (remoteFS, error) {
 		return nil, err
 	}
 	a.mu.Lock()
-	f := a.sftps[c]
-	a.mu.Unlock()
-	if f == nil {
-		if f, err = openSFTP(c); err != nil {
-			return nil, err
-		}
-		a.mu.Lock()
-		a.sftps[c] = f
+	pending := a.sftps[c]
+	if pending != nil {
 		a.mu.Unlock()
-		go func() {
-			c.Wait()
-			f.Close()
+		select {
+		case <-pending.ready:
+		case <-a.ctx.Done():
+			return nil, a.ctx.Err()
+		}
+	} else {
+		pending = &openingSFTP{ready: make(chan struct{})}
+		a.sftps[c] = pending
+		a.mu.Unlock()
+		pending.client, pending.err = openSFTP(c)
+		close(pending.ready)
+		release := func() {
 			a.mu.Lock()
 			delete(a.sftps, c)
 			a.mu.Unlock()
-		}()
+		}
+		if pending.err != nil {
+			release()
+		} else {
+			go func() {
+				c.Wait()
+				pending.client.Close()
+				release()
+			}()
+		}
 	}
-	return remoteSet{f}, nil
+	if pending.err != nil {
+		return nil, pending.err
+	}
+	return remoteSet{pending.client}, nil
 }
 
 // A rejected session channel occurs before a subsystem is requested. The
@@ -457,6 +480,69 @@ func (r remoteSet) finish(p string, i os.FileInfo) {
 	}
 }
 
+func privateUpload(w io.WriteCloser) error {
+	f, ok := w.(*sftp.File)
+	if !ok {
+		return errors.New("cannot inspect temporary file permissions")
+	}
+	if err := f.Chmod(0600); err != nil {
+		return err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 {
+		return errors.New("server did not restrict file access")
+	}
+	return nil
+}
+
+// Keep ownership and the existing mode when publishing a replacement. SFTP
+// servers can acknowledge unsupported metadata changes, so read them back.
+func (r remoteSet) preserve(part, dst string, old os.FileInfo, when time.Time) error {
+	prev, ok := old.Sys().(*sftp.FileStat)
+	if !ok || old.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+		return errors.New("cannot preserve special file attributes")
+	}
+	matches := func(i os.FileInfo) bool {
+		v, ok := i.Sys().(*sftp.FileStat)
+		return ok && v.UID == prev.UID && v.GID == prev.GID && i.Mode() == old.Mode()
+	}
+	now, err := r.lstat(dst)
+	if err != nil {
+		return err
+	}
+	if !matches(now) || now.Size() != old.Size() || !now.ModTime().Equal(old.ModTime()) {
+		return errors.New("destination changed during transfer")
+	}
+	temp, err := r.lstat(part)
+	if err != nil {
+		return err
+	}
+	owner, ok := temp.Sys().(*sftp.FileStat)
+	if !ok || !temp.Mode().IsRegular() {
+		return errors.New("cannot verify temporary file")
+	}
+	r.c.Chtimes(part, when, when)
+	if owner.UID != prev.UID || owner.GID != prev.GID {
+		if err := r.c.Chown(part, int(prev.UID), int(prev.GID)); err != nil {
+			return err
+		}
+	}
+	if err := r.c.Chmod(part, old.Mode().Perm()); err != nil {
+		return err
+	}
+	temp, err = r.lstat(part)
+	if err != nil {
+		return err
+	}
+	if !matches(temp) {
+		return errors.New("server did not preserve permissions or ownership")
+	}
+	return nil
+}
+
 func (r remoteSet) home() (string, error)               { return r.c.RealPath(".") }
 func (r remoteSet) abs(p string) (string, error)        { return r.c.RealPath(p) }
 func (r remoteSet) lstat(p string) (os.FileInfo, error) { return r.c.Lstat(p) }
@@ -602,7 +688,7 @@ func (a *App) ScpUpload(tab, local, remote string) error {
 					return errors.New("the device closed the copy; is SCP enabled there?")
 				}
 				if b != 0 {
-					msg, _ := r.ReadString('\n')
+					msg, _ := scpLine(r)
 					return errors.New(or(strings.TrimSpace(msg), "the device refused the file"))
 				}
 				return nil
@@ -656,7 +742,10 @@ func (a *App) ScpDownload(tab, remote, local string) error {
 			w.Write([]byte{0})
 			var size int64
 			for {
-				l, err := r.ReadString('\n')
+				l, err := scpLine(r)
+				if errors.Is(err, bufio.ErrBufferFull) {
+					return errors.New("unexpected reply, the line is too long")
+				}
 				if err != nil {
 					return errors.New("the device closed the copy; is SCP enabled there?")
 				}
@@ -693,7 +782,7 @@ func (a *App) ScpDownload(tab, remote, local string) error {
 				var code byte
 				code, err = r.ReadByte()
 				if err == nil && code != 0 {
-					msg, _ := r.ReadString('\n')
+					msg, _ := scpLine(r)
 					err = errors.New(or(strings.TrimSpace(msg), "the device could not finish sending the file"))
 				}
 			}
@@ -707,6 +796,12 @@ func (a *App) ScpDownload(tab, remote, local string) error {
 		})
 	})
 	return nil
+}
+
+// scpLine reads a line of the other side, but no more than the buffer holds.
+func scpLine(r *bufio.Reader) (string, error) {
+	b, err := r.ReadSlice('\n')
+	return string(b), err
 }
 
 func shellQuote(s string) string {

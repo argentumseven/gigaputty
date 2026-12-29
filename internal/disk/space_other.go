@@ -1,10 +1,11 @@
 //go:build !windows
 
-package termlog
+package disk
 
 import "golang.org/x/sys/unix"
 
-func space(dir string) (free, total uint64, ok bool) {
+// Space tells how much of the disk with a folder is free for this user.
+func Space(dir string) (free, total uint64, ok bool) {
 	var s unix.Statfs_t
 	if unix.Statfs(dir, &s) != nil {
 		return 0, 0, false

@@ -49,7 +49,7 @@ export interface Item { kind: string; text?: string; ms?: number; soft?: boolean
 export interface KeepAlive { seconds?: number; send?: string; }
 export interface Kept { id: string; path: string; count: number; size: number; next?: boolean; }
 export interface Known { name: string; addr?: string; }
-export interface KnownHost { line: number; hosts: string; keyType: string; sha256: string; authority?: boolean; revoked?: boolean; }
+export interface KnownHost { line: number; hosts: string; keyType: string; sha256: string; authority?: boolean; revoked?: boolean; note?: string; }
 export interface Launch { template: string; hosts: string[] | null; all: boolean; dryRun: boolean; diff: boolean; answers: Record<string, string> | null; }
 export interface Library { name: string; version: string; was?: string; wanted: boolean; neededBy?: string[]; summary?: string; author?: string; page?: string; hash?: string; }
 export interface LibraryPlan { id: string; items: Library[] | null; }
@@ -65,7 +65,7 @@ export interface Logs { files: LogFile[] | null; activity: number; folder: strin
 export interface Look { format: string; name: string; from?: string; colors: Record<string, string[]> | null; colours?: Record<string, string[]>; shape?: Record<string, number>; backdrop?: string; glow?: boolean; rules?: Record<string, string[]>; }
 export interface MacroPreview { error?: string; questions: Question[] | null; steps: Item[] | null; }
 export interface MacroTarget { tab: string; generation: number; operation: string; }
-export interface Options { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; minutes?: number; certFile?: string; keyFile?: string; }
+export interface Options { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; limitGB?: number; minutes?: number; oldAlgorithms?: boolean; legacyPeer?: string; certFile?: string; keyFile?: string; }
 export interface Output { name: string; value: string; secret?: boolean; hosts: Known[] | null; }
 export interface PaceInfo { pace: string; console: boolean; perSecond?: number; }
 export interface PaletteColor { name: string; label: string; dark: string; light: string; changed?: boolean; }
@@ -90,7 +90,7 @@ export interface Report { hosts?: HostResult[]; changes?: Change[]; problems?: P
 export interface Request { id: string; name: string; method: string; url: string; headers?: Header[]; body?: string; auth?: string; authName?: string; confirm?: boolean; }
 export interface RequestView { id: string; name: string; method: string; url: string; headers?: Header[]; body?: string; auth?: string; authName?: string; confirm?: boolean;  secret: boolean; }
 export interface Result { sessions: Session[] | null; bars: ButtonBar[] | null; rules: RuleFile[] | null; hosts: HostKey[] | null; themes: Theme[] | null; proxies: Proxy[] | null; logins: string[] | null; warnings: string[] | null; known: Record<string, string> | null; }
-export interface RevocationList { file: string; issuer?: string; entries: number; until?: number; old?: boolean; problem?: string; }
+export interface RevocationList { sha256?: string; file: string; issuer?: string; entries: number; until?: number; old?: boolean; problem?: string; }
 export interface Rule { id: string; name?: string; description?: string; pattern: string; literal?: boolean; matchCase?: boolean; wordMode?: boolean; group?: number; color?: string; background?: string; style?: string; topic?: string; level?: number; disabled?: boolean; set?: string; overridden?: boolean; own?: boolean; layer?: number; silent?: boolean; }
 export interface RuleFile { path: string; name: string; }
 export interface RuleSet { id: string; level?: number; off?: boolean; own?: boolean; }
@@ -102,7 +102,7 @@ export interface ScriptList { dir: string; files: ScriptFile[] | null; }
 export interface SerialOptions { device?: string; baud?: number; dataBits?: number; parity?: string; stopBits?: string; flow?: string; noDtr?: boolean; noRts?: boolean; }
 export interface SerialPort { serialNumber?: string; name: string; product?: string; usb?: string; }
 export interface ServeEvent { time: number; kind: string; peer: string; action: string; name?: string; size?: number; level?: number; error?: string; }
-export interface ServerStatus { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; minutes?: number; certFile?: string; keyFile?: string;  listening: string; fingerprint?: string; certificate?: string; ends?: number; }
+export interface ServerStatus { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; limitGB?: number; minutes?: number; oldAlgorithms?: boolean; legacyPeer?: string; certFile?: string; keyFile?: string;  remaining: number; listening: string; fingerprint?: string; certificate?: string; ends?: number; }
 export interface ServerView { running: ServerStatus[] | null; log: ServeEvent[] | null; addresses: Address[] | null; dir: string; }
 export interface Session { id: string; name: string; folder?: string; protocol: string; host?: string; port?: number; username?: string; credentialId?: string; tags?: string[]; notes?: string; color?: string; production?: boolean; criticality?: number; ssh: SSHOptions; telnet: TelnetOptions; serial: SerialOptions; local: LocalOptions; proxy: ProxyOptions; terminal: TerminalOptions; highlight: HighlightOptions; logging: LogOptions; loginSteps?: LoginStep[]; keepAlive: KeepAlive; autoReconnect?: boolean; buttonBar?: string; triggers?: string[]; source?: string; }
 export interface SessionPatch { folder?: string; username?: string; credentialId?: string; production?: boolean; color?: string; criticality?: number; buttonBar?: string; algorithms?: string; highlight?: HighlightOptions; autoLog?: string; }
@@ -180,7 +180,7 @@ export const api = {
   ExportRuleSet: (id: string, path: string, format: string) => call<void>('ExportRuleSet', [id, path, format]),
   ExportSessions: (path: string, ids: string[]) => call<void>('ExportSessions', [path, ids]),
   Fonts: () => call<string[]>('Fonts', []),
-  ForgetHost: (line: number, sha256: string) => call<void>('ForgetHost', [line, sha256]),
+  ForgetHost: (row: KnownHost) => call<void>('ForgetHost', [row]),
   ForgetHosts: (authorities: boolean) => call<number>('ForgetHosts', [authorities]),
   ForgetRecent: (list: Session[]) => call<void>('ForgetRecent', [list]),
   ForgetX509Authority: (id: string) => call<void>('ForgetX509Authority', [id]),
@@ -241,6 +241,7 @@ export const api = {
   Resize: (tab: string, cols: number, rows: number) => call<void>('Resize', [tab, cols, rows]),
   RestoreTab: (id: string, s: Session | null) => call<TabInfo>('RestoreTab', [id, s]),
   RevocationLists: (path: string) => call<RevocationList[]>('RevocationLists', [path]),
+  RevokeHost: (row: KnownHost, reason: string) => call<void>('RevokeHost', [row, reason]),
   RuleSets: () => call<RuleSets>('RuleSets', []),
   Rules: (refs: Ref[]) => call<Rule[]>('Rules', [refs]),
   RunDetail: (id: string, key: string, run: string) => call<Detail | null>('RunDetail', [id, key, run]),
@@ -301,6 +302,7 @@ export const api = {
   TryPattern: (pattern: string, text: string) => call<PatternMatch[]>('TryPattern', [pattern, text]),
   Tunnels: (tab: string) => call<ForwardStatus[]>('Tunnels', [tab]),
   UIState: (key: string) => call<unknown>('UIState', [key]),
+  UnblockHost: (row: KnownHost) => call<void>('UnblockHost', [row]),
   Upload: (tab: string, paths: string[], dir: string, policy: string) => call<void>('Upload', [tab, paths, dir, policy]),
   VaultLock: () => call<void>('VaultLock', []),
   VaultProtect: (now: string, p: Protection) => call<void>('VaultProtect', [now, p]),

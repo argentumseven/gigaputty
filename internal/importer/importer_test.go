@@ -137,7 +137,7 @@ func TestPuTTYHostKeys(t *testing.T) {
 	if err != nil || k.Host != "[fe80::1]:2200" {
 		t.Errorf("%v %+v", err, k)
 	}
-	for _, bad := range [][2]string{{"rsa2@22:h", "0x10001"}, {"rsa2@22:h", "x,y"}, {"rsa@22:h", "0x23,0x1"}, {"nonsense", ""}, {"ssh-ed25519@22:h", "0x1,0x" + strings.Repeat("f", 65)}, {"ecdsa-sha2-nistp256@22:h", "nistp999,0x1,0x1"}, {"ecdsa-sha2-nistp256@22:h", "nistp256,0x1,0x1"}} {
+	for _, bad := range [][2]string{{"rsa2@22:*", strings.Fields(lines[0])[1]}, {"rsa2@22:a%2Cb", strings.Fields(lines[0])[1]}, {"rsa2@22:h", "0x10001"}, {"rsa2@22:h", "x,y"}, {"rsa@22:h", "0x23,0x1"}, {"nonsense", ""}, {"ssh-ed25519@22:h", "0x1,0x" + strings.Repeat("f", 65)}, {"ecdsa-sha2-nistp256@22:h", "nistp999,0x1,0x1"}, {"ecdsa-sha2-nistp256@22:h", "nistp256,0x1,0x1"}} {
 		if k, err := puttyHostKey(bad[0], bad[1]); err == nil {
 			t.Errorf("%v gave %+v", bad, k)
 		}
@@ -404,11 +404,14 @@ func FuzzMigration(f *testing.F) {
 	f.Add([]byte("name,host,port\nr1,[::1],22"))
 	f.Add([]byte("ProxyJump \"user@bastion:2222\""))
 	f.Add([]byte{0xff, 0xfe, 0x41})
+	f.Add([]byte("Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\a%20b]\r\n\"HostName\"=\"h\"\r\n\"PortNumber\"=dword:00000016\r\n"))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		if len(b) > 65536 {
 			t.Skip()
 		}
 		CSV(b)
+		PuTTYReg(b)
+		Settings(b)
 		words(text(b))
 		hostPort(string(b))
 	})

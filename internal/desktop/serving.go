@@ -187,6 +187,12 @@ func (c canvas) serversPane() {
 					}
 					f.gap = 3
 					f.note(how)
+					if r.OldAlgorithms {
+						f.warns("Legacy SSH enabled for " + r.LegacyPeer + " only")
+					}
+					if r.Write || r.Kind == serve.Syslog && r.Dir != "" {
+						f.note(size(r.Remaining) + " remaining for this server run")
+					}
 				} else if s.form == nil || s.form.Kind != v.kind {
 					b := btn{name: "Start…", tip: "Choose the folder and the address first", fn: func() { s.begin(u, t, v.kind, v.port) }}
 					bw := f.widthOf(b)
@@ -221,7 +227,11 @@ func (s *serversPane) options(f *form, kind string) {
 	hosts = append(hosts, option{value: "127.0.0.1", name: "127.0.0.1, this computer only"}, option{value: "", name: "All addresses of this computer"})
 	f.pick("Listen on, the address that devices use", &o.Host, hosts)
 	f.row(fix(74, func(f *form) { f.port("Port", &o.Port, start) }), flex(1, 120, func(f *form) {
-		f.pickInt("Stop after", &o.Minutes, options("15", "15 minutes", "60", "1 hour", "480", "8 hours", "0", "Never"))
+		if o.OldAlgorithms {
+			f.pickInt("Stop after", &o.Minutes, options("5", "5 minutes", "15", "15 minutes"))
+		} else {
+			f.pickInt("Stop after", &o.Minutes, options("15", "15 minutes", "60", "1 hour", "480", "8 hours", "0", "Never"))
+		}
 	}))
 	if kind == serve.HTTPS {
 		f.toggled("Use my own certificate", s.customCert, func(on bool) { s.customCert = on; s.failed = "" })
@@ -235,6 +245,21 @@ func (s *serversPane) options(f *form, kind string) {
 	}
 	if kind == serve.SCP {
 		f.profileWarning("Local SSH server keys are")
+	}
+	if kind == serve.SCP && !u.isOff("oldEncryption") {
+		f.toggled("Allow legacy SSH for one device", o.OldAlgorithms, func(on bool) {
+			o.OldAlgorithms = on
+			if on {
+				o.Minutes = 15
+			} else {
+				o.LegacyPeer = ""
+				o.Minutes = 60
+			}
+		})
+		if o.OldAlgorithms {
+			f.text("Device IP address", &o.LegacyPeer, opt{mono: true, hint: "One client only"})
+			f.warns("Choose a specific listening address. Legacy mode permits group14 SHA-1, AES-128-CBC and RSA SHA-1 for up to 15 minutes. Use a trusted network and a temporary password.")
+		}
 	}
 	if kind == serve.FTP || kind == serve.SCP || kind == serve.HTTP || kind == serve.HTTPS {
 		f.row(flex(1, 120, func(f *form) {
@@ -251,7 +276,14 @@ func (s *serversPane) options(f *form, kind string) {
 		if o.Write {
 			f.note("Received files are outside profile encryption. Protect the shared folder separately.")
 			f.toggle("Let them replace files that are there", &o.Overwrite)
+
 		}
+	}
+	if kind == serve.Syslog && o.Dir != "" {
+		f.warns("Syslog files are stored as plain text outside profile encryption. Five 50 MiB files are kept per sender.")
+	}
+	if o.Write || kind == serve.Syslog && o.Dir != "" {
+		f.pickInt("Receive at most per run", &o.LimitGB, options("1", "1 GiB", "0", "10 GiB", "50", "50 GiB", "200", "200 GiB"))
 	}
 	if s.failed != "" {
 		f.fails(s.failed)

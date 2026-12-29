@@ -22,3 +22,9 @@ func interruptible(c *exec.Cmd) (finish func()) {
 		}
 	}
 }
+
+// wholeTree makes canceling a program also end those that it has started.
+func wholeTree(c *exec.Cmd) {
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
+}

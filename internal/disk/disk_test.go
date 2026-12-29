@@ -132,3 +132,47 @@ func TestGlobLiteralFolder(t *testing.T) {
 		t.Fatalf("wrong profile %v, %v", got, err)
 	}
 }
+
+// Slow is not dead: nobody takes the lock of a window that still writes.
+func TestSlowWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	os.WriteFile(path, []byte("0"), 0o600)
+	in, on, done := make(chan bool), make(chan bool), make(chan error, 1)
+	go func() {
+		done <- Update(path, func(old []byte) ([]byte, error) { close(in); <-on; return append(old, 'A'), nil })
+	}()
+	<-in
+	// As if it had begun long ago.
+	long := time.Now().Add(-time.Hour)
+	os.Chtimes(path+".lock", long, long)
+	add := func() error { return Update(path, func(old []byte) ([]byte, error) { return append(old, 'B'), nil }) }
+	if err := add(); err == nil {
+		t.Error("two wrote at the same time")
+	}
+	close(on)
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+	if err := add(); err != nil {
+		t.Error(err)
+	}
+	if data, _ := Read(path); string(data) != "0AB" {
+		t.Errorf("%q", data)
+	}
+	if left, _ := os.ReadDir(filepath.Dir(path)); len(left) != 1 {
+		t.Errorf("left behind: %v", left)
+	}
+}
+
+// What a crash, or an earlier version, has left does not keep anybody waiting.
+func TestOldLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	os.WriteFile(path+".lock", nil, 0o600)
+	begin := time.Now()
+	if err := Write(path, []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(begin); d > time.Second {
+		t.Error("waited", d)
+	}
+}

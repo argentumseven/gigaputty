@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -184,8 +185,10 @@ func (t *tally) result(failed bool) Result {
 type AWX struct {
 	c     *Client
 	every time.Duration
-	api   string // for example /api/v2/
-	next  bool   // the newer window, with other addresses
+
+	mu   sync.Mutex // several windows can ask at the same time
+	api  string     // for example /api/v2/
+	next bool       // the newer window, with other addresses
 }
 
 func NewAWX(c *Client, user, secret string) *AWX {
@@ -201,6 +204,8 @@ func NewAWX(c *Client, user, secret string) *AWX {
 }
 
 func (a *AWX) root(ctx context.Context) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.api != "" {
 		return a.api, nil
 	}
@@ -313,12 +318,15 @@ var awxStates = map[string]Result{
 
 func (a *AWX) page(kind string, id string) string {
 	base := strings.TrimSuffix(a.c.Base.String(), "/")
+	a.mu.Lock()
+	next := a.next
+	a.mu.Unlock()
 	switch {
-	case kind == "job" && a.next:
+	case kind == "job" && next:
 		return base + "/execution/jobs/playbook/" + id + "/output"
 	case kind == "job":
 		return base + "/#/jobs/playbook/" + id + "/output"
-	case a.next:
+	case next:
 		return base + "/execution/templates/job-template/" + id + "/details"
 	}
 	return base + "/#/templates/job_template/" + id + "/details"

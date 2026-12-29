@@ -62,6 +62,7 @@ type Tab struct {
 	status    string
 	hint      bool // the status is something for the user to do
 	err       string
+	block     *transport.RevokedHostKey
 	conn      transport.Conn
 	connInfo  transport.Info
 	cancel    context.CancelFunc
@@ -110,34 +111,35 @@ type Tab struct {
 
 // TabInfo describes a tab for the user interface.
 type TabInfo struct {
-	Private    bool                  `json:"private,omitempty"`
-	Temporary  bool                  `json:"temporary,omitempty"`
-	Generation int                   `json:"generation"`
-	Pending    *model.Session        `json:"pending,omitempty"`
-	Deleted    bool                  `json:"deleted,omitempty"`
-	Endpoint   string                `json:"endpoint"`
-	ID         string                `json:"id"`
-	Session    model.Session         `json:"session"`
-	Terminal   model.TerminalOptions `json:"terminal"`
-	State      string                `json:"state"`
-	Status     string                `json:"status,omitempty"`
-	Hint       bool                  `json:"hint,omitempty"` // the status is something to do, as touching a security key
-	Error      string                `json:"error,omitempty"`
-	Info       transport.Info        `json:"info"`
-	Detected   string                `json:"detected,omitempty"`
-	Bar        string                `json:"bar,omitempty"`       // the buttons that fit, when the rules do not tell
-	Logging    string                `json:"logging,omitempty"`   // path of the log
-	Since      int64                 `json:"since,omitempty"`     // ms
-	Files      bool                  `json:"files"`               // has a file browser
-	Recording  bool                  `json:"recording,omitempty"` // what is typed becomes a macro
-	Ended      bool                  `json:"ended,omitempty"`     // closed by its own program, as with exit
-	Commands   string                `json:"commands"`            // how long the commands of a device are kept
+	Private    bool                      `json:"private,omitempty"`
+	Temporary  bool                      `json:"temporary,omitempty"`
+	Generation int                       `json:"generation"`
+	Pending    *model.Session            `json:"pending,omitempty"`
+	Deleted    bool                      `json:"deleted,omitempty"`
+	Endpoint   string                    `json:"endpoint"`
+	ID         string                    `json:"id"`
+	Session    model.Session             `json:"session"`
+	Terminal   model.TerminalOptions     `json:"terminal"`
+	State      string                    `json:"state"`
+	Status     string                    `json:"status,omitempty"`
+	Hint       bool                      `json:"hint,omitempty"` // the status is something to do, as touching a security key
+	Error      string                    `json:"error,omitempty"`
+	Block      *transport.RevokedHostKey `json:"-"`
+	Info       transport.Info            `json:"info"`
+	Detected   string                    `json:"detected,omitempty"`
+	Bar        string                    `json:"bar,omitempty"`       // the buttons that fit, when the rules do not tell
+	Logging    string                    `json:"logging,omitempty"`   // path of the log
+	Since      int64                     `json:"since,omitempty"`     // ms
+	Files      bool                      `json:"files"`               // has a file browser
+	Recording  bool                      `json:"recording,omitempty"` // what is typed becomes a macro
+	Ended      bool                      `json:"ended,omitempty"`     // closed by its own program, as with exit
+	Commands   string                    `json:"commands"`            // how long the commands of a device are kept
 }
 
 func (t *Tab) info() TabInfo {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	i := TabInfo{ID: t.ID, Private: t.private, Temporary: t.temporary, Generation: t.gen, Pending: t.pending, Deleted: t.deleted, Endpoint: endpoint(t.session), Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Hint: t.hint && t.state == "connecting", Error: t.err, Info: t.connInfo, Detected: t.detected, Bar: t.bar, Recording: t.recorder != nil, Ended: t.ended, Commands: t.keeps()}
+	i := TabInfo{ID: t.ID, Private: t.private, Temporary: t.temporary, Generation: t.gen, Pending: t.pending, Deleted: t.deleted, Endpoint: endpoint(t.session), Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Hint: t.hint && t.state == "connecting", Error: t.err, Block: t.block, Info: t.connInfo, Detected: t.detected, Bar: t.bar, Recording: t.recorder != nil, Ended: t.ended, Commands: t.keeps()}
 	if t.log != nil {
 		i.Logging = t.log.Path()
 	}
@@ -589,6 +591,7 @@ func (t *Tab) connect(tries, expected int) {
 		t.mu.Unlock()
 		return
 	}
+	t.block = nil
 	if t.deleted || (tries > 0 && t.pending != nil) {
 		t.state, t.status, t.err = "closed", "", "Session changed or removed. Review its settings before connecting."
 		t.mu.Unlock()
@@ -650,8 +653,10 @@ func (t *Tab) connect(tries, expected int) {
 		if stopped {
 			// That was a decision and no fault.
 			t.status, t.err = "Canceled", ""
+		} else {
+			errors.As(err, &t.block)
 		}
-		again := !t.app.security.Strict() && t.app.requireOpen() == nil && t.session.AutoReconnect && tries > 0 && !stopped
+		again := t.block == nil && !t.app.security.Strict() && t.app.requireOpen() == nil && t.session.AutoReconnect && tries > 0 && !stopped
 		t.mu.Unlock()
 		cancel()
 		t.emit()

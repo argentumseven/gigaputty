@@ -2,6 +2,7 @@ package automation
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -137,7 +138,7 @@ func (s *SecretStore) Read(ctx context.Context, p string) (map[string]string, er
 		at = mount + "/data/" + rest
 	}
 	var v struct {
-		Data map[string]any `json:"data"`
+		Data map[string]json.RawMessage `json:"data"`
 	}
 	if err := s.do(ctx, http.MethodGet, path(strings.Split(at, "/")...), nil, &v); err != nil {
 		if isStatus(err, 404) {
@@ -146,13 +147,16 @@ func (s *SecretStore) Read(ctx context.Context, p string) (map[string]string, er
 		return nil, err
 	}
 	data := v.Data
-	if inner, ok := data["data"].(map[string]any); ok && two {
+	var inner map[string]json.RawMessage
+	if two && json.Unmarshal(data["data"], &inner) == nil && inner != nil {
 		data = inner
 	}
 	out := map[string]string{}
-	for k, x := range data {
-		if x != nil {
-			out[k] = strings.TrimRight(fmt.Sprint(x), "\r\n")
+	for k, raw := range data {
+		if x := string(raw); x != "null" {
+			// A number stays as it was written: a PIN is not 1.2345678e+07.
+			json.Unmarshal(raw, &x)
+			out[k] = strings.TrimRight(x, "\r\n")
 		}
 	}
 	return out, nil

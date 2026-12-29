@@ -10,8 +10,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/argentumseven/gigaputty/internal/model"
@@ -23,8 +25,25 @@ func directDial(ctx context.Context, addr string) (net.Conn, error) {
 	return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 }
 
+// route is the way to a server. It owns the connections to the jump hosts, so
+// that one attempt that fails does not end them for the next. Whoever has it
+// closes it, after what was dialed with it.
+type route struct {
+	dial dialFunc
+	hops []*SSHClient
+	once sync.Once
+}
+
+func (r *route) Close() {
+	r.once.Do(func() {
+		for _, c := range slices.Backward(r.hops) {
+			c.Close()
+		}
+	})
+}
+
 // buildDialer chains the proxy and all jump hosts of a session.
-func buildDialer(ctx context.Context, o *Options) (dialFunc, error) {
+func buildDialer(ctx context.Context, o *Options) (*route, error) {
 	d := dialFunc(directDial)
 	via := o.Session
 	if j := o.Session.SSH.Jump; via.Proxy.Kind == "" && len(j) > 0 && strings.TrimSpace(j[0]) != "" {
@@ -60,7 +79,13 @@ func buildDialer(ctx context.Context, o *Options) (dialFunc, error) {
 			}
 		}
 	}
-	var opened []*SSHClient
+	r := &route{}
+	done := false
+	defer func() {
+		if !done {
+			r.Close()
+		}
+	}()
 	for _, ref := range o.Session.SSH.Jump {
 		ref = strings.TrimSpace(ref)
 		if ref == "" {
@@ -68,7 +93,6 @@ func buildDialer(ctx context.Context, o *Options) (dialFunc, error) {
 		}
 		hop := o.resolveJump(ref)
 		if hop.ID != "" && hop.ID == o.Session.ID {
-			closeAll(opened)
 			return nil, errors.New("a session cannot be its own jump host")
 		}
 		h := *hop
@@ -78,42 +102,29 @@ func buildDialer(ctx context.Context, o *Options) (dialFunc, error) {
 		ho.Session, ho.Signers = &h, nil
 		if o.Prepare != nil {
 			if err := o.Prepare(ctx, &ho); err != nil {
-				closeAll(opened)
 				return nil, err
 			}
 		}
 		client, err := dialSSH(ctx, &ho, d)
 		if err != nil {
-			closeAll(opened)
 			return nil, fmt.Errorf("jump host %s: %w", ref, err)
 		}
-		opened = append(opened, client)
-		d = func(ctx context.Context, addr string) (net.Conn, error) {
-			c, err := client.DialContext(ctx, "tcp", addr)
-			if err != nil {
-				return nil, err
-			}
-			return &hopConn{Conn: c, client: client}, nil
-		}
+		r.hops = append(r.hops, client)
+		d = func(ctx context.Context, addr string) (net.Conn, error) { return client.DialContext(ctx, "tcp", addr) }
 	}
-	return d, nil
+	r.dial, done = d, true
+	return r, nil
 }
 
-func closeAll(cs []*SSHClient) {
-	for i := len(cs) - 1; i >= 0; i-- {
-		cs[i].Close()
-	}
-}
-
-// hopConn closes the jump host connection together with the tunnel.
-type hopConn struct {
+// routedConn closes the jump hosts together with the only tunnel through them.
+type routedConn struct {
 	net.Conn
-	client *SSHClient
+	route *route
 }
 
-func (c *hopConn) Close() error {
+func (c *routedConn) Close() error {
 	err := c.Conn.Close()
-	c.client.Close()
+	c.route.Close()
 	return err
 }
 

@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	"gioui.org/app"
+	"gioui.org/io/event"
 	"gioui.org/io/system"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -104,6 +105,7 @@ func runProfile(dir, cache string, setup, first bool, selected, why *string) (bo
 			w.Invalidate()
 		}
 	}, cache)
+	defer ui.Hold()()
 	ui.Greet(*why)
 	prepare := func() error { return ui.PrepareUsers(dir, *selected, setup) }
 	if first {
@@ -168,7 +170,9 @@ func runProfile(dir, cache string, setup, first bool, selected, why *string) (bo
 		closing := false
 	window:
 		for {
-			switch e := w.Event().(type) {
+			var next event.Event
+			ui.Idle(func() { next = w.Event() })
+			switch e := next.(type) {
 			case app.ViewEvent:
 				view, last = e, desktop.Caption{}
 				syncCaption()

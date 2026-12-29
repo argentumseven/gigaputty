@@ -1,14 +1,51 @@
 # Runs a script with the same objects as in JavaScript. Times are in seconds.
 # Python runs isolated: the folder of the script comes last, so that no file in
 # it takes the place of a module of Python itself.
-import base64, importlib.machinery, json, os, re, sys, types
+import base64, importlib.machinery, json, os, re, sys, threading, types
 
-_in, _out = sys.stdin, sys.stdout
+_writing = threading.Lock()
+
+
+def _own_streams():
+    # Programs that a script starts inherit the standard streams. What they
+    # print can come from anywhere, and must never count as a call. So the calls
+    # move to streams that are not inherited, and the others get a pipe.
+    calls = open(os.dup(0), "r", encoding="utf-8")
+    out = open(os.dup(1), "w", encoding="utf-8", newline="\n")
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)
+    os.close(null)
+    r, w = os.pipe()
+    os.dup2(w, 1)
+    os.close(w)
+    return calls, out, r
+
+
+def _send(name, args):
+    with _writing:
+        _out.write(json.dumps({"fn": name, "args": args}) + "\n")
+        _out.flush()
+
+
+def _others():
+    # Passes on what other programs print. There is no answer to it.
+    pending = b""
+    while True:
+        data = os.read(_printed, 65536)
+        pending += data
+        while pending:
+            end = pending.find(b"\n", 0, 65536)
+            if end < 0 and len(pending) < 65536 and data:
+                break
+            n = end + 1 if end >= 0 else 65536
+            line, pending = pending[:n], pending[n:]
+            _send("printed", [line.decode("utf-8", "replace").rstrip("\r\n")])
+        if not data:
+            return
 
 
 def _call(name, *args):
-    _out.write(json.dumps({"fn": name, "args": args}) + "\n")
-    _out.flush()
+    _send(name, args)
     line = _in.readline()
     if not line:
         raise SystemExit("the terminal is gone")
@@ -100,6 +137,9 @@ def _profile_finder(directory):
 
 
 if __name__ == "__main__":
+    _in, _out, _printed = _own_streams()
+    _reader = threading.Thread(target=_others, daemon=True)
+    _reader.start()
     path = sys.argv[1]
     sys.argv = sys.argv[1:]
     sys.stdout = output = _Print()
@@ -115,3 +155,7 @@ if __name__ == "__main__":
         exec(compile(source, path, "exec"), env)
     finally:
         output.flush()
+        os.dup2(2, 1)  # the pipe ends with the last program that has it
+        _reader.join(timeout=1)
+        if _reader.is_alive():
+            _send("incomplete", [])

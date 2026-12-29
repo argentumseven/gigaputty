@@ -190,3 +190,16 @@ func TestBytesStay(t *testing.T) {
 		t.Errorf("%q %v", got, err)
 	}
 }
+
+// A device that only moves the cursor cannot make a line of any length.
+func TestCursorStays(t *testing.T) {
+	var c Terminal
+	c.Write([]byte(strings.Repeat("\x1b[1000C", 5000)))
+	if c.col > maxLine {
+		t.Errorf("column %d", c.col)
+	}
+	c.Write([]byte("x"))
+	if len(c.line) > maxLine {
+		t.Errorf("a line of %d", len(c.line))
+	}
+}

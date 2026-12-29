@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Logins, SSHKeys } from './Access';
 import { api, type KnownHost, type LogFile, type Logs, type RevocationList, type Settings as Values, type Trigger, type X509Authority } from './api';
-import { bytes, when } from './bridge';
+import { bytes, copy, when } from './bridge';
 import { chord } from './chord';
 import { commands, keysOf } from './commands';
 import { FontPick, FontSample } from './FontPick';
@@ -15,6 +15,10 @@ import { Exchange } from './Exchange';
 import { Storage } from './Storage';
 import { Btn, Field, Ic, Modal, Select, Switch, Table, Text, type Icon } from './ui';
 import { Passwords } from './Vault';
+
+function viewFingerprint(title: string, fingerprint: string) {
+  set({ popup: { kind: 'confirm', title, text: fingerprint, ok: 'Copy fingerprint', run: () => copy(fingerprint) } });
+}
 
 type Page = 'layout' | 'guide' | 'terminal' | 'mouse' | 'connections' | 'keys' | 'logging' | 'storage' | 'exchange' | 'vault' | 'logins' | 'sshkeys' | 'hosts' | 'authorities' | 'triggers' | 'snippets';
 const pages: ([Page, string, Icon] | null)[] = [
@@ -290,6 +294,7 @@ const onDay = (t: number) => new Date(t * 1000).toLocaleDateString();
 function Authorities({ v, put }: { v: Values['authorities']; put: (p: Partial<Values['authorities']>) => void }) {
   const [list, setList] = useState<X509Authority[] | null>(null);
   const [lists, setLists] = useState<RevocationList[]>([]);
+  const [reload, setReload] = useState(0);
   const [bad, setBad] = useState('');
   const [path, setPath] = useState(v.lists ?? '');
   const read = () => void attempt(api.X509Authorities()).then((l) => setList(l ?? []));
@@ -300,7 +305,7 @@ function Authorities({ v, put }: { v: Values['authorities']; put: (p: Partial<Va
     if (!v.lists) return setLists([]);
     api.RevocationLists(v.lists).then((l) => live && setLists(l ?? []), (e) => live && (setLists([]), setBad(e.message)));
     return () => void (live = false);
-  }, [v.lists]);
+  }, [v.lists, reload]);
   const use = (lists: string) => (setPath(lists), put({ lists: lists.trim() || undefined }));
   if (!list) return null;
   return (
@@ -317,6 +322,7 @@ function Authorities({ v, put }: { v: Values['authorities']; put: (p: Partial<Va
           { name: 'Authority', w: 'minmax(0,1.4fr)', by: (a) => a.subject, title: (a) => a.subject, cell: (a) => a.subject },
           { name: 'Signed by', w: 'minmax(0,1fr)', by: (a) => a.issuer, title: (a) => a.issuer, cell: (a) => <span className="g">{a.issuer === a.subject ? 'itself' : a.issuer}</span> },
           { name: 'Valid until', w: '130px', by: (a) => a.until, cell: (a) => <span className={a.expired ? 'warn' : 'g'}>{onDay(a.until)}{a.expired && ', expired'}</span> },
+          { name: '', w: '62px', cell: (a) => <Btn label={`View fingerprint of ${a.subject}`} onClick={() => viewFingerprint('Authority certificate · SHA-256', a.id)}>View</Btn> },
           { name: '', w: '62px', cell: (a) => <span className="acts"><Btn label={`Forget ${a.subject}`} onClick={() => set({ popup: { kind: 'confirm', title: `Stop trusting ${a.subject}?`, text: 'Servers that it vouches for show their key again at the next connection.', ok: 'Stop trusting it', danger: true, run: () => void attempt(api.ForgetX509Authority(a.id)).then(read) } })}>Forget</Btn></span> },
         ]}
       /> : <span className="g">None yet. PEM, DER and P7B files do.</span>}
@@ -330,6 +336,7 @@ function Authorities({ v, put }: { v: Values['authorities']; put: (p: Partial<Va
       </div>
       {bad && <span className="bad">{bad}. Until this works, servers with certificates are refused.</span>}
       {v.lists && !bad && !lists.length && <span className="warn">There is no revocation list in it.</span>}
+      {v.lists && <Btn onClick={() => setReload((n) => n + 1)}>Reload lists</Btn>}
       {lists.length > 0 && <Table
         label="Revocation lists" rows={lists} id={(l) => l.file} title={(l) => l.file}
         cols={[
@@ -337,6 +344,7 @@ function Authorities({ v, put }: { v: Values['authorities']; put: (p: Partial<Va
           { name: 'Revoked', w: '66px', num: true, by: (l) => l.entries ?? 0, cell: (l) => (l.issuer ? l.entries.toLocaleString() : '') },
           { name: 'Next one due', w: '100px', by: (l) => l.until ?? 0, cell: (l) => (l.until && l.issuer ? <span className={l.old ? 'warn' : 'g'}>{onDay(l.until)}</span> : '') },
           { name: 'State', w: 'minmax(0,1fr)', title: (l) => l.problem, cell: (l) => (l.problem ? <span className={l.issuer ? 'warn' : 'bad'}>{l.problem}</span> : l.old ? <span className="warn">too old</span> : <span className="g">current</span>) },
+          { name: '', w: '62px', cell: (l) => l.sha256 && <Btn label={`View fingerprint of ${l.file}`} onClick={() => viewFingerprint('Revocation list (DER) · SHA-256', l.sha256!)}>View</Btn> },
         ]}
       />}
       {lists.some((l) => l.problem && !l.issuer) && <span className="bad">Until every file can be read, servers with certificates are refused.</span>}
@@ -354,18 +362,29 @@ function Hosts() {
   useEffect(read, []);
   if (!list) return null;
   const f = find.toLowerCase();
-  const hits = list.filter((h) => `${h.hosts} ${h.keyType} ${h.sha256}`.toLowerCase().includes(f));
+  const change = (h: KnownHost, action: 'revoke' | 'forget' | 'unblock') => {
+    const label = action === 'revoke' ? 'Revoke key' : action === 'forget' ? 'Forget' : 'Remove block';
+    const warning = action === 'revoke'
+      ? 'This removes local trust for this key and blocks it at every address in this profile. Close existing connections separately.'
+      : action === 'forget' ? 'Only this entry will be removed. Other trust sources may still accept the key.'
+      : 'Deleted trust entries stay deleted. A system trust file may accept this key immediately.';
+    set({ popup: { kind: 'confirm', title: label + '?', text: [h.hosts, h.sha256, warning].join('\n'), ok: label, danger: true, run: () => {
+      const save = action === 'revoke' ? api.RevokeHost(h, '') : action === 'forget' ? api.ForgetHost(h) : api.UnblockHost(h);
+      void attempt(save).then(read);
+    } } });
+  };
+  const hits = list.filter((h) => `${h.hosts} ${h.keyType} ${h.sha256} ${h.note ?? ''} ${h.revoked ? 'revoked' : h.authority ? 'authority' : 'trusted'}`.toLowerCase().includes(f));
   const servers = list.filter((h) => !h.authority && !h.revoked).length;
   const authorities = list.filter((h) => h.authority).length;
   const wipe = (all: boolean) => set({ popup: { kind: 'confirm', title: all ? 'Forget all of them, also the authorities?' : servers === 1 ? 'Forget the only known server?' : `Forget all ${servers} servers?`, text: 'At the next connection each server shows its key again. Compare it then: at that moment nothing else tells you that it is the right server.', ok: 'Forget all', danger: true, run: () => void attempt(api.ForgetHosts(all)).then((n) => (n !== undefined && toast(n === 1 ? 'One key is forgotten' : `${n} keys are forgotten`), read())) } });
   return (
     <>
-      <span className="g">The keys of servers that you trusted. When a server shows another one, you get a warning.</span>
+      <span className="g">SSH keys for this profile. Revoked keys are blocked at every address and survive Forget all.</span>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <Text label="Filter" placeholder="Filter by name, address or key" value={find} onChange={setFind} style={{ flex: '0 1 260px', height: 29 }} />
         <span className="g" style={{ flex: 1 }}>{f ? `${hits.length} of ${list.length}` : ''}</span>
         <Btn icon="plus" onClick={() => setOwn({ hosts: '', key: '' })}>Authority</Btn>
-        <Btn disabled={!list.length} onClick={(e) => (authorities ? openMenu(e.currentTarget, 'Forget', [{ name: servers ? `The ${servers} servers` : 'No servers', off: !servers, run: () => wipe(false) }, { name: 'The authorities as well', danger: true, run: () => wipe(true) }]) : wipe(false))}>Forget all…</Btn>
+        <Btn disabled={!servers && !authorities} onClick={(e) => (authorities ? openMenu(e.currentTarget, 'Forget', [{ name: servers ? `The ${servers} servers` : 'No servers', off: !servers, run: () => wipe(false) }, { name: 'The authorities as well', danger: true, run: () => wipe(true) }]) : wipe(false))}>Forget all…</Btn>
       </div>
       {own && (
         <div className="box" role="group" aria-label="Authority">
@@ -380,8 +399,15 @@ function Hosts() {
         cols={[
           { name: 'Server', w: 'minmax(0,1fr)', by: (h) => h.hosts, title: (h) => h.hosts, cell: (h) => <span className="m">{h.hosts}</span> },
           { name: 'Key', w: '170px', by: (h) => h.keyType, cell: (h) => <span className="g">{h.authority ? 'authority, ' : h.revoked ? 'revoked, ' : ''}{h.keyType}</span> },
-          { name: 'Fingerprint', w: 'minmax(0,1.2fr)', title: (h) => h.sha256, cell: (h) => <span className="g m">{h.sha256}</span> },
-          { name: '', w: '62px', cell: (h) => <span className="acts"><Btn label={`Forget ${h.hosts}`} onClick={() => void attempt(api.ForgetHost(h.line, h.sha256)).then(read)}>Forget</Btn></span> },
+          { name: 'Fingerprint', w: 'minmax(0,1.2fr)', title: (h) => [h.sha256, h.note].filter(Boolean).join('\n'), cell: (h) => <span className="g m">{h.sha256}</span> },
+          { name: '', w: '86px', cell: (h) => <span className="acts"><Btn label={`Review ${h.hosts}`} onClick={(e) => openMenu(e.currentTarget, 'SSH key', [
+            { name: 'View fingerprint', run: () => viewFingerprint('SSH public key · SHA-256', h.sha256) },
+            { name: 'Copy fingerprint', run: () => copy(h.sha256) },
+            ...(h.revoked ? [{ name: 'Remove block…', danger: true, run: () => change(h, 'unblock') }] : [
+              { name: 'Forget…', run: () => change(h, 'forget') },
+              { name: 'Revoke…', danger: true, run: () => change(h, 'revoke') },
+            ]),
+          ])}>Review</Btn></span> },
         ]}
       />}
       {!list.length && <span className="g">None yet.</span>}

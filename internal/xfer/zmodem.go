@@ -6,8 +6,10 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -364,11 +366,14 @@ func (z *zmodem) subpacket(fc32 bool) (data []byte, end byte, err error) {
 	}
 }
 
+var errGaveUp = errors.New("the other side did not finish sending")
+
 // ReceiveZ receives files with ZMODEM.
 func ReceiveZ(ctx context.Context, p *Port, sink Sink) (err error) {
 	z := newZ(ctx, p)
 	defer func() {
-		if err != nil && !errors.Is(err, ErrCanceled) {
+		// After a batch that ended the other side reads commands again.
+		if err != nil && !errors.Is(err, ErrCanceled) && !errors.Is(err, errGaveUp) {
 			p.Cancel()
 		}
 	}()
@@ -376,6 +381,7 @@ func ReceiveZ(ctx context.Context, p *Port, sink Sink) (err error) {
 	if err := z.sendHex(zRINIT, ready); err != nil {
 		return err
 	}
+	var left []string // files that the other side gave up
 	for tries := 0; ; {
 		h, err := z.header(10 * time.Second)
 		if errors.Is(err, errTimeout) {
@@ -418,6 +424,9 @@ func ReceiveZ(ctx context.Context, p *Port, sink Sink) (err error) {
 					break
 				}
 			}
+			if len(left) > 0 {
+				return fmt.Errorf("%w: %s", errGaveUp, strings.Join(left, ", "))
+			}
 			return nil
 		case zABORT, zCAN, zFERR:
 			return ErrCanceled
@@ -441,7 +450,9 @@ func ReceiveZ(ctx context.Context, p *Port, sink Sink) (err error) {
 			if err != nil {
 				return err
 			}
-			if err := closeFile(w, z.receive(w, name, size)); err != nil {
+			if err := closeFile(w, z.receive(w, name, size)); errors.Is(err, errGaveUp) {
+				left = append(left, name)
+			} else if err != nil {
 				return err
 			}
 			err = z.sendHex(zRINIT, ready)
@@ -494,7 +505,7 @@ func (z *zmodem) receive(w io.Writer, name string, size int64) error {
 				return err
 			}
 		case zSKIP:
-			return nil
+			return errGaveUp
 		case zFIN, zABORT, zCAN, zFERR:
 			return ErrCanceled
 		case zDATA:
