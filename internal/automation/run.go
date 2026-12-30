@@ -66,7 +66,8 @@ func (t *tail) Write(p []byte) (int, error) {
 // open. Only a finished action can accept that warning. Never suppress it
 // for inventory, authorization, planning or any other input to a decision.
 func incompleteOutput(err error) bool {
-	return errors.Is(err, exec.ErrWaitDelay)
+	// A combined error could also carry a real failure.
+	return err == exec.ErrWaitDelay
 }
 
 const outputWarning = "A child program kept an output stream open. Some output may be missing."

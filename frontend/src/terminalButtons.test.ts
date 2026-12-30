@@ -67,3 +67,13 @@ test('single-terminal controls refuse broadcast without interfering with ordinar
   await press({ ...send, target: '', value: 'show history\\r' });
   expect(get().popup).toMatchObject({ kind: 'send', tabs: ['a', 'b'] });
 });
+
+test('an endpoint match asks before sending without marking the session', async () => {
+  const a = makeTab('a');
+  a.productionCheck = 'Matches a saved production endpoint.';
+  set({ tabs: { a } });
+  await press(button);
+  expect(get().popup).toMatchObject({ kind: 'send', tabs: ['a'], danger: true });
+  expect(a.session.production).toBeUndefined();
+  expect(input).not.toHaveBeenCalled();
+});

@@ -309,7 +309,7 @@ func (s *scriptAPI) open(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	if err = s.a.approveScript(ctx, s.t.ID, s.file, *x, nil); err != nil {
+	if err = s.a.approveScript(ctx, s.t.ID, s.file, *x, "", nil); err != nil {
 		return err
 	}
 	t, err := s.a.openTab(ctx, x)
@@ -509,17 +509,22 @@ func (a *App) RunScriptAt(tab string, generation int, path string, args []string
 	return a.runScript(a.ctx, tab, generation, path, args, nil)
 }
 
-func (a *App) approveScript(ctx context.Context, tab, file string, target model.Session, via *trigger) error {
-	production := target.Production && target.Protocol != model.ProtoLocal
+func (a *App) approveScript(ctx context.Context, tab, file string, target model.Session, check string, via *trigger) error {
+	production := (target.Production || check != "") && target.Protocol != model.ProtoLocal
 	if !production && via == nil {
 		return nil
 	}
 	title, accept := "Run script on production?", "Run the script"
 	name := or(target.Name, target.Host)
-	if production {
+	if check != "" {
+		title = "Review script target"
+	} else if production {
 		name += " (production)"
 	}
 	text := "Run " + filepath.Base(file) + " on " + name + "? The script can send commands and access session data."
+	if check != "" {
+		text = check + " " + text
+	}
 	if via != nil {
 		title, accept = "Allow output trigger “"+via.Name+"”?", "Allow once"
 		text = "Terminal output requested a script. Only allow this on a trusted connection. " + text
@@ -550,8 +555,7 @@ func (a *App) runScript(ctx context.Context, tab string, generation int, path st
 		return err
 	}
 	t.mu.Lock()
-	target := t.session
-	target.Production = t.guarded()
+	target, check := t.session, t.productionCheck
 	life, gen, open := t.life, t.gen, !t.closed && t.state == "open"
 	t.mu.Unlock()
 	if !open || generation != 0 && generation != gen || life == nil || life.Err() != nil || ctx.Err() != nil {
@@ -566,14 +570,14 @@ func (a *App) runScript(ctx context.Context, tab string, generation int, path st
 		return err
 	}
 	// Read the exact source first. A prompt can remain open across an edit.
-	if err := a.approveScript(ctx, tab, path, target, via); err != nil {
+	if err := a.approveScript(ctx, tab, path, target, check, via); err != nil {
 		return err
 	}
 	if err := a.requireOpen(); err != nil {
 		return err
 	}
 	t.mu.Lock()
-	valid := t.gen == gen && t.life == life && !t.closed && t.state == "open" && t.guarded() == target.Production
+	valid := t.gen == gen && t.life == life && !t.closed && t.state == "open" && t.session.Production == target.Production && t.productionCheck == check
 	t.mu.Unlock()
 	if !valid || ctx.Err() != nil {
 		return errNotConnected

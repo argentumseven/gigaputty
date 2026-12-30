@@ -40,6 +40,9 @@ func (s *slowChild) Run(_ context.Context, _ string, _, args []string, out, errs
 }
 
 func TestIncompleteToolOutput(t *testing.T) {
+	if incompleteOutput(errors.Join(exec.ErrWaitDelay, io.ErrClosedPipe)) {
+		t.Fatal("ignored another failure")
+	}
 	s := &slowChild{probe: true}
 	p := Playbooks{Run: s}
 	l := Launch{Template: "run.yml", Hosts: []string{"core"}}
