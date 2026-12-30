@@ -35,6 +35,9 @@ func TestFileWork(t *testing.T) {
 	p.key("A", key.ModShortcut)
 	p.write("one\nthree\n")
 	p.click("Save on Switch")
+	// This server ignores chmod. Direct editing must be an explicit choice.
+	p.wait("unsafe save confirmation", func() bool { return p.sees("Save in place") })
+	p.click("Save in place")
 	p.wait("saving", func() bool { return p.top() == nil })
 	if got, err := p.a.ReadRemote(id, "/notes.txt"); err != nil || got != "one\r\nthree\r\n" {
 		t.Fatalf("%q, %v", got, err)

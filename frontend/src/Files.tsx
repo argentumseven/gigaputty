@@ -121,7 +121,7 @@ export function Files({ tab }: { tab: TabInfo }) {
   const jobs = useApp((s) => s.jobs);
   const history = useApp((s) => s.history);
   const [policy, setPolicy] = useState('rename');
-  const [edit, setEdit] = useState<{ path: string; old: string; text: string } | null>(null);
+  const [edit, setEdit] = useState<{ generation: number; path: string; old: string; text: string } | null>(null);
   const local = useSide((d) => api.ListLocal(d), 'local');
   const asked = useApp((s) => s.browsing).includes(connection(tab)) || filesOnly(tab);
   const can = canBrowse(tab) && asked;
@@ -144,7 +144,7 @@ export function Files({ tab }: { tab: TabInfo }) {
   const again = () => remote.list && remote.open(remote.list.path);
   const ask = (title: string, label: string, value: string, run: (v: string) => void) => set({ popup: { kind: 'text', title, label, value, run: (v) => v && run(v) } });
   const one = remote.picked.length === 1 ? remote.list?.entries?.find((e) => e.name === remote.picked[0]) : undefined;
-  const openEdit = (p: string) => void attempt(api.ReadRemote(tab.id, p)).then((text) => text !== undefined && setEdit({ path: p, old: text, text }));
+  const openEdit = (p: string) => void attempt(api.ReadRemote(tab.id, p)).then((text) => text !== undefined && setEdit({ generation: tab.generation, path: p, old: text, text }));
   const mine = [...jobs.filter((j) => j.kind === 'transfer'), ...history].slice(0, 30);
   return (
     <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
@@ -193,7 +193,7 @@ export function Files({ tab }: { tab: TabInfo }) {
       )}
       {edit && (
         <Modal width={820} title={edit.path} onClose={() => (edit.text === edit.old ? setEdit(null) : set({ popup: { kind: 'confirm', title: 'Discard the changes?', text: `${edit.path} is not saved.`, ok: 'Discard', danger: true, run: () => setEdit(null) } }))}
-          foot={<><Btn onClick={() => setEdit(null)}>Discard</Btn><Btn pri disabled={edit.text === edit.old} onClick={() => void attempt(api.WriteRemote(tab.id, edit.path, edit.old, edit.text).then(() => true)).then((ok) => ok && (setEdit(null), again(), toast('Saved')))}>Save on {tab.session.name}</Btn></>}>
+          foot={<><Btn onClick={() => setEdit(null)}>Discard</Btn><Btn pri disabled={edit.text === edit.old} onClick={() => void attempt(api.WriteRemoteAt(tab.id, edit.generation, edit.path, edit.old, edit.text).then(() => true)).then((ok) => ok && (setEdit(null), again(), toast('Saved')))}>Save on {tab.session.name}</Btn></>}>
           <textarea className="f m" aria-label="Content of the file" value={edit.text} onChange={(e) => setEdit({ ...edit, text: e.target.value })} spellCheck={false} style={{ height: '56vh', padding: '9px 11px', fontSize: 12.5, lineHeight: 1.5, resize: 'none', whiteSpace: 'pre' }} />
         </Modal>
       )}

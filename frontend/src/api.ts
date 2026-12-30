@@ -312,5 +312,6 @@ export const api = {
   VaultUnlock: (pass: string) => call<void>('VaultUnlock', [pass]),
   Workspaces: (id: string) => call<Workspace[]>('Workspaces', [id]),
   WriteRemote: (tab: string, p: string, old: string, text: string) => call<void>('WriteRemote', [tab, p, old, text]),
+  WriteRemoteAt: (tab: string, generation: number, p: string, old: string, text: string) => call<void>('WriteRemoteAt', [tab, generation, p, old, text]),
   X509Authorities: () => call<X509Authority[]>('X509Authorities', []),
 };

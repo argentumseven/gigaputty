@@ -365,13 +365,16 @@ func (a *App) ReadRemote(tab, p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return readRemoteText(f, p)
+}
+
+func readRemoteText(f fileSet, p string) (string, error) {
 	r, err := f.open(p, 0)
 	if err != nil {
 		return "", err
 	}
-	defer r.Close()
 	b, err := io.ReadAll(io.LimitReader(r, maxEdit+1))
-	if err != nil {
+	if err = errors.Join(err, r.Close()); err != nil {
 		return "", err
 	}
 	if len(b) > maxEdit {
@@ -381,29 +384,6 @@ func (a *App) ReadRemote(tab, p string) (string, error) {
 		return "", errors.New("this is not a text file, download it instead")
 	}
 	return string(b), nil
-}
-
-// WriteRemote saves an edited file. old is the text that was loaded; a file
-// that changed on the server since then is not overwritten.
-func (a *App) WriteRemote(tab, p, old, text string) error {
-	now, err := a.ReadRemote(tab, p)
-	if err != nil {
-		return err
-	}
-	if now != old {
-		return errors.New("the file was changed on the server in the meantime; reload it first")
-	}
-	f, err := a.remote(tab)
-	if err != nil {
-		return err
-	}
-	// Written in place to keep owner, permissions and links.
-	w, err := f.create(p, 0)
-	if err != nil {
-		return err
-	}
-	_, err = w.Write([]byte(text))
-	return errors.Join(err, w.Close())
 }
 
 // fileSet hides whether files are here or on the server.
@@ -481,7 +461,7 @@ func (r remoteSet) finish(p string, i os.FileInfo) {
 }
 
 func privateUpload(w io.WriteCloser) error {
-	f, ok := w.(*sftp.File)
+	f, ok := w.(editFile)
 	if !ok {
 		return errors.New("cannot inspect temporary file permissions")
 	}
@@ -493,7 +473,7 @@ func privateUpload(w io.WriteCloser) error {
 		return err
 	}
 	if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 {
-		return errors.New("server did not restrict file access")
+		return errEditPrivacy
 	}
 	return nil
 }

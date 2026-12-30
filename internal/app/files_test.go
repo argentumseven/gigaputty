@@ -54,6 +54,20 @@ func exercise(t *testing.T, a *App, w *window, id string, same bool) {
 	name := root + "/tree/sub/naïve name.txt"
 	text, err := a.ReadRemote(id, name)
 	must(err)
+	tab, _ := a.tab(id)
+	if err := a.WriteRemoteAt(id, tab.info().Generation+1, name, text, "wrong server"); err == nil {
+		t.Fatal("edited after reconnect")
+	}
+	if !same {
+		w.says("confirm", false)
+		if err := a.WriteRemote(id, name, text, "overwrite"); !errors.Is(err, transport.ErrCanceled) {
+			t.Fatalf("save without consent: %v", err)
+		}
+		if b, e := a.ReadRemote(id, name); e != nil || b != text {
+			t.Fatal("declined save touched the file", e)
+		}
+		w.says("confirm", true)
+	}
 	must(a.WriteRemote(id, name, text, "second"))
 	if err := a.WriteRemote(id, name, text, "third"); err == nil {
 		t.Error("an edit replaced a newer version")

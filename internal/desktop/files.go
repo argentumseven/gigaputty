@@ -342,9 +342,10 @@ func (s *filesState) permissions(e app.Entry) {
 	})
 }
 
-// edit changes a small text file on the server in place.
+// edit changes a small text file on the original connection.
 func (s *filesState) edit(name string) {
 	u, id, at := s.ui, s.t.info.ID, s.join(&s.there, name)
+	generation := s.t.info.Generation
 	fetch(u, func() (string, error) { return u.a.ReadRemote(id, at) }, func(old string) {
 		// The field works with plain line breaks. The file keeps its own.
 		windows := strings.Contains(old, "\r\n") && strings.Count(old, "\n") == strings.Count(old, "\r\n")
@@ -364,6 +365,9 @@ func (s *filesState) edit(name string) {
 			if windows {
 				note += ", with the line breaks of Windows, which it keeps"
 			}
+			if model.UsesSSH(s.t.info.Session.Protocol) {
+				note += ". Atomic replacement creates a new file. Hard links and custom access rules may change."
+			}
 			f.note(note)
 		}
 		d.unsaved = func() bool { return text != shown }
@@ -381,7 +385,7 @@ func (s *filesState) edit(name string) {
 				now = strings.ReplaceAll(text, "\n", "\r\n")
 			}
 			d.stay = true
-			u.work(d, func() error { return u.a.WriteRemote(id, at, old, now) }, func() {
+			u.work(d, func() error { return u.a.WriteRemoteAt(id, generation, at, old, now) }, func() {
 				u.finish(d)
 				u.toast("Saved " + at)
 				s.again(&s.there)
