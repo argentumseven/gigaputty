@@ -440,3 +440,23 @@ func TestSyslogRotatesOnRestart(t *testing.T) {
 		}
 	}
 }
+
+// A file that cannot be written says nothing about those of other devices.
+func TestSyslogOneBadFile(t *testing.T) {
+	s, dir, _, log := start(t, Options{Kind: Syslog})
+	if err := os.Mkdir(filepath.Join(dir, "10.0.0.1.log"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b := &logbook{s: s, files: map[string]*logfile{}}
+	b.add("10.0.0.2", "before\n")
+	b.add("10.0.0.1", "lost\n")
+	b.add("10.0.0.1", "lost\n")
+	b.add("10.0.0.2", "after\n")
+	b.close()
+	if got, _ := os.ReadFile(filepath.Join(dir, "10.0.0.2.log")); string(got) != "before\nafter\n" {
+		t.Errorf("%q", got)
+	}
+	if n := strings.Count(log.String(), "recording of this device stopped"); n != 1 {
+		t.Errorf("%d messages\n%s", n, log)
+	}
+}

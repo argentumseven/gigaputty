@@ -34,6 +34,7 @@ type logfile struct {
 	w       *bufio.Writer
 	size    int64
 	checked int64
+	failed  bool
 }
 
 func (b *logbook) name(host string, n int) string {
@@ -43,20 +44,17 @@ func (b *logbook) name(host string, n int) string {
 	return host + ".log"
 }
 
-// Stop disk recording visibly on a storage error. The live viewer continues.
-func (b *logbook) fail(err error) {
-	if !b.failed {
-		b.failed = true
-		b.s.event("", "denied", "", 0, fmt.Errorf("syslog recording stopped: %w", err))
+// Stop disk recording of one device visibly on a storage error. The others and
+// the live viewer continue.
+func (b *logbook) fail(l *logfile, err error) {
+	if !l.failed {
+		l.failed = true
+		b.s.event(l.name, "denied", "", 0, fmt.Errorf("syslog recording of this device stopped: %w", err))
 	}
 }
 
 func (b *logbook) add(host, line string) {
 	if b.failed {
-		return
-	}
-	if err := b.s.quota.take(int64(len(line))); err != nil {
-		b.fail(err)
 		return
 	}
 	l := b.files[host]
@@ -67,13 +65,21 @@ func (b *logbook) add(host, line string) {
 		l = &logfile{name: host}
 		b.files[host] = l
 	}
+	if l.failed {
+		return
+	}
+	if err := b.s.quota.take(int64(len(line))); err != nil {
+		b.failed = true // for all of them
+		b.s.event("", "denied", "", 0, fmt.Errorf("syslog recording stopped: %w", err))
+		return
+	}
 	// An existing log may already be full when the server restarts.
 	if l.f == nil && !b.open(l) {
 		return
 	}
 	if l.size > 0 && l.size+int64(len(line)) > syslogSize {
 		b.turn(l)
-		if b.failed || !b.open(l) {
+		if l.failed || !b.open(l) {
 			return
 		}
 	}
@@ -92,7 +98,7 @@ func (b *logbook) add(host, line string) {
 	}
 	n, err := l.w.WriteString(line)
 	if err != nil {
-		b.fail(err)
+		b.fail(l, err)
 	}
 	l.size += int64(n)
 }
@@ -100,12 +106,12 @@ func (b *logbook) add(host, line string) {
 func (b *logbook) open(l *logfile) bool {
 	f, err := b.s.root.OpenFile(b.name(l.name, 0), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
-		b.fail(err)
+		b.fail(l, err)
 		return false
 	}
 	st, err := f.Stat()
 	if err != nil || !st.Mode().IsRegular() {
-		b.fail(errors.New("the syslog destination is not a regular file"))
+		b.fail(l, errors.New("the syslog destination is not a regular file"))
 		f.Close()
 		return false
 	}
@@ -117,22 +123,22 @@ func (b *logbook) open(l *logfile) bool {
 // turn begins a new file and drops the oldest.
 func (b *logbook) turn(l *logfile) {
 	if err := l.w.Flush(); err != nil {
-		b.fail(err)
+		b.fail(l, err)
 		return
 	}
 	if err := l.f.Close(); err != nil {
-		b.fail(err)
+		b.fail(l, err)
 		return
 	}
 	l.f = nil
 	root := b.s.root
 	if err := root.Remove(b.name(l.name, syslogFiles-1)); err != nil && !os.IsNotExist(err) {
-		b.fail(err)
+		b.fail(l, err)
 		return
 	}
 	for n := syslogFiles - 1; n > 0; n-- {
 		if err := root.Rename(b.name(l.name, n-1), b.name(l.name, n)); err != nil && !os.IsNotExist(err) {
-			b.fail(err)
+			b.fail(l, err)
 			return
 		}
 	}
@@ -146,7 +152,7 @@ func (b *logbook) flush() {
 	for _, l := range b.files {
 		if l.f != nil {
 			if err := l.w.Flush(); err != nil {
-				b.fail(err)
+				b.fail(l, err)
 			}
 		}
 	}
