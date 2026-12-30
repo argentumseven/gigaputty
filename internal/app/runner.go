@@ -196,6 +196,11 @@ func start(c *exec.Cmd, out, errs io.Writer) error {
 	c.Stdout, c.Stderr = out, errs
 	c.WaitDelay = 10 * time.Second
 	err := c.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// It ended well, but something that it started still has its output.
+		io.WriteString(errs, "Warning: a child program kept an output stream open. Some output may be missing.\n")
+		return nil
+	}
 	var e *exec.ExitError
 	switch {
 	case errors.As(err, &e) && e.ExitCode() >= 0:
