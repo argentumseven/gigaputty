@@ -4,6 +4,7 @@ package vault
 // hybrid HPKE. Each buffered flush is an authenticated XChaCha20-Poly1305
 // record bound to its file offset. No temporary plaintext file is required.
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"errors"
@@ -15,6 +16,12 @@ import (
 
 const streamMagic = "GigaPuTTY sealed log 1\n"
 const frameLimit = 64 << 10
+
+// ErrIncompleteLog is only returned after verifying at least one record.
+// An authentication failure never qualifies for partial export.
+var ErrIncompleteLog = errors.New("the encrypted log ends in a partial record. Choose a new file for logging. Use Export readable copy in Profile security to recover verified data")
+
+const recoveryNotice = "INCOMPLETE ENCRYPTED LOG — only previously verified records follow. The end is missing.\n\n"
 
 type LogWriter struct {
 	key    *hidden
@@ -90,9 +97,24 @@ func (p *Profile) Log(f *os.File, size int64) (*LogWriter, error) {
 	if size == 0 {
 		return p.newLog(f.Name(), f)
 	}
-	key, _, err := p.logKey(f.Name(), io.NewSectionReader(f, 0, size))
+	// Appending behind an unreadable record would hide all later events.
+	// Verify once at open. Never shorten the original, even after a crash.
+	r := bufio.NewReader(io.NewSectionReader(f, 0, size))
+	key, pos, err := p.logKey(f.Name(), r)
 	if err != nil {
 		return nil, err
+	}
+	if err = readFrames(r, io.Discard, key, pos); err != nil {
+		key.free()
+		return nil, err
+	}
+	st, err := f.Stat()
+	if err != nil || st.Size() != size {
+		key.free()
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("log changed while opening it. Choose another file")
 	}
 	return &LogWriter{key: key, pos: size, writer: f}, nil
 }
@@ -103,20 +125,34 @@ func (p *Profile) readLog(path string, r io.Reader, w io.Writer) error {
 		return err
 	}
 	defer key.free()
+	return readFrames(r, w, key, pos)
+}
+
+func readFrames(r io.Reader, w io.Writer, key *hidden, pos int64) error {
+	start := pos
+	short := func(err error) error {
+		if err != io.EOF && err != io.ErrUnexpectedEOF {
+			return err
+		}
+		if pos == start {
+			return errSealed
+		}
+		return ErrIncompleteLog
+	}
 	var length [4]byte
 	for {
-		if _, err = io.ReadFull(r, length[:]); err == io.EOF {
+		if _, err := io.ReadFull(r, length[:]); err == io.EOF {
 			return nil
 		} else if err != nil {
-			return errSealed
+			return short(err)
 		}
 		n := binary.BigEndian.Uint32(length[:])
 		if n < 40 || n > frameLimit+40 {
 			return errSealed
 		}
 		buf := make([]byte, n)
-		if _, err = io.ReadFull(r, buf); err != nil {
-			return errSealed
+		if _, err := io.ReadFull(r, buf); err != nil {
+			return short(err)
 		}
 		plain, err := unsealHere(key.bytes(), buf, binary.BigEndian.AppendUint64(nil, uint64(pos)))
 		if err != nil {
@@ -195,6 +231,19 @@ func (p *Profile) exportDir(parent string) (*os.Root, error) {
 // ExportCopy only creates new files outside the profile. The native UI must
 // first confirm that the user wants a readable copy. Stream large recordings.
 func (p *Profile) ExportCopy(src, dst string) error {
+	return p.exportCopy(src, dst, false)
+}
+
+// RecoverLog exports a clearly marked, incomplete transcript. Strict read,
+// playback, normal export and append all continue to reject the original.
+func (p *Profile) RecoverLog(src, dst string) error {
+	if !strings.EqualFold(filepath.Ext(dst), ".txt") {
+		return errors.New("save the incomplete log as a .txt file")
+	}
+	return p.exportCopy(src, dst, true)
+}
+
+func (p *Profile) exportCopy(src, dst string, partial bool) error {
 	if p == nil {
 		return ErrLocked
 	}
@@ -228,8 +277,42 @@ func (p *Profile) ExportCopy(src, dst string) error {
 	srcReader := io.NewSectionReader(f, 0, info.Size())
 	var write func(io.Writer) error
 	if string(header) == streamMagic {
-		write = func(w io.Writer) error { return p.readLog(src, srcReader, w) }
+		read := func(w io.Writer) error {
+			return p.readLog(src, bufio.NewReader(io.NewSectionReader(f, 0, info.Size())), w)
+		}
+		// Verify before creating any plaintext on disk. Verify again while
+		// writing, on the very same open file and within the original size.
+		err = read(io.Discard)
+		if !partial {
+			if err != nil {
+				return err
+			}
+			write = read
+		} else {
+			if !errors.Is(err, ErrIncompleteLog) {
+				if err != nil {
+					return err
+				}
+				return errors.New("this log is complete. Use Export readable copy")
+			}
+			write = func(w io.Writer) error {
+				if _, err := io.WriteString(w, recoveryNotice); err != nil {
+					return err
+				}
+				err := read(w)
+				if errors.Is(err, ErrIncompleteLog) {
+					return nil
+				}
+				if err == nil {
+					return errors.New("log changed during recovery")
+				}
+				return err
+			}
+		}
 	} else {
+		if partial {
+			return errors.New("choose an incomplete encrypted log")
+		}
 		if info.Size() > (256<<20)+8192 {
 			return errors.New("file is too large")
 		}

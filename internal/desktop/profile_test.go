@@ -317,3 +317,26 @@ func TestPlainProfileReset(t *testing.T) {
 	}
 	u.ProfileKey().Close()
 }
+
+func TestLogRecoveryApproval(t *testing.T) {
+	p := sit(t)
+	key, err := vault.CreateUser(t.TempDir(), "Operator", "", profileRing{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Close()
+	original := p.profileKey
+	defer func() { p.profileKey = original }()
+	p.profileKey = key
+	p.offerLogRecovery(key, "switch.cast")
+	p.expect("Recover part of this log?")
+	if !p.reads("unencrypted") || !p.reads("original is unchanged") {
+		t.Fatal(p.all())
+	}
+	p.click("Cancel")
+	p.security.Mode = app.StrictSecurity
+	p.offerLogRecovery(key, "switch.cast")
+	if p.top() != nil {
+		t.Fatal("recovery available under STIG")
+	}
+}

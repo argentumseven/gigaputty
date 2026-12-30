@@ -289,6 +289,7 @@ func (u *UI) profileSettings(f *form) {
 	if u.profileKey != nil && !u.security.Strict() {
 		f.head("Use a file outside GigaPuTTY", "Open recordings in the player, configurations in Compare and scripts in the editor. Export a readable copy only if another program needs it.")
 		f.button(btn{name: "Export readable copy…", fn: u.exportProfileCopy})
+		f.note("If a log ends mid-record, you can save its verified entries as a separate, incomplete text file.")
 	}
 	f.head("Delete this profile", "Removes it with its key and everything in its folder. You can do this at sign-in too, for every profile and without its passphrase.")
 	f.button(btn{name: "Delete profile…", icon: "trash", danger: true, fn: func() { u.setupProfile(true) }})
@@ -316,13 +317,41 @@ func (u *UI) exportProfileCopy() {
 					return
 				}
 				dst := paths[0]
+				key := u.profileKey
+				if key == nil || u.security.Strict() {
+					return
+				}
 				u.task(func() error {
-					if err := u.profileKey.ExportCopy(src, dst); err != nil {
+					if err := key.ExportCopy(src, dst); errors.Is(err, vault.ErrIncompleteLog) {
+						u.post(func() { u.offerLogRecovery(key, src) })
+						return nil
+					} else if err != nil {
 						return err
 					}
 					u.post(func() { u.toast("Unencrypted copy saved in " + dst) })
 					return nil
 				})
+			})
+		})
+	})
+}
+
+func (u *UI) offerLogRecovery(key *vault.Profile, src string) {
+	if u.security.Strict() || u.profileKey != key || u.gate != nil {
+		return
+	}
+	u.confirmDanger("Recover part of this log?", filepath.Base(src)+" ends in a partial record. The original is unchanged. Only verified entries can be saved. The new text file will be marked incomplete and unencrypted. It may contain passwords or tokens.", "Choose text file…", func() {
+		u.picker("Save incomplete log as text", filepath.Base(src)+".recovered.txt", false, false, true, func(paths []string) {
+			if len(paths) == 0 || u.security.Strict() || u.profileKey != key || u.gate != nil {
+				return
+			}
+			dst := paths[0]
+			u.task(func() error {
+				if err := key.RecoverLog(src, dst); err != nil {
+					return err
+				}
+				u.post(func() { u.toast("Incomplete, unencrypted log saved in " + dst) })
+				return nil
 			})
 		})
 	})
