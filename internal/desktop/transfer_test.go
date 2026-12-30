@@ -24,6 +24,7 @@ import (
 // independently. No shell or host files are exposed.
 type switchConfig struct {
 	signer        ssh.Signer    // Optional server identity
+	rotateTo      ssh.Signer    // Optional replacement on subsequent connections
 	notice        <-chan string // unsolicited output while the client is locked
 	prompts       bool          // after every line, as a device does
 	singleChannel bool
@@ -52,10 +53,15 @@ func simulatedSwitch(t *testing.T, config switchConfig) (model.Session, *atomic.
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Close() })
-	var attempts atomic.Int32
+	var attempts, connections atomic.Int32
 	serve := func(nc net.Conn) {
 		defer nc.Close()
-		conn, chans, reqs, err := ssh.NewServerConn(nc, cfg)
+		server := cfg
+		if config.rotateTo != nil && connections.Add(1) > 1 {
+			server = &ssh.ServerConfig{ServerVersion: cfg.ServerVersion, NoClientAuth: true}
+			server.AddHostKey(config.rotateTo)
+		}
+		conn, chans, reqs, err := ssh.NewServerConn(nc, server)
 		if err != nil {
 			return
 		}

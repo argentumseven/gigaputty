@@ -20,7 +20,7 @@ developers, and not endorsed by them.
 | Linux x64, portable | [Archive (.tar.gz)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-amd64.tar.gz) |
 | macOS, Apple silicon | [App (.zip)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-darwin-arm64.zip) |
 
-The downloads above track the latest GitHub release. [What changed in v0.1.14](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.14) explains how to find a connected device’s SSH fingerprint, forget a saved host and revoke a compromised key.
+The downloads above track the latest GitHub release. [What changed in v0.1.15](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.15) covers deleting saved SSH keys, using **Forget all** and managing your local revocation list.
 
 [Release notes](https://github.com/argentumseven/gigaputty/releases/latest) ·
 [SHA-256 checksums of the release](https://github.com/argentumseven/gigaputty/releases/latest/download/SHA256SUMS.txt) ·
@@ -966,28 +966,36 @@ Avoid cleartext protocols on untrusted networks.
 
 ## Reviewing and blocking SSH keys
 
-Open **Settings → Known hosts** to see saved keys and connected SSH devices.
-Opening **Known hosts** from connection security puts the matching fingerprint
-first. Select a row to review and copy its full SHA-256 fingerprint. Verify it
-with the device owner over a separate trusted channel.
+Open **Settings → Known hosts** or choose **Known hosts** from connection
+security to put the current device first. Click a row to see and copy its
+full SHA-256 fingerprint. Verify it with the device owner over a separate
+trusted channel.
 
-- **Trust and connect** saves the device key in the current profile. Use
-  **Forget** on its row to remove just that entry. The next connection asks
-  you to verify the device again unless another trust source accepts it.
-- **Just this once** shows a **One-time** row while connected. **OpenSSH**,
-  **SSH CA** and **X.509** indicate a key verified through an external file
-  or certificate. These connections create no saved host entry to forget.
-  To forget an external OpenSSH entry, edit your own `~/.ssh/known_hosts`.
-- For a compromised key, including one shown only while connected, choose
-  **Revoke**. Review the fingerprint, add an optional reason and confirm.
-  This removes every local grant for that key and blocks it at every address
-  in the current profile. Revoking an SSH authority also blocks OpenSSH host
+- **Saved keys** lists entries created by **Trust and connect**, imports
+  and trusted SSH authorities. When a device gets a replacement key,
+  **Delete** removes just the old entry, including any aliases on that row.
+  Reconnecting asks you to verify the device unless another trust source
+  accepts it. **Forget all** covers every saved server entry, including
+  hidden results. Optionally include SSH authorities. Blocks are kept.
+- **Connected only** shows one-time connections and keys verified by
+  OpenSSH, SSH CA or X.509 while the session is open. There is no saved
+  device entry here to delete. Manage external OpenSSH trust in your own
+  `~/.ssh/known_hosts` file.
+- **Revoke** blocks a key at every address in this profile. Review the
+  affected entries, add an optional reason and confirm. This removes all
+  local grants for that key. Blocking an SSH authority also blocks the
   certificates it signs. Close existing connections separately.
-- To block a key in advance, choose **Block public key** and paste the public
-  key. You can also block a key directly at the SSH trust prompt.
-- Filter by **Revoked** to inspect the date and reason. **Forget all** keeps
-  these blocks. **Remove block** requires confirmation and leaves deleted
-  grants removed. Other trust sources can still recognize the key.
+- **Revocation list** shows local blocks. Use **Paste keys** or **Import
+  file** for full SHA-256 fingerprints, OpenSSH public keys or
+  `known_hosts` lines, one per line. Ordinary trust entries and authorities
+  start unchecked. Check the preview and confirm the keys you want to block.
+  You can also block a key directly at the SSH trust prompt.
+
+Search by host, fingerprint or reason and filter by key type. Check rows
+individually or choose **Select shown**. Narrowing the filter clears hidden
+selections. In the revocation list, you can copy selected fingerprints,
+export them as plain text outside STIG mode, or remove selected blocks.
+Fingerprint-only blocks require GigaPuTTY v0.1.15 or later.
 
 If a revocation stops a connection, **SSH connection blocked** identifies
 the device, fingerprint and source of the block. Choose **Review block** to
@@ -1123,7 +1131,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.14-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.15-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.

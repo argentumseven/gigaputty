@@ -64,10 +64,24 @@ copy made by the runtime, a library or a child process stays out of swap.
 
 Each user has a separate list of trusted and revoked SSH public keys. Under
 **Settings → Known hosts**, verify the SHA-256 fingerprint independently.
-**Forget** removes just the selected grant. **Revoke** removes every local
+**Saved keys → Delete** removes just the selected grant. **Revoke** removes every local
 grant for the same key, including other addresses and SSH signing authority
-entries. The profile records an OpenSSH `@revoked` entry with the UTC time
-and optional reason. Keep secrets out of that note.
+entries. The encrypted profile records a UTC time and optional reason.
+Keep secrets out of that note. Changes are committed together. If the
+reviewed list has changed in another window, refresh and review it again.
+
+In **Revocation list**, **Import file** and **Paste keys** accept one
+OpenSSH public key, full `SHA256:` fingerprint or `known_hosts` entry per
+line. Use UTF-8 text up to 1 MiB, 2,048 entries and 16 KiB per line.
+Unmarked host keys and SSH authority entries start unchecked. Review the
+selection and affected grants before confirming. File comments are ignored.
+An export contains only selected public fingerprints, one per line.
+
+When the public key is available, GigaPuTTY saves a standard OpenSSH
+`@revoked` record. A fingerprint without a matching saved key uses a
+GigaPuTTY-specific record in the encrypted profile. Older releases and
+external OpenSSH tools cannot enforce fingerprint-only blocks. Use
+v0.1.15 or later in every window that opens the profile.
 
 A block applies to new SSH handshakes at every address in this profile,
 including a host using that key in a certificate and OpenSSH certificates
@@ -81,7 +95,9 @@ the popup, select **Block details** on the disconnected session. A block
 from `~/.ssh/known_hosts` cannot be removed in the profile. If both sources
 block the key, both must be addressed. The app will not retry automatically.
 
-**Forget all** preserves revocations. **Remove block** requires confirmation.
+**Forget all** covers all saved server entries even when filters are active.
+It preserves revocations and only includes SSH authorities if you opt in.
+**Remove block** requires confirmation.
 It does not recreate deleted entries. An independent trust source can accept
 the key immediately. This control cannot change another user's trust files
 or a previously exported backup. Manage X.509 revocation lists separately

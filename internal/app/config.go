@@ -592,6 +592,14 @@ func (a *App) KnownHosts() ([]transport.KnownHost, error) {
 	return a.hosts.List()
 }
 
+// EditHostKeys applies a single reviewed change from the native window.
+func EditHostKeys(a *App, reviewed []transport.KnownHost, edit transport.HostEdit) error {
+	if err := a.requireOpen(); err != nil {
+		return err
+	}
+	return a.changed("hosts", a.hosts.Edit(reviewed, edit))
+}
+
 // BlockPublicKey is a native, user-initiated action with a reviewed fingerprint.
 func BlockPublicKey(a *App, text, fingerprint, reason string) error {
 	if err := a.requireOpen(); err != nil {

@@ -2,7 +2,7 @@
 
 GigaPuTTY runs locally. It needs no online account and has no telemetry or
 automatic update client. This guide covers the native desktop application in
-[v0.1.14](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.14).
+[v0.1.15](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.15).
 Restored tabs wait for you to connect. Inventory schedules start paused
 and can continue in the background once enabled. External programs and
 operating system services have their own [network behavior](README.md#offline-use).
@@ -138,11 +138,11 @@ For implementation details, see [profile encryption](internal/vault/profile.go),
 Use the [official releases](https://github.com/argentumseven/gigaputty/releases).
 Compare the file's SHA-256 digest with the same release's `SHA256SUMS.txt`.
 For stronger assurance, verify GitHub's signed build provenance against the
-repository and the intended tag. For the v0.1.14 Windows executable, run
+repository and the intended tag. For the v0.1.15 Windows executable, run
 the following with a recent GitHub CLI.
 
 ```sh
-gh attestation verify GigaPuTTY.exe --repo argentumseven/gigaputty --source-ref refs/tags/v0.1.14 --deny-self-hosted-runners
+gh attestation verify GigaPuTTY.exe --repo argentumseven/gigaputty --source-ref refs/tags/v0.1.15 --deny-self-hosted-runners
 ```
 
 Substitute your asset name and tag. Stop if verification fails. Provenance
@@ -354,12 +354,18 @@ See the [SSH preference list](internal/xssh/algos_ext.go),
    external OpenSSH trust and certificate validation show the device key
    while connected without creating a new trust entry. A deliberate
    revocation of that key persists in the profile.
-3. **Forget** removes one trust entry. For a compromised key, **Revoke**
+3. **Saved keys → Delete** removes one trust entry. For a compromised key, **Revoke**
    removes all local grants for that key and blocks it at every address in
    this profile, including certificates signed by a revoked SSH authority.
-   **Forget all** preserves blocks. Disconnect existing sessions and
+   **Forget all** removes all saved server entries, optionally including
+   SSH authorities. It preserves blocks. Disconnect existing sessions and
    tunnels separately. Other profiles and backups have their own trust.
-4. An **SSH connection blocked** dialog identifies the source. Choose
+4. **Revocation list** is local to the active profile. Importing or pasting
+   entries requires review and confirmation. Verify the source of every
+   block list. Fingerprint-only blocks require v0.1.15 or later. A plain
+   text export contains selected public fingerprints without notes or
+   host names. It can still identify devices and is disabled in STIG mode.
+5. An **SSH connection blocked** dialog identifies the source. Choose
    **Review block** and verify the key independently. If the block was a
    mistake, **Remove block** requires confirmation. Reconnect manually.
    Removed grants stay removed, but other trust sources can still accept

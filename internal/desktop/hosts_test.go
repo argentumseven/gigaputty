@@ -11,6 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"gioui.org/io/pointer"
+
+	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/transport"
 	"github.com/argentumseven/gigaputty/internal/vault"
 	ssh "github.com/argentumseven/gigaputty/internal/xssh"
@@ -51,14 +54,14 @@ func TestKeyReview(t *testing.T) {
 	p.click("Revoke key")
 	p.wait("revocation", func() bool { return p.sees("Revoked") })
 	p.click("Review")
-	if p.sees("Forget…") {
+	if p.sees("Delete…") {
 		t.Fatal("ordinary deletion offered for a revoked key")
 	}
 	p.click("Remove block…")
 	p.click("Cancel")
 	p.click("Remove block…")
 	p.click("Remove block")
-	p.wait("refresh", func() bool { return p.reads("No keys in this profile") })
+	p.wait("refresh", func() bool { return p.reads("No revoked keys in this profile") })
 }
 
 func TestBlockKeyAtFirstConnection(t *testing.T) {
@@ -149,15 +152,15 @@ func TestTrustAndForgetAfterLogin(t *testing.T) {
 	p.click(rows[0].Hosts)
 	p.expect("Review SSH key")
 	p.expect(rows[0].SHA256)
-	p.click("Forget…")
-	p.expect("Forget this host key?")
+	p.click("Delete…")
+	p.expect("Delete this host key?")
 	p.click("Cancel")
 	p.click("Close")
-	// The last drawn Forget button belongs to the second row.
-	p.click("Forget…")
-	p.expect("Forget this host key?")
+	// The last drawn Delete button belongs to the second row.
+	p.click("Delete…")
+	p.expect("Delete this host key?")
 	p.expect(rows[0].SHA256)
-	p.click("Forget")
+	p.click("Delete")
 	p.wait("only the other device is still trusted", func() bool {
 		list, err := p.a.KnownHosts()
 		return err == nil && len(list) == 1 && !list[0].Revoked && list[0].SHA256 == rows[1].SHA256 &&
@@ -207,7 +210,7 @@ func TestKnownHostsAfterProfileRestart(t *testing.T) {
 	p.securityDetails(v)
 	p.expect("Known hosts")
 	p.click("Known hosts")
-	p.expect("Forget…")
+	p.expect("Delete…")
 	here := p.find(knownhosts.Normalize(fmt.Sprintf("%s:%d", device.Host, device.Port)))
 	there := p.find(knownhosts.Normalize(fmt.Sprintf("%s:%d", other.Host, other.Port)))
 	if here == nil || there == nil || here.at.Min.Y >= there.at.Min.Y {
@@ -215,7 +218,7 @@ func TestKnownHostsAfterProfileRestart(t *testing.T) {
 	}
 	p.size, p.scale = image.Pt(720, 480), 1.25
 	p.look()
-	if !p.sees("Review") || !p.sees("Forget…") || !p.sees("SHA-256") {
+	if !p.sees("Review") || !p.sees("Delete…") || !p.sees("SHA-256") {
 		t.Fatal("missing host controls in a small window", p.all())
 	}
 }
@@ -267,9 +270,12 @@ func TestConnectedHostSources(t *testing.T) {
 			p.expect("Known hosts")
 			p.click("Known hosts")
 			p.wait("active host and source", func() bool { return p.sees(knownhosts.Normalize(addr)) && p.sees(source) })
+			p.click("Forget all…")
+			p.expect("No saved SSH keys to forget")
+			p.click("OK")
 			p.click("Review")
 			p.expect(v.info.Info.HostKeySHA256)
-			if p.sees("Forget…") {
+			if p.sees("Delete…") {
 				t.Fatal("cannot forget a key that was never saved here")
 			}
 			p.click("Revoke…")
@@ -307,7 +313,7 @@ func TestKnownHostsWhileSettingsOpen(t *testing.T) {
 	p.expect(v.info.Info.HostKeySHA256)
 	p.click("Revoke…")
 	p.click("Revoke key")
-	p.wait("revoked with no duplicate", func() bool { return p.sees("Revoked") && !p.sees("Trusted") && !p.sees("Forget…") })
+	p.wait("revoked with no duplicate", func() bool { return p.sees("Revoked") && !p.sees("Trusted") && !p.sees("Delete…") })
 }
 
 func TestOneTimeHostDisconnect(t *testing.T) {
@@ -328,8 +334,237 @@ func TestOneTimeHostDisconnect(t *testing.T) {
 	p.expect("This connection has ended")
 	p.click("Cancel")
 	p.click("Close")
-	p.expect("No keys in this profile")
+	p.expect("No connected-only keys")
 	if rows, err := p.a.KnownHosts(); err != nil || len(rows) != 0 {
 		t.Fatal("an expired review changed the profile", rows, err)
 	}
+}
+
+func TestForgetAllAndRestart(t *testing.T) {
+	dir, pass := t.TempDir(), vault.Suggest()
+	p := protectedWindow(t, dir, pass, true)
+	first, _ := simulatedSwitch(t, switchConfig{})
+	second, _ := simulatedSwitch(t, switchConfig{})
+	blocked, _ := simulatedSwitch(t, switchConfig{})
+	for _, s := range []model.Session{first, second, blocked} {
+		p.signIn(p.launch(s, false))
+	}
+	rows, err := p.a.KnownHosts()
+	if err != nil || len(rows) != 3 {
+		t.Fatal(rows, err)
+	}
+	if err := p.a.RevokeHost(rows[2], "retired"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.a.AddAuthority("*.lab.test", string(ssh.MarshalAuthorizedKey(deviceRSA(t).PublicKey()))); err != nil {
+		t.Fatal(err)
+	}
+	p.settings("Known hosts")
+	p.expect("Forget all…")
+	p.fill("Search", rows[0].Hosts)
+	p.expect("1 of 3 shown")
+	p.click("Forget all…")
+	p.expect("2 saved server entries")
+	p.click("Cancel")
+	if got, err := p.a.KnownHosts(); err != nil || len(got) != 4 {
+		t.Fatal(got, err)
+	}
+	p.click("Forget all…")
+	p.click("Forget all")
+	p.wait("only the CA and revocation remain", func() bool {
+		got, err := p.a.KnownHosts()
+		return err == nil && len(got) == 2 && got[0].Revoked && got[1].Authority && p.sees("Authority") && !p.sees("Trusted")
+	})
+	p.click("Forget all…")
+	p.expect("0 saved server entries")
+	p.click("Include SSH authorities (1)")
+	p.click("Forget all")
+	p.expect("No keys in this profile")
+	p.click("Revocation list")
+	p.expect("Revoked")
+	p.click("Forget all…")
+	p.expect("No saved SSH keys to forget")
+	p.click("OK")
+	p.click("Done")
+	p.a.Shutdown()
+	p.ProfileKey().Close()
+	p = protectedWindow(t, dir, pass, false)
+	got, err := p.a.KnownHosts()
+	if err != nil || len(got) != 1 || !got[0].Revoked || got[0].SHA256 != rows[2].SHA256 {
+		t.Fatal(got, err)
+	}
+	for i, s := range []model.Session{first, second, blocked} {
+		v := p.launch(s, false)
+		v.fit(120, 25)
+		if i == 2 {
+			p.expect("SSH connection blocked")
+			p.expect(rows[i].SHA256)
+			return
+		}
+		p.expect("Trust and connect")
+		p.expect(rows[i].SHA256)
+		p.click("Do not connect")
+	}
+}
+
+func TestHostDeletionBeforeReplacement(t *testing.T) {
+	for _, bulk := range []bool{false, true} {
+		t.Run(fmt.Sprint("bulk=", bulk), func(t *testing.T) {
+			p := sit(t)
+			replacement := deviceRSA(t)
+			s, _ := simulatedSwitch(t, switchConfig{signer: deviceRSA(t), rotateTo: replacement})
+			v := p.launch(s, false)
+			p.signIn(v)
+			p.size, p.scale = image.Pt(720, 480), 1.25
+			p.settings("Known hosts")
+			p.expect("Delete…")
+			address := knownhosts.Normalize(fmt.Sprintf("%s:%d", s.Host, s.Port))
+			if w := p.find(address); w == nil || w.need > w.room {
+				t.Fatal("address or port clipped", w)
+			}
+			if bulk {
+				p.click("Forget all…")
+				p.expect("Forget all saved SSH keys?")
+				p.click("Forget all")
+			} else {
+				p.click("Delete…")
+				p.expect("Delete this host key?")
+				p.click("Delete")
+			}
+			p.expect("No keys in this profile")
+			if rows, err := p.a.KnownHosts(); err != nil || len(rows) != 0 || !v.online() {
+				t.Fatal(rows, err, v.online())
+			}
+			p.click("Done")
+			p.a.Disconnect(v.info.ID)
+			p.wait("disconnected", func() bool { return v.info.State == "closed" })
+			v.start()
+			p.expect("First connection to")
+			p.expect(ssh.FingerprintSHA256(replacement.PublicKey()))
+			p.click("Trust and connect")
+			p.wait("new key saved", func() bool {
+				rows, err := p.a.KnownHosts()
+				return v.online() && err == nil && len(rows) == 1 && !rows[0].Revoked && rows[0].SHA256 == ssh.FingerprintSHA256(replacement.PublicKey())
+			})
+		})
+	}
+}
+
+func TestHostSelectionAndRevocation(t *testing.T) {
+	p := sit(t)
+	first, _ := simulatedSwitch(t, switchConfig{})
+	second, _ := simulatedSwitch(t, switchConfig{})
+	for _, s := range []model.Session{first, second} {
+		p.signIn(p.launch(s, false))
+	}
+	rows, err := p.a.KnownHosts()
+	if err != nil || len(rows) != 2 {
+		t.Fatal(rows, err)
+	}
+	p.settings("Known hosts")
+	p.expect("Select shown")
+	// Hit the actual checkbox, not the row's review action.
+	w := p.find(rows[0].Hosts)
+	if w == nil {
+		t.Fatal(p.all())
+	}
+	p.press(w.at.Min.X-26, w.at.Min.Y+15, pointer.ButtonPrimary, 0)
+	p.expect("1 selected")
+	if p.sees("Review SSH key") {
+		t.Fatal("checkbox opened the row")
+	}
+	p.click("Clear selection")
+	p.expect("0 selected")
+	p.click("Select shown")
+	p.expect("2 selected")
+	p.fill("Search", rows[0].Hosts)
+	p.expect("1 selected")
+	p.click("Delete selected…")
+	p.expect(rows[0].SHA256)
+	p.click("Delete")
+	p.wait("unselected key remains", func() bool { return p.sees(rows[1].Hosts) && !p.sees(rows[0].Hosts) })
+	p.click("Revoke…")
+	p.expect(rows[1].SHA256)
+	p.fill("Reason (optional)", "decommissioned")
+	p.click("Revoke key")
+	p.expect("Revoked")
+	p.click("Review")
+	p.expect("decommissioned")
+	p.click("Close")
+	p.click("Remove block…")
+	p.click("Remove block")
+	p.expect("No revoked keys in this profile")
+	if got, err := p.a.KnownHosts(); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+}
+
+func TestRevocationFileAndPaste(t *testing.T) {
+	p := sit(t)
+	p.settings("Known hosts")
+	p.expect("Revocation list")
+	p.click("Revocation list")
+	k1, k2 := deviceRSA(t), deviceRSA(t)
+	fp1, fp2 := ssh.FingerprintSHA256(k1.PublicKey()), ssh.FingerprintSHA256(k2.PublicKey())
+	public := string(ssh.MarshalAuthorizedKey(k2.PublicKey()))
+	p.click("Paste keys…")
+	p.fill("Public keys or fingerprints", fp1+"\n"+fp1+"\n"+public)
+	p.click("Preview")
+	p.expect("2 selected")
+	p.expect("1 duplicate")
+	p.click("Review selected")
+	p.expect("Revoke 2 SSH keys?")
+	p.click("Cancel")
+	if got, err := p.a.KnownHosts(); err != nil || len(got) != 0 {
+		t.Fatal("changed before confirmation", got, err)
+	}
+	p.click("Review selected")
+	p.click("Revoke keys")
+	p.expect("2 of 2 shown")
+	p.click("Select shown")
+	p.click("Copy fingerprints")
+	if _, data, ok := p.router.WriteClipboard(); !ok || string(data) != fp1+"\n"+fp2 {
+		t.Fatal("clipboard", ok, string(data))
+	}
+	file := filepath.Join(t.TempDir(), "revoked.txt")
+	p.click("Export…")
+	p.expect("Export public fingerprints only")
+	p.fill("File name", file)
+	p.click("Save")
+	p.wait("export file", func() bool { data, err := os.ReadFile(file); return err == nil && string(data) == fp1+"\n"+fp2+"\n" })
+	p.click("Remove selected…")
+	p.expect("Remove 2 SSH revocations?")
+	p.click("Remove blocks")
+	p.expect("No revoked keys in this profile")
+	if err := os.WriteFile(file, []byte("# comment\n"+fp1+"\nrouter "+public), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p.click("Import file…")
+	p.expect("Import SSH revocations")
+	p.fill("File name", file)
+	p.click("Open")
+	p.expect("Preview SSH revocations")
+	p.expect("1 selected")
+	p.click("Review selected")
+	p.expect(fp1)
+	p.click("Revoke key")
+	p.expect("1 of 1 shown")
+	got, err := p.a.KnownHosts()
+	if err != nil || len(got) != 1 || !got[0].Revoked || got[0].SHA256 != fp1 {
+		t.Fatal(got, err)
+	}
+	p.click("Done")
+	s, _ := simulatedSwitch(t, switchConfig{signer: k1})
+	v := p.launch(s, false)
+	v.fit(120, 25)
+	p.expect("SSH connection blocked")
+	p.expect(fp1)
+	p.click("Review block")
+	p.expect("Review SSH key")
+	p.click("Remove block…")
+	p.click("Remove block")
+	p.wait("no blocks left", func() bool { rows, err := p.a.KnownHosts(); return err == nil && len(rows) == 0 })
+	v.start()
+	p.expect("Trust and connect")
+	p.click("Do not connect")
 }

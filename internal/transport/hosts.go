@@ -119,7 +119,7 @@ func (h *HostStore) inspectHost(addr string, key ssh.PublicKey) (source HostSour
 		probe = placeholderKey{}
 	}
 	for _, f := range h.files() {
-		cb, err := h.callback(f)
+		cb, err := h.callback(f, probe)
 		if err != nil {
 			return "", nil, nil, fmt.Errorf("the known hosts cannot be read: %w", err)
 		}
@@ -151,7 +151,7 @@ func (h *HostStore) inspectHost(addr string, key ssh.PublicKey) (source HostSour
 	return source, known, block, nil
 }
 
-func (h *HostStore) callback(file string) (ssh.HostKeyCallback, error) {
+func (h *HostStore) callback(file string, probe ssh.PublicKey) (ssh.HostKeyCallback, error) {
 	read := os.ReadFile
 	if file == h.Path {
 		read = h.Profile.Read
@@ -159,6 +159,19 @@ func (h *HostStore) callback(file string) (ssh.HostKeyCallback, error) {
 	data, err := read(file)
 	if err != nil {
 		return nil, err
+	}
+	if file == h.Path && bytes.Contains(data, []byte(digestMarker)) {
+		want := fingerprintSHA256(probe.Marshal())
+		for line := range bytes.SplitSeq(data, []byte{'\n'}) {
+			if fp, _, ok := digestBlock(line); ok {
+				if !validFingerprint(fp) {
+					return nil, errors.New("invalid fingerprint in the profile revocation list")
+				}
+				if fp == want {
+					return func(string, net.Addr, ssh.PublicKey) error { return &knownhosts.RevokedError{} }, nil
+				}
+			}
+		}
 	}
 	if cb, err := knownhosts.NewReader(bytes.NewReader(data), file); err == nil {
 		return cb, nil
@@ -230,7 +243,7 @@ func (h *HostStore) List() ([]KnownHost, error) {
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(nil, 1<<20)
 	for n := 1; sc.Scan(); n++ {
-		if row, key := hostEntry(n, sc.Bytes()); key != nil {
+		if row, _ := hostEntry(n, sc.Bytes()); row.Line != 0 {
 			out = append(out, row)
 		}
 	}
@@ -411,7 +424,7 @@ func (r *RevokedHostKey) Error() string {
 	}
 	text := fmt.Sprintf("Connection blocked. The %s for %s is marked as revoked in %s.\n%s", what, r.Address, source, r.Fingerprint)
 	if r.InProfile {
-		text += "\nReview it in Settings → Known hosts → Revoked. Verify the fingerprint independently before choosing Remove block."
+		text += "\nReview it in Settings → Known hosts → Revocation list. Verify the fingerprint independently before choosing Remove block."
 	}
 	if r.External {
 		text += "\nGigaPuTTY cannot remove an external block. Check with the owner of that file."

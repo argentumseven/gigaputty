@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
-	"unicode"
 
 	ssh "github.com/argentumseven/gigaputty/internal/xssh"
 	"github.com/argentumseven/gigaputty/internal/xssh/knownhosts"
@@ -18,6 +16,9 @@ var errTrustChanged = errors.New("the known hosts changed. Refresh and review th
 // Parse one physical line at a time. Never let a malformed line shift the
 // line numbers used to identify an entry in the review window.
 func hostEntry(n int, line []byte) (KnownHost, ssh.PublicKey) {
+	if fp, note, ok := digestBlock(line); ok && validFingerprint(fp) {
+		return KnownHost{Line: n, Hosts: "*", KeyType: "Fingerprint", SHA256: fp, Revoked: true, Note: note}, nil
+	}
 	marker, hosts, key, comment, _, err := ssh.ParseKnownHosts(line)
 	if err != nil || marker != "" && marker != "cert-authority" && marker != "revoked" {
 		return KnownHost{}, nil
@@ -39,7 +40,7 @@ func editHosts(data []byte, edit func(KnownHost, ssh.PublicKey, string) string) 
 	for raw := range bytes.SplitAfterSeq(data, []byte{'\n'}) {
 		n++
 		row, key := hostEntry(n, raw)
-		if key == nil {
+		if row.Line == 0 {
 			out.Write(raw)
 			continue
 		}
@@ -62,14 +63,16 @@ func (h *HostStore) changeEntry(want KnownHost, action, reason string) error {
 	defer h.mu.Unlock()
 	return h.Profile.Update(h.Path, func(old []byte) ([]byte, error) {
 		var selected ssh.PublicKey
+		found := false
 		out := editHosts(old, func(row KnownHost, key ssh.PublicKey, line string) string {
 			if row == want {
 				selected = key
+				found = true
 				return ""
 			}
 			return line
 		})
-		if selected == nil {
+		if !found {
 			return nil, errTrustChanged
 		}
 		switch action {
@@ -97,17 +100,17 @@ func (h *HostStore) changeEntry(want KnownHost, action, reason string) error {
 // one host. Remove every local grant for that key. Lifting a block later must
 // not silently restore those grants.
 func blockKey(old []byte, source string, key ssh.PublicKey, reason string) ([]byte, error) {
-	reason = strings.TrimSpace(reason)
-	if len(reason) > 256 || strings.IndexFunc(reason, unicode.IsControl) >= 0 {
-		return nil, errors.New("use one line of at most 256 bytes for the reason")
+	note, err := blockNote(reason)
+	if err != nil {
+		return nil, err
 	}
 	if source == "" || strings.ContainsAny(source, " \t\r\n") {
 		return nil, errors.New("invalid host name")
 	}
 	already := false
-	blob := key.Marshal()
-	out := editHosts(old, func(row KnownHost, k ssh.PublicKey, line string) string {
-		if bytes.Equal(k.Marshal(), blob) {
+	fp := fingerprintSHA256(key.Marshal())
+	out := editHosts(old, func(row KnownHost, _ ssh.PublicKey, line string) string {
+		if row.SHA256 == fp {
 			already = already || row.Revoked
 			return ""
 		}
@@ -116,11 +119,7 @@ func blockKey(old []byte, source string, key ssh.PublicKey, reason string) ([]by
 	if already {
 		return nil, errors.New("this public key is already revoked in this profile")
 	}
-	note := time.Now().UTC().Format(time.RFC3339)
-	if reason != "" {
-		note += " " + reason
-	}
-	return withLine(out, "@revoked "+source+" "+strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))+" "+note), nil
+	return withLine(out, blockLine(source, key, note)), nil
 }
 
 func (h *HostStore) Revoke(row KnownHost, reason string) error {
