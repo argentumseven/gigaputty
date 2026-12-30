@@ -217,7 +217,8 @@ jobs:
             sudo mkdir -p /usr/local/lib
             sudo ln -s "$lib/lib/libfido2.1.dylib" /usr/local/lib/libfido2.1.dylib
           fi
-          go test -v -run Library ./internal/fido
+          # Go does not see that the library is another one, and would show an old result.
+          go test -v -count=1 -run Library ./internal/fido
         env: { GP_FIDO: 1 }
       - name: Build and verify the Apple silicon app
         run: |
