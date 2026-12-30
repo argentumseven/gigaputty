@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -298,19 +299,19 @@ func (t *Tab) apiScope() apiScope {
 
 // production also knows a device that was opened by its address.
 func (a *App) production(s *model.Session) bool {
-	if s.Production {
-		return true
-	}
+	return s.Production || a.markedProduction(s)
+}
+
+// markedProduction looks for a saved session that marks this device. What
+// cannot be read counts as marked.
+func (a *App) markedProduction(s *model.Session) bool {
 	tree, err := a.store.Sessions()
 	if err != nil {
 		return true
 	}
-	for _, x := range tree.Sessions {
-		if x.Production && (x.ID == s.ID && x.ID != "" || x.Host != "" && strings.EqualFold(x.Host, s.Host)) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(tree.Sessions, func(x model.Session) bool {
+		return x.Production && (x.ID == s.ID && x.ID != "" || x.Host != "" && strings.EqualFold(x.Host, s.Host))
+	})
 }
 
 // allow asks the user before something is done with a production session.
