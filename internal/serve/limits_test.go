@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -458,5 +459,34 @@ func TestSyslogOneBadFile(t *testing.T) {
 	}
 	if n := strings.Count(log.String(), "recording of this device stopped"); n != 1 {
 		t.Errorf("%d messages\n%s", n, log)
+	}
+}
+
+func TestSyslogFlushFailure(t *testing.T) {
+	s, dir, _, log := start(t, Options{Kind: Syslog})
+	p := filepath.Join(dir, "10.0.0.1.log")
+	if err := os.WriteFile(p, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(p) // a write fails only when the buffer is flushed
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := &logfile{name: "10.0.0.1", f: f, w: bufio.NewWriter(f)}
+	b := &logbook{s: s, files: map[string]*logfile{bad.name: bad}}
+	defer b.close()
+	b.add(bad.name, "lost\n")
+	b.flush()
+	if _, err := f.Stat(); err == nil || bad.f != nil || bad.w != nil || !bad.failed {
+		t.Fatal("failed log retained its file or buffer")
+	}
+	b.add(bad.name, "still stopped\n")
+	b.add("10.0.0.2", "after\n")
+	b.flush()
+	if got, err := os.ReadFile(filepath.Join(dir, "10.0.0.2.log")); err != nil || string(got) != "after\n" {
+		t.Fatal("healthy sender stopped", err)
+	}
+	if strings.Count(log.String(), "recording of this device stopped") != 1 {
+		t.Fatal(log)
 	}
 }

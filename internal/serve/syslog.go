@@ -44,11 +44,23 @@ func (b *logbook) name(host string, n int) string {
 	return host + ".log"
 }
 
+// A failed writer will never resume. Don't retain its descriptor or buffered
+// messages for the rest of the server's lifetime.
+func (l *logfile) release() error {
+	if l.f == nil {
+		return nil
+	}
+	f := l.f
+	l.f, l.w = nil, nil
+	return f.Close()
+}
+
 // Stop disk recording of one device visibly on a storage error. The others and
 // the live viewer continue.
 func (b *logbook) fail(l *logfile, err error) {
 	if !l.failed {
 		l.failed = true
+		err = errors.Join(err, l.release())
 		b.s.event(l.name, "denied", "", 0, fmt.Errorf("syslog recording of this device stopped: %w", err))
 	}
 }
@@ -126,11 +138,10 @@ func (b *logbook) turn(l *logfile) {
 		b.fail(l, err)
 		return
 	}
-	if err := l.f.Close(); err != nil {
+	if err := l.release(); err != nil {
 		b.fail(l, err)
 		return
 	}
-	l.f = nil
 	root := b.s.root
 	if err := root.Remove(b.name(l.name, syslogFiles-1)); err != nil && !os.IsNotExist(err) {
 		b.fail(l, err)
@@ -161,8 +172,8 @@ func (b *logbook) flush() {
 func (b *logbook) close() {
 	b.flush()
 	for _, l := range b.files {
-		if l.f != nil {
-			l.f.Close()
+		if err := l.release(); err != nil {
+			b.fail(l, err)
 		}
 	}
 }
