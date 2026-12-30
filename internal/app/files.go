@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -397,13 +398,71 @@ func (a *App) WriteRemote(tab, p, old, text string) error {
 	if err != nil {
 		return err
 	}
+	return replaceText(f, p, old, text)
+}
+
+func replaceText(f remoteFS, p, old, text string) error {
+	bak, err := backUp(f, p, old)
+	if err != nil {
+		return fmt.Errorf("nothing was changed, there is no room for a copy of the file: %w", err)
+	}
 	// Written in place to keep owner, permissions and links.
+	w, err := f.create(p, 0)
+	if err != nil { // nothing happened to the file
+		if bak != "" {
+			f.remove(bak)
+		}
+		return err
+	}
+	_, err = w.Write([]byte(text))
+	if err = errors.Join(err, w.Close()); err != nil {
+		if e := overwriteRemote(f, p, old); e == nil {
+			err = fmt.Errorf("not saved, the file is as it was: %w", err)
+		} else if bak != "" {
+			return fmt.Errorf("not saved, and the file may be damaged. What was in it is in %s: %w", bak, err)
+		} else {
+			return fmt.Errorf("not saved, and the file may be damaged. Keep this window open and try again: %w", err)
+		}
+	}
+	if bak != "" {
+		f.remove(bak)
+	}
+	return err
+}
+
+func overwriteRemote(f remoteFS, p, text string) error {
 	w, err := f.create(p, 0)
 	if err != nil {
 		return err
 	}
 	_, err = w.Write([]byte(text))
 	return errors.Join(err, w.Close())
+}
+
+// backUp keeps what is in a file beside it while it is written. The copy has
+// no name if the folder takes no new files, or if the copy could not be kept
+// from others.
+func backUp(f remoteFS, p, text string) (string, error) {
+	bak := strings.TrimSuffix(p, f.base(p)) + "gp-" + rand.Text() + ".bak"
+	if _, ok := f.(*ftpSet); ok {
+		return "", nil // knows no permissions
+	}
+	w, err := f.stage(bak, 0)
+	if err != nil {
+		return "", nil
+	}
+	w.Close()
+	err = f.chmod(bak, 0600)
+	// Some servers accept that and do nothing.
+	if st, e := f.lstat(bak); err != nil || e != nil || st.Mode().Perm()&0077 != 0 {
+		f.remove(bak)
+		return "", nil
+	}
+	if err := overwriteRemote(f, bak, text); err != nil {
+		f.remove(bak)
+		return "", err
+	}
+	return bak, nil
 }
 
 // fileSet hides whether files are here or on the server.
