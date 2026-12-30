@@ -24,11 +24,26 @@ The downloads above track the latest GitHub release. [What changed in v0.1.12](h
 
 [Release notes](https://github.com/argentumseven/gigaputty/releases/latest) ·
 [SHA-256 checksums of the release](https://github.com/argentumseven/gigaputty/releases/latest/download/SHA256SUMS.txt) ·
+[Security guide and vulnerability reporting](SECURITY.md) ·
 [Apache 2.0 license](LICENSE) ·
 [Windows component licenses](https://github.com/argentumseven/gigaputty/releases/latest/download/LICENSES.txt)
 
 To hear about new versions, choose **Watch → Custom → Releases** on this repository.
 The app never checks for updates. See [Install](#install) for requirements and verification.
+
+## Post-quantum encryption
+
+**On disk**, GigaPuTTY uses ML-KEM-1024 with P-384 to protect managed
+profile records, including saved sessions, command buttons and the key to
+your password vault. A master passphrase controls who can open the profile.
+With insecure sign-in, anyone using your OS account can use its credentials.
+See [how profile encryption works](SECURITY.md#post-quantum-encryption).
+
+**Over SSH**, the client prefers a hybrid key exchange when the server
+supports it. Open **Alt+X → Connection security** and look at **Key exchange**.
+For example, `mlkem768x25519-sha256` is hybrid and `curve25519-sha256` is
+classical. Both can use the same traffic cipher. See
+[how to check or require a hybrid exchange](SECURITY.md#checking-the-ssh-key-exchange).
 
 ## How it works
 
@@ -562,16 +577,17 @@ file for encrypted sync. They are not checked when you open something.
 
 ### Passwords in buttons
 
-**A button never has a password in it and never sends a saved one.** This is the
-same in every preset, and there is no setting for it. A press can only send what
-you read in the button, what you selected on screen, or what you enter for it.
+**Terminal macros cannot type a saved password from the vault.** Keep secrets
+out of button text and selections. A literal password that passes the checks
+can still appear in the editor and be sent to a device. A button that runs
+a script or web request can perform other actions, including sending a
+request with its own saved credentials. Review the action and destination.
 
-- **Text with a password in it** is neither saved nor sent. This covers buttons,
-  snippets, triggers and the macros of scripts. The message says where it is. The
-  check knows common commands, options and addresses such as
-  `username bob secret …`, but it cannot recognize every password.
-- **Saved passwords** and the **clipboard** have no tag. A button could type them
-  at a prompt, where the device shows them.
+- **Recognized password patterns** block saving or sending text in buttons,
+  snippets, triggers and script macros. The check covers common commands,
+  options and addresses such as `username bob secret …`. It cannot recognize
+  every password.
+- Terminal buttons have no tag to insert **saved passwords** or the **clipboard**.
 - **`enable\r` is the Enable button.** Type the password in the terminal when the
   device asks. A macro can wait for you: `enable\r{{wait 60:#$}}terminal length 0\r`.
 - **`{{?!Label}}`** asks you for something secret each time, with hidden input, and
@@ -584,7 +600,9 @@ which answer the login of a Telnet or serial device. They follow the same rule
 and are sent only to a hidden question. Over Telnet and serial lines they are not
 encrypted on the way. STIG hardening turns sign-in steps off.
 
-**What encryption covers.** GigaPuTTY converts its existing profile records,
+### Encryption on disk
+
+GigaPuTTY converts its existing profile records,
 including the items above, then protects new writes. This includes files
 under `logs/` and `configurations/` and `.py` and `.js` files under `scripts/`.
 Keep unrelated files outside those folders. New session logs, recordings
@@ -594,13 +612,18 @@ previously appended to. Use the player, Compare and the script editor while
 unlocked. **Settings → Profile security → Export readable copy** makes a new
 unencrypted log, recording, configuration or script outside the profile.
 
-The app uses Go's hybrid HPKE implementation with ML-KEM-1024 and P-384,
-HKDF-SHA384 and AES-256-GCM. Session logs use a wrapped random key and
-authenticated XChaCha20-Poly1305 records. Argon2id (256 MiB, three passes,
-four lanes) derives the key that protects the profile private key with
-XChaCha20-Poly1305. The post-quantum component cannot compensate for a weak
-passphrase. Authentication detects altered records. It cannot detect a full
-rollback to a previous copy or removal of complete trailing log records.
+For each managed document, Go's Hybrid Public Key Encryption (HPKE) combines
+ML-KEM-1024 and P-384. HKDF-SHA-384 derives key material for AES-256-GCM,
+which encrypts and authenticates the contents. The vault and streaming logs
+use their own random keys protected by the same hybrid scheme. They use
+XChaCha20-Poly1305 for individual entries and log records. Restoring a
+complete older file or removing whole records from the end of a log can
+go undetected.
+
+Where a master passphrase is used, Argon2id (256 MiB, three passes, four
+lanes) derives a key that protects the private profile key with
+XChaCha20-Poly1305. Choose a long, unique passphrase, especially for
+portable profiles.
 
 **Local keys and recovery.** Each new local user gets an opaque subfolder
 under `local-users/` and an independent randomly generated key. The private
@@ -861,8 +884,8 @@ sessions where no commands should be collected.
 - **Until the session is closed.** This is the default. They are encrypted in
   memory (XChaCha20-Poly1305) with a key for each session. The app skips saving
   this history to disk. A reconnect keeps it. Closing the tab drops the key.
-- **Between sessions.** They are also saved on disk, encrypted with ML-KEM-1024
-  and P-384 together, HKDF-SHA384 and AES-256-GCM (RFC 9180). This option
+- **Between sessions.** They are also saved on disk using hybrid HPKE
+  with ML-KEM-1024, P-384, HKDF-SHA-384 and AES-256-GCM. This option
   is for saved sessions. The history key unlocks with your encrypted profile.
   The temporary-credentials preset disables saved history. New saves and
   portable exports contain filtered entries. Older encrypted histories are
