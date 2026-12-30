@@ -177,15 +177,20 @@ func (t *Tab) readyToSave(ctx context.Context) {
 		return
 	}
 	m := &t.app.memory
-	m.mu.Lock()
-	_, _, err := t.app.commandKeys()
-	ask := (errors.Is(err, vault.ErrLocked) || errors.Is(err, errNoVault)) && !m.asked
-	m.asked = m.asked || ask
-	m.mu.Unlock()
+	ask := func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		_, _, err := t.app.commandKeys()
+		if m.asked || !(errors.Is(err, vault.ErrLocked) || errors.Is(err, errNoVault)) {
+			return false
+		}
+		m.asked = true
+		return true
+	}()
 	if ask && t.app.openVaultFor(ctx, t.ID, forCommands) == nil {
 		m.mu.Lock()
+		defer m.mu.Unlock()
 		t.app.commandKeys()
-		m.mu.Unlock()
 	}
 }
 

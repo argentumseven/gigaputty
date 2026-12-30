@@ -23,6 +23,7 @@ import (
 	"golang.org/x/text/encoding/htmlindex"
 
 	"github.com/argentumseven/gigaputty/internal/capture"
+	"github.com/argentumseven/gigaputty/internal/fault"
 	"github.com/argentumseven/gigaputty/internal/history"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/store"
@@ -630,13 +631,17 @@ func (t *Tab) connect(tries, expected int) {
 		}
 	}
 	if err == nil {
-		err = o.Prepare(ctx, o)
-	}
-	if err != nil {
-	} else if model.FilesOnly(o.Session.Protocol) {
-		conn, err = openFiles(ctx, o)
-	} else {
-		conn, err = transport.Open(ctx, o)
+		err = fault.Catch(func() (err error) {
+			if err = o.Prepare(ctx, o); err != nil {
+				return err
+			}
+			if model.FilesOnly(o.Session.Protocol) {
+				conn, err = openFiles(ctx, o)
+			} else {
+				conn, err = transport.Open(ctx, o)
+			}
+			return err
+		})
 	}
 	t.mu.Lock()
 	if t.gen != gen || t.closed {
@@ -656,7 +661,8 @@ func (t *Tab) connect(tries, expected int) {
 		} else {
 			errors.As(err, &t.block)
 		}
-		again := t.block == nil && !t.app.security.Strict() && t.app.requireOpen() == nil && t.session.AutoReconnect && tries > 0 && !stopped
+		_, crashed := errors.AsType[*fault.Error](err)
+		again := !crashed && t.block == nil && !t.app.security.Strict() && t.app.requireOpen() == nil && t.session.AutoReconnect && tries > 0 && !stopped
 		t.mu.Unlock()
 		cancel()
 		t.emit()
@@ -686,13 +692,13 @@ func (t *Tab) connect(tries, expected int) {
 	if !t.app.security.Strict() && len(steps) > 0 && !model.FilesOnly(made.Protocol) {
 		t.app.start(ctx, t.ID, "login", "Sign-in steps", func(ctx context.Context, _ *job) error { return t.login(ctx, pos, steps) })
 	}
-	go t.keepAlive(ctx, conn)
-	go t.readyToSave(ctx)
+	t.beside(func() { t.keepAlive(ctx, conn) })
+	t.beside(func() { t.readyToSave(ctx) })
 	if _, ok := conn.(*fileConn); !ok {
-		go t.detect(ctx)
+		t.beside(func() { t.detect(ctx) })
 	}
 
-	err = t.read(ctx, conn)
+	err = fault.Catch(func() error { return t.read(ctx, conn) })
 	stopped := ctx.Err() != nil
 	conn.Close()
 	t.mu.Lock()
@@ -701,10 +707,16 @@ func (t *Tab) connect(tries, expected int) {
 	}
 	t.mu.Unlock()
 	cancel()
-	t.stream.Flush()
-	left := leaves(t.stream.Tail(40))
-	t.harvest(true)
-	t.save()
+	left := false
+	if e := fault.Catch(func() error {
+		t.stream.Flush()
+		left = leaves(t.stream.Tail(40))
+		t.harvest(true)
+		t.save()
+		return nil
+	}); e != nil {
+		err = e
+	}
 	t.flush()
 	t.mu.Lock()
 	if t.gen != gen {
@@ -719,6 +731,8 @@ func (t *Tab) connect(tries, expected int) {
 		t.log.Note("connection closed")
 	}
 	lasted := time.Since(t.since)
+	_, crashed := errors.AsType[*fault.Error](err)
+	left = left && !crashed
 	if left { // some devices then reset the connection
 		t.err = ""
 	}
@@ -735,7 +749,7 @@ func (t *Tab) connect(tries, expected int) {
 	}
 	// What ends right after its start has a message that must stay to be read.
 	t.ended = !lost && (quits || left) && !t.closed && !stopped && lasted > 2*time.Second
-	again := !t.app.security.Strict() && t.app.requireOpen() == nil && t.session.AutoReconnect && lost && !stopped && !t.closed && t.app.ctx.Err() == nil
+	again := !crashed && !t.app.security.Strict() && t.app.requireOpen() == nil && t.session.AutoReconnect && lost && !stopped && !t.closed && t.app.ctx.Err() == nil
 	t.mu.Unlock()
 	t.emit()
 	if again {
@@ -794,6 +808,14 @@ func (t *Tab) retry(tries, gen int) {
 	if same {
 		t.connect(tries+1, gen)
 	}
+}
+
+// beside runs work that belongs to a connection. If it fails the connection goes
+// on without it.
+func (t *Tab) beside(fn func()) {
+	fault.Go(fn, func(err error) {
+		t.app.shell.Emit("notice", map[string]any{"tab": t.ID, "text": err.Error()})
+	})
 }
 
 func (t *Tab) read(ctx context.Context, conn transport.Conn) error {

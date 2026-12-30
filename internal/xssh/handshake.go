@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/argentumseven/gigaputty/internal/fault"
 )
 
 // debugHandshake, if set, prints messages sent and received.  Key
@@ -241,7 +243,8 @@ func (t *handshakeTransport) readPacket() ([]byte, error) {
 func (t *handshakeTransport) readLoop() {
 	first := true
 	for {
-		p, err := t.readOnePacket(first)
+		var p []byte
+		err := fault.Catch(func() (err error) { p, err = t.readOnePacket(first); return err }) // GP: ends this connection only
 		first = false
 		if err != nil {
 			t.readError = err
@@ -349,7 +352,7 @@ write:
 		// another key change request, until we close the done
 		// channel on the pendingKex request.
 
-		err := t.enterKeyExchange(request.otherInit)
+		err := fault.Catch(func() error { return t.enterKeyExchange(request.otherInit) }) // GP: ends this connection only
 
 		t.mu.Lock()
 		t.writeError = err

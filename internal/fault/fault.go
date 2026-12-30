@@ -15,19 +15,18 @@ import (
 // Error is a panic that was caught. It has the place in the program, but none
 // of its data: a panic can carry anything that a server sent.
 type Error struct {
-	What  string // the kind of the mistake
 	Where string // file and line
 }
 
 func (e *Error) Error() string {
-	return fmt.Sprintf("something in this program failed at %s (%s). Only this work was ended", e.Where, e.What)
+	return fmt.Sprintf("something in this program failed at %s. Check the outcome before trying again", e.Where)
 }
 
 // Catch runs fn and turns a panic into an error.
 func Catch(fn func() error) (err error) {
 	defer func() {
 		if e := recover(); e != nil {
-			err = caught(e)
+			err = caught()
 		}
 	}()
 	return fn()
@@ -42,10 +41,10 @@ func Go(fn func(), failed func(error)) {
 	}()
 }
 
-func caught(e any) error {
-	out := &Error{What: fmt.Sprintf("%T", e), Where: "an unknown place"}
+func caught() error {
+	out := &Error{Where: "an unknown place"}
 	// Even a runtime.Error may be implemented by an application type.
-	// Never call Error or String on the recovered value.
+	// Never call Error or String on the recovered value or include its type in the message.
 	pc := make([]uintptr, 40)
 	frames := runtime.CallersFrames(pc[:runtime.Callers(3, pc)])
 	for {

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/argentumseven/gigaputty/internal/disk"
+	"github.com/argentumseven/gigaputty/internal/fault"
 	"github.com/argentumseven/gigaputty/internal/keywords"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/policy"
@@ -392,7 +393,7 @@ func (a *App) start(ctx context.Context, tab, kind, name string, fn func(ctx con
 		}
 		err := ctx.Err()
 		if err == nil || kind == "transfer" || kind == "run" {
-			err = fn(ctx, j)
+			err = fault.Catch(func() error { return fn(ctx, j) })
 		}
 		a.mu.Lock()
 		delete(a.jobs, j.ID)

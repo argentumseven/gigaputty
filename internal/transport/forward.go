@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/argentumseven/gigaputty/internal/fault"
 	"github.com/argentumseven/gigaputty/internal/model"
 	ssh "github.com/argentumseven/gigaputty/internal/xssh"
 )
@@ -162,7 +163,7 @@ func (m *ForwardManager) serve(f *forward) {
 			f.total.Add(1)
 			f.open.Add(1)
 			defer f.open.Add(-1)
-			if err := m.handle(f, c); err != nil {
+			if err := fault.Catch(func() error { return m.handle(f, c) }); err != nil {
 				f.lastErr.Store(err.Error())
 			}
 		}()

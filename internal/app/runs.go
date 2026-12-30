@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/argentumseven/gigaputty/internal/automation"
+	"github.com/argentumseven/gigaputty/internal/fault"
 )
 
 // Run is an event about something that a tool does: a playbook, a plan.
@@ -171,16 +172,18 @@ func (a *App) run(l *link, key, name, kind string, e Activity, fn func(context.C
 		stop := make(chan struct{})
 		var wg sync.WaitGroup
 		wg.Go(func() {
+			tick := time.NewTicker(100 * time.Millisecond)
+			defer tick.Stop()
 			for {
 				flush()
 				select {
 				case <-stop:
 					return
-				case <-time.After(100 * time.Millisecond):
+				case <-tick.C:
 				}
 			}
 		})
-		res, err := fn(ctx, automation.Watch{
+		watch := automation.Watch{
 			Text: func(s string) {
 				mu.Lock()
 				defer mu.Unlock()
@@ -195,16 +198,26 @@ func (a *App) run(l *link, key, name, kind string, e Activity, fn func(context.C
 			Note:   func(s string) { mu.Lock(); r.Note = s; dirty = true; mu.Unlock() },
 			ID:     func(s string) { mu.Lock(); r.Remote = s; dirty = true; mu.Unlock() },
 			Report: func(x *automation.Report) { mu.Lock(); report = x; mu.Unlock() },
+		}
+		// Catch the tool before leaving the run. Always stop the flusher,
+		// finish the visible run and record the failure as well as the job.
+		var res automation.Result
+		err := fault.Catch(func() (err error) {
+			defer func() { close(stop); wg.Wait() }()
+			res, err = fn(ctx, watch)
+			return err
 		})
-		close(stop)
-		wg.Wait()
+		failure, crashed := errors.AsType[*fault.Error](err)
 		mu.Lock()
+		if crashed {
+			report = nil
+		}
 		switch {
 		case res.State == "failed" && res.Text != "" && ctx.Err() != nil:
 			// A controller can keep running after the operator presses Stop.
 			text.WriteString("\n" + res.Text + "\n")
 			all.WriteString("\n" + res.Text + "\n")
-		case ctx.Err() != nil || errors.Is(err, context.Canceled):
+		case !crashed && (ctx.Err() != nil || errors.Is(err, context.Canceled)):
 			res = automation.Result{State: "stopped", Text: or(res.Text, "Stopped")}
 		case err != nil:
 			res = automation.Result{State: "failed", Text: err.Error()}
@@ -225,6 +238,9 @@ func (a *App) run(l *link, key, name, kind string, e Activity, fn func(context.C
 		flush()
 		e.Failed, e.Result = res.State == "failed", res.Text
 		a.note(e)
+		if crashed {
+			return failure
+		}
 		return nil // the window shows how it ended
 	})
 	r.ID = j.ID

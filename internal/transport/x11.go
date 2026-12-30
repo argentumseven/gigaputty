@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/argentumseven/gigaputty/internal/fault"
 	ssh "github.com/argentumseven/gigaputty/internal/xssh"
 )
 
@@ -107,7 +108,7 @@ func requestX11(client *ssh.Client, ch ssh.Channel, display string) error {
 					c.Close()
 					return
 				}
-				if err := x.relaySetup(local, c, fake); err != nil {
+				if err := fault.Catch(func() error { return x.relaySetup(local, c, fake) }); err != nil {
 					local.Close()
 					c.Close()
 					return
