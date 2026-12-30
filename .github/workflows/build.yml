@@ -40,22 +40,42 @@ jobs:
           go build -o "$RUNNER_TEMP/devserver" ./cmd/devserver
           node test/window/linux.mjs "$RUNNER_TEMP/devserver"
       - run: go test -run '^$' -fuzz '^FuzzMigration$' -fuzztime 15s ./internal/importer
-      - name: Run Linux tests with the race detector
-        shell: bash
-        run: go test -race -p 2 -parallel 2 -timeout 20m -tags novulkan ./... 2>&1 | tee "$RUNNER_TEMP/go-tests.log"
-        env: { GP_FIDO: 1 }
       - name: Show failing Linux tests in the check summary
         if: failure()
-        shell: python
+        run: python3 -B test/failures.py "$RUNNER_TEMP/go-tests.log"
+  # The slowest check. The two largest packages run beside the others. "rest" is
+  # every package that has no part of its own, so that none can be left out.
+  race:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [desktop, app, rest]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with: { go-version-file: go.mod, cache: false }
+      # Jobs that share one key keep only what the first of them has built.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: race-${{ matrix.part }}-${{ hashFiles('go.mod', 'go.sum') }}
+      - run: sudo apt-get update && sudo apt-get install -y libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxfixes-dev libwayland-dev libegl-dev libgles-dev lrzsz libfido2-1 strace
+      - name: Run Linux tests with the race detector
+        shell: bash
         run: |
-          import os, pathlib, re
-          log = pathlib.Path(os.environ["RUNNER_TEMP"]) / "go-tests.log"
-          if log.is_file():
-              lines = log.read_text(errors="replace").splitlines()
-              failures = [i for i, s in enumerate(lines) if re.match(r"^\s*(--- FAIL:|panic:|fatal error:|WARNING: DATA RACE|FAIL\s)", s)]
-              for i in failures[:10]:
-                  detail = " ".join(lines[i:i+2])[:800].replace("%", "%25")
-                  print(f"::error title=Linux test failure::{detail}")
+          case "$PART" in
+            rest) packages=$(go list -tags novulkan ./... | grep -vE '/internal/(desktop|app)$') ;;
+            *) packages=./internal/$PART ;;
+          esac
+          go test -race -p 2 -parallel 2 -timeout 20m -tags novulkan $packages 2>&1 | tee "$RUNNER_TEMP/go-tests.log"
+        env: { GP_FIDO: 1, PART: '${{ matrix.part }}' }
+      - name: Show failing Linux tests in the check summary
+        if: failure()
+        run: python3 -B test/failures.py "$RUNNER_TEMP/go-tests.log"
   # Locked memory and the credential store differ on Windows.
   vault:
     runs-on: windows-latest
@@ -97,8 +117,8 @@ jobs:
             exit $status
           }
         env: { GP_FIDO: 1 }
+  # Runs beside the tests. Nothing is released unless "validation" passes.
   program:
-    needs: [test, vault, shells, windows]
     strategy:
       fail-fast: false
       matrix:
@@ -111,7 +131,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with: { go-version-file: go.mod }
+        with: { go-version-file: go.mod, cache: false }
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: program-${{ matrix.os }}-${{ matrix.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
       - if: matrix.os == 'linux'
         run: |
           sudo apt-get update
@@ -140,7 +166,7 @@ jobs:
   # Require this aggregate check for the complete build, including the native UI.
   validation:
     if: always()
-    needs: [test, vault, shells, windows, program, mac, window]
+    needs: [test, race, vault, shells, windows, program, mac, window]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every platform and window check
@@ -169,7 +195,17 @@ jobs:
       - name: Check local macOS shells and storage
         run: go test -v -count=2 -run 'Local|Store' ./internal/transport
       - name: Load the security key library on macOS
-        run: brew install libfido2 && go test -v -run Library ./internal/fido
+        run: |
+          # Homebrew has no new packages for Intel and compiles them. The runner
+          # already has the large ones (cmake, OpenSSL), so do not renew those.
+          if [ "$(uname -m)" = x86_64 ]; then
+            { brew install mandoc &&
+              brew install --ignore-dependencies libcbor &&
+              brew install --ignore-dependencies libfido2; } || brew install libfido2
+          else
+            brew install libfido2
+          fi
+          go test -v -run Library ./internal/fido
         env: { GP_FIDO: 1 }
       - name: Build and verify the Apple silicon app
         run: |
