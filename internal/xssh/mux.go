@@ -11,6 +11,8 @@ import (
 	"log"
 	"sync"
 	"sync/atomic"
+
+	"github.com/argentumseven/gigaputty/internal/fault"
 )
 
 // debugMux, if set, causes messages in the connection protocol to be
@@ -229,7 +231,7 @@ func (m *mux) Close() error {
 func (m *mux) loop() {
 	var err error
 	for err == nil {
-		err = m.onePacket()
+		err = fault.Catch(m.onePacket) // GP: ends this connection only
 	}
 
 	for _, ch := range m.chanList.dropAll() {
