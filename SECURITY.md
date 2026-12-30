@@ -2,7 +2,7 @@
 
 GigaPuTTY runs locally. It needs no online account and has no telemetry or
 automatic update client. This guide covers the native desktop application in
-[v0.1.13](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.13).
+[v0.1.14](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.14).
 Restored tabs wait for you to connect. Inventory schedules start paused
 and can continue in the background once enabled. External programs and
 operating system services have their own [network behavior](README.md#offline-use).
@@ -138,11 +138,11 @@ For implementation details, see [profile encryption](internal/vault/profile.go),
 Use the [official releases](https://github.com/argentumseven/gigaputty/releases).
 Compare the file's SHA-256 digest with the same release's `SHA256SUMS.txt`.
 For stronger assurance, verify GitHub's signed build provenance against the
-repository and the intended tag. For the v0.1.13 Windows executable, run
+repository and the intended tag. For the v0.1.14 Windows executable, run
 the following with a recent GitHub CLI.
 
 ```sh
-gh attestation verify GigaPuTTY.exe --repo argentumseven/gigaputty --source-ref refs/tags/v0.1.13 --deny-self-hosted-runners
+gh attestation verify GigaPuTTY.exe --repo argentumseven/gigaputty --source-ref refs/tags/v0.1.14 --deny-self-hosted-runners
 ```
 
 Substitute your asset name and tag. Stop if verification fails. Provenance
@@ -347,13 +347,19 @@ See the [SSH preference list](internal/xssh/algos_ext.go),
 1. Before accepting a new or changed key, compare its full SHA-256
    fingerprint with one obtained independently from the device owner or
    console. **Settings → Known hosts** displays and copies the full value.
-   Verify each jump host and the final target.
-2. **Forget** removes one trust entry. For a compromised key, **Revoke**
+   Verify each jump host and the final target. For SSH certificates,
+   **Fingerprint** identifies the device public key. Connection security
+   lists the certificate fingerprint separately.
+2. **Trust and connect** saves a key in this profile. **Just this once**,
+   external OpenSSH trust and certificate validation show the device key
+   while connected without creating a new trust entry. A deliberate
+   revocation of that key persists in the profile.
+3. **Forget** removes one trust entry. For a compromised key, **Revoke**
    removes all local grants for that key and blocks it at every address in
    this profile, including certificates signed by a revoked SSH authority.
    **Forget all** preserves blocks. Disconnect existing sessions and
    tunnels separately. Other profiles and backups have their own trust.
-3. An **SSH connection blocked** dialog identifies the source. Choose
+4. An **SSH connection blocked** dialog identifies the source. Choose
    **Review block** and verify the key independently. If the block was a
    mistake, **Remove block** requires confirmation. Reconnect manually.
    Removed grants stay removed, but other trust sources can still accept
