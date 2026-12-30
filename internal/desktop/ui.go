@@ -607,6 +607,9 @@ func (u *UI) Emit(name string, data any) {
 				t.renew(info)
 			}
 			before := t.info
+			if !before.Guarded() && info.Guarded() {
+				u.uncast(t)
+			}
 			if before.State == "open" && info.State == "closed" {
 				t.ended = time.Now()
 			}
@@ -1063,7 +1066,7 @@ func (u *UI) closeTab(t *tab) {
 		return
 	}
 	run := func() { u.a.CloseTab(t.info.ID) }
-	if t.info.State == "open" && (u.state.Settings.ConfirmClose || t.info.Session.Production) {
+	if t.info.State == "open" && (u.state.Settings.ConfirmClose || t.info.Guarded()) {
 		u.confirm("Close "+t.title()+"?", "The connection is still open.", "Close", run)
 	} else {
 		run()

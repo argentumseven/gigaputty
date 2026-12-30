@@ -9,7 +9,7 @@ import { readAsk, readFor, readIf, readPause, readWait, tokenize, writeAsk, writ
 import { head, line, openMenu, type MenuItem, type Option } from './menu';
 import { readable } from './clean';
 import { captured, PatternEditor, patternWords, Sample } from './regex/PatternEditor';
-import { attempt, destinations, focused, get, openSession, saveAndOpen, set, subscribe, targets, toast, unchanged, useApp, type AppState } from './state';
+import { guarded, attempt, destinations, focused, get, openSession, saveAndOpen, set, subscribe, targets, toast, unchanged, useApp, type AppState } from './state';
 import { macroTo, stackOf, termOf } from './term';
 import { Btn, Field, Ic, IconBtn, Range, Seg, Select, Switch, Text, useFocus } from './ui';
 
@@ -111,7 +111,7 @@ export async function press(b: Button) {
   if (b.action === 'script' && !t) return toast('Open a session first.');
   if (asks(b, tabs, s)) set({ popup: {
     kind: 'send', title: b.label.replace(/…$/, ''), text: b.action === 'script' ? '' : b.value, literal: b.action === 'insert',
-    tabs: b.action === 'script' ? [t!.id] : tabs, danger: tabs.some((id) => s.tabs[id]?.session.production),
+    tabs: b.action === 'script' ? [t!.id] : tabs, danger: tabs.some((id) => guarded(s.tabs[id])),
     ok: b.action === 'script' ? 'Run the script' : b.action === 'insert' ? 'Insert without Enter' : undefined, run,
   } });
   else run();
@@ -119,10 +119,10 @@ export async function press(b: Button) {
 
 /** Whether a button asks before it runs. This goes by where it goes and by what the user chose, never by a guess about the commands in it. */
 export function asks(b: Button, tabs: string[], s: AppState): boolean {
-  if (tabs.length > 1 && tabs.some((id) => s.tabs[id]?.session.production)) return true;
+  if (tabs.length > 1 && tabs.some((id) => guarded(s.tabs[id]))) return true;
   if (b.ask === 'always') return true;
   if (b.ask === 'never') return false;
-  return tabs.length > 1 || (b.ask !== 'many' && tabs.some((id) => s.tabs[id]?.session.production));
+  return tabs.length > 1 || (b.ask !== 'many' && tabs.some((id) => guarded(s.tabs[id])));
 }
 const singleAskChoices: [string, string][] = [['', 'In production'], ['always', 'Always'], ['never', 'Never']];
 export const askChoices: [string, string][] = [['', 'In production and for several sessions'], ['many', 'Only for several sessions'], ['always', 'Always'], ['never', 'Only for production broadcasts']];

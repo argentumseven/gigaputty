@@ -391,6 +391,7 @@ func (a *App) RunMacro(tabs []string, name, text, selection string) error {
 }
 
 type MacroTarget struct {
+	Guarded    bool   `json:"guarded,omitempty"`
 	Tab        string `json:"tab"`
 	Generation int    `json:"generation"`
 	Operation  string `json:"operation"`
@@ -423,8 +424,9 @@ func (a *App) RunMacroAt(tabs []MacroTarget, name, text, selection string) error
 		}
 		t.mu.Lock()
 		gen, life, open := t.gen, t.life, !t.closed && t.state == "open"
+		guarded := t.guarded()
 		t.mu.Unlock()
-		if !open || life == nil || life.Err() != nil || dest.Generation != 0 && dest.Generation != gen || len(dest.Operation) > 80 {
+		if !open || life == nil || life.Err() != nil || dest.Generation != 0 && (dest.Generation != gen || guarded != dest.Guarded) || len(dest.Operation) > 80 {
 			return errNotConnected
 		}
 		lives[t] = context.WithValue(bindAttempt(life, t, life), pasteOperation{}, dest.Operation)
@@ -556,7 +558,7 @@ func (t *Tab) onLine(line string) {
 		return
 	}
 	t.mu.Lock()
-	only, life, production, private, gen := t.session.Triggers, t.life, t.session.Production, t.private, t.gen
+	only, life, production, private, gen := t.session.Triggers, t.life, t.guarded(), t.private, t.gen
 	t.mu.Unlock()
 	for _, tr := range list {
 		if len(only) > 0 && !slices.Contains(only, tr.ID) || !tr.re.Match(line) {

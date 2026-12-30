@@ -306,7 +306,7 @@ func (a *App) production(s *model.Session) bool {
 		return true
 	}
 	for _, x := range tree.Sessions {
-		if x.Production && (x.ID == s.ID && x.ID != "" || x.Host != "" && strings.EqualFold(x.Host, s.Host)) {
+		if x.Production && (x.ID == s.ID && x.ID != "" || x.Host != "" && (strings.EqualFold(x.Host, s.Host) || sameHost(x.Host, s.Host))) {
 			return true
 		}
 	}
@@ -345,7 +345,7 @@ func (c *apiCall) sessions() (any, error) {
 
 func describe(t *Tab) map[string]any {
 	i := t.info()
-	return map[string]any{"id": t.ID, "name": i.Session.Name, "session": i.Session.ID, "host": i.Session.Host, "protocol": i.Session.Protocol, "state": i.State, "error": i.Error, "production": i.Session.Production, "criticality": i.Session.Criticality}
+	return map[string]any{"id": t.ID, "name": i.Session.Name, "session": i.Session.ID, "host": i.Session.Host, "protocol": i.Session.Protocol, "state": i.State, "error": i.Error, "production": i.Session.Production, "productionCheck": i.ProductionCheck, "criticality": i.Session.Criticality}
 }
 
 func (c *apiCall) tabs() (any, error) {

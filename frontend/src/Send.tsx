@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type PaceInfo } from './api';
 import { breakUp, clean, lasts, longLines, parting, readable } from './clean';
-import { get, saveSettings, set, unchanged, destinations, useApp, type Dialog, type Popup } from './state';
+import { guarded, get, saveSettings, set, unchanged, destinations, useApp, type Dialog, type Popup } from './state';
 import { macroTo, pasteTo, termOf } from './term';
 import { Btn, Criticality, Field, Led, Modal, Off, Production, Seg, Switch } from './ui';
 
@@ -10,10 +10,10 @@ import { Btn, Criticality, Field, Led, Modal, Off, Production, Seg, Switch } fro
 function Targets({ ids }: { ids: string[] }) {
   const tabs = useApp((s) => s.tabs);
   const list = ids.map((id) => tabs[id]).filter(Boolean);
-  if (list.length < 2 && !list.some((t) => t.session.production || t.session.criticality)) return null;
+  if (list.length < 2 && !list.some((t) => guarded(t) || t.session.criticality)) return null;
   return (
     <div className="targets" aria-label="Goes to">
-      {list.map((t) => <span key={t.id}>{t.state === 'open' ? <Led c="up" s={7} /> : <Off />}<span className="cut">{t.session.name || t.session.host}{t.endpoint && ' · ' + t.endpoint}</span>{!!t.session.criticality && <Criticality n={t.session.criticality} />}{t.session.production && <Production />}</span>)}
+      {list.map((t) => <span key={t.id}>{t.state === 'open' ? <Led c="up" s={7} /> : <Off />}<span className="cut">{t.session.name || t.session.host}{t.endpoint && ' · ' + t.endpoint}</span>{!!t.session.criticality && <Criticality n={t.session.criticality} />}{guarded(t) && <Production />}</span>)}
     </div>
   );
 }
@@ -39,9 +39,9 @@ export function ShareDialog({ ids }: { ids: string[] }) {
   const tabs = useApp((s) => s.tabs);
   const [snapshot] = useState(() => destinations(ids));
   const list = ids.map((id) => tabs[id]).filter((t) => t?.state === 'open' && snapshot[t.id] === t.generation);
-  const [out, setOut] = useState(() => list.filter((t) => t.session.production).map((t) => t.id));
+  const [out, setOut] = useState(() => list.filter((t) => guarded(t)).map((t) => t.id));
   const chosen = list.filter((t) => !out.includes(t.id));
-  const production = chosen.filter((t) => t.session.production).length;
+  const production = chosen.filter((t) => guarded(t)).length;
   const close = () => set({ popup: null });
   const flip = (id: string) => setOut(out.includes(id) ? out.filter((x) => x !== id) : [...out, id]);
   return (
@@ -49,13 +49,13 @@ export function ShareDialog({ ids }: { ids: string[] }) {
       width={520} title="Type into several sessions at once" onClose={close} onSubmit={() => chosen.length > 1 && set({ popup: null, broadcast: chosen.map((t) => t.id) })}
       foot={<><Btn onClick={close}>Cancel</Btn><Btn pri type="submit" disabled={chosen.length < 2} style={production ? { background: 'var(--prod)', color: '#fff' } : undefined}>{chosen.length < 2 ? 'Choose two or more' : `Type into ${chosen.length}${production ? `, ${production === chosen.length ? 'all' : production} in production` : ''}`}</Btn></>}
     >
-      <span>Every key goes to all of the chosen ones until you turn it off again.{list.some((t) => t.session.production) && ' Production is never chosen beforehand.'}</span>
+      <span>Every key goes to all of the chosen ones until you turn it off again.{list.some((t) => guarded(t)) && ' Production is never chosen beforehand.'}</span>
       <div className="list" role="group" aria-label="Sessions">
         {list.map((t) => (
           <label key={t.id}>
             <input type="checkbox" checked={!out.includes(t.id)} onChange={() => flip(t.id)} />
             <span className="cut" style={{ flex: 1 }}>{t.session.name || t.session.host}{t.endpoint && ' · ' + t.endpoint}</span>
-            {!!t.session.criticality && <Criticality n={t.session.criticality} />}{t.session.production && <Production />}
+            {!!t.session.criticality && <Criticality n={t.session.criticality} />}{guarded(t) && <Production />}
           </label>
         ))}
       </div>
@@ -72,7 +72,7 @@ export function PasteDialog({ tab, text, destinations: snapshot, retry }: Extrac
   const [to] = useState(() => Object.keys(snapshot));
   const [approved, approve] = useState(false);
   const changed = !unchanged(snapshot, tabs);
-  const production = to.some((x) => tabs[x]?.session.production);
+  const production = to.some((x) => guarded(tabs[x]));
   const review = !!retry || (production && to.length > 1);
   const first = useMemo(() => clean(text), [text]);
   const [v, setV] = useState(first.text);
@@ -169,7 +169,7 @@ export function Deliveries() {
         [j.state === 'stopped' ? 'Canceled' : j.error || j.state, j.delivery, j.submitted && j.submitted + ' submitted'].filter(Boolean).join(' · '));
       return <div key={d.key} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 25 }}>
         <span className="cut" title={d.name} style={{ flex: 1 }}>{d.name}</span>
-        {tabs[d.tab]?.session.production && <Production />}
+        {guarded(tabs[d.tab]) && <Production />}
         <span className={failed ? 'warn' : 'g'} role="status">{status}</span>
         {j?.state === 'running' && <Btn onClick={() => void api.StopJob(j.id)}>Stop</Btn>}
         {failed && current && d.text && <Btn onClick={() => {

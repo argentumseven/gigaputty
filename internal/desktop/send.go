@@ -145,7 +145,7 @@ func (u *UI) targets(t *tab) []*tab {
 func destinations(tabs []*tab) []app.MacroTarget {
 	var ids []app.MacroTarget
 	for _, t := range tabs {
-		ids = append(ids, app.MacroTarget{Tab: t.info.ID, Generation: t.info.Generation, Operation: store.NewID()})
+		ids = append(ids, app.MacroTarget{Tab: t.info.ID, Generation: t.info.Generation, Guarded: t.info.Guarded(), Operation: store.NewID()})
 	}
 	return ids
 }
@@ -155,14 +155,14 @@ func destinations(tabs []*tab) []app.MacroTarget {
 func (u *UI) unchanged(ids []app.MacroTarget) bool {
 	return !slices.ContainsFunc(ids, func(id app.MacroTarget) bool {
 		t := u.tabs[id.Tab]
-		return t == nil || !t.online() || t.info.Generation != id.Generation
+		return t == nil || !t.online() || t.info.Generation != id.Generation || id.Operation != "" && t.info.Guarded() != id.Guarded
 	})
 }
 
 const changedSince = "A connection changed. Look at the targets again before sending."
 
 func anyProduction(tabs []*tab) bool {
-	return slices.ContainsFunc(tabs, func(t *tab) bool { return t.info.Session.Production })
+	return slices.ContainsFunc(tabs, func(t *tab) bool { return t.info.Guarded() })
 }
 
 // into names one session, or counts several.
@@ -175,7 +175,7 @@ func into(tabs []*tab) string {
 
 // goesTo lists the sessions that get something, when that is worth a look.
 func (f *form) goesTo(tabs []*tab) {
-	if len(tabs) < 2 && !slices.ContainsFunc(tabs, func(t *tab) bool { return t.info.Session.Production || t.info.Session.Criticality > 0 }) {
+	if len(tabs) < 2 && !slices.ContainsFunc(tabs, func(t *tab) bool { return t.info.Guarded() || t.info.Session.Criticality > 0 }) {
 		return
 	}
 	y := f.next(0)
@@ -191,7 +191,7 @@ func (f *form) goesTo(tabs []*tab) {
 		if s.Criticality > 0 {
 			more += 46
 		}
-		if s.Production {
+		if t.info.Guarded() {
 			more += 96
 		}
 		if x+w+more > f.x+f.w && x > f.x {
@@ -202,8 +202,8 @@ func (f *form) goesTo(tabs []*tab) {
 		f.led(x+13, y+13, t)
 		f.canvas.text(x+24, y, w-26, 27, f.fg, name)
 		at := x + w + more - 8
-		if s.Production {
-			at -= f.production(at, y+4) + 8
+		if t.info.Guarded() {
+			at -= f.production(at, y+4, t.info.ProductionCheck != "") + 8
 		}
 		if s.Criticality > 0 {
 			f.level(at, y, 27, s.Criticality)
@@ -240,8 +240,8 @@ func (u *UI) broadcast() {
 	on := map[string]bool{}
 	production := false
 	for _, t := range list {
-		on[t.info.ID] = !t.info.Session.Production // never chosen beforehand
-		production = production || t.info.Session.Production
+		on[t.info.ID] = !t.info.Guarded() // never chosen beforehand
+		production = production || t.info.Guarded()
 	}
 	chosen := func() []*tab {
 		var out []*tab
@@ -267,8 +267,8 @@ func (u *UI) broadcast() {
 			col{name: "Address", w: 100, fr: 1, dim: true, text: func(i int) string { return list[i].info.Endpoint }},
 			col{w: 140, draw: func(c canvas, i, w int) {
 				s := list[i].info.Session
-				if s.Production {
-					w -= c.production(w, 7) + 8
+				if list[i].info.Guarded() {
+					w -= c.production(w, 7, list[i].info.ProductionCheck != "") + 8
 				}
 				if s.Criticality > 0 {
 					c.level(w, 0, 32, s.Criticality)
@@ -315,8 +315,8 @@ func (u *UI) share(t *tab) {
 			u.cast[t.info.ID] = t.info.Generation
 		}
 	}
-	if t.info.Session.Production {
-		u.confirmDanger("Type into "+t.title()+" as well?", "It is marked as production. Every key goes there too.", "Type into it", run)
+	if t.info.Guarded() {
+		u.confirmDanger("Type into "+t.title()+" as well?", "Production safeguards are on. Every key goes there too.", "Type into it", run)
 		return
 	}
 	run()

@@ -143,8 +143,8 @@ func (t *tab) label() string {
 }
 
 // production is the mark of a production system, right is where it ends.
-func (c canvas) production(right, y int) int {
-	const name = "PRODUCTION"
+func (c canvas) production(right, y int, matched bool) int {
+	name := firstIf(matched, "PROD CHECK", "PRODUCTION")
 	tw, _ := c.measureFont(name, 11, "", 0)
 	c.box(right-tw-15, y, tw+15, 18, 3, c.prod)
 	c.label(right-tw-8, y, tw+8, 18, 11, rgb(0xffffff), name, font.Bold)
@@ -670,8 +670,11 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 	if t.info.Recording {
 		word("Recording", "What you type becomes a button. Click to stop", legibleOn(blend(fg, c.palette.bad, .75), face.top, fg), true, func() { c.record(t) })
 	}
-	if s.Production {
+	if t.info.Guarded() {
 		name := firstIf(w > 520, "PRODUCTION", "PROD")
+		if t.info.ProductionCheck != "" {
+			name = firstIf(w > 520, "PROD CHECK", "PROD?")
+		}
 		tw, _ := c.measureFont(name, 11, "", 0)
 		if x+tw+16 < edge {
 			c.box(x, 7, tw+15, 18, 3, c.prod)

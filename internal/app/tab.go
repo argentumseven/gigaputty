@@ -50,7 +50,8 @@ type Tab struct {
 	ID                       string
 	app                      *App
 
-	emitMu sync.Mutex
+	emitMu          sync.Mutex
+	productionCheck string // under mu, never saved
 
 	mu        sync.Mutex
 	session   model.Session // frozen connection options until the next attempt
@@ -112,6 +113,8 @@ type Tab struct {
 
 // TabInfo describes a tab for the user interface.
 type TabInfo struct {
+	ProductionCheck string `json:"productionCheck,omitempty"`
+
 	Private    bool                      `json:"private,omitempty"`
 	Temporary  bool                      `json:"temporary,omitempty"`
 	Generation int                       `json:"generation"`
@@ -140,7 +143,7 @@ type TabInfo struct {
 func (t *Tab) info() TabInfo {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	i := TabInfo{ID: t.ID, Private: t.private, Temporary: t.temporary, Generation: t.gen, Pending: t.pending, Deleted: t.deleted, Endpoint: endpoint(t.session), Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Hint: t.hint && t.state == "connecting", Error: t.err, Block: t.block, Info: t.connInfo, Detected: t.detected, Bar: t.bar, Recording: t.recorder != nil, Ended: t.ended, Commands: t.keeps()}
+	i := TabInfo{ID: t.ID, ProductionCheck: t.productionCheck, Private: t.private, Temporary: t.temporary, Generation: t.gen, Pending: t.pending, Deleted: t.deleted, Endpoint: endpoint(t.session), Session: t.session, Terminal: t.term, State: t.state, Status: t.status, Hint: t.hint && t.state == "connecting", Error: t.err, Block: t.block, Info: t.connInfo, Detected: t.detected, Bar: t.bar, Recording: t.recorder != nil, Ended: t.ended, Commands: t.keeps()}
 	if t.log != nil {
 		i.Logging = t.log.Path()
 	}
@@ -273,6 +276,14 @@ func (a *App) makeTab(s model.Session, p *Passwords, mode tabMode) (TabInfo, err
 	t.outCond = sync.NewCond(&t.outMu)
 	t.stream.OnLine = t.onLine
 	t.configure()
+	// Register under the same lock as refresh so a concurrent edit cannot
+	// miss a newly opened tab between checking and publishing it.
+	a.refreshMu.Lock()
+	defer a.refreshMu.Unlock()
+	if s.ID == "" && !s.Production && s.Host != "" && s.Protocol != model.ProtoLocal {
+		tree, err := a.store.Sessions()
+		t.productionCheck = productionCheck(s, tree.Sessions, err)
+	}
 	a.mu.Lock()
 	a.tabs[t.ID] = t
 	a.mu.Unlock()
@@ -408,6 +419,7 @@ func (a *App) refresh() {
 				}
 			}
 		}
+		t.productionCheck = productionCheck(t.session, tree.Sessions, err)
 		t.settings = settings
 		encoding := t.term.Encoding
 		t.term = mergeTerminal(t.session.Terminal, settings.Terminal)

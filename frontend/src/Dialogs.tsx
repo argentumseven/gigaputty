@@ -38,7 +38,7 @@ function ConnectionDetails({ tab }: { tab: string }) {
     ['Connected peer', t.info.peer],
     ['Remote', t.info.remote !== t.info.peer && t.info.remote !== t.endpoint && t.info.remote],
     ...security,
-    ['Classification', t.session.production ? 'Production' : 'Not marked production'],
+    ['Classification', t.productionCheck || (t.session.production ? 'Production' : 'Not marked production')],
     ['Privacy', t.private ? 'Private' : t.temporary ? 'Connect without saving' : 'Standard'],
     ['Logging', t.logging || 'Off'],
     ['Recording', t.recording ? 'On' : 'Off'],

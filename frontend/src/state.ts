@@ -173,6 +173,8 @@ export async function attempt<T>(p: Promise<T>): Promise<T | undefined> {
 // ---- workspaces
 
 export const spaceOf = (s: AppState) => s.spaces.find((w) => w.id === s.space) ?? s.spaces[0];
+export const guarded = (t?: TabInfo) => !!(t?.session.production || t?.productionCheck);
+
 export const focused = (s: AppState): TabInfo | null => {
   const f = spaceOf(s).focus;
   return (f && s.tabs[f]) || null;
@@ -473,7 +475,7 @@ export async function boot() {
     on('tab', (t) => {
       if (!state.tabs[t.id]) return;
       const over = t.state === 'closed' && t.ended && state.tabs[t.id].state !== 'closed';
-      set((s) => ({ tabs: { ...s.tabs, [t.id]: t }, broadcast: t.state !== 'open' || s.tabs[t.id].generation !== t.generation ? cut(s.broadcast, t.id) : s.broadcast }));
+      set((s) => ({ tabs: { ...s.tabs, [t.id]: t }, broadcast: t.state !== 'open' || s.tabs[t.id].generation !== t.generation || (guarded(t) && !guarded(s.tabs[t.id])) ? cut(s.broadcast, t.id) : s.broadcast }));
       // A shell that was left with "exit" has nothing more to show.
       const how = state.cfg.settings.onEnd;
       if (over && (how === 'close' || (how !== 'stay' && t.session.protocol === 'local'))) closeTab(t.id, true);

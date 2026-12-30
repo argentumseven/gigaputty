@@ -6,7 +6,7 @@ import { chord, mac } from './chord';
 import * as L from './layout';
 import type { Icon } from './icons';
 import { head, line, type MenuItem } from './menu';
-import { addSpace, attempt, blank, closeSpace, closeTab, cut, focusTab, focused, get, isOff, showTool, modeOf, openSession, renameSpace, saveAndOpen, saveSettings, set, setSpace, showSpace, spaceOf, split, stepSpace, toast, type AppState } from './state';
+import { guarded, addSpace, attempt, blank, closeSpace, closeTab, cut, focusTab, focused, get, isOff, showTool, modeOf, openSession, renameSpace, saveAndOpen, saveSettings, set, setSpace, showSpace, spaceOf, split, stepSpace, toast, type AppState } from './state';
 import { copy } from './bridge';
 import { browse } from './Files';
 import { keepOutput } from './Compare';
@@ -77,7 +77,7 @@ export function share(t: TabInfo) {
     if (get().tabs[t.id]?.generation !== t.generation || get().tabs[t.id]?.state !== 'open') return toast('Connection changed. Select the target again.', true);
     set((s) => ({ broadcast: [...new Set([...s.broadcast, t.id])] }));
   };
-  if (!t.session.production) return add();
+  if (!guarded(t)) return add();
   set({ popup: { kind: 'confirm', title: `Type into ${t.session.name} as well?`, text: 'This is a production session. It gets every key you type into the other tiles.', ok: 'Include it', danger: true, run: add } });
 }
 

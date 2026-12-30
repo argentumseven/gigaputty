@@ -551,6 +551,7 @@ func (a *App) runScript(ctx context.Context, tab string, generation int, path st
 	}
 	t.mu.Lock()
 	target := t.session
+	target.Production = t.guarded()
 	life, gen, open := t.life, t.gen, !t.closed && t.state == "open"
 	t.mu.Unlock()
 	if !open || generation != 0 && generation != gen || life == nil || life.Err() != nil || ctx.Err() != nil {
@@ -572,7 +573,7 @@ func (a *App) runScript(ctx context.Context, tab string, generation int, path st
 		return err
 	}
 	t.mu.Lock()
-	valid := t.gen == gen && t.life == life && !t.closed && t.state == "open" && t.session.Production == target.Production
+	valid := t.gen == gen && t.life == life && !t.closed && t.state == "open" && t.guarded() == target.Production
 	t.mu.Unlock()
 	if !valid || ctx.Err() != nil {
 		return errNotConnected

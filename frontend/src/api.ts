@@ -64,7 +64,7 @@ export interface LoginStep { expect: string; send: string; timeoutSec?: number; 
 export interface Logs { files: LogFile[] | null; activity: number; folder: string; }
 export interface Look { format: string; name: string; from?: string; colors: Record<string, string[]> | null; colours?: Record<string, string[]>; shape?: Record<string, number>; backdrop?: string; glow?: boolean; rules?: Record<string, string[]>; }
 export interface MacroPreview { error?: string; questions: Question[] | null; steps: Item[] | null; }
-export interface MacroTarget { tab: string; generation: number; operation: string; }
+export interface MacroTarget { guarded?: boolean; tab: string; generation: number; operation: string; }
 export interface Options { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; limitGB?: number; minutes?: number; oldAlgorithms?: boolean; legacyPeer?: string; certFile?: string; keyFile?: string; }
 export interface Output { name: string; value: string; secret?: boolean; hosts: Known[] | null; }
 export interface PaceInfo { pace: string; console: boolean; perSecond?: number; }
@@ -114,7 +114,7 @@ export interface State { version: string; dir: string; settings: Settings; folde
 export interface Status { mode: string; bound?: boolean; locked: boolean; weak?: boolean; items: number; error?: string; }
 export interface Step { name: string; play?: string; module?: string; state: string; seconds?: number; hidden?: boolean; message?: string; diff?: string; sent?: string[]; output?: string; errors?: string; code?: number; rest?: string; items?: Step[]; }
 export interface StoreCertificate { id: string; subject: string; issuer: string; until: number; expired?: boolean; keyType: string; publicKey: string; card?: boolean; x509?: boolean; }
-export interface TabInfo { private?: boolean; temporary?: boolean; generation: number; pending?: Session; deleted?: boolean; endpoint: string; id: string; session: Session; terminal: TerminalOptions; state: string; status?: string; hint?: boolean; error?: string; info: Info; detected?: string; bar?: string; logging?: string; since?: number; files: boolean; recording?: boolean; ended?: boolean; commands: string; }
+export interface TabInfo { productionCheck?: string; private?: boolean; temporary?: boolean; generation: number; pending?: Session; deleted?: boolean; endpoint: string; id: string; session: Session; terminal: TerminalOptions; state: string; status?: string; hint?: boolean; error?: string; info: Info; detected?: string; bar?: string; logging?: string; since?: number; files: boolean; recording?: boolean; ended?: boolean; commands: string; }
 export interface TelnetOptions { legacyTls?: boolean; passive?: boolean; noTlsAuth?: boolean; breakIac?: boolean; }
 export interface Template { id: string; name: string; about?: string; playbook?: string; state?: string; text?: string; at?: string; url?: string; dryRun: boolean; limit: boolean; diff: boolean; always?: string; checks?: boolean; }
 export interface TemplateDetail { id: string; name: string; about?: string; playbook?: string; state?: string; text?: string; at?: string; url?: string; dryRun: boolean; limit: boolean; diff: boolean; always?: string; checks?: boolean;  questions: AutomationQuestion[] | null; hosts: Known[] | null; }

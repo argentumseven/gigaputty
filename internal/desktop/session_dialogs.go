@@ -56,6 +56,7 @@ func (u *UI) details(t *tab) {
 			row("Recognized as", set.Name)
 		}
 		row("Marked", firstIf(i.Session.Production, "Production", ""))
+		row("Safety check", i.ProductionCheck)
 		row("Privacy", firstIf(i.Private, "Private: nothing about it is kept", firstIf(i.Temporary, "Not saved", "")))
 		f.gap = 12
 		part("Connection")

@@ -237,8 +237,8 @@ func (a *App) send(r *model.Request, tab string) (*automation.Answer, error) {
 		if err != nil {
 			return nil, err
 		}
-		s := t.info().Session
-		env, where, production = &macroEnv{t: t, web: true}, " for "+s.Name, s.Production
+		info := t.info()
+		env, where, production = &macroEnv{t: t, web: true}, " for "+info.Session.Name, info.Guarded()
 	}
 	answers := map[string]string{}
 	if len(qs) > 0 {

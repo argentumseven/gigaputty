@@ -9,7 +9,7 @@ import { clipboard, copy, on, openURL } from './bridge';
 import { Highlighter, type RuleList } from './highlight/client';
 import type { Rule } from './highlight/engine';
 import { Painter, parseColor, type Look } from './highlight/painter';
-import { get, set, subscribe, termModeOf, toast, type AppState, focused, targets, destinations, unchanged, startDeliveries, type Delivery } from './state';
+import { guarded, get, set, subscribe, termModeOf, toast, type AppState, focused, targets, destinations, unchanged, startDeliveries, type Delivery } from './state';
 import { fontStack, loadFont } from './fonts';
 import { CompletedWrites } from './output';
 import { clean } from './clean';
@@ -398,7 +398,7 @@ export function needsLook(t: string, to: string[]): boolean {
   const c = clean(t);
   if (guard === 'always' || c.controls || c.hidden) return true;
   // A line break runs what is before it.
-  return c.text.includes('\n') && (guard !== 'production' || to.some((x) => s.tabs[x]?.session.production));
+  return c.text.includes('\n') && (guard !== 'production' || to.some((x) => guarded(s.tabs[x])));
 }
 
 let nextOperation = 0;
@@ -420,7 +420,7 @@ export function macroTo(to: Record<string, number>, name: string, text: string, 
   const track = !!retry || Object.keys(to).length > 1;
   const rows = prepareTargets(to, text, track, retry, name || 'Macro');
   for (const { tab } of rows) all.get(tab)?.mark();
-  const targets = rows.map(({ tab, generation, key }) => ({ tab, generation, operation: track ? key : '' }));
+  const targets = rows.map(({ tab, generation, key }) => ({ tab, generation, guarded: guarded(get().tabs[tab]), operation: track ? key : '' }));
   void api.RunMacroAt(targets, name, text, selection).catch((e) => {
     const keys = new Set(rows.map((r) => r.key));
     if (track) set((s) => ({ deliveries: s.deliveries.map((d) => keys.has(d.key) ? { ...d, error: e.message } : d) }));

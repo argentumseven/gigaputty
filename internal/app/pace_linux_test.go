@@ -410,7 +410,7 @@ func TestPasteGenerationAndOutcome(t *testing.T) {
 func TestBroadcastMacroGeneration(t *testing.T) {
 	a, w := open(t)
 	one, two := connect(t, a, w, shell(t)), connect(t, a, w, shell(t))
-	targets := []MacroTarget{{one, 1, "one"}, {two, 99, "two"}}
+	targets := []MacroTarget{{Tab: one, Generation: 1, Operation: "one"}, {Tab: two, Generation: 99, Operation: "two"}}
 	if err := a.RunMacroAt(targets, "Check", "echo stale\r", ""); err == nil {
 		t.Fatal("reconnected target")
 	}

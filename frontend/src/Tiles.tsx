@@ -194,13 +194,13 @@ function Tile({ l, w }: { l: L.Leaf; w: Workspace }) {
         {t?.private && <strong title="No recent connections, workspace restore, new saved credentials, logging or history">Private</strong>}
         {t?.logging && <span title={t.logging}>Logging</span>}
         {t?.recording && <strong className="bad">Recording</strong>}
-        {t?.session.production && <Production />}
+        {t?.productionCheck ? <span className="prod" title={t.productionCheck}>PROD CHECK</span> : t?.session.production && <Production />}
         {!!t?.session.criticality && <Criticality full n={t.session.criticality} onClick={() => askCriticality([t.session], t.session.name)} />}
         {t?.pending && <button type="button" className="todo" title={`Next connection: ${t.pending.name} · ${t.pending.host || t.pending.serial.device || t.pending.protocol}. Review settings`} onClick={() => set({dialog:{kind:'session',session:t.pending!}})}>Reconnect to apply</button>}
         {t?.deleted && <span className="bad">Removed</span>}
         {t ? <button type="button" className="address g" aria-label={'Connection details for ' + nameOf(t, t.id)}
           onClick={() => set({ dialog: { kind: 'connection', tab: t.id } })}
-          title={[t.info.protocol || t.session.protocol, t.endpoint, t.info.peer || t.info.remote, t.session.production ? 'Production' : 'Not marked production'].filter(Boolean).join(' · ')}>
+          title={[t.info.protocol || t.session.protocol, t.endpoint, t.info.peer || t.info.remote, t.productionCheck || (t.session.production ? 'Production' : 'Not marked production')].filter(Boolean).join(' · ')}>
           {t.info.protocol || t.session.protocol} {[t.session.username, t.endpoint].filter(Boolean).join('@')}{t.info.peer && t.info.peer !== t.endpoint ? ` · ${t.info.peer}` : ''}
         </button> : <span className="address" />}
         {t && cast.length > 0 && gets(t) && (
