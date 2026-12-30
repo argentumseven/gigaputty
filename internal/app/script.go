@@ -20,7 +20,9 @@ import (
 
 	"github.com/dop251/goja"
 
+	"github.com/argentumseven/gigaputty/internal/capture"
 	"github.com/argentumseven/gigaputty/internal/disk"
+	"github.com/argentumseven/gigaputty/internal/history"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/rx"
 	"github.com/argentumseven/gigaputty/internal/textstream"
@@ -45,7 +47,7 @@ type scriptAPI struct {
 	source  []byte
 	args    []string
 	own     []string // tabs opened by the script
-	ran     bool     // an implicit prompt was already used on this tab
+	prompt  string   // last implicit prompt seen after a successful command
 	printed bool
 }
 
@@ -99,7 +101,17 @@ func (s *scriptAPI) wait(ctx context.Context, pats []pattern, timeout float64) (
 
 func (s *scriptAPI) send(ctx context.Context, text string) error {
 	s.pos = s.t.stream.Mark()
+	s.prompt = ""
 	return s.t.send(ctx, text)
+}
+
+// A quiet line can still be an unfinished banner or a request for input.
+// Include simple shell prompts without a host, which history doesn't parse.
+var shellPrompt = regexp.MustCompile(`^([a-zA-Z_][\w.-]*)?[$%]$|^[#>]$`)
+
+func scriptPrompt(line string) bool {
+	return !history.AskingForCredentials(line) && !capture.AtPager(line) &&
+		(history.IsPrompt(line) || shellPrompt.MatchString(line))
 }
 
 // call runs one function of the API.
@@ -143,28 +155,28 @@ func (s *scriptAPI) call(ctx context.Context, name string, raw []json.RawMessage
 	case "term.run":
 		// Sends a command and returns its output, without echo and prompt.
 		cmd := str(0)
-		prompt := strings.TrimSpace(s.t.stream.Current())
+		var prompt string
 		var pats []pattern
 		arg(1, &pats)
 		if len(pats) == 0 {
-			if !s.ran || prompt == "" {
+			prompt = strings.TrimSpace(s.t.stream.Current())
+			if prompt == "" || s.prompt != prompt {
 				// A banner or the first fragment of a prompt can be on screen
-				// already. Only infer a prompt from a settled, nonempty line.
+				// already. Only infer a prompt from a settled command line.
 				timeout := min(10*time.Second, msOr(num(2), 10*time.Second))
 				wctx, cancel := context.WithTimeout(ctx, timeout)
 				err := s.t.stream.WaitIdle(wctx, min(200*time.Millisecond, timeout/2), func(line string) bool {
 					prompt = strings.TrimSpace(line)
-					return prompt != ""
+					return scriptPrompt(prompt)
 				})
 				cancel()
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
 				}
 				if err != nil {
-					return nil, errors.New("term.run needs a stable prompt on screen, or an explicit prompt as the second argument")
+					return nil, errors.New("term.run could not recognize a stable command prompt. Check the terminal or pass a prompt as the second argument")
 				}
 			}
-			s.ran = true
 			pats = []pattern{{Text: `^\s*` + rx.Quote(prompt) + `\s*$`, Case: true}}
 		}
 		if err := s.send(ctx, cmd+"\r"); err != nil {
@@ -177,8 +189,9 @@ func (s *scriptAPI) call(ctx context.Context, name string, raw []json.RawMessage
 			return nil, err
 		}
 		if m == nil {
-			return nil, fmt.Errorf("%q did not finish in time", cmd)
+			return nil, errors.New("the command did not finish in time. Check the terminal before retrying")
 		}
+		s.prompt = prompt
 		return strings.TrimRight(m.Before, "\n"), nil
 	case "term.idle":
 		wctx, cancel := context.WithTimeout(ctx, msOr(num(1), 30*time.Second))
@@ -315,7 +328,7 @@ func (s *scriptAPI) open(ctx context.Context, name string) error {
 	t, err := s.a.openTab(ctx, x)
 	if err == nil {
 		s.t, s.own = t, append(s.own, t.ID)
-		s.pos, s.ran = textstream.Pos{}, false
+		s.pos, s.prompt = textstream.Pos{}, ""
 	}
 	return err
 }

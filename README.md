@@ -1049,6 +1049,15 @@ The Output pane shows printed text and the latest run status. Choose
 permanently remove it from the scripts folder. Check buttons and triggers
 that use it before confirming.
 
+`term.run(command)` waits for a recognized shell or device prompt before
+sending the first command. It waits again if the prompt changes. This
+helps avoid sending commands during login or at a password prompt.
+For a custom prompt, first wait for the terminal to be ready with
+`term.waitFor` in JavaScript or `term.wait_for` in Python. Then use
+`term.run(command, prompt, seconds)`. An explicit prompt sends the command
+immediately and matches the end of its output. After a timeout, check the
+terminal before retrying because the command may have run.
+
 Use the built-in editor to save scripts in a protected library. Python source
 and local imports there travel through a pipe to the interpreter. No readable
 source file or Python bytecode cache is needed. Scripts saved to a custom

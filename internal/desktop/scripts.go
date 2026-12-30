@@ -32,7 +32,7 @@ var scriptCalls = []struct {
 	list  []call
 }{
 	{"Terminal", []call{
-		{"term.run(command)", "Sends a command and returns its output"}, {"term.sendLine(text)", "Types text and Enter"}, {"term.send(text)", "Types text"},
+		{"term.run(command)", "Waits for a command prompt, runs the command and returns its output"}, {"term.sendLine(text)", "Types text and Enter"}, {"term.send(text)", "Types text"},
 		{"term.waitFor(pattern, seconds)", "Waits for output. Gives text, groups and before, or nothing when time runs out"},
 		{"term.waitIdle(quiet, seconds)", "Waits until no more output comes"}, {"term.tail(lines)", "The last lines on screen"}, {"term.line()", "The line with the prompt"},
 		{"term.macro(text)", "Runs text as a button would"}, {"term.sendBreak()", "Sends a break"},
