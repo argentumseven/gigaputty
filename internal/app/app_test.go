@@ -251,7 +251,8 @@ func TestMacrosInAShell(t *testing.T) {
 // end the wait for that one. This device is slow with its prompts and echoes
 // what was typed ahead after that.
 func TestMacroWithLatePrompts(t *testing.T) {
-	t.Parallel()
+	// Keep this timing check out of the parallel group. Other terminal tests
+	// can delay the shell enough to look like a wait for a missing echo.
 	a, w := open(t)
 	device := `stty raw -echo
 cat | while sleep .1; do
