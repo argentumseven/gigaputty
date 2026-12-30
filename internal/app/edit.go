@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -67,7 +68,7 @@ func (a *App) WriteRemoteAt(tab string, generation int, p, old, text string) err
 	if old == text {
 		return nil
 	}
-	if before.Mode().Perm() != 0 && before.Mode().Perm()&0222 == 0 {
+	if before.Mode().Perm()&0222 == 0 {
 		return errors.New("the remote file is read-only")
 	}
 	reason := "This server does not offer atomic replacement over this connection."
@@ -86,23 +87,91 @@ func (a *App) WriteRemoteAt(tab string, generation int, p, old, text string) err
 	if err := a.confirmDirectEdit(life, tab, p, reason); err != nil {
 		return err
 	}
-	if _, err := checkEdit(f, p, old); err != nil {
+	r, sftpEdit := f.(remoteSet)
+	var now os.FileInfo
+	if sftpEdit {
+		now, err = f.lstat(p) // check content through the write handle below
+	} else {
+		now, err = checkEdit(f, p, old)
+	}
+	if err != nil {
 		return err
+	}
+	if !sameEditFile(before, now) {
+		return errEditChanged
 	}
 	if err := current(); err != nil {
 		return err
 	}
-	w, err := f.create(p, 0)
-	if err == nil {
-		err = errors.Join(writeText(w, text), w.Close())
+	if sftpEdit {
+		err = r.writeInPlace(p, old, text, before, current)
+		if errors.Is(err, errEditChanged) || errors.Is(err, errNotConnected) {
+			return err
+		}
+	} else {
+		var w io.WriteCloser
+		w, err = f.create(p, 0)
+		if err == nil {
+			err = errors.Join(writeText(w, text), w.Close())
+		}
 	}
 	if err == nil {
-		_, err = checkEdit(f, p, text)
+		now, err = checkEdit(f, p, text)
+		if err == nil && !sameEditAccess(before, now) {
+			err = errors.New("file ownership or permissions changed")
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("the remote file may be damaged. Keep this editor open and check the server before retrying: %w", err)
 	}
 	return nil
+}
+
+var errEditChanged = errors.New("the remote file or its permissions changed. Reload it before saving")
+
+func sameEditAccess(a, b os.FileInfo) bool {
+	x, xok := a.Sys().(*sftp.FileStat)
+	y, yok := b.Sys().(*sftp.FileStat)
+	return a.Mode() == b.Mode() && xok == yok && (!xok ||
+		x.UID == y.UID && x.GID == y.GID && slices.Equal(x.Extended, y.Extended))
+}
+
+func sameEditFile(a, b os.FileInfo) bool {
+	return sameEditAccess(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+}
+
+// Even after confirmation, never create a missing SFTP file or truncate by
+// name. Verify and modify the same open handle. FTP doesn't offer this.
+func (r remoteSet) writeInPlace(p, old, text string, before os.FileInfo, current func() error) (err error) {
+	h, err := r.c.OpenFile(p, os.O_RDWR)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, h.Close()) }()
+	st, err := h.Stat()
+	if err != nil {
+		return err
+	}
+	if !sameEditFile(before, st) {
+		return errEditChanged
+	}
+	data, err := io.ReadAll(io.LimitReader(h, maxEdit+1))
+	if err != nil {
+		return err
+	}
+	if string(data) != old {
+		return errEditChanged
+	}
+	if _, err := h.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	if err := current(); err != nil {
+		return err
+	}
+	if err := h.Truncate(0); err != nil {
+		return err
+	}
+	return writeText(h, text)
 }
 
 // A server-side limitation is never consent to truncate a remote file.
@@ -174,10 +243,6 @@ func stageEdit(f editFS, p, old, text string, before os.FileInfo, sync bool, cur
 	owner, ok := before.Sys().(*sftp.FileStat)
 	if !ok || len(owner.Extended) > 0 {
 		return errors.New("cannot preserve the original owner or extended attributes")
-	}
-	matches := func(st os.FileInfo) bool {
-		x, ok := st.Sys().(*sftp.FileStat)
-		return ok && x.UID == owner.UID && x.GID == owner.GID && st.Mode() == before.Mode()
 	}
 	dir, _ := path.Split(p)
 	// Even an empty file may start out world-readable on SFTP v3.
@@ -268,15 +333,15 @@ func stageEdit(f editFS, p, old, text string, before os.FileInfo, sync bool, cur
 	if err != nil {
 		return fmt.Errorf("could not verify the edited text: %w", err)
 	}
-	if !matches(staged) {
+	if !sameEditAccess(before, staged) {
 		return errors.New("the server did not preserve file ownership or permissions")
 	}
 	now, err := checkEdit(f, p, old)
 	if err != nil {
 		return err
 	}
-	if !matches(now) || now.Size() != before.Size() || !now.ModTime().Equal(before.ModTime()) {
-		return errors.New("the original file changed during the save")
+	if !sameEditFile(before, now) {
+		return errEditChanged
 	}
 	if err := current(); err != nil {
 		return err

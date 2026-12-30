@@ -433,10 +433,13 @@ A disconnect can leave an unencrypted temporary file on the server or
 make the final outcome uncertain. Inspect the server before retrying.
 
 An in-place save requires explicit confirmation when atomic replacement
-or private staging is unavailable. It can truncate the file before the
-write completes. STIG mode blocks this option. GigaPuTTY never creates
-a sibling backup of the original or automatically retries a failed write
-by truncating the original.
+or private staging is unavailable. After confirmation, the editor checks
+the original again. On SFTP it checks the contents, owner and permissions
+through the same open file handle it writes to. FTP and FTPS only support
+separate reads and writes by path. On all three protocols, a failed
+in-place write can leave an empty or partial file. STIG mode blocks this
+option. GigaPuTTY never creates a sibling backup of the original or
+automatically retries a failed write by truncating the original.
 
 Use a dedicated share, restrict the listening address and firewall, and
 leave uploads and replacement disabled unless needed. Stop the server

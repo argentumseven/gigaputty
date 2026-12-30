@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -162,5 +163,58 @@ func TestDirectEditRefusedInSTIG(t *testing.T) {
 	a := &App{security: Security{Mode: StrictSecurity}}
 	if err := a.confirmDirectEdit(t.Context(), "test", "conf", "No atomic rename."); err == nil || !strings.Contains(err.Error(), "STIG") {
 		t.Fatal(err)
+	}
+}
+
+func TestDirectSFTPEdit(t *testing.T) {
+	a, w := open(t)
+	id := connect(t, a, w, sshd(t))
+	f, err := a.remote(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := f.(remoteSet)
+	p := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(p, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := checkEdit(f, p, "original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := func() error { return nil }
+	if err := os.Chmod(p, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.writeInPlace(p, "original", "new", before, current); !errors.Is(err, errEditChanged) {
+		t.Fatalf("ignored changed permissions: %v", err)
+	}
+	before, err = checkEdit(f, p, "original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.writeInPlace(p, "outdated", "new", before, current); !errors.Is(err, errEditChanged) {
+		t.Fatalf("did not verify open file contents: %v", err)
+	}
+	if err := r.writeInPlace(p, "original", "new", before, func() error { return errNotConnected }); !errors.Is(err, errNotConnected) {
+		t.Fatalf("ignored disconnect: %v", err)
+	}
+	if _, err := checkEdit(f, p, "original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.writeInPlace(p, "original", "new", before, current); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkEdit(f, p, "new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.writeInPlace(p, "original", "new", before, current); err == nil {
+		t.Fatal("saved to a missing file")
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatal("recreated a missing file", err)
 	}
 }
