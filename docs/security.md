@@ -1,7 +1,10 @@
 # Local user security
 
-The [profile guide](profiles.md) shows the dialogs. These notes are about the
-design and its limits.
+The [security guide](../SECURITY.md) explains
+[post-quantum profile encryption](../SECURITY.md#post-quantum-encryption),
+[SSH key exchange](../SECURITY.md#checking-the-ssh-key-exchange) and how
+to report a vulnerability. The [profile guide](profiles.md) shows the
+dialogs. These notes cover local users, SSH revocation and STIG controls.
 
 Each GigaPuTTY user owns a separate data folder, hybrid encryption key,
 vault, preferences and security preset. Switching users shuts down the
@@ -91,6 +94,8 @@ Administrator policy is the floor for every profile. Changing the local
 preset restarts the workspace. Default uses normal settings. Custom adds
 the restrictions chosen in Profile security. STIG hardening applies a
 fixed set including every feature restriction supported by machine policy.
+It forces the Modern SSH algorithm list even if the saved session has a
+custom list. Modern allows both hybrid and classical key exchange.
 
 | Control | STIG hardening behavior |
 | --- | --- |
@@ -99,7 +104,7 @@ fixed set including every feature restriction supported by machine policy.
 | Connections | Direct SSH-2, SFTP, SCP and serial consoles. Requires a trusted SSH host. Blocks proxies, jump hosts, SSH agent use, forwarding, automatic login steps, custom keepalive text and automatic reconnect. |
 | Transfers | Blocks FTP, FTPS, TFTP and X/Y/ZMODEM, including remote requests to start ZMODEM. Only modern SSH connections can share a file channel. |
 | Tools | Disables local shells, all local servers, automatic actions, scripts, automation, the local API, browser launches, automatic key installation and broadcast typing. |
-| Buttons, macros, snippets | Work when a user starts them. Several sessions at once always need a confirmation. As in every preset, they cannot contain a password or send a saved one. |
+| Buttons, macros, snippets | Work when a user starts them. Several sessions at once always need a confirmation. They cannot retrieve saved passwords. Keep literal secrets out of the text in every preset. |
 | Data | Disables local echo, workspace restoration, device history retrieval, command history, session logging, recording, configuration capture, CSV and profile export and settings sync. Requires confirmation before paste. New and converted SSH private keys require a qualifying passphrase. |
 
 ### One-time maintenance
@@ -151,8 +156,8 @@ no certification or authorization claim.
 | V-222523 through V-222528 | Multifactor authentication and PIV acceptance and verification where applicable | Local user sign-in does not implement CAC, PIV or other MFA. Support for a token on a remote SSH connection does not establish local MFA. |
 | V-222536 through V-222541, V-222544 through V-222546 | Length, character classes, password changes, lifetime and history | Enforces at least 15 characters with uppercase, lowercase, a digit and a symbol. Words and names are allowed. Common or compromised passwords get a hint and are not refused. Does not enforce an eight-character change, one-day minimum, 60-day maximum or five-generation history. |
 | V-222542, V-222543 | Cryptographic representations of application passwords and protected transmission | GigaPuTTY stores no copy of the user's master passphrase. It uses Argon2id for key protection. The restriction on stored outbound client credentials is a conservative local choice. Serial links and remote equipment need separate assessment. |
-| [V-222554](https://www.stigviewer.com/stigs/application_security_and_development/2025-09-09/finding/V-222554) | Do not display passwords as clear text | Password fields are masked and cannot be copied. A button cannot send a saved password. What a user enters for it is sent only to a question that hides the answer. |
-| [V-222642](https://www.stigviewer.com/stigs/application_security_and_development/2025-09-09/finding/V-222642) | No authentication data embedded in code, scripts, configuration or similar files | Buttons, macros and snippets with a password in their text are neither saved nor sent, in every preset. The check knows common commands, options, URLs and answers to a password question. It cannot recognize every password, so review your own buttons. |
+| [V-222554](https://www.stigviewer.com/stigs/application_security_and_development/2025-09-09/finding/V-222554) | Do not display passwords as clear text | Password fields are masked and cannot be copied. Terminal macros cannot type saved passwords. They send a hidden answer only to a recognized prompt that hides input. |
+| [V-222642](https://www.stigviewer.com/stigs/application_security_and_development/2025-09-09/finding/V-222642) | No authentication data embedded in code, scripts, configuration or similar files | Every preset blocks saving or sending recognized password patterns in buttons, macros and snippets. The check covers common commands, options, URLs and answers to a password question. It cannot recognize every password, so review your own buttons. |
 | V-222570 through V-222572, V-222588 | Validated cryptographic modules and approved integrity protection at rest | Hybrid HPKE and authenticated records protect data. FIPS validation of the deployed modules, signing, approval and rollback protection remain unresolved. |
 
 ### Passphrase rules and their sources
