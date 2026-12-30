@@ -613,6 +613,9 @@ func (c canvas) messages() {
 	right, y := c.stage.Max.X-12, c.stage.Max.Y-12
 	for i := len(list) - 1; i >= 0; i-- {
 		n := list[i]
+		if n.inFooter {
+			continue
+		}
 		width := min(460, max(200, right-c.stage.Min.X-24))
 		tw, th := c.measure(n.text, 13, false, width-46)
 		w, h := tw+48, max(th, 19)+20

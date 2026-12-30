@@ -463,8 +463,21 @@ func (c canvas) footer1(d *dialog, x, y, w int) {
 		for _, b := range list {
 			room -= max(f.widthOf(b), 66) + 8
 		}
+		// A floating confirmation can intercept the next click in a small
+		// Settings window. Use its status area for the latest short success.
+		// Warnings, errors and Undo retain their own controls.
+		fg := c.sub
+		if d == c.top() {
+			for i := range c.toasts {
+				n := &c.toasts[i]
+				if n.act == "" && !n.bad && c.gtx.Now.Before(n.till) && !strings.Contains(n.text, "\n") && c.textW(n.text)+4 <= room {
+					n.inFooter = true
+					text, fg = n.text, c.fg
+				}
+			}
+		}
 		c.hit(d.k.id+".says", x, y, room, 30, more, nil)
-		c.small(x, y, room, 30, c.sub, text)
+		c.small(x, y, room, 30, fg, text)
 	}
 	at = x + w + 8
 	places := make([]int, len(list))

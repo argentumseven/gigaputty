@@ -178,13 +178,14 @@ type UI struct {
 
 // note is a message at the edge of the window.
 type note struct {
-	text string
-	bad  bool
-	till time.Time
-	act  string // a button beside the text
-	run  func()
-	made time.Time
-	late bool // said without a window to draw it
+	inFooter bool // drawn in the status area instead of over a control
+	text     string
+	bad      bool
+	till     time.Time
+	act      string // a button beside the text
+	run      func()
+	made     time.Time
+	late     bool // said without a window to draw it
 }
 
 type job struct {

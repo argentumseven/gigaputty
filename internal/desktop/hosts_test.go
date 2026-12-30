@@ -568,3 +568,25 @@ func TestRevocationFileAndPaste(t *testing.T) {
 	p.expect("Trust and connect")
 	p.click("Do not connect")
 }
+
+func TestHostImmediateUnblockInSmallWindow(t *testing.T) {
+	p := sit(t)
+	s, _ := simulatedSwitch(t, switchConfig{})
+	p.signIn(p.launch(s, false))
+	p.size, p.scale = image.Pt(720, 480), 1.5
+	p.settings("Known hosts")
+	p.expect("Revoke…")
+	p.click("Revoke…")
+	p.expect("Revoke this SSH key?")
+	p.click("Revoke key")
+	p.expect("Remove block…")
+	// One click while the success message is still visible must open the
+	// confirmation. A dismissible overlay previously consumed this click.
+	p.click("Remove block…")
+	p.expect("Remove this SSH revocation?")
+	p.click("Remove block")
+	p.expect("No revoked keys")
+	if rows, err := p.a.KnownHosts(); err != nil || len(rows) != 0 {
+		t.Fatal(rows, err)
+	}
+}
