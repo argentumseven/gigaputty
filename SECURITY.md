@@ -2,8 +2,7 @@
 
 GigaPuTTY runs locally. It needs no online account and has no telemetry or
 automatic update client. This guide covers the native desktop application in
-[v0.1.12](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.12).
-Sections marked **Unreleased** describe subsequent source changes.
+[v0.1.13](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.13).
 Restored tabs wait for you to connect. Inventory schedules start paused
 and can continue in the background once enabled. External programs and
 operating system services have their own [network behavior](README.md#offline-use).
@@ -139,11 +138,11 @@ For implementation details, see [profile encryption](internal/vault/profile.go),
 Use the [official releases](https://github.com/argentumseven/gigaputty/releases).
 Compare the file's SHA-256 digest with the same release's `SHA256SUMS.txt`.
 For stronger assurance, verify GitHub's signed build provenance against the
-repository and the intended tag. For the v0.1.12 Windows executable, run
+repository and the intended tag. For the v0.1.13 Windows executable, run
 the following with a recent GitHub CLI.
 
 ```sh
-gh attestation verify GigaPuTTY.exe --repo argentumseven/gigaputty --source-ref refs/tags/v0.1.12 --deny-self-hosted-runners
+gh attestation verify GigaPuTTY.exe --repo argentumseven/gigaputty --source-ref refs/tags/v0.1.13 --deny-self-hosted-runners
 ```
 
 Substitute your asset name and tag. Stop if verification fails. Provenance
@@ -222,7 +221,7 @@ authenticates its byte offset, so moving it within the stream
 invalidates the tag. Removing complete records from the end can leave a
 valid shorter log.
 
-**Unreleased.** Opening an existing encrypted log for append
+Opening an existing encrypted log for append
 checks its records first. Normal playback, export and append reject a
 partial final record. **Export readable copy** can offer recovery if at
 least one record verified and the next length or body ended early. An
@@ -422,7 +421,7 @@ transfers. SFTP and FTP folder copies skip symbolic links, stage downloads
 and verify staged uploads before renaming. Verify vendor signatures or
 hashes independently before installing firmware.
 
-**Remote editor (unreleased).** An edit is bound to its
+**Remote editor.** An edit is bound to its
 connection. With OpenSSH atomic rename, the editor verifies a private
 staging folder and file, checks the replacement bytes and the original
 contents and metadata, then requests a single rename. It checks owner,
@@ -465,7 +464,7 @@ Treat remote output, imported profiles and automation inputs as untrusted.
   files with your privileges. Elevated shells can change the whole machine.
   [Self-hosted AI controls](README.md#self-hosted-ai-controls) send terminal
   commands. The CLI controls its own providers, downloads and retention.
-- **Production checks (unreleased).** For unsaved network
+- **Production checks.** For unsaved network
   tabs, the client compares host, effective port, protocol, proxy and
   SSH jump path against saved production sessions. This is a warning
   heuristic. A match proves neither identity nor ownership, and aliases
@@ -491,8 +490,7 @@ Treat remote output, imported profiles and automation inputs as untrusted.
   cannot undo work already completed. Terraform plans and run output may
   contain secrets. Secure the working directory and check for abandoned
   plans and retained controller logs.
-- **CLI output (unreleased).** A
-  successful process exit with an inherited output pipe may produce a
+- **CLI output.** A successful process exit with an inherited output pipe may produce a
   warning after a playbook or apply. Check the actual device state before
   retrying. Incomplete inventory, host verification and plan output still
   fail the corresponding checks.

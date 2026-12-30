@@ -20,7 +20,7 @@ developers, and not endorsed by them.
 | Linux x64, portable | [Archive (.tar.gz)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-amd64.tar.gz) |
 | macOS, Apple silicon | [App (.zip)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-darwin-arm64.zip) |
 
-The downloads above track the latest GitHub release. [What changed in v0.1.12](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.12) covers SSH key revocation, fingerprint review and safer file transfers.
+The downloads above track the latest GitHub release. [What changed in v0.1.13](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.13) covers safer remote editing, Quick Connect production checks, encrypted log recovery and session reliability.
 
 [Release notes](https://github.com/argentumseven/gigaputty/releases/latest) ·
 [SHA-256 checksums of the release](https://github.com/argentumseven/gigaputty/releases/latest/download/SHA256SUMS.txt) ·
@@ -59,7 +59,7 @@ to see both. Drag tiles by their header, or pick a layout at the top. **Alt+Z**
 fills the window with one of them. Devices in production and critical ones are
 marked.
 
-**Unreleased.** The **PROD CHECK** badge means Quick Connect matched a
+The **PROD CHECK** badge means Quick Connect matched a
 saved production endpoint or could not check the saved list. Open connection
 details to see why. The extra confirmations apply to this tab. No saved
 username, password or device classification is assigned by that check.
@@ -290,7 +290,7 @@ Selecting a method sends nothing to the device. The terminal stays open.
 Plain FTP exposes credentials and data. TFTP has no encryption or authentication.
 Use them only on a trusted network.
 
-**Editing remote text (unreleased).** Choose **Edit…** for a
+**Editing remote text.** Choose **Edit…** for a
 regular UTF-8 file up to 2 MiB. On SFTP servers with atomic replacement,
 GigaPuTTY writes and verifies a temporary file, checks the original again
 and replaces it. This creates a new file, which can affect hard links and
@@ -326,8 +326,7 @@ can temporarily block other clients sharing that address. Syslog rotates up
 to five 50 MiB files per sender. Those files are plain text in the folder
 you choose. Protect that folder separately.
 
-**Unreleased.** A
-failure to write one sender’s file stops recording for that sender. The
+A failure to write one sender’s file stops recording for that sender. The
 shared receive limit still applies to the whole server.
 
 **Legacy SCP.** For an older device on a trusted maintenance network, choose
@@ -432,7 +431,7 @@ The license includes an express patent grant from contributors.
 When redistributing GigaPuTTY, include the license, keep applicable notices
 and identify files you changed.
 
-GigaPuTTY v0.1.12 includes the full text offline in **Settings → License**
+GigaPuTTY includes the full text offline in **Settings → License**
 and in `LICENSE` alongside the packaged README. Third-party code, fonts
 and libraries keep their own licenses. See `LICENSES.txt` in the distribution
 and the notices alongside those components in the source tree.
@@ -632,7 +631,7 @@ previously appended to. Use the player, Compare and the script editor while
 unlocked. **Settings → Profile security → Export readable copy** makes a new
 unencrypted log, recording, configuration or script outside the profile.
 
-**Unreleased.** If an encrypted log ends partway through a
+If an encrypted log ends partway through a
 record, the same export action can save its verified entries in a separate
 **incomplete** text file. The original stays untouched. Choose a new log
 name to continue recording. See [recovery limits](SECURITY.md#logs-and-command-history).
@@ -1117,7 +1116,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.12-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.13-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.
