@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"strconv"
 	"strings"
 )
@@ -60,6 +61,15 @@ func (t *tail) Write(p []byte) (int, error) {
 	}
 	return t.Buffer.Write(p)
 }
+
+// Go reports ErrWaitDelay after a successful exit if a child kept a pipe
+// open. Only a finished action can accept that warning. Never suppress it
+// for inventory, authorization, planning or any other input to a decision.
+func incompleteOutput(err error) bool {
+	return errors.Is(err, exec.ErrWaitDelay)
+}
+
+const outputWarning = "A child program kept an output stream open. Some output may be missing."
 
 // output runs a program and returns what it prints.
 func output(ctx context.Context, r Runner, dir string, args ...string) ([]byte, error) {

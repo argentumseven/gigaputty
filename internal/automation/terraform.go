@@ -941,6 +941,12 @@ func (c *Configurations) Apply(ctx context.Context, ws, run string, w Watch) (Re
 		w.Report(rep.finish(true))
 	}
 	r := Result{"ok", "Applied"}
+	if ctx.Err() == nil && incompleteOutput(err) {
+		err = nil
+		r.Text += " · " + outputWarning
+		text += "\n" + outputWarning + "\n"
+		w.Text("\n" + outputWarning + "\n")
+	}
 	if err != nil {
 		r = Result{"failed", "Failed"}
 		if ctx.Err() != nil {

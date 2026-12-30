@@ -1066,6 +1066,15 @@ func (p *Playbooks) Launch(ctx context.Context, l Launch, w Watch) (Result, erro
 	if ctx.Err() != nil {
 		return Result{"stopped", "Stopped"}, ctx.Err()
 	}
+	if incompleteOutput(err) {
+		r := t.result(false)
+		w.Text("\n" + outputWarning + "\n")
+		if t.hosts == 0 {
+			return Result{}, errors.New("playbook exited successfully but its recap is missing. Check the hosts before running it again")
+		}
+		r.Text += " · " + outputWarning
+		return r, nil
+	}
 	if err != nil && (ExitCode(err) < 0 || ExitCode(err) == 127) {
 		return Result{}, err
 	}
