@@ -168,6 +168,14 @@ func TestProfileAppData(t *testing.T) {
 	info, err := os.Stat(logPath)
 	check(err)
 	check(os.Truncate(logPath, info.Size()-1))
+	// A crash cuts the end off. What is before it can be read, and says so.
+	if cut, err := p.ReadSelected(logPath); err != nil || !bytes.HasPrefix(cut, data) || !bytes.HasSuffix(cut, []byte("is incomplete ---\n")) {
+		t.Fatalf("recording without its end: %v (%d)", err, len(cut))
+	}
+	sealed, err := os.ReadFile(logPath)
+	check(err)
+	sealed[len(sealed)/2] ^= 1
+	check(os.WriteFile(logPath, sealed, 0o600))
 	if _, err = p.ReadSelected(logPath); err == nil {
 		t.Fatal("read damaged recording")
 	}

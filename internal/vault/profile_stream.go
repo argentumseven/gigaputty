@@ -4,6 +4,7 @@ package vault
 // hybrid HPKE. Each buffered flush is an authenticated XChaCha20-Poly1305
 // record bound to its file offset. No temporary plaintext file is required.
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"errors"
@@ -85,49 +86,107 @@ func (p *Profile) logKey(path string, r io.Reader) (*hidden, int64, error) {
 	return hide(key), int64(len(buf) + len(header)), nil
 }
 
-// Log opens a newly created file or continues the same encrypted log.
+// Log opens a newly created file or continues the same encrypted log. What a
+// crash left of a last record is cut off first, or nothing behind it could be
+// read.
 func (p *Profile) Log(f *os.File, size int64) (*LogWriter, error) {
 	if size == 0 {
 		return p.newLog(f.Name(), f)
+	}
+	end, whole, err := p.scanLog(f.Name(), bufio.NewReader(io.NewSectionReader(f, 0, size)), io.Discard)
+	if err != nil {
+		return nil, err
 	}
 	key, _, err := p.logKey(f.Name(), io.NewSectionReader(f, 0, size))
 	if err != nil {
 		return nil, err
 	}
-	return &LogWriter{key: key, pos: size, writer: f}, nil
+	l := &LogWriter{key: key, pos: end, writer: f}
+	if !whole {
+		// By its name, since Windows does not shorten a file that is open to append.
+		if err = os.Truncate(f.Name(), end); err == nil {
+			_, err = io.WriteString(l, cutNote)
+		}
+		if err != nil {
+			l.Close()
+			return nil, err
+		}
+	}
+	return l, nil
 }
 
+// cutNote stands where the end of a log is missing.
+const cutNote = "\n--- The last part of this log is incomplete ---\n"
+
+// readLog writes the text of a log. A crash can cut the last record short.
+// What is before it is still good.
 func (p *Profile) readLog(path string, r io.Reader, w io.Writer) error {
-	key, pos, err := p.logKey(path, r)
+	_, whole, err := p.scanLog(path, r, w)
+	if err == nil && !whole {
+		_, err = io.WriteString(w, cutNote)
+	}
+	return err
+}
+
+// scanLog returns where the last good record ends, and whether that is the end
+// of the file. Damage with more records behind it is an error.
+func (p *Profile) scanLog(path string, r io.Reader, w io.Writer) (end int64, whole bool, err error) {
+	key, end, err := p.logKey(path, r)
 	if err != nil {
-		return err
+		return 0, false, err
 	}
 	defer key.free()
+	short := func(err error) bool { return err == io.EOF || err == io.ErrUnexpectedEOF }
 	var length [4]byte
 	for {
 		if _, err = io.ReadFull(r, length[:]); err == io.EOF {
-			return nil
+			return end, true, nil
+		} else if short(err) {
+			return end, false, nil
 		} else if err != nil {
-			return errSealed
+			return end, false, err
 		}
 		n := binary.BigEndian.Uint32(length[:])
 		if n < 40 || n > frameLimit+40 {
-			return errSealed
+			if n == 0 && onlyZeros(r) {
+				return end, false, nil
+			}
+			return end, false, errSealed
 		}
 		buf := make([]byte, n)
-		if _, err = io.ReadFull(r, buf); err != nil {
-			return errSealed
+		if _, err = io.ReadFull(r, buf); short(err) {
+			return end, false, nil
+		} else if err != nil {
+			return end, false, err
 		}
-		plain, err := unsealHere(key.bytes(), buf, binary.BigEndian.AppendUint64(nil, uint64(pos)))
+		plain, err := unsealHere(key.bytes(), buf, binary.BigEndian.AppendUint64(nil, uint64(end)))
 		if err != nil {
-			return errSealed
+			if onlyZeros(r) {
+				return end, false, nil
+			}
+			return end, false, errSealed
 		}
 		_, err = w.Write(plain)
 		clear(plain)
 		if err != nil {
-			return err
+			return end, false, err
 		}
-		pos += int64(4 + n)
+		end += int64(4 + n)
+	}
+}
+
+// onlyZeros tells whether nothing else follows. After a power cut a file can
+// have its new size, but not yet what was written.
+func onlyZeros(r io.Reader) bool {
+	buf := make([]byte, 4096)
+	for {
+		n, err := r.Read(buf)
+		if len(bytes.Trim(buf[:n], "\x00")) > 0 {
+			return false
+		}
+		if err != nil {
+			return err == io.EOF
+		}
 	}
 }
 
