@@ -109,8 +109,14 @@ func TestPasteOnAConsole(t *testing.T) {
 		text := []string{"conf t", "hostname sw-01", "end", "write memory", "show clock", "show version"}
 		a.Paste(id, strings.Join(text, "\n")+"\n", false, "")
 		w.wait("the command", func() bool { return len(c.lines()) == 4 })
-		if j := w.finished("Paste"); j.State != "done" || !slices.Equal(c.lines(), text) || len(w.questions()) != 0 {
-			t.Errorf("%s %s %q %v", j.State, j.Error, c.lines(), w.questions())
+		j := w.finished("Paste")
+		// Best effort finishes after writing the last Enter. The device may
+		// still be reading it, just as in the other console cases above.
+		if j.State == "done" {
+			w.wait("the last line", func() bool { return len(c.lines()) >= len(text) })
+		}
+		if got := c.lines(); j.State != "done" || !slices.Equal(got, text) || len(w.questions()) != 0 {
+			t.Errorf("%s %s %q %v", j.State, j.Error, got, w.questions())
 		}
 	})
 	t.Run("a single long line", func(t *testing.T) {
@@ -386,6 +392,29 @@ func TestCompleteEcho(t *testing.T) {
 		if !s.whole(p, "é界second") {
 			t.Fatal("lost wrapped Unicode")
 		}
+	}
+}
+
+func TestBracketedPasteEnter(t *testing.T) {
+	a, w := open(t)
+	c := &console{}
+	id := connect(t, a, w, c.telnet(t))
+	tab, _ := a.tab(id)
+	g := tab.info().Generation
+	w.wait("prompt", func() bool { return strings.HasSuffix(w.text(id), "sw-01#") })
+	if err := a.PasteInputAt(id, g, "show ", true, false, paceFast, "insert"); err != nil {
+		t.Fatal(err)
+	}
+	if j := w.finished("Paste"); j.State != "done" {
+		t.Fatal(j.Error)
+	}
+	if err := a.PasteInputAt(id, g, "clock", true, true, paceFast, "submit"); err != nil {
+		t.Fatal(err)
+	}
+	w.wait("Enter after the second paste", func() bool { return len(c.lines()) > 0 })
+	want := "\x1b[200~show \x1b[201~\x1b[200~clock\x1b[201~"
+	if got := c.lines(); !slices.Equal(got, []string{want}) {
+		t.Fatalf("wrong bracketed paste or misplaced Enter: %q", got)
 	}
 }
 

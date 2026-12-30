@@ -335,9 +335,7 @@ func (t *tab) heard() {
 func (u *UI) terminalMenu(t *tab) {
 	u.selectTab(t)
 	picked := strings.TrimSpace(t.selection())
-	pastes := u.state.Settings.RightClick == "paste"
-	items := []entry{u.item("copy"), u.item("paste"),
-		{name: "Look at the clipboard, then paste…", off: !t.online(), run: func() { u.paste(t, true) }},
+	items := []entry{u.item("copy"), u.item("paste"), u.item("paste-preview"),
 		u.item("select-all"), u.item("copy-all"), ruleLine,
 		u.item("keep", firstIf(picked != "", "Keep the selection to compare", "")), u.item("compare")}
 	quiet := u.item("quiet")
@@ -359,12 +357,17 @@ func (u *UI) terminalMenu(t *tab) {
 		items = append(items, u.item("tunnels"))
 	}
 	items = append(items, u.item("transfer"), u.item("break"), u.item(firstIf(t.connected(), "disconnect", "connect")), u.settingsItem(t),
-		ruleLine, u.item("split-right"), u.item("split-below"), ruleLine,
-		entry{name: "Right click pastes at once", note: firstIf(pastes, "Ctrl for this menu", ""), kind: 't', on: pastes, run: func() {
-			u.set(func(s *model.Settings) { s.RightClick = firstIf(pastes, "menu", "paste") })
+		ruleLine, u.item("split-right"), u.item("split-below"), ruleLine)
+	if !u.security.Strict() {
+		mode := u.state.Settings.RightClick
+		pastes := mode == "paste-only" || mode == "paste"
+		items = append(items, entry{name: firstIf(mode == "paste", "Copy or paste on right-click", "Paste on right-click"), note: firstIf(pastes, "Ctrl for menu", ""), kind: 't', on: pastes, run: func() {
+			u.set(func(s *model.Settings) { s.RightClick = firstIf(pastes, "menu", "paste-only") })
 			if !pastes {
-				u.toast("Right click pastes now. Hold Ctrl for the menu.")
+				u.toast("Right-click pastes. Ctrl + right-click opens the menu.")
 			}
 		}})
+	}
+	items = append(items, entry{name: "Mouse and paste settings…", run: func() { u.settings("Mouse and paste") }})
 	u.openMenuAt(image.Rectangle{Min: u.mouse, Max: u.mouse}, items...)
 }

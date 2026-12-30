@@ -6,6 +6,25 @@ import (
 	"time"
 )
 
+func TestPasteInput(t *testing.T) {
+	for _, test := range []struct {
+		raw              string
+		bracketed, enter bool
+		want             string
+	}{
+		{"show clock", false, true, "show clock\r"},
+		{"one\r\ntwo\n\n", false, true, "one\rtwo\r"},
+		{"ls\n", true, false, "\x1b[200~ls\r\x1b[201~"},
+		{"ls", true, true, "\x1b[200~ls\x1b[201~\r"},
+		{"one\r\ntwo\x1b[201~\n", true, true, "\x1b[200~one\rtwo\x1b[201~\r"},
+		{"\x1b[201~\n", false, true, ""},
+	} {
+		if got := pasteInput(test.raw, test.bracketed, test.enter); got != test.want {
+			t.Errorf("pasteInput(%q, %t, %t) = %q, want %q", test.raw, test.bracketed, test.enter, got, test.want)
+		}
+	}
+}
+
 func TestPlainText(t *testing.T) {
 	for in, want := range map[string]string{
 		"show version\n":                 "show version\n",

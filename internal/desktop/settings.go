@@ -307,27 +307,54 @@ func (u *UI) pageLayout(f *form) {
 
 func (u *UI) pageMouse(f *form) {
 	v := u.state.Settings
-	f.row(flex(1, 240, func(f *form) {
-		f.choose("Right click in a terminal", v.RightClick, options("menu", "Shows a menu", "paste", "Copies the selection, else pastes"), func(n string) { u.set(func(s *model.Settings) { s.RightClick = n }) })
-	}), flex(1, 200, func(f *form) {
-		f.choose("Middle click", v.MiddleClick, options("paste", "Pastes", "none", "Does nothing"), func(n string) { u.set(func(s *model.Settings) { s.MiddleClick = n }) })
-	}))
-	f.note(firstIf(v.RightClick == "paste", "Ctrl + right click shows the menu.", "Ctrl + right click pastes. The menu has a switch for this too."))
+	if u.security.Strict() {
+		f.head("STIG hardening", "Every paste requires a preview. Right-click opens the menu. Middle-click, automatic copying and automatic Enter are disabled.")
+	} else {
+		f.row(flex(1, 240, func(f *form) {
+			f.choose("Right-click in a terminal", v.RightClick, options("menu", "Context menu", "paste-only", "Paste only", "paste", "Copy selection or paste"), func(n string) { u.set(func(s *model.Settings) { s.RightClick = n }) })
+		}), flex(1, 200, func(f *form) {
+			f.choose("Middle-click", v.MiddleClick, options("paste", "Paste", "menu", "Context menu", "none", "Do nothing"), func(n string) { u.set(func(s *model.Settings) { s.MiddleClick = n }) })
+		}))
+		menuHint := " Ctrl + right-click opens the menu."
+		if v.MiddleClick == "menu" {
+			menuHint = " Middle-click or Ctrl + right-click opens the menu."
+		}
+		switch v.RightClick {
+		case "paste-only":
+			f.note("Right-click pastes from the clipboard even when text is selected." + menuHint)
+		case "paste":
+			f.note("Right-click copies selected text or pastes if nothing is selected." + menuHint)
+		default:
+			f.note("Ctrl + right-click copies selected text or pastes if nothing is selected.")
+		}
+		f.toggled("Copy text when selected", v.CopyOnSelect, func(on bool) { u.set(func(s *model.Settings) { s.CopyOnSelect = on }) })
+		if v.CopyOnSelect && v.RightClick == "paste-only" {
+			f.note("Selecting text replaces the clipboard before you right-click.")
+		}
+		f.row(fix(400, func(f *form) {
+			f.choose("Paste preview", v.PasteGuard, options("multiline", "Any line break (default)", "always", "Every paste", "production", "Off except in production"), func(n string) {
+				u.set(func(s *model.Settings) { s.PasteGuard = n })
+			})
+		}))
+		if v.PasteGuard == "production" {
+			f.note("Production line breaks, broadcasts and text with hidden or control characters still require review.")
+		}
+		f.toggled("Press Enter at the end of every paste", v.PasteEnter, func(on bool) { u.set(func(s *model.Settings) { s.PasteEnter = on }) })
+		if v.PasteEnter {
+			f.warns("Even a single command can run immediately. GigaPuTTY sends one final Enter, whether or not the clipboard ends in a line break.")
+		} else {
+			f.note("Trailing line breaks are removed so the last line stays at the prompt. Earlier lines can still run.")
+		}
+	}
 	f.row(fix(400, func(f *form) {
-		f.choose("Look at a text before it is pasted", v.PasteGuard, options("multiline", "When it has a line break, which runs it", "always", "Always", "production", "When it has a line break, only in production"), func(n string) {
-			u.set(func(s *model.Settings) { s.PasteGuard = n })
-		})
-	}))
-	f.row(fix(400, func(f *form) {
-		f.choose("Texts of several lines", v.Terminal.Pace, options("", "With care on a console, else at once", "strict", "Strict", "echo", "Best effort", "fixed", "Fixed delays", "fast", "Always at once"), func(n string) {
+		f.choose("Multiline paste speed", v.Terminal.Pace, options("", "Automatic", "strict", "Strict", "echo", "Best effort", "fixed", "Fixed delay", "fast", "All at once"), func(n string) {
 			u.set(func(s *model.Settings) { s.Terminal.Pace = n })
 		})
 	}))
-	f.note("Strict waits until a line came back whole before it presses Enter. Best effort accepts that a device redraws a line, and asks when nothing comes back. Fixed delays wait 100 ms after each line unless the session says otherwise.")
+	f.note("Automatic uses session delays when set, otherwise Best effort on consoles and All at once elsewhere. Strict checks each line before sending Enter. Best effort allows the device to redraw lines.")
 	f.row(fix(400, func(f *form) {
 		f.typed("Characters that end a word on double click", v.WordChars, opt{mono: true}, func(n string) { u.set(func(s *model.Settings) { s.WordChars = n }) })
 	}))
-	f.toggled("Copy as soon as a text is selected", v.CopyOnSelect, func(on bool) { u.set(func(s *model.Settings) { s.CopyOnSelect = on }) })
 }
 
 var ciphers = options("modern", "Modern: strong algorithms only", "standard", "Standard: asks before weak ones", "legacy", "Everything: also DES, group1, DSA, MD5")

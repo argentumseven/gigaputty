@@ -345,9 +345,10 @@ type Settings struct {
 	KeepAlive    KeepAlive         `json:"keepAlive"`
 	ConnectSec   int               `json:"connectSec"` // below 0 = until the user stops it
 	CopyOnSelect bool              `json:"copyOnSelect"`
-	RightClick   string            `json:"rightClick"`  // menu, paste
-	MiddleClick  string            `json:"middleClick"` // paste, none
+	RightClick   string            `json:"rightClick"`  // menu, paste (copy selection first), paste-only
+	MiddleClick  string            `json:"middleClick"` // paste, menu, none
 	PasteGuard   string            `json:"pasteGuard"`  // multiline, always, production
+	PasteEnter   bool              `json:"pasteEnter"`  // append one Enter to terminal pastes
 	BellStyle    string            `json:"bellStyle"`   // visual, sound, none
 	ConfirmClose bool              `json:"confirmClose"`
 	OnEnd        string            `json:"onEnd"` // what a tile does when its session ends: auto, close, stay

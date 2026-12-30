@@ -20,7 +20,7 @@ developers, and not endorsed by them.
 | Linux x64, portable | [Archive (.tar.gz)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-amd64.tar.gz) |
 | macOS, Apple silicon | [App (.zip)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-darwin-arm64.zip) |
 
-The downloads above track the latest GitHub release. [What changed in v0.1.15](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.15) covers deleting saved SSH keys, using **Forget all** and managing your local revocation list.
+The downloads above track the latest GitHub release. [GigaPuTTY v0.1.16](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.16) adds clearer paste warnings, a profile-wide Enter setting and independent [right-click and middle-click actions](#terminal-paste).
 
 [Release notes](https://github.com/argentumseven/gigaputty/releases/latest) ·
 [SHA-256 checksums of the release](https://github.com/argentumseven/gigaputty/releases/latest/download/SHA256SUMS.txt) ·
@@ -233,6 +233,38 @@ of them a place of its own again. The layouts in the toolbar give every session
 its own tile. Those that would get too small wait in the bar above, and
 **Show all** in that bar brings them back. The palette also has the editor for themes and
 colors, the comparison of outputs and the replay of recorded sessions.
+
+## Terminal paste
+
+By default, **any line break** in the clipboard opens an editable preview,
+even a single Enter after one command. GigaPuTTY removes trailing line
+breaks so the last command stays at the prompt. **Earlier lines can still
+run.** Check the destination and edit the text before sending. **Cancel**
+or **Esc** discards the paste. Edits leave the clipboard unchanged.
+
+Under **Settings → Mouse and paste**, choose preferences for this profile.
+
+- **Right-click in a terminal** opens the context menu by default.
+  **Paste only** reads the clipboard even when text is selected.
+  **Copy selection or paste** copies selected text first. In either paste mode,
+  **Ctrl + right-click** opens the menu.
+- **Middle-click** offers **Paste** (default), **Context menu** and **Do nothing**.
+  For right-click paste with full menu access on the wheel button, select
+  **Paste only** for right-click and **Context menu** for middle-click.
+  Hold **Shift** to override a remote program that captures the mouse.
+- **Paste preview** offers **Any line break (default)**, **Every paste** and
+  **Off except in production**. Production line breaks, broadcasts and
+  text with filtered characters still require review.
+- **Press Enter at the end of every paste** is off by default. Turn it on
+  to send one final Enter after keyboard and mouse pastes, with or without a
+  preview. **Even a single command can run immediately.** The Enter goes
+  after the closing marker when a shell uses bracketed paste. Empty input
+  never submits an existing command. Inserting a command from history or
+  choosing **Type it** leaves it at the prompt.
+
+For a one-time review, choose **Paste with preview…** from the terminal menu
+or the command palette. STIG hardening requires review for every paste,
+keeps right-click on the menu and disables middle-click and automatic Enter.
 
 ## SSH tunneling
 
@@ -1131,7 +1163,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.15-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.16-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.

@@ -167,6 +167,7 @@ func MachineRestrictions(a *App) []string {
 func copyStrictFields(to *model.Settings, from model.Settings) {
 	to.VaultLockMin, to.RestoreTabs, to.PasteGuard = from.VaultLockMin, from.RestoreTabs, from.PasteGuard
 	to.CopyOnSelect, to.RightClick, to.MiddleClick = from.CopyOnSelect, from.RightClick, from.MiddleClick
+	to.PasteEnter = from.PasteEnter
 	to.Terminal.Commands, to.Logging.Auto = from.Terminal.Commands, from.Logging.Auto
 	to.ConfirmClose, to.Algorithms, to.Authorities.NeedList = from.ConfirmClose, from.Algorithms, from.Authorities.NeedList
 }
@@ -175,6 +176,7 @@ func (s Security) Settings(v model.Settings) model.Settings {
 	if s.Strict() {
 		v.VaultLockMin, v.RestoreTabs, v.PasteGuard = 10, false, "always"
 		v.CopyOnSelect, v.RightClick, v.MiddleClick = false, "menu", "none"
+		v.PasteEnter = false
 		v.Terminal.Commands, v.Logging.Auto = keepOff, "off"
 		v.ConfirmClose, v.Algorithms, v.Authorities.NeedList = true, "modern", true
 	}

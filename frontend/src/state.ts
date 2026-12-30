@@ -22,7 +22,7 @@ export type Dialog =
   | { kind: 'session'; session: Session; folder?: string }
   | { kind: 'buttons'; bar: string; button?: string }
   | { kind: 'rules'; set: string }
-  | { kind: 'paste'; tab: string; text: string; destinations: Record<string, number>; retry?: string }
+  | { kind: 'paste'; tab: string; text: string; enter: boolean; destinations: Record<string, number>; retry?: string }
   | { kind: 'palette' }
   | { kind: 'quick' } | { kind: 'compare'; sides?: [Sample, Sample]; /** What is left out. */ pattern?: string }
   | { kind: 'import' }

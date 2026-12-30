@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type PaceInfo } from './api';
 import { breakUp, clean, lasts, longLines, parting, readable } from './clean';
-import { guarded, get, saveSettings, set, unchanged, destinations, useApp, type Dialog, type Popup } from './state';
+import { guarded, get, set, unchanged, destinations, useApp, type Dialog, type Popup } from './state';
 import { macroTo, pasteTo, termOf } from './term';
 import { Btn, Criticality, Field, Led, Modal, Off, Production, Seg, Switch } from './ui';
 
@@ -64,19 +64,16 @@ export function ShareDialog({ ids }: { ids: string[] }) {
   );
 }
 
-const guards = [['always', 'For every paste'], ['multiline', 'When there is a line break'], ['production', 'Only in production']] as const;
-/** Shows the exact text before it is pasted. It can be edited here, and nothing else changes it. */
-export function PasteDialog({ tab, text, destinations: snapshot, retry }: Extract<Dialog, { kind: 'paste' }>) {
+/** Show the profile's final Enter behavior while editing the commands. */
+export function PasteDialog({ tab, text, enter, destinations: snapshot, retry }: Extract<Dialog, { kind: 'paste' }>) {
   const tabs = useApp((s) => s.tabs);
-  const guard = useApp((s) => s.cfg.settings.pasteGuard);
   const [to] = useState(() => Object.keys(snapshot));
   const [approved, approve] = useState(false);
   const changed = !unchanged(snapshot, tabs);
   const production = to.some((x) => guarded(tabs[x]));
   const review = !!retry || (production && to.length > 1);
   const first = useMemo(() => clean(text), [text]);
-  const [v, setV] = useState(first.text);
-  const [enter, setEnter] = useState(first.text.endsWith('\n'));
+  const [v, setV] = useState(first.text.replace(/\n+$/, ''));
   const numbers = useRef<HTMLDivElement>(null);
   const [how, setHow] = useState<PaceInfo | null>(null);
   const [pace, setPace] = useState('');
@@ -84,13 +81,17 @@ export function PasteDialog({ tab, text, destinations: snapshot, retry }: Extrac
     // The slowest of them counts: a console, if there is one.
     void Promise.all(to.map((x) => api.PaceOf(x))).then((l) => setHow(l.find((x) => x.console) ?? l[0] ?? null), () => {});
   }, [to]);
-  const lines = v.replace(/\n$/, '').split('\n');
-  const all = enter ? (v.endsWith('\n') ? v : v + '\n') : v.replace(/\n+$/, '');
+  const body = v.replace(/\n+$/, '');
+  const lines = body.split('\n');
+  const warning = !body ? 'No text to paste. Type a command or cancel.'
+    : enter && body.trim() ? 'This profile sends Enter after every paste. All commands can run immediately.'
+    : lines.length > 1 ? 'Line breaks can run commands immediately. The last line stays at the prompt.'
+    : (first.text.endsWith('\n') || v.endsWith('\n')) ? 'Trailing line breaks will be removed. The command stays at the prompt.' : '';
   const close = () => (set({ dialog: null }), termOf(tab)?.term.focus());
   const send = () => {
-    if (changed || (review && !approved)) return;
+    if (!body || changed || (review && !approved)) return;
     close();
-    pasteTo(snapshot, all, pace, retry);
+    pasteTo(snapshot, body, enter, pace, retry);
   };
   const now = pace || how?.pace;
   const paced = !!how;
@@ -100,20 +101,21 @@ export function PasteDialog({ tab, text, destinations: snapshot, retry }: Extrac
     <Modal
       width={720} title={`Paste into ${names(to)}?`} onClose={close} onSubmit={send}
       foot={<>
-        <span style={{ flex: 1 }}><Switch on={enter} onChange={setEnter}>Press Enter at the end</Switch></span>
         <Btn onClick={close}>Cancel</Btn>
-        <Btn pri type="submit" disabled={changed || (review && !approved)} style={production ? { background: 'var(--prod)', color: '#fff' } : undefined}>Paste {lines.length === 1 ? 'the line' : `${lines.length} lines`}</Btn>
+        <Btn pri type="submit" disabled={!body || changed || (review && !approved)} style={production ? { background: 'var(--prod)', color: '#fff' } : undefined}>{lines.length === 1 ? 'Paste the line' : `Paste ${lines.length} lines`}</Btn>
       </>}
     >
       {(first.controls > 0 || first.hidden > 0) && <span className="warn">{[first.controls && `${first.controls} control ${first.controls === 1 ? 'character' : 'characters'}`, first.hidden && `${first.hidden} invisible ${first.hidden === 1 ? 'character' : 'characters'}`].filter(Boolean).join(' and ')} taken out. Such characters can hide what a text really does.</span>}
       <Targets ids={to} />
+      {warning && <span className="warn" role="alert">{warning}</span>}
       {changed && <span role="alert">A destination disconnected or reconnected. Close this preview and choose the targets again.</span>}
       {review && <Switch on={approved} onChange={approve}>{retry ? 'I checked which lines already ran and reviewed the retry below' : 'Confirm sending to the production devices shown above'}</Switch>}
+      <span className="g">Text to paste (editable)</span>
       <div className="f paste" style={{ height: 'min(340px,42vh)' }}>
         <div ref={numbers} aria-hidden="true" className="m g numbers">{v.split('\n').map((_, i) => <div key={i}>{i + 1}</div>)}</div>
         <textarea className="m" autoFocus aria-label="Text to paste" value={v} wrap="off" onScroll={(e) => numbers.current && (numbers.current.scrollTop = e.currentTarget.scrollTop)} onChange={(e) => setV(clean(e.target.value).text)} onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && (e.preventDefault(), send())} spellCheck={false} />
       </div>
-      <span className="g">{bracketed ? 'The program that runs there gets it as one paste.' : 'Each line runs as if you typed it and pressed Enter.'}</span>
+      {bracketed && <span className="g">The receiving program requested bracketed paste. It decides how to handle line breaks.</span>}
       {long > 0 && <div style={{ display: 'flex', gap: 9, alignItems: 'center' }}><span className="warn" style={{ flex: 1 }}>{long === 1 ? 'One line of the certificate or key is' : `${long} lines of the certificate or key are`} longer than usual. Many devices cut long lines.</span><Btn onClick={() => setV(breakUp(v))}>Break it into lines of 64</Btn></div>}
       {paced && <div className="box" style={{ gap: 7, padding: '10px 12px' }}>
         <div style={{ display: 'flex', gap: 9, alignItems: 'center' }}>
@@ -121,14 +123,10 @@ export function PasteDialog({ tab, text, destinations: snapshot, retry }: Extrac
           <Seg label="How fast" value={now ?? ''} onChange={setPace} options={[['strict', 'Strict'], ['echo', 'Best effort'], ['fixed', 'Fixed delay'], ['fast', 'All at once']]} />
         </div>
         <span className={now === 'fast' && how.console ? 'warn' : 'g'}>{now === 'strict' ? 'Enter waits for a full echo. Unverifiable lines require a decision.' : now === 'echo'
-          ? `Checks the echo where possible. A prompt does not prove success.${how.perSecond ? ` It takes ${lasts((all.length / how.perSecond) * 1.4)}, because of the speed of the line.` : ''}`
+          ? `Checks the echo when possible. A prompt alone doesn’t confirm success.${how.perSecond ? ` Estimated time at this speed is ${lasts((body.length / how.perSecond) * 1.4)}.` : ''}`
           : now === 'fixed' ? 'With the pauses that are set for this session. Nobody looks at what comes back.'
           : how.console ? 'A console can lose characters this way: letters go missing, or two lines become one.' : 'Nobody looks at what comes back.'}</span>
       </div>}
-      <span style={{ display: 'flex', alignItems: 'center', gap: 9 }} className="g">
-        Show this window
-        <span className="seg" role="group" aria-label="Show this window">{guards.map(([k, n]) => <button type="button" key={k} className={guard === k ? 'y' : ''} aria-pressed={guard === k} onClick={() => saveSettings({ pasteGuard: k })} style={{ padding: '0 9px' }}>{n}</button>)}</span>
-      </span>
     </Modal>
   );
 }
@@ -176,7 +174,7 @@ export function Deliveries() {
           const to = { [d.tab]: d.generation };
           if (d.macro) set({ popup: { kind: 'send', title: 'Repeat the entire macro after checking partial results', tabs: [d.tab], text: d.text!, danger: true,
             run: () => macroTo(to, d.macro!, d.text!, termOf(d.tab)?.term.getSelection() ?? '', d.key) } });
-          else set({ dialog: { kind: 'paste', retry: d.key, destinations: to, tab: d.tab, text: d.text! } });
+          else set({ dialog: { kind: 'paste', retry: d.key, destinations: to, tab: d.tab, text: d.text!, enter: get().cfg.settings.pasteEnter } });
         }}>Review retry</Btn>}
       </div>;
     })}

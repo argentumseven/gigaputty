@@ -2,7 +2,7 @@
 
 GigaPuTTY runs locally. It needs no online account and has no telemetry or
 automatic update client. This guide covers the native desktop application in
-[v0.1.15](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.15).
+[v0.1.16](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.16).
 Restored tabs wait for you to connect. Inventory schedules start paused
 and can continue in the background once enabled. External programs and
 operating system services have their own [network behavior](README.md#offline-use).
@@ -138,11 +138,11 @@ For implementation details, see [profile encryption](internal/vault/profile.go),
 Use the [official releases](https://github.com/argentumseven/gigaputty/releases).
 Compare the file's SHA-256 digest with the same release's `SHA256SUMS.txt`.
 For stronger assurance, verify GitHub's signed build provenance against the
-repository and the intended tag. For the v0.1.15 Windows executable, run
+repository and the intended tag. For the v0.1.16 Windows executable, run
 the following with a recent GitHub CLI.
 
 ```sh
-gh attestation verify GigaPuTTY.exe --repo argentumseven/gigaputty --source-ref refs/tags/v0.1.15 --deny-self-hosted-runners
+gh attestation verify GigaPuTTY.exe --repo argentumseven/gigaputty --source-ref refs/tags/v0.1.16 --deny-self-hosted-runners
 ```
 
 Substitute your asset name and tag. Stop if verification fails. Provenance
@@ -422,8 +422,13 @@ GigaPuTTY sign-in.
 - Remote terminal output has no direct access to the system clipboard.
   Copying text yourself exposes it to other programs and clipboard history.
   Paste removes control sequences and certain invisible characters. The
-  default preview covers multiline input. Check the command, target and
-  broadcast recipients before sending.
+  [editable preview](README.md#terminal-paste) warns about any line break by
+  default, including a single trailing Enter. Automatic Enter is off by
+  default. Enabling it can submit a single command without a preview.
+  Production line breaks (including an automatic Enter), broadcasts and
+  filtered text always require review. STIG hardening forces review and
+  disables automatic Enter. Check the command, target and broadcast
+  recipients before sending.
 
 ## File transfers and local servers
 

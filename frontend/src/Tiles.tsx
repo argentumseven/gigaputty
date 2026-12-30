@@ -327,14 +327,16 @@ function terminalMenu(e: React.MouseEvent, tab: string, t: Term) {
     const c = commands.find((x) => x.id === id)!;
     return { name: name ?? c.name, icon: c.icon, keys: keysOf(c, s), off: !usable(c, s), run: () => c.run(info, s) };
   };
-  const pastes = s.cfg.settings.rightClick === 'paste';
+  const mode = s.cfg.settings.rightClick;
+  const pastes = mode === 'paste' || mode === 'paste-only';
   openMenu(e, 'Terminal', [
-    { ...cmd('copy'), off: !picked }, cmd('paste'), { name: 'Look at the clipboard, then paste…', run: () => t.paste(undefined, true) }, cmd('select-all'), cmd('copy-all'),
+    { ...cmd('copy'), off: !picked }, cmd('paste'), { name: 'Paste with preview…', run: () => t.paste(undefined, { preview: true }) }, cmd('select-all'), cmd('copy-all'),
     line, cmd('keep', picked ? 'Keep the selection to compare' : undefined), cmd('compare'), { ...cmd('quiet'), on: s.quiet.includes(tab) || undefined },
     line, cmd('find'), address && { name: `Connect to ${picked}`, icon: 'plus', run: () => openSession({ ...address, username: address.username || info.session.username }) }, cmd('clear'), cmd('reset'),
     line, cmd('history'), cmd('config'), info.logging ? cmd('log-stop') : cmd('log-start'), !info.logging && cmd('log-to'), cmd('break'), info.state === 'open' ? cmd('disconnect') : cmd('connect'), cmd('session-settings'),
     line, cmd('split-right'), cmd('split-below'),
-    line, { name: 'Right click pastes at once', note: pastes ? 'Ctrl for this menu' : '', on: pastes, run: () => (saveSettings({ rightClick: pastes ? 'menu' : 'paste' }), pastes || toast('Right click pastes now. Hold Ctrl for the menu.')) },
+    line, { name: mode === 'paste' ? 'Copy or paste on right-click' : 'Paste on right-click', note: pastes ? 'Ctrl for menu' : '', on: pastes, run: () => (saveSettings({ rightClick: pastes ? 'menu' : 'paste-only' }), pastes || toast('Right-click pastes. Ctrl + right-click opens the menu.')) },
+    { name: 'Mouse and paste settings…', run: () => set({ dialog: { kind: 'settings', page: 'mouse' } }) },
   ]);
 }
 
@@ -357,14 +359,22 @@ function TerminalBox({ tab, focus }: { tab: string; focus: boolean }) {
         e.preventDefault();
         const t = termOf(tab);
         if (!t) return;
-        const now = get().cfg.settings.rightClick === 'paste' ? 'paste' : 'menu';
+        const mode = get().cfg.settings.rightClick;
         // Programs that use the mouse get the click, unless Shift or Ctrl is held.
         if (t.term.modes.mouseTrackingMode !== 'none' && !e.shiftKey && !e.ctrlKey) return;
-        if ((now === 'paste') === e.ctrlKey) return terminalMenu(e, tab, t);
-        if (t.term.hasSelection()) (t.copy(), t.term.clearSelection());
+        if ((mode === 'paste' || mode === 'paste-only') === e.ctrlKey) return terminalMenu(e, tab, t);
+        if (mode !== 'paste-only' && t.term.hasSelection()) (t.copy(), t.term.clearSelection());
         else void t.paste();
       }}
-      onAuxClick={(e) => e.button === 1 && get().cfg.settings.middleClick !== 'none' && termOf(tab)?.term.modes.mouseTrackingMode === 'none' && void termOf(tab)?.paste()}
+      onAuxClick={(e) => {
+        if (e.button !== 1) return;
+        e.preventDefault();
+        const t = termOf(tab);
+        if (!t || (t.term.modes.mouseTrackingMode !== 'none' && !e.shiftKey && !e.ctrlKey)) return;
+        const mode = get().cfg.settings.middleClick;
+        if (mode === 'menu') terminalMenu(e, tab, t);
+        else if (mode === 'paste') void t.paste();
+      }}
       onPasteCapture={(e) => (e.preventDefault(), e.stopPropagation(), void termOf(tab)?.paste(e.clipboardData.getData('text/plain')))}
     />
   );

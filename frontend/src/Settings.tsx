@@ -3,6 +3,7 @@ import { Logins, SSHKeys } from './Access';
 import { api, type KnownHost, type LogFile, type Logs, type RevocationList, type Settings as Values, type Trigger, type X509Authority } from './api';
 import { bytes, copy, when } from './bridge';
 import { chord } from './chord';
+import { pasteGuards } from './clean';
 import { commands, keysOf } from './commands';
 import { FontPick, FontSample } from './FontPick';
 import { windowFonts } from './fonts';
@@ -86,11 +87,16 @@ export function SettingsDialog({ first }: { first: string }) {
           </>}
           {page === 'mouse' && <>
             <Row>
-              <Field label="Right click in a terminal" style={{ flex: '1 1 220px' }}><Select label="Right click" value={v.rightClick} options={[['menu', 'Shows a menu'], ['paste', 'Copies the selection, else pastes']]} onChange={(rightClick) => put({ rightClick })} /></Field>
-              <Field label="Middle click" style={{ flex: '1 1 150px' }}><Select label="Middle click" value={v.middleClick} options={[['paste', 'Pastes'], ['none', 'Does nothing']]} onChange={(middleClick) => put({ middleClick })} /></Field>
+              <Field label="Right-click in a terminal" style={{ flex: '1 1 220px' }}><Select label="Right-click" value={v.rightClick} options={[['menu', 'Context menu'], ['paste-only', 'Paste only'], ['paste', 'Copy selection or paste']]} onChange={(rightClick) => put({ rightClick })} /></Field>
+              <Field label="Middle-click" style={{ flex: '1 1 150px' }}><Select label="Middle-click" value={v.middleClick} options={[['paste', 'Paste'], ['menu', 'Context menu'], ['none', 'Do nothing']]} onChange={(middleClick) => put({ middleClick })} /></Field>
             </Row>
-            <span className="g">{v.rightClick === 'paste' ? 'Ctrl + right click shows the menu.' : 'Shift + right click pastes. The menu has a switch for this too.'}</span>
-            <Field label="Look at a text before it is pasted" style={{ maxWidth: 360 }}><Select label="Look at a text before it is pasted" value={v.pasteGuard} options={[['multiline', 'When it has a line break, which runs it'], ['always', 'Always'], ['production', 'When it has a line break, only in production']]} onChange={(pasteGuard) => put({ pasteGuard })} /></Field>
+            <span className="g">{v.rightClick === 'menu' ? 'Ctrl + right-click copies selected text or pastes if nothing is selected.' : 'Ctrl + right-click opens the menu.'}</span>
+            <Field label="Paste preview" style={{ maxWidth: 360 }}><Select label="Paste preview" value={v.pasteGuard} options={pasteGuards} onChange={(pasteGuard) => put({ pasteGuard })} /></Field>
+            {v.pasteGuard === 'production' && <span className="g">Production line breaks, broadcasts and text with hidden or control characters still require review.</span>}
+            <Switch on={v.pasteEnter} onChange={(pasteEnter) => put({ pasteEnter })}>Press Enter at the end of every paste</Switch>
+            <span className={v.pasteEnter ? 'warn' : 'g'}>{v.pasteEnter
+              ? 'Even a single command can run immediately. GigaPuTTY sends one final Enter, whether or not the clipboard ends in a line break.'
+              : 'Trailing line breaks are removed so the last line stays at the prompt. Earlier lines can still run.'}</span>
             <Field label="Texts of several lines" style={{ maxWidth: 360 }}><Select label="Texts of several lines" value={t.pace ?? ''} options={[['', 'With care on a console, else at once'], ['strict', 'Strict'], ['echo', 'Best effort'], ['fixed', 'Fixed delays'], ['fast', 'Always at once']]} onChange={(pace) => term({ pace })} /></Field>
             <span className="g">Strict waits for a complete echo before Enter. Best effort tolerates terminal redraws and asks before continuing without echo. Fixed delays use 100 ms per line unless configured.</span>
             <Field label="Characters that end a word on double click" style={{ maxWidth: 360 }}><Text mono value={v.wordChars} onChange={(wordChars) => put({ wordChars })} /></Field>

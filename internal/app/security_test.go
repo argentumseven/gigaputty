@@ -91,11 +91,12 @@ func TestSecurityPresets(t *testing.T) {
 	}
 	settings.VaultLockMin = 0
 	settings.PasteGuard = "never"
+	settings.PasteEnter = true
 	settings.Terminal.FontSize = 19
 	if err := strict.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}
-	if v := strict.settings(); v.VaultLockMin != 10 || v.PasteGuard != "always" || v.Terminal.FontSize != 19 {
+	if v := strict.settings(); v.VaultLockMin != 10 || v.PasteGuard != "always" || v.PasteEnter || v.Terminal.FontSize != 19 {
 		t.Fatal("settings escaped preset")
 	}
 	if err := SaveSecurity(strict, Security{Mode: CustomSecurity, Off: []string{"automation"}, Volatile: true}); err != nil {

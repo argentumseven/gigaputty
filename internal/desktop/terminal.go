@@ -358,7 +358,7 @@ func (t *tab) keys(gtx layout.Context) {
 			}
 		case key.EditEvent:
 			u.typing()
-			if strings.IndexFunc(e.Text, unicode.IsControl) >= 0 {
+			if strings.IndexFunc(e.Text, needsPasteCheck) >= 0 {
 				u.pasteText(t, e.Text)
 				continue
 			}
@@ -521,11 +521,12 @@ func (t *tab) pointers(gtx layout.Context, corner image.Point, cw, ch int) {
 			t.vt.SetScrollOffset(t.vt.ScrollOffset() - n)
 		case pointer.Press:
 			if e.Buttons.Contain(pointer.ButtonSecondary) {
-				paste := u.state.Settings.RightClick == "paste"
+				mode := u.state.Settings.RightClick
+				paste := mode == "paste" || mode == "paste-only"
 				switch {
 				case paste == e.Modifiers.Contain(key.ModCtrl):
 					u.later(func() { u.terminalMenu(t) })
-				case t.selected:
+				case mode != "paste-only" && t.selected:
 					u.copy(t.selection())
 					t.selected = false
 				default:
@@ -534,7 +535,10 @@ func (t *tab) pointers(gtx layout.Context, corner image.Point, cw, ch int) {
 				continue
 			}
 			if e.Buttons.Contain(pointer.ButtonTertiary) {
-				if u.state.Settings.MiddleClick != "none" {
+				switch u.state.Settings.MiddleClick {
+				case "menu":
+					u.later(func() { u.terminalMenu(t) })
+				case "paste":
 					u.later(func() { u.paste(t, false) })
 				}
 				continue

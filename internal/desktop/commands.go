@@ -82,6 +82,7 @@ func init() {
 		command{id: "compare", name: "Compare outputs…", icon: "split", run: func(u *UI, _ *tab) { u.compare(nil, nil, "") }},
 		command{id: "quiet", name: "Tell me when the output stops", icon: "bell", when: online, on: func(u *UI, t *tab) bool { return t != nil && t.quiet }, run: func(u *UI, t *tab) { t.tellWhenQuiet() }},
 		command{id: "paste", name: "Paste", icon: "note", keys: "Alt+V", also: []string{"Ctrl+Shift+V", "Shift+Insert"}, when: online, run: func(u *UI, t *tab) { u.paste(t, false) }},
+		command{id: "paste-preview", name: "Paste with preview…", when: online, run: func(u *UI, t *tab) { u.paste(t, true) }},
 		command{id: "find", name: "Find in the output", icon: "search", keys: "Alt+E", when: term, run: func(u *UI, t *tab) { t.openFind() }},
 		command{id: "clear", name: "Clear the output", icon: "trash", when: term, run: func(u *UI, t *tab) { t.wipe(); u.problem(u.a.ClearOutput(t.info.ID)) }},
 		command{id: "purge", name: "Purge the commands of this session…", icon: "trash", when: term, run: func(u *UI, t *tab) { u.purge(t) }},
@@ -215,7 +216,7 @@ var otherWords = map[string]string{
 var settingsWords = map[string]string{
 	"License":      "about apache 2.0 licence copyright legal terms",
 	"Highlighting": "colors coloring depth thoroughness level disable off keyword regex syntax cisco juniper linux windows vendor",
-	"Terminal":     "font size cursor bell scrollback lines encoding charset backspace utf-8 colors size emulation", "Layout and tools": "panes toolbar hide preset restore tabs start window font motion", "Mouse and paste": "right click copy select middle clipboard", "Connections": "timeout keepalive ciphers algorithms legacy protocol ssh idle proxy jump host kex cipher",
+	"Terminal":     "font size cursor bell scrollback lines encoding charset backspace utf-8 colors size emulation", "Layout and tools": "panes toolbar hide preset restore tabs start window font motion", "Mouse and paste": "right click copy select middle clipboard paste preview multiline warning line break", "Connections": "timeout keepalive ciphers algorithms legacy protocol ssh idle proxy jump host kex cipher",
 	"Shortcuts": "keyboard keys hotkeys keymap", "Logs": "logging folder timestamps", "Storage": "disk clean space retention", "Passwords": "unlock lock protect vault credential passphrase keyring master password saved", "Logins": "credentials user accounts", "SSH keys": "private public key generate ed25519 rsa agent ssh-keygen yubikey fido security key",
 	"Profile security": "auto login automatic sign-in startup default stig hardening security preset custom memory disk master passphrase password profile encryption protect disk lock idle timeout inactivity reset erase start fresh", "Known hosts": "host keys fingerprints revoke revoked revocation block unblock ssh authorities", "Certificates": "x.509 ca authority smart card piv cac", "Triggers": "automatic alert expect wait", "Snippets": "text templates",
 }
@@ -341,7 +342,7 @@ type chord struct {
 var keyNames = map[string]key.Name{
 	"LEFT": key.NameLeftArrow, "RIGHT": key.NameRightArrow, "UP": key.NameUpArrow, "DOWN": key.NameDownArrow, "TAB": key.NameTab, "ENTER": key.NameReturn,
 	"HOME": key.NameHome, "END": key.NameEnd, "PAGEUP": key.NamePageUp, "PAGEDOWN": key.NamePageDown, "DELETE": key.NameDeleteForward, "BACKSPACE": key.NameDeleteBackward,
-	"SPACE": key.NameSpace, "ESCAPE": key.NameEscape,
+	"SPACE": key.NameSpace, "ESCAPE": key.NameEscape, "INSERT": "Insert",
 }
 
 // parseChord reads a shortcut as it is shown and stored, such as Ctrl+Shift+C.

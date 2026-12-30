@@ -12,7 +12,7 @@ import { Painter, parseColor, type Look } from './highlight/painter';
 import { guarded, get, set, subscribe, termModeOf, toast, type AppState, focused, targets, destinations, unchanged, startDeliveries, type Delivery } from './state';
 import { fontStack, loadFont } from './fonts';
 import { CompletedWrites } from './output';
-import { clean } from './clean';
+import { clean, pastePayload } from './clean';
 import { xtermTheme } from './themes';
 
 export const engine = new Highlighter();
@@ -381,24 +381,26 @@ export class Term {
     return out.trimEnd() + '\n';
   }
   /** Pastes a text, or the clipboard. What deserves a look is shown first. */
-  async paste(text?: string, look = false) {
-    const to = targets(this.tab), snapshot = destinations(to);
+  async paste(text?: string, { preview = false, insertOnly = false } = {}) {
+    const to = insertOnly ? [this.tab] : targets(this.tab), snapshot = destinations(to);
     const t = text ?? (await clipboard().catch(() => ''));
-    if (!t) return text === undefined && look ? toast('The clipboard holds no text.') : undefined;
+    if (!t) return text === undefined && preview ? toast('The clipboard holds no text.') : undefined;
     if (!unchanged(snapshot)) return toast('A destination changed. Review the connections and try again.', true);
-    if (look || to.length > 1 || needsLook(t, to)) set({ dialog: { kind: 'paste', tab: this.tab, text: t, destinations: snapshot } });
-    else pasteTo(snapshot, t);
+    const enter = !insertOnly && get().cfg.settings.pasteEnter;
+    if (preview || to.length > 1 || needsLook(t, to, enter)) set({ dialog: { kind: 'paste', tab: this.tab, text: t, destinations: snapshot, enter } });
+    else pasteTo(snapshot, t, enter);
   }
 }
 
 /** Whether a text is shown before it goes to these tabs. This goes by what can be known, never by what a text may mean. */
-export function needsLook(t: string, to: string[]): boolean {
+export function needsLook(t: string, to: string[], enter: boolean): boolean {
   const s = get();
   const guard = s.cfg.settings.pasteGuard;
   const c = clean(t);
   if (guard === 'always' || c.controls || c.hidden) return true;
   // A line break runs what is before it.
-  return c.text.includes('\n') && (guard !== 'production' || to.some((x) => guarded(s.tabs[x])));
+  const hasBreak = c.text.includes('\n');
+  return (hasBreak && guard !== 'production') || ((enter || hasBreak) && to.some((x) => guarded(s.tabs[x])));
 }
 
 let nextOperation = 0;
@@ -429,14 +431,15 @@ export function macroTo(to: Record<string, number>, name: string, text: string, 
 }
 
 /** Paste into the reviewed terminals, each in the way its program wants it. */
-export function pasteTo(to: Record<string, number>, text: string, pace = '', retry?: string) {
+export function pasteTo(to: Record<string, number>, text: string, enter: boolean, pace = '', retry?: string) {
   if (!unchanged(to)) return toast('A connection changed. Review the targets before sending again.', true);
-  const t = clean(text).text;
+  const { body: t, submit } = pastePayload(text, enter);
+  if (!t) return;
   const track = !!retry || Object.keys(to).length > 1;
   const rows = prepareTargets(to, t, track, retry);
   for (const r of rows) {
-    if (t.includes('\n')) all.get(r.tab)?.mark();
-    void api.PasteAt(r.tab, r.generation, t, all.get(r.tab)?.term.modes.bracketedPasteMode ?? false, pace, track ? r.key : '').catch((e) => {
+    if (submit || t.includes('\n')) all.get(r.tab)?.mark();
+    void api.PasteInputAt(r.tab, r.generation, t, all.get(r.tab)?.term.modes.bracketedPasteMode ?? false, submit, pace, track ? r.key : '').catch((e) => {
       if (track) set((s) => ({ deliveries: s.deliveries.map((d) => d.key === r.key ? { ...d, error: e.message } : d) }));
       else toast(e.message, true);
     });

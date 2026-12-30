@@ -13,7 +13,6 @@ import (
 	"gioui.org/op"
 
 	"github.com/argentumseven/gigaputty/internal/app"
-	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/store"
 )
 
@@ -52,6 +51,11 @@ func cleanText(text string) (out string, controls, hidden int) {
 		return r
 	}, text)
 	return out, controls, hidden
+}
+
+// Some input methods deliver a paste as a text edit instead of a clipboard event.
+func needsPasteCheck(r rune) bool {
+	return unicode.IsControl(r) || r == 0x2028 || r == 0x2029 || hiddenRune(r)
 }
 
 var keyLine = regexp.MustCompile(`^[A-Za-z0-9+/]{77,}={0,2}$`)
@@ -466,7 +470,7 @@ func (u *UI) retry(d *delivery) {
 		return
 	}
 	if d.macro == "" {
-		u.pasteDialog([]*tab{t}, d.text, d.key)
+		u.pasteDialog([]*tab{t}, d.text, d.key, u.pasteEnter())
 		return
 	}
 	text, macro := d.text, d.macro
@@ -495,29 +499,39 @@ func (u *UI) runMacro(ids []app.MacroTarget, name, text, selection, retry string
 
 // paste reads the clipboard. What deserves a look is shown first.
 func (u *UI) paste(t *tab, look bool) {
-	ids := destinations(u.targets(t))
+	tabs := u.targets(t)
+	ids := destinations(tabs)
 	if len(ids) == 0 {
 		return
 	}
 	u.read(func(s string) {
-		if u.current() == t && u.top() == nil && u.unchanged(ids) {
-			u.pasteInto(t, s, look)
+		if u.current() != t || u.top() != nil || u.pop != nil {
+			return
 		}
+		if !u.unchanged(ids) || !slices.Equal(tabs, u.targets(t)) {
+			u.say(changedSince, true)
+			return
+		}
+		u.pasteInto(t, s, look)
 	})
 }
 
 func (u *UI) pasteText(t *tab, s string) { u.pasteInto(t, s, false) }
 
-// typeInto puts a text at the prompt of one session, also when what is typed
-// goes to others as well.
+// History and "Type it" explicitly promise insertion without Enter. They
+// target one session even when clipboard pastes go to several.
 func (u *UI) typeInto(t *tab, s string) {
 	tabs := []*tab{t}
 	if u.needsLook(s, tabs) {
-		u.pasteDialog(tabs, s, "")
+		u.pasteDialog(tabs, s, "", false)
 		return
 	}
-	u.sendPaste(destinations(tabs), s, "", "")
+	u.sendPaste(destinations(tabs), s, "", "", false)
 	u.focusOn(t)
+}
+
+func (u *UI) pasteEnter() bool {
+	return u.state.Settings.PasteEnter && !u.security.Strict()
 }
 
 func (u *UI) pasteInto(t *tab, s string, look bool) {
@@ -525,34 +539,52 @@ func (u *UI) pasteInto(t *tab, s string, look bool) {
 	if s == "" || len(tabs) == 0 {
 		return
 	}
-	if look || len(tabs) > 1 || u.needsLook(s, tabs) {
-		u.pasteDialog(tabs, s, "")
+	// Review the original clipboard before stripping trailing line breaks.
+	// An Enter added by the profile must also trigger production review.
+	enter := u.pasteEnter()
+	if look || u.needsLook(s, tabs) || enter && anyProduction(tabs) {
+		u.pasteDialog(tabs, s, "", enter)
 		return
 	}
-	u.sendPaste(destinations(tabs), s, "", "")
+	u.sendPaste(destinations(tabs), s, "", "", enter)
 }
 
 // needsLook goes by what can be known, never by what a text may mean.
 func (u *UI) needsLook(s string, tabs []*tab) bool {
 	guard := u.state.Settings.PasteGuard
-	text, controls, hidden := cleanText(s)
-	if guard == "always" || controls > 0 || hidden > 0 {
+	if u.security.Strict() || guard == "always" || len(tabs) > 1 {
 		return true
 	}
-	// A line break runs what is before it.
+	text, controls, hidden := cleanText(s)
+	if controls > 0 || hidden > 0 {
+		return true
+	}
+	// Include even a single, trailing Enter. "production" is the existing
+	// opt-out for ordinary pastes. It cannot turn off production checks.
 	return strings.Contains(text, "\n") && (guard != "production" || anyProduction(tabs))
 }
 
-func (u *UI) sendPaste(ids []app.MacroTarget, s, pace, retry string) {
+// Apply the same ending to direct, edited and retried pastes. Never turn a
+// blank or filtered clipboard into an Enter on an existing command line.
+func pastePayload(s string, enter bool) (string, bool) {
+	text, _, _ := cleanText(s)
+	text = strings.TrimRight(text, "\n")
+	return text, enter && strings.TrimSpace(text) != ""
+}
+
+func (u *UI) sendPaste(ids []app.MacroTarget, s, pace, retry string, enter bool) {
 	if !u.unchanged(ids) {
 		u.say(changedSince, true)
 		return
 	}
-	text, _, _ := cleanText(s)
+	text, submit := pastePayload(s, enter)
+	if text == "" {
+		return
+	}
 	tracked := u.deliver(ids, text, "", retry)
 	for _, id := range ids {
 		t := u.tabs[id.Tab]
-		if strings.Contains(text, "\n") {
+		if submit || strings.Contains(text, "\n") {
 			t.mark()
 		}
 		t.typed()
@@ -562,39 +594,51 @@ func (u *UI) sendPaste(ids []app.MacroTarget, s, pace, retry string) {
 			op = ""
 		}
 		go func() {
-			if err := u.a.PasteAt(id.Tab, id.Generation, text, bracket, pace, op); err != nil {
+			if err := u.a.PasteInputAt(id.Tab, id.Generation, text, bracket, submit, pace, op); err != nil {
 				u.failDelivery([]app.MacroTarget{id}, tracked, err)
 			}
 		}()
 	}
 }
 
-// pasteDialog shows the exact text before it is pasted. It can be edited, and
-// nothing else changes it.
-func (u *UI) pasteDialog(tabs []*tab, raw, retry string) {
+func (u *UI) pasteDialog(tabs []*tab, raw, retry string, enter bool) {
 	ids := destinations(tabs)
 	d := u.show("Paste into " + into(tabs) + "?")
 	d.width = 740
 	text, controls, hidden := cleanText(raw)
-	enter := strings.HasSuffix(text, "\n")
+	trailing := strings.HasSuffix(text, "\n")
 	text = strings.TrimRight(text, "\n")
 	production := anyProduction(tabs)
 	review := retry != "" || production && len(tabs) > 1
 	approved := false
 	var pace string
 	var how *app.PaceInfo
-	// The slowest of them counts: a console, if there is one.
-	go func() {
-		var found *app.PaceInfo
-		for _, id := range ids {
-			if p, err := u.a.PaceOf(id.Tab); err == nil && (found == nil || p.Console && !found.Console) {
-				found = &p
+	// PaceOf reads local session state. Choose the console, if any, before
+	// layout so the buttons don't move as the user starts clicking.
+	for _, id := range ids {
+		if p, err := u.a.PaceOf(id.Tab); err == nil && (how == nil || p.Console) {
+			how = &p
+			if p.Console {
+				break
 			}
 		}
-		u.post(func() { how = found })
-	}()
+	}
+	// Base the initial size on the clipboard, not the changing dialog height.
+	editorHeight := min(330, max(120, 20*(strings.Count(text, "\n")+2)))
 	bracketed := !slices.ContainsFunc(tabs, func(t *tab) bool { return !t.bracket })
 	d.body = func(f *form) {
+		f.goesTo(tabs)
+		body := strings.TrimRight(text, "\n")
+		switch {
+		case body == "":
+			f.warns("No text to paste. Type a command or cancel.")
+		case enter && strings.TrimSpace(body) != "":
+			f.warns("This profile sends Enter after every paste. All commands can run immediately.")
+		case strings.Contains(body, "\n"):
+			f.warns("Line breaks can run commands immediately. The last line stays at the prompt.")
+		case trailing || body != text:
+			f.warns("Trailing line breaks will be removed. The command stays at the prompt.")
+		}
 		if controls+hidden > 0 {
 			var what []string
 			if controls > 0 {
@@ -605,48 +649,59 @@ func (u *UI) pasteDialog(tabs []*tab, raw, retry string) {
 			}
 			f.warns(sentence(strings.Join(what, " and ")) + " taken out. Such characters can hide what a text really does.")
 		}
-		f.goesTo(tabs)
 		if !u.unchanged(ids) {
 			f.fails("A destination disconnected or reconnected. Close this window and choose the targets again.")
 		}
 		if review {
 			f.toggle(firstIf(retry != "", "I checked which lines already ran, and what is left to send below", "Send this to the production devices above"), &approved)
 		}
-		f.area("", &text, min(330, max(120, f.room-430)), opt{wait: true})
+		before := text
+		height := editorHeight
+		if d.win.maximized || d.win.size.Y > 0 {
+			height = max(120, f.room-225)
+		}
+		f.area("Text to paste (editable)", &text, height, opt{wait: true})
+		if text != before {
+			clean, removed, invisible := cleanText(text)
+			text = clean
+			controls += removed
+			hidden += invisible
+			trailing = strings.HasSuffix(text, "\n")
+		}
 		if n := longLines(text); n > 0 {
 			f.warns(firstIf(n == 1, "One line of the certificate or key is", digits(n)+" lines of the certificate or key are") + " longer than usual. Many devices cut long lines.")
 			f.button(btn{name: "Break it into lines of 64", fn: func() { text = breakUp(text) }})
 		}
-		f.toggle("Press Enter at the end", &enter)
-		f.note(firstIf(bracketed, "The program that runs there gets it as one paste.", "Each line runs as if you typed it and pressed Enter."))
+		if bracketed {
+			f.note("The receiving program requested bracketed paste. It decides how to handle line breaks.")
+		}
 		if how != nil {
 			f.box(func(f *form) {
 				now := first(pace, how.Pace)
 				y := f.next(31)
-				f.canvas.text(f.x, y, 200, 31, f.fg, firstIf(how.Console, "This goes to a console", "How fast"))
+				f.canvas.text(f.x, y, 200, 31, f.fg, firstIf(how.Console, "Console paste speed", "Paste speed"))
 				opts := options("strict", "Strict", "echo", "Best effort", "fixed", "Fixed delay", "fast", "All at once")
 				f.switchAt("pace", f.x+f.w-f.segWidth(opts), y, 0, now, opts, func(v string) { pace = v })
 				switch now {
 				case "strict":
-					f.note("Enter waits until a line came back whole. For lines that cannot be checked you are asked.")
+					f.note("Waits for the device to echo each line before sending Enter. Asks you if a line can’t be verified.")
 				case "echo":
-					s := "Checks what comes back where that is possible. A prompt does not prove success."
+					s := "Checks the device’s echo when possible. A prompt alone doesn’t confirm success."
 					if how.PerSecond > 0 {
-						s += " It takes " + lasts(float64(len(text))/float64(how.PerSecond)*1.4) + ", because of the speed of the line."
+						s += " Estimated time at this speed is " + lasts(float64(len(text))/float64(how.PerSecond)*1.4) + "."
 					}
 					f.note(s)
 				case "fixed":
-					f.note("With the pauses that are set for this session. Nobody looks at what comes back.")
+					f.note("Uses the delays configured for this session without checking the device’s echo.")
 				default:
 					if how.Console {
-						f.warns("A console can lose characters this way: letters go missing, or two lines become one.")
+						f.warns("A slow console may drop characters or merge lines at this speed.")
 					} else {
-						f.note("Nobody looks at what comes back.")
+						f.note("Sends the text without waiting for the device to echo it.")
 					}
 				}
 			})
 		}
-		f.pasteGuard("Show this window")
 		n := strings.Count(strings.TrimRight(text, "\n"), "\n") + 1
 		d.accept = "Paste " + plural(n, "the line", "lines")
 	}
@@ -658,24 +713,15 @@ func (u *UI) pasteDialog(tabs []*tab, raw, retry string) {
 			return "A destination changed"
 		case review && !approved:
 			return "Confirm it with the switch above"
+		case strings.TrimRight(text, "\n") == "":
+			return "Nothing to paste"
 		}
 		return ""
 	}
 	d.ok("Paste", func() error {
-		s := strings.TrimRight(text, "\n")
-		if enter {
-			s += "\n"
-		}
-		p, r := pace, retry
-		u.later(func() { u.sendPaste(ids, s, p, r) })
+		s, p := text, pace
+		u.later(func() { u.sendPaste(ids, s, p, retry, enter) })
 		return nil
-	})
-}
-
-func (f *form) pasteGuard(label string) {
-	u := f.UI
-	f.choose(label, u.state.Settings.PasteGuard, options("always", "For every paste", "multiline", "When there is a line break", "production", "For a line break, only in production"), func(v string) {
-		u.set(func(s *model.Settings) { s.PasteGuard = v })
 	})
 }
 

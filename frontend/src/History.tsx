@@ -151,7 +151,7 @@ function History({ t }: { t: TabInfo }) {
   const put = (e: Typed) => {
     if (e.hidden) return;
     if (e.cut) return toast('The device has shown only a part of this command.');
-    void termOf(t.id)?.paste(e.command);
+    void termOf(t.id)?.paste(e.command, { insertOnly: true });
     termOf(t.id)?.term.focus();
   };
   const move = (by: number) => {

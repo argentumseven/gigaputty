@@ -1389,11 +1389,35 @@ type pasteOperation struct{}
 
 // PasteAt keeps an operation on the socket that the user reviewed.
 func (a *App) PasteAt(tab string, generation int, text string, bracketed bool, pace, operation string) error {
+	return a.PasteInputAt(tab, generation, text, bracketed, false, pace, operation)
+}
+
+// A clipboard line break belongs inside the paste. Only a separately requested
+// Enter goes after the bracketed paste, in the same write job and generation.
+func pasteInput(text string, bracketed, enter bool) string {
+	text = strings.NewReplacer("\r\n", "\r", "\n", "\r").Replace(plainText(text))
+	if enter {
+		text = strings.TrimRight(text, "\r")
+		enter = strings.TrimSpace(text) != ""
+	}
+	if bracketed {
+		text = "\x1b[200~" + text + "\x1b[201~"
+	}
+	if enter {
+		text += "\r"
+	}
+	return text
+}
+
+// PasteInputAt sends terminal clipboard input with an explicit final key.
+func (a *App) PasteInputAt(tab string, generation int, text string, bracketed, enter bool, pace, operation string) error {
 	t, err := a.tab(tab)
 	if err != nil {
 		return err
 	}
-	text = strings.NewReplacer("\r\n", "\r", "\n", "\r").Replace(plainText(text))
+	if enter && a.security.Strict() {
+		return errors.New("STIG hardening disables automatic Enter after paste")
+	}
 	switch pace {
 	case "", paceStrict, paceFast, paceEcho, paceFixed:
 	default:
@@ -1402,9 +1426,7 @@ func (a *App) PasteAt(tab string, generation int, text string, bracketed bool, p
 	if bracketed && (pace == paceStrict || pace == "" && t.pace(text) == paceStrict) {
 		return errors.New("strict verification cannot use bracketed paste. Select fixed delays or best effort")
 	}
-	if bracketed {
-		text = "\x1b[200~" + text + "\x1b[201~"
-	}
+	text = pasteInput(text, bracketed, enter)
 	t.mu.Lock()
 	life, gen, state := t.life, t.gen, t.state
 	t.mu.Unlock()
