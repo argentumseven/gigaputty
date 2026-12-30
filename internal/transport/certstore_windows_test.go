@@ -22,6 +22,24 @@ func powershell(command string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+// dropCertificates removes certificates of a test, their keys, and the copies
+// that Windows puts among the authorities. Remove-Item -DeleteKey is not there in
+// every PowerShell.
+func dropCertificates(t *testing.T, thumbs ...string) {
+	for _, x := range thumbs {
+		out, err := powershell(`$ErrorActionPreference='Stop'
+$c=Get-Item 'Cert:\CurrentUser\My\` + x + `'
+$k=[System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($c)
+if (!$k) { $k=[System.Security.Cryptography.X509Certificates.ECDsaCertificateExtensions]::GetECDsaPrivateKey($c) }
+if ($k) { $k.Key.Delete() }
+Remove-Item 'Cert:\CurrentUser\My\` + x + `'
+if (Test-Path 'Cert:\CurrentUser\CA\` + x + `') { Remove-Item 'Cert:\CurrentUser\CA\` + x + `' }`)
+		if err != nil {
+			t.Errorf("the test certificate %s is still in the store: %v %s", x, err, out)
+		}
+	}
+}
+
 // The keys cannot be exported, like those on a card.
 func TestStoreCertificates(t *testing.T) {
 	for _, kind := range []string{"RSA", "ECDSA_nistP256"} {
@@ -29,7 +47,7 @@ func TestStoreCertificates(t *testing.T) {
 		if err != nil {
 			t.Fatal(err, thumb)
 		}
-		t.Cleanup(func() { powershell("Remove-Item -DeleteKey Cert:\\CurrentUser\\My\\" + thumb) })
+		t.Cleanup(func() { dropCertificates(t, thumb) })
 		list, err := StoreCertificates()
 		if err != nil {
 			t.Fatal(err)
@@ -89,11 +107,7 @@ $s.Open('ReadWrite'); $s.Add([System.Security.Cryptography.X509Certificates.X509
 	if err != nil || len(thumbs) != 4 {
 		t.Fatal(err, out)
 	}
-	t.Cleanup(func() {
-		for _, x := range thumbs {
-			powershell("Remove-Item -DeleteKey -ErrorAction SilentlyContinue Cert:\\CurrentUser\\My\\" + x + "; Remove-Item -ErrorAction SilentlyContinue Cert:\\CurrentUser\\CA\\" + x)
-		}
-	})
+	t.Cleanup(func() { dropCertificates(t, thumbs...) })
 	list, err := StoreCertificates()
 	if err != nil {
 		t.Fatal(err)
