@@ -310,13 +310,18 @@ func TestServerWithCertificate(t *testing.T) {
 	only := func(o *Options) {
 		o.Session.SSH.Algorithms, o.Session.SSH.Custom = "custom", model.AlgorithmSet{HostKeys: []string{ssh.X509AlgoECDSA256}}
 	}
-	p, o, _, err := open(only)
+	p, o, pin, err := open(only)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(p.hostKeys) != 1 || p.hostKeys[0].Certificate == nil || p.hostKeys[0].KeyType != ssh.KeyAlgoECDSA256 ||
 		p.hostKeys[0].Certificate.Subject != "r1" || p.hostKeys[0].Certificate.Issuer != "Lab Sub" || !strings.Contains(p.hostKeys[0].Certificate.Problem, "No authority") {
 		t.Errorf("%+v", p.hostKeys)
+	}
+	want := ssh.FingerprintSHA256(inner.PublicKey())
+	if rows, err := o.Hosts.List(); err != nil || len(rows) != 1 || rows[0].SHA256 != want ||
+		pin.SSHHost.Source != HostProfile || pin.SSHHost.SHA256 != want || pin.HostKeySHA256 == want {
+		t.Fatalf("certificate and saved host key identities: %v %v %v", pin, rows, err)
 	}
 	c, err := Open(context.Background(), o)
 	if err != nil {
@@ -331,6 +336,9 @@ func TestServerWithCertificate(t *testing.T) {
 	p, o, info, err := open(trusted)
 	if err != nil || len(p.hostKeys) != 0 || info.HostKeyAlgo != ssh.X509AlgoECDSA256 {
 		t.Errorf("%v, asked %+v, used %s", err, p.hostKeys, info.HostKeyAlgo)
+	}
+	if info.SSHHost.Source != HostX509 || info.SSHHost.SHA256 != want {
+		t.Fatalf("X.509 server identity: %v", info)
 	}
 	if known, _ := o.Hosts.List(); len(known) != 0 {
 		t.Errorf("remembered %+v", known)

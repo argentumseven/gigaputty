@@ -38,7 +38,7 @@ func openSSH1(ctx context.Context, o *Options) (Conn, error) {
 	timer := time.AfterFunc(o.timeout(), func() { nc.Close() })
 	defer timer.Stop()
 	addr := sessionAddr(o.Session)
-	var fp string
+	var identity SSHIdentity
 	cfg := &ssh1.Config{
 		User: o.Session.Username,
 		HostKey: func(k *rsa.PublicKey) error {
@@ -47,9 +47,8 @@ func openSSH1(ctx context.Context, o *Options) (Conn, error) {
 			if err != nil {
 				return err
 			}
-			fp = fingerprintSHA256(key.Marshal())
 			// A separate name keeps SSH-1 and SSH-2 keys of one host apart.
-			return o.Hosts.check(ctx, o, "ssh1."+addr, key)
+			return o.Hosts.checkIdentity(ctx, o, "ssh1."+addr, key, &identity)
 		},
 		Password: func(int) (string, error) { return auth.nextPassword() },
 		Challenge: func(p string) (string, error) {
@@ -85,7 +84,7 @@ func openSSH1(ctx context.Context, o *Options) (Conn, error) {
 	}
 	return &ssh1Conn{Client: c, info: Info{
 		Protocol: "ssh1", Remote: addr, Peer: nc.RemoteAddr().String(), Local: nc.LocalAddr().String(), ServerVersion: c.ServerVersion,
-		KeyExchange: "rsa (SSH-1)", HostKeyAlgo: "rsa1", HostKeySHA256: fp,
+		KeyExchange: "rsa (SSH-1)", HostKeyAlgo: "rsa1", HostKeySHA256: identity.SHA256, SSHHost: identity,
 		CipherIn: c.CipherName, CipherOut: c.CipherName, MACIn: "crc32", MACOut: "crc32",
 		Weak: []string{"SSH protocol 1", c.CipherName, "crc32"}, Encrypted: true,
 	}}, nil

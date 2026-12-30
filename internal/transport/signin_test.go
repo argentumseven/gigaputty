@@ -455,6 +455,19 @@ func TestCertificates(t *testing.T) {
 	if len(p.hostKeys) != 0 || !strings.Contains(c.Info().HostKeyAlgo, "cert") {
 		t.Errorf("asked %+v, used %s", p.hostKeys, c.Info().HostKeyAlgo)
 	}
+	identity := c.Info().SSHHost
+	if identity.Source != HostAuthority || identity.SHA256 == c.Info().HostKeySHA256 || identity.SHA256 == ssh.FingerprintSHA256(ca.PublicKey()) {
+		t.Fatalf("expected a separate host key for the certificate, got %v", identity)
+	}
+	if err := o.Hosts.RevokePublic(identity.PublicKey, identity.SHA256, "retired device"); err != nil {
+		t.Fatal(err)
+	}
+	if conn, err := Open(context.Background(), o); err == nil {
+		conn.Close()
+		t.Fatal("revoked leaf key accepted via trusted CA")
+	} else if !errors.Is(err, errKeyRevoked) {
+		t.Fatal(err)
+	}
 	// An authority for other servers does not count here.
 	o, p = options(t, session)
 	p.host = Once

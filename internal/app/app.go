@@ -110,6 +110,7 @@ func New(shell Shell, o Options) (*App, error) {
 		sftps: map[*transport.SSHClient]*openingSFTP{}, servers: map[string]*serve.Server{}, serverStart: map[string]time.Time{},
 	}
 	a.hosts.Profile = o.Profile
+	a.hosts.OnTrustChange = func() { a.shell.Emit("changed", "hosts") }
 	a.vault.Profile = o.Profile
 	a.rules.Profile = o.Profile
 	a.memory.saved.Dir = filepath.Join(o.Dir, "commands")

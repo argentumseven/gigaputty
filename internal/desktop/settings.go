@@ -97,9 +97,9 @@ func plain(list ...string) []option {
 var charsets = options("utf-8", "UTF-8", "windows-1252", "Windows 1252, Latin 1", "cp437", "DOS 437", "cp850", "DOS 850", "koi8-r", "KOI8-R", "shift_jis", "Shift JIS", "gbk", "GBK", "big5", "Big5", "euc-kr", "EUC-KR")
 
 // settings opens the settings at a page. Everything counts at once.
-func (u *UI) settings(name string) { u.showSettings(name, "") }
+func (u *UI) settings(name string) { u.showSettings(name, hostRef{}) }
 
-func (u *UI) showSettings(name, fingerprint string) {
+func (u *UI) showSettings(name string, focus hostRef) {
 	if d := u.top(); d != nil && d.title == "Settings" {
 		u.turnTo(d, name)
 		return
@@ -118,7 +118,7 @@ func (u *UI) showSettings(name, fingerprint string) {
 		}
 		return text, text
 	}
-	keys, hosts, auth := &keysPage{}, &hostsPage{find: fingerprint}, &authorityPage{}
+	keys, hosts, auth := &keysPage{}, &hostsPage{focus: focus}, &authorityPage{}
 	add("", "Terminal", u.pageTerminal, true)
 	add("", "Highlighting", u.pageColors, true)
 	add("", "Layout and tools", u.pageLayout, true)
@@ -750,6 +750,8 @@ func (p *snippetsPage) draw(f *form) {
 
 type hostsPage struct {
 	list          loaded[[]transport.KnownHost]
+	rev           int
+	focus         hostRef
 	find, filter  string
 	own           bool
 	pattern, keyT string
@@ -763,6 +765,66 @@ func hostKind(h transport.KnownHost) string {
 		return "Authority"
 	}
 	return "Trusted"
+}
+
+// A key can belong to multiple hosts. Focus the inspected device, not
+// another grant for that key. A revocation applies to all of them.
+type hostRef struct{ address, fingerprint string }
+
+func (r hostRef) matches(h transport.KnownHost) bool {
+	if r.fingerprint == "" || r.fingerprint != h.SHA256 {
+		return false
+	}
+	return h.Revoked || !h.Authority && (r.address == "" || slices.Contains(strings.Split(h.Hosts, ","), r.address))
+}
+
+// A connected device may have no saved entry. Such rows are for inspection
+// and explicit revocation only. Never grant trust just to populate the list.
+type hostView struct {
+	transport.KnownHost
+	source    transport.HostSource
+	publicKey string
+	valid     func() bool
+}
+
+func (h hostView) status() string {
+	if h.source != "" {
+		return string(h.source)
+	}
+	return hostKind(h.KnownHost)
+}
+
+func (u *UI) hostViews(saved []transport.KnownHost) []hostView {
+	seen := make(map[hostRef]bool)
+	blocked := make(map[string]bool)
+	rows := make([]hostView, 0, len(saved))
+	for _, h := range saved {
+		rows = append(rows, hostView{KnownHost: h})
+		if h.Revoked {
+			blocked[h.SHA256] = true
+		} else if !h.Authority {
+			for name := range strings.SplitSeq(h.Hosts, ",") {
+				seen[hostRef{name, h.SHA256}] = true
+			}
+		}
+	}
+	for _, t := range u.tabsInOrder() {
+		h := t.info.Info.SSHHost
+		// A forgotten profile entry stays gone even if its session is still open.
+		if t.info.State != "open" || h.Source == "" || h.Source == transport.HostProfile || blocked[h.SHA256] {
+			continue
+		}
+		id := hostRef{h.Address, h.SHA256}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		rows = append(rows, hostView{
+			KnownHost: transport.KnownHost{Hosts: h.Address, KeyType: h.KeyType, SHA256: h.SHA256},
+			source:    h.Source, publicKey: h.PublicKey, valid: u.guard(t),
+		})
+	}
+	return rows
 }
 
 func (f *form) fingerprint(label, value string) {
@@ -805,7 +867,7 @@ func (u *UI) blockedConnection(b *transport.RevokedHostKey) {
 					for _, row := range rows {
 						if row.Revoked && row.SHA256 == b.Fingerprint {
 							p := &hostsPage{}
-							p.review(u, row)
+							p.review(u, hostView{KnownHost: row})
 							return
 						}
 					}
@@ -819,20 +881,28 @@ func (u *UI) blockedConnection(b *transport.RevokedHostKey) {
 
 func (p *hostsPage) draw(f *form) {
 	u := f.UI
-	list, ok := p.list.get(u, u.a.KnownHosts)
-	f.note("SSH trust for this profile. A revoked key is blocked at every address, including through a trusted authority.")
+	if p.rev != u.rev {
+		p.rev = u.rev
+		p.list.again()
+	}
+	saved, ok := p.list.get(u, u.a.KnownHosts)
+	f.note("Saved SSH keys and connected devices. Forget removes one saved entry. Revoke blocks a key at every address in this profile.")
 	if !ok {
 		if p.list.err != nil {
 			f.buttons(btn{name: "Refresh", fn: p.list.again})
 		}
 		return
 	}
-	var hits []transport.KnownHost
+	list := u.hostViews(saved)
+	var hits []hostView
 	totals := map[string]int{}
 	for _, h := range list {
-		kind := hostKind(h)
+		kind := h.status()
+		if h.source != "" {
+			kind = "Connected"
+		}
 		totals[kind]++
-		if (p.filter == "" || p.filter == kind) && matches(h.Hosts+" "+h.KeyType+" "+h.SHA256+" "+h.Note+" "+kind, p.find) {
+		if (p.filter == "" || p.filter == kind) && (p.find == "" || matches(h.Hosts+" "+h.KeyType+" "+h.SHA256+" "+h.Note+" "+h.status(), p.find)) {
 			hits = append(hits, h)
 		}
 	}
@@ -853,7 +923,13 @@ func (p *hostsPage) draw(f *form) {
 			})
 		}
 	}
-	f.choose("Show", p.filter, options("", "All ("+digits(len(list))+")", "Trusted", "Trusted ("+digits(servers)+")", "Authority", "Authorities ("+digits(authorities)+")", "Revoked", "Revoked ("+digits(totals["Revoked"])+")"), func(v string) { p.filter = v })
+	f.choose("Show", p.filter, options(
+		"", "All ("+digits(len(list))+")",
+		"Trusted", "Trusted ("+digits(servers)+")",
+		"Authority", "Authorities ("+digits(authorities)+")",
+		"Revoked", "Revoked ("+digits(totals["Revoked"])+")",
+		"Connected", "Unsaved connections ("+digits(totals["Connected"])+")",
+	), func(v string) { p.filter = v })
 	f.text("Search", &p.find, opt{hint: "Host, fingerprint, key type or reason", icon: "search"})
 	f.buttons(btn{name: "Refresh", fn: p.list.again}, btn{name: "Add authority", icon: "plus", fn: func() { p.own = true }}, btn{name: "Block public key…", fn: func() { p.blockPublic(u) }}, btn{name: "Forget all…", right: true, off: servers+authorities == 0, fn: func() {
 		if authorities == 0 {
@@ -875,24 +951,37 @@ func (p *hostsPage) draw(f *form) {
 		})
 	}
 	review := func(i int) { p.review(u, hits[i]) }
-	if p.find != "" && len(hits) == 0 {
-		f.note("No matching key in this profile. Check your system known_hosts file or a signing authority.")
+	focused := func(i int) bool { return p.focus.matches(hits[i].KnownHost) }
+	if p.focus.fingerprint != "" && p.find == "" && p.filter == "" && !slices.ContainsFunc(hits, func(h hostView) bool { return p.focus.matches(h.KnownHost) }) {
+		f.note("No entry matches this connection. Check the host and fingerprint before changing any other key.")
 	}
-	f.table("hosts", len(hits), table{height: max(188, f.room-f.y-28), none: firstIf(p.find != "" || p.filter != "", "No matching keys.", "No keys in this profile yet."), click: review, tip: func(i int) string {
-		return strings.TrimSpace(hits[i].Hosts + "\n" + hits[i].SHA256 + "\n" + hits[i].Note)
-	}},
-		col{name: "Host or scope", w: 100, fr: 1, mono: true, text: func(i int) string { return hits[i].Hosts }, by: byText(func(i int) string { return hits[i].Hosts })},
-		col{name: "Status", w: 92, ink: func(i int) ink {
+	// In small windows leave the key type in Review and the tooltip.
+	// Put the hash name in the heading so even a short cell shows key bytes.
+	cols := []col{
+		{name: firstIf(f.w < 620, "Host", "Host or scope"), w: 128, fr: 1, mono: true, text: func(i int) string { return hits[i].Hosts }, by: byText(func(i int) string { return hits[i].Hosts })},
+		{name: "Status", w: 82, ink: func(i int) ink {
 			if hits[i].Revoked {
 				return f.canvas.bad
 			}
 			return ink{}
-		}, text: func(i int) string { return hostKind(hits[i]) }, by: byText(func(i int) string { return hostKind(hits[i]) })},
-		col{name: "Key", w: 100, dim: true, text: func(i int) string { return hits[i].KeyType }},
-		col{name: "Fingerprint", w: 98, fr: 1.1, mono: true, dim: true, text: func(i int) string { return hits[i].SHA256 }},
-		col{w: 108, draw: func(c canvas, i, w int) {
-			c.acts("kh"+digits(hits[i].Line), w, u.copyFingerprint(hits[i].SHA256), btn{name: "Review", fn: func() { review(i) }})
+		}, text: func(i int) string { return hits[i].status() }, by: byText(func(i int) string { return hits[i].status() })},
+	}
+	if f.w >= 660 {
+		cols = append(cols, col{name: "Key", w: 94, dim: true, text: func(i int) string { return hits[i].KeyType }})
+	}
+	cols = append(cols,
+		col{name: "SHA-256", w: 100, fr: 1.2, mono: true, text: func(i int) string { return strings.TrimPrefix(hits[i].SHA256, "SHA256:") }},
+		col{w: 178, draw: func(c canvas, i, w int) {
+			h := hits[i]
+			actions := []btn{u.copyFingerprint(h.SHA256), {name: "Review", fn: func() { review(i) }}}
+			if h.source == "" && !h.Revoked {
+				actions = append(actions, p.forget(u, h.KnownHost, nil))
+			}
+			c.acts("kh"+digits(h.Line)+":"+h.Hosts+":"+h.SHA256, w, actions...)
 		}})
+	f.table("hosts", len(hits), table{first: focused, selected: focused, height: max(188, f.room-f.y-28), none: firstIf(p.find != "" || p.filter != "", "No matching keys.", "No keys in this profile yet."), click: review, tip: func(i int) string {
+		return strings.TrimSpace(hits[i].Hosts + "\n" + hits[i].KeyType + "  " + hits[i].SHA256 + "\n" + hits[i].Note)
+	}}, cols...)
 }
 
 const blockScope = "This removes all trust entries for this key in the profile and blocks it at every address. Certificates signed by this key will also be refused. Close any existing connections separately."
@@ -964,30 +1053,56 @@ func (p *hostsPage) blockPublic(u *UI) {
 	})
 }
 
-func (p *hostsPage) review(u *UI, h transport.KnownHost) {
+func (p *hostsPage) apply(u *UI, d *dialog, message string, work func() error) {
+	if d != nil {
+		u.finish(d)
+	}
+	u.task(func() error {
+		err := work()
+		u.post(func() {
+			p.list.again()
+			if err == nil {
+				u.toast(message)
+			}
+		})
+		return err
+	})
+}
+
+func (p *hostsPage) forget(u *UI, h transport.KnownHost, d *dialog) btn {
+	return btn{name: "Forget…", fn: func() {
+		q := u.confirmDanger("Forget this "+firstIf(h.Authority, "SSH authority", "host key")+"?", "Only this entry will be removed. Other authorities or trust files may still accept the key. Existing connections stay open.", "Forget", func() {
+			p.apply(u, d, "Entry forgotten", func() error { return u.a.ForgetHost(h) })
+		})
+		q.width, q.safe = 560, true
+		text := q.body
+		q.body = func(f *form) { f.code(h.Hosts); f.code(h.SHA256); text(f) }
+	}}
+}
+
+func (p *hostsPage) review(u *UI, h hostView) {
 	d := u.show("Review SSH key")
 	d.width, d.no = 575, "Close"
-	apply := func(message string, work func() error) {
-		u.finish(d)
-		u.task(func() error {
-			err := work()
-			u.post(func() {
-				p.list.again()
-				if err == nil {
-					u.toast(message)
-				}
-			})
-			return err
-		})
-	}
 	d.body = func(f *form) {
-		f.caption(hostKind(h) + "  ·  " + h.KeyType)
+		f.caption(h.status() + "  ·  " + h.KeyType)
 		f.code(h.Hosts)
 		f.fingerprint("SSH public key · SHA-256", h.SHA256)
 		if h.Revoked {
 			f.warns("Blocked for new SSH connections to every host in this profile.")
 			if h.Note != "" {
 				f.plain(h.Note)
+			}
+		} else if h.source != "" {
+			switch h.source {
+			case transport.HostOnce:
+				f.plain("You chose Just this once. No trust entry was saved. This row disappears when the connection ends.")
+			case transport.HostOpenSSH:
+				f.plain("This key was trusted through ~/.ssh/known_hosts. GigaPuTTY leaves that file unchanged. To forget this host, remove its entry there.")
+			case transport.HostAuthority, transport.HostX509:
+				f.plain("A trusted certificate identified this device. Revoking this host key leaves the signing authority and its other devices alone.")
+			}
+			if !h.valid() {
+				f.warns("This connection has ended.")
 			}
 		} else if h.Authority {
 			f.plain("This authority can sign host certificates for the listed patterns. Forget it to remove that grant. Revoke it if the signing key has been compromised.")
@@ -997,34 +1112,46 @@ func (p *hostsPage) review(u *UI, h transport.KnownHost) {
 	}
 	if h.Revoked {
 		d.foot = []btn{{name: "Remove block…", danger: true, fn: func() {
-			q := u.confirmDanger("Remove this SSH revocation?", "This removes the block without restoring deleted entries. Other trust sources, including your system known_hosts file, may accept the key immediately.", "Remove block", func() { apply("Revocation removed", func() error { return u.a.UnblockHost(h) }) })
+			q := u.confirmDanger("Remove this SSH revocation?", "This removes the block without restoring deleted entries. Other trust sources, including your system known_hosts file, may accept the key immediately.", "Remove block", func() { p.apply(u, d, "Revocation removed", func() error { return u.a.UnblockHost(h.KnownHost) }) })
 			q.safe = true
 			q.body = withFingerprint(q.body, h.SHA256)
 		}}}
 		return
 	}
-	d.foot = []btn{{name: "Forget…", fn: func() {
-		q := u.confirmDanger("Forget this "+firstIf(h.Authority, "SSH authority", "host key")+"?", "Only the selected entry will be removed. Other authorities or trust files may still accept the key.", "Forget", func() { apply("Entry forgotten", func() error { return u.a.ForgetHost(h) }) })
-		q.safe = true
-		q.body = withFingerprint(q.body, h.SHA256)
-	}}, {name: "Revoke…", danger: true, fn: func() {
+	if h.source == "" {
+		d.foot = append(d.foot, p.forget(u, h.KnownHost, d))
+	}
+	d.foot = append(d.foot, btn{name: "Revoke…", danger: true, fn: func() {
 		reason := ""
 		affected := p.affected(h.SHA256)
 		q := u.confirmDanger("Revoke this SSH key?", blockScope, "Revoke key", func() {
 			note := reason
-			apply("Key revoked for this profile", func() error { return u.a.RevokeHost(h, note) })
+			if h.source != "" && !h.valid() {
+				u.problem(errOtherConnection)
+				return
+			}
+			p.apply(u, d, "Key revoked for this profile", func() error {
+				if h.source != "" {
+					return app.BlockPublicKey(u.a, h.publicKey, h.SHA256, note)
+				}
+				return u.a.RevokeHost(h.KnownHost, note)
+			})
 		})
 		q.width, q.safe = 560, true
 		q.body = func(f *form) {
+			f.code(h.Hosts)
 			f.code(h.SHA256)
 			affected(f)
 			f.plain(blockScope)
 			f.text("Reason (optional)", &reason, opt{hint: "For example, retired device"})
 		}
 		q.ready = func() string {
+			if h.source != "" && !h.valid() {
+				return errOtherConnection.Error()
+			}
 			return firstIf(len(strings.TrimSpace(reason)) > 256, "Use at most 256 bytes for the reason.", "")
 		}
-	}}}
+	}})
 }
 
 func withFingerprint(body func(*form), sha string) func(*form) {

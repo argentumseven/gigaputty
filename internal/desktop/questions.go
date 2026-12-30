@@ -63,7 +63,7 @@ func (u *UI) ask(m map[string]any) {
 			q.body = withFingerprint(q.body, v.SHA256)
 		}}}
 		d.title = "First connection to " + v.Host
-		text := "Compare the fingerprint with the one of the device before you trust it."
+		text := "Verify the device fingerprint independently. Trust and connect saves this key in the current profile. Just this once leaves it unsaved."
 		if v.Changed {
 			d.title = "The key of " + v.Host + " has changed"
 			text = "Verify the new fingerprint independently. Saving replaces the matching host, port and key type. Other key types stay trusted. Block key applies to the presented key."

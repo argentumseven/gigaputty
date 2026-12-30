@@ -160,14 +160,14 @@ func reviewedKeys(keys []ssh.PublicKey) []string {
 // A profile can change in another window while the prompt is on screen.
 // Check the reviewed identities again, even for a one-time decision.
 func (h *HostStore) recheck(addr string, key ssh.PublicKey, before []string) error {
-	trusted, current, block, err := h.inspectHost(addr, key)
+	source, current, block, err := h.inspectHost(addr, key)
 	if err != nil {
 		return err
 	}
 	if block != nil {
 		return block.failure()
 	}
-	if trusted || !slices.Equal(before, reviewedKeys(current)) {
+	if source != "" || !slices.Equal(before, reviewedKeys(current)) {
 		return errTrustChanged
 	}
 	return nil

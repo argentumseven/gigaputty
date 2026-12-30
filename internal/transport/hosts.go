@@ -31,11 +31,12 @@ import (
 // HostStore remembers server identities in OpenSSH known_hosts format. The
 // user's own ~/.ssh/known_hosts is consulted but never written.
 type HostStore struct {
-	Profile     *vault.Profile
-	Path        string
-	System      string
-	Authorities string // folder of the X.509 authorities that the user added
-	mu          sync.Mutex
+	Profile       *vault.Profile
+	Path          string
+	System        string
+	Authorities   string // folder of the X.509 authorities that the user added
+	OnTrustChange func() // a connection saved or blocked a presented key
+	mu            sync.Mutex
 }
 
 // KnownHost is one stored entry.
@@ -48,6 +49,25 @@ type KnownHost struct {
 	Authority bool   `json:"authority,omitempty"`
 	Revoked   bool   `json:"revoked,omitempty"`
 	Note      string `json:"note,omitempty"`
+}
+
+// HostSource records the decision made during this particular handshake.
+// Only HostProfile implies a saved host entry in this profile.
+type HostSource string
+
+const (
+	HostProfile   HostSource = "Profile"
+	HostOpenSSH   HostSource = "OpenSSH"
+	HostOnce      HostSource = "One-time"
+	HostAuthority HostSource = "SSH CA"
+	HostX509      HostSource = "X.509"
+)
+
+// SSHIdentity is the verified public key, independent of any certificate
+// that carried it. It exists only in live connection metadata.
+type SSHIdentity struct {
+	Address, KeyType, SHA256, PublicKey string
+	Source                              HostSource
 }
 
 // Fingerprints of a key blob.
@@ -81,13 +101,13 @@ func (h *HostStore) files() (out []string) {
 // malformed or unsupported line does not disable host key checking. A file that
 // cannot be read is an error, because a changed key would look like a new one.
 func (h *HostStore) lookup(addr string, key ssh.PublicKey) (trusted bool, known []ssh.PublicKey, revoked bool, failed error) {
-	trusted, known, block, failed := h.inspectHost(addr, key)
-	return trusted, known, block != nil, failed
+	source, known, block, failed := h.inspectHost(addr, key)
+	return source != "", known, block != nil, failed
 }
 
 // Report the source only from the trust database. Text supplied by a remote
 // host must never be able to open a revocation dialog.
-func (h *HostStore) inspectHost(addr string, key ssh.PublicKey) (trusted bool, known []ssh.PublicKey, block *RevokedHostKey, failed error) {
+func (h *HostStore) inspectHost(addr string, key ssh.PublicKey) (source HostSource, known []ssh.PublicKey, block *RevokedHostKey, failed error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		host, port = addr, "22"
@@ -101,14 +121,18 @@ func (h *HostStore) inspectHost(addr string, key ssh.PublicKey) (trusted bool, k
 	for _, f := range h.files() {
 		cb, err := h.callback(f)
 		if err != nil {
-			return false, nil, nil, fmt.Errorf("the known hosts cannot be read: %w", err)
+			return "", nil, nil, fmt.Errorf("the known hosts cannot be read: %w", err)
 		}
 		err = cb(net.JoinHostPort(host, port), remote, probe)
 		var ke *knownhosts.KeyError
 		var re *knownhosts.RevokedError
 		switch {
 		case err == nil:
-			trusted = true
+			if f == h.Path {
+				source = HostProfile
+			} else if source == "" {
+				source = HostOpenSSH
+			}
 		case errors.As(err, &re):
 			if block == nil {
 				block = &RevokedHostKey{Address: addr, Fingerprint: fingerprintSHA256(probe.Marshal())}
@@ -124,7 +148,7 @@ func (h *HostStore) inspectHost(addr string, key ssh.PublicKey) (trusted bool, k
 			}
 		}
 	}
-	return trusted, known, block, nil
+	return source, known, block, nil
 }
 
 func (h *HostStore) callback(file string) (ssh.HostKeyCallback, error) {
@@ -398,6 +422,18 @@ func (r *RevokedHostKey) Error() string {
 func (r *RevokedHostKey) failure() error { return Failure{r.Error(), r} }
 
 func (h *HostStore) check(ctx context.Context, o *Options, addr string, key ssh.PublicKey) error {
+	return h.checkIdentity(ctx, o, addr, key, nil)
+}
+
+func (h *HostStore) checkIdentity(ctx context.Context, o *Options, addr string, key ssh.PublicKey, identity *SSHIdentity) error {
+	accept := func(source HostSource, public ssh.PublicKey) error {
+		if identity != nil {
+			*identity = SSHIdentity{Address: knownhosts.Normalize(addr), KeyType: public.Type(),
+				SHA256: fingerprintSHA256(public.Marshal()), Source: source,
+				PublicKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public)))}
+		}
+		return nil
+	}
 	if err := strongEnough(o, key); err != nil {
 		return err
 	}
@@ -415,7 +451,7 @@ func (h *HostStore) check(ctx context.Context, o *Options, addr string, key ssh.
 			return err
 		}
 		if shown == nil {
-			return nil
+			return accept(HostX509, key)
 		}
 	}
 	if cert, ok := key.(*ssh.Certificate); ok {
@@ -436,19 +472,19 @@ func (h *HostStore) check(ctx context.Context, o *Options, addr string, key ssh.
 		if trusted, _, _, err := h.lookup(addr, key); err != nil {
 			return err
 		} else if trusted {
-			return nil
+			return accept(HostAuthority, cert.Key)
 		}
 		key = cert.Key // without a trusted authority only the key itself counts
 	}
-	trusted, known, block, err := h.inspectHost(addr, key)
+	source, known, block, err := h.inspectHost(addr, key)
 	if err != nil {
 		return err
 	}
 	if block != nil {
 		return block.failure()
 	}
-	if trusted {
-		return nil
+	if source != "" {
+		return accept(source, key)
 	}
 	q := HostKeyQuestion{
 		Host: addr, KeyType: key.Type(), Bits: keyBits(key),
@@ -470,20 +506,32 @@ func (h *HostStore) check(ctx context.Context, o *Options, addr string, key ssh.
 	}
 	switch d {
 	case Always:
-		return h.remember(addr, key, q.Known)
+		if err := h.remember(addr, key, q.Known); err != nil {
+			return err
+		}
+		if h.OnTrustChange != nil {
+			h.OnTrustChange()
+		}
+		return accept(HostProfile, key)
 	case Once:
-		return h.recheck(addr, key, q.Known)
+		if err := h.recheck(addr, key, q.Known); err != nil {
+			return err
+		}
+		return accept(HostOnce, key)
 	case Revoke:
 		h.mu.Lock()
-		defer h.mu.Unlock()
 		err := h.Profile.Update(h.Path, func(old []byte) ([]byte, error) {
 			if err := h.recheck(addr, key, q.Known); err != nil {
 				return nil, err
 			}
 			return blockKey(old, knownhosts.Normalize(addr), key, "Blocked at connection")
 		})
+		h.mu.Unlock()
 		if err != nil {
 			return err
+		}
+		if h.OnTrustChange != nil {
+			h.OnTrustChange()
 		}
 		return (&RevokedHostKey{Address: addr, Fingerprint: q.SHA256, InProfile: true, JustBlocked: true}).failure()
 	}

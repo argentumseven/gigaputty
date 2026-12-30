@@ -41,7 +41,7 @@ type Info struct {
 	ServerVersion string   `json:"serverVersion,omitempty"`
 	KeyExchange   string   `json:"kex,omitempty"`
 	HostKeyAlgo   string   `json:"hostKeyAlgo,omitempty"`
-	HostKeySHA256 string   `json:"hostKeySha256,omitempty"`
+	HostKeySHA256 string   `json:"hostKeySha256,omitempty"` // exact wire identity for rekey and transfer checks
 	CipherIn      string   `json:"cipherIn,omitempty"`
 	CipherOut     string   `json:"cipherOut,omitempty"`
 	MACIn         string   `json:"macIn,omitempty"`
@@ -50,6 +50,9 @@ type Info struct {
 	Weak          []string `json:"weak,omitempty"` // weak algorithms in use
 	PostQuantum   bool     `json:"postQuantum,omitempty"`
 	Encrypted     bool     `json:"encrypted"`
+
+	// Native connection details only. Never send the public key to the development bridge.
+	SSHHost SSHIdentity `json:"-"`
 }
 
 // Options is everything needed to open a session.

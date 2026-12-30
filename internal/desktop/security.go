@@ -91,7 +91,11 @@ func securityRows(i transport.Info, row func(string, string)) {
 	pair("Cipher", i.CipherOut, i.CipherIn)
 	pair("Integrity", integrity(i.CipherOut, i.MACOut), integrity(i.CipherIn, i.MACIn))
 	row("Host key", i.HostKeyAlgo)
-	row("Fingerprint", i.HostKeySHA256)
+	row("Fingerprint", first(i.SSHHost.SHA256, i.HostKeySHA256))
+	row("Trust at login", string(i.SSHHost.Source))
+	if i.SSHHost.SHA256 != "" && i.HostKeySHA256 != i.SSHHost.SHA256 {
+		row("Certificate", i.HostKeySHA256)
+	}
 }
 
 func (f *form) detailRow(name, value string) {
@@ -147,7 +151,8 @@ func (u *UI) securityDetails(t *tab) {
 		}
 	}
 	d.left = []btn{{name: "Copy details", icon: "copy", fn: func() { u.copy(report.String()) }}}
-	if i.HostKeySHA256 != "" {
-		d.left = append(d.left, btn{name: "Copy fingerprint", icon: "key", fn: func() { u.copy(i.HostKeySHA256) }}, btn{name: "Known hosts", fn: func() { u.showSettings("Known hosts", i.HostKeySHA256) }})
+	if fingerprint := first(i.SSHHost.SHA256, i.HostKeySHA256); fingerprint != "" {
+		device := hostRef{i.SSHHost.Address, fingerprint}
+		d.left = append(d.left, btn{name: "Copy fingerprint", icon: "key", fn: func() { u.copy(fingerprint) }}, btn{name: "Known hosts", fn: func() { u.showSettings("Known hosts", device) }})
 	}
 }

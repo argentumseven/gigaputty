@@ -23,6 +23,7 @@ import (
 // Simulate the Cisco banner, a one-channel limit and a disabled subsystem
 // independently. No shell or host files are exposed.
 type switchConfig struct {
+	signer        ssh.Signer    // Optional server identity
 	notice        <-chan string // unsolicited output while the client is locked
 	prompts       bool          // after every line, as a device does
 	singleChannel bool
@@ -33,13 +34,16 @@ type switchConfig struct {
 
 func simulatedSwitch(t *testing.T, config switchConfig) (model.Session, *atomic.Int32) {
 	t.Helper()
-	_, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := ssh.NewSignerFromKey(key)
-	if err != nil {
-		t.Fatal(err)
+	signer := config.signer
+	if signer == nil {
+		_, key, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signer, err = ssh.NewSignerFromKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	cfg := &ssh.ServerConfig{ServerVersion: "SSH-2.0-Cisco-1.25", NoClientAuth: true}
 	cfg.AddHostKey(signer)

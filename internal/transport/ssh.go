@@ -215,7 +215,7 @@ func connectSSH(ctx context.Context, o *Options, dial dialFunc, addr, preset str
 			return nil
 		}
 		defer auth.interacting()()
-		if err := o.Hosts.check(ctx, o, addr, key); err != nil {
+		if err := o.Hosts.checkIdentity(ctx, o, addr, key, &info.SSHHost); err != nil {
 			return err
 		}
 		stage = duringSignIn
