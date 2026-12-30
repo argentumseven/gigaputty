@@ -1,8 +1,9 @@
 # GigaPuTTY security
 
 GigaPuTTY runs locally. It needs no online account and has no telemetry or
-automatic update client. This guide describes the native desktop application
-as of [v0.1.12](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.12).
+automatic update client. This guide covers the native desktop application in
+[v0.1.12](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.12).
+Sections marked **Unreleased** describe subsequent source changes.
 Restored tabs wait for you to connect. Inventory schedules start paused
 and can continue in the background once enabled. External programs and
 operating system services have their own [network behavior](README.md#offline-use).
@@ -221,6 +222,17 @@ authenticates its byte offset, so moving it within the stream
 invalidates the tag. Removing complete records from the end can leave a
 valid shorter log.
 
+**Unreleased.** Opening an existing encrypted log for append
+checks its records first. Normal playback, export and append reject a
+partial final record. **Export readable copy** can offer recovery if at
+least one record verified and the next length or body ended early. An
+incomplete record alone cannot establish the cause. A complete record
+that fails authentication, an invalid length or a damaged key header
+prevents recovery. Recovery leaves the original unchanged and creates a
+separate, clearly marked **plaintext** transcript outside the profile.
+It can contain secrets and raw terminal control sequences. Treat it as
+untrusted text. STIG mode disables readable export and recovery.
+
 **Saved command history** uses a separate ML-KEM-1024 and P-384 key pair.
 The [private history key](internal/app/commands.go) lives in the vault.
 The public key can seal new [history records](internal/history/saved.go)
@@ -410,6 +422,22 @@ transfers. SFTP and FTP folder copies skip symbolic links, stage downloads
 and verify staged uploads before renaming. Verify vendor signatures or
 hashes independently before installing firmware.
 
+**Remote editor (unreleased).** An edit is bound to its
+connection. With OpenSSH atomic rename, the editor verifies a private
+staging folder and file, checks the replacement bytes and the original
+contents and metadata, then requests a single rename. It checks owner,
+group and Unix mode. SFTP cannot guarantee preservation of custom ACLs,
+security labels or hard links. Use a trusted directory with no concurrent
+writers. A change between the last check and rename is still possible.
+A disconnect can leave an unencrypted temporary file on the server or
+make the final outcome uncertain. Inspect the server before retrying.
+
+An in-place save requires explicit confirmation when atomic replacement
+or private staging is unavailable. It can truncate the file before the
+write completes. STIG mode blocks this option. GigaPuTTY never creates
+a sibling backup of the original or automatically retries a failed write
+by truncating the original.
+
 Use a dedicated share, restrict the listening address and firewall, and
 leave uploads and replacement disabled unless needed. Stop the server
 when done. Hiding the tool leaves the listener running.
@@ -434,6 +462,12 @@ Treat remote output, imported profiles and automation inputs as untrusted.
   files with your privileges. Elevated shells can change the whole machine.
   [Self-hosted AI controls](README.md#self-hosted-ai-controls) send terminal
   commands. The CLI controls its own providers, downloads and retention.
+- **Production checks (unreleased).** For unsaved network
+  tabs, the client compares host, effective port, protocol, proxy and
+  SSH jump path against saved production sessions. This is a warning
+  heuristic. A match proves neither identity nor ownership, and aliases
+  or different routes can miss a device. Edited classifications refresh
+  open tabs. The local API retains broader host-based approvals.
 - **Triggers.** Matching output can cause a fixed reply. Dynamic replies,
   scripts and production sends through triggers require approval. A device
   can influence what appears on screen and which triggers fire.
@@ -454,6 +488,11 @@ Treat remote output, imported profiles and automation inputs as untrusted.
   cannot undo work already completed. Terraform plans and run output may
   contain secrets. Secure the working directory and check for abandoned
   plans and retained controller logs.
+- **CLI output (unreleased).** A
+  successful process exit with an inherited output pipe may produce a
+  warning after a playbook or apply. Check the actual device state before
+  retrying. Incomplete inventory, host verification and plan output still
+  fail the corresponding checks.
 
 ## Hardening and administrator policy
 

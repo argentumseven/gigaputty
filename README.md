@@ -59,6 +59,11 @@ to see both. Drag tiles by their header, or pick a layout at the top. **Alt+Z**
 fills the window with one of them. Devices in production and critical ones are
 marked.
 
+**Unreleased.** The **PROD CHECK** badge means Quick Connect matched a
+saved production endpoint or could not check the saved list. Open connection
+details to see why. The extra confirmations apply to this tab. No saved
+username, password or device classification is assigned by that check.
+
 ### Colored output
 
 ![The output of a switch, with states, addresses, interfaces and log messages in color, and the highlighting pane beside it](docs/images/highlighting.png)
@@ -285,6 +290,17 @@ Selecting a method sends nothing to the device. The terminal stays open.
 Plain FTP exposes credentials and data. TFTP has no encryption or authentication.
 Use them only on a trusted network.
 
+**Editing remote text (unreleased).** Choose **Edit…** for a
+regular UTF-8 file up to 2 MiB. On SFTP servers with atomic replacement,
+GigaPuTTY writes and verifies a temporary file, checks the original again
+and replaces it. This creates a new file, which can affect hard links and
+custom permissions. Avoid concurrent edits. Reopening the connection
+requires reloading the file.
+
+FTP, FTPS and some SFTP servers require **Save in place**. Make your own
+backup first. A full drive or dropped connection can leave the file empty.
+STIG mode blocks this option. See [remote editing risks](SECURITY.md#file-transfers-and-local-servers).
+
 **Copying folders and files over SFTP and FTP.** Downloads start in a new
 temporary file under the chosen folder. An interrupted download starts over.
 Uploads can reuse a partial file only when its source, destination and metadata
@@ -309,6 +325,10 @@ allowance in **Servers on this computer**. Failed sign-ins from one IP address
 can temporarily block other clients sharing that address. Syslog rotates up
 to five 50 MiB files per sender. Those files are plain text in the folder
 you choose. Protect that folder separately.
+
+**Unreleased.** A
+failure to write one sender’s file stops recording for that sender. The
+shared receive limit still applies to the whole server.
 
 **Legacy SCP.** For an older device on a trusted maintenance network, choose
 a specific listening address, enable **Allow legacy SSH for one device** and
@@ -611,6 +631,11 @@ external files are left alone. Choose a new name for any readable log you
 previously appended to. Use the player, Compare and the script editor while
 unlocked. **Settings → Profile security → Export readable copy** makes a new
 unencrypted log, recording, configuration or script outside the profile.
+
+**Unreleased.** If an encrypted log ends partway through a
+record, the same export action can save its verified entries in a separate
+**incomplete** text file. The original stays untouched. Choose a new log
+name to continue recording. See [recovery limits](SECURITY.md#logs-and-command-history).
 
 For each managed document, Go's Hybrid Public Key Encryption (HPKE) combines
 ML-KEM-1024 and P-384. HKDF-SHA-384 derives key material for AES-256-GCM,
@@ -1092,6 +1117,15 @@ These build inputs are unnecessary on the computer running the archive.
 The earlier web interface remains a development and compatibility fixture
 for `cmd/devserver`. Its Node tooling, browser tests and web assets are
 separate from the native executable and portable archives.
+
+## Contributions
+
+Thanks to [DragonDrew](https://github.com/DragonDrew) for
+[PR #14](https://github.com/argentumseven/gigaputty/pull/14), including
+per-device syslog recording, session fault isolation, Windows certificate
+test cleanup, parallel build checks and regression tests. The PR also
+identified issues with partial logs, remote saves, Quick Connect warnings
+and automation output that informed the revised implementations.
 
 ## Publishing a release
 
