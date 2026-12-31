@@ -15,8 +15,17 @@ func TestPortableProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 		dir, err := profile(arg)
-		if err != nil || dir != want {
+		if err != nil || !filepath.IsAbs(dir) {
 			t.Fatalf("profile(%q) = %q, %v", arg, dir, err)
+		}
+		// EvalSymlinks can expand a short Windows temporary directory name.
+		expectedInfo, err := os.Stat(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		actualInfo, err := os.Stat(dir)
+		if err != nil || !os.SameFile(expectedInfo, actualInfo) {
+			t.Fatalf("profile(%q) = %q, want directory %q, %v", arg, dir, want, err)
 		}
 		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
 			t.Fatalf("profile probe left files: %v, %v", entries, err)

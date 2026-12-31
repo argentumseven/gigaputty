@@ -320,12 +320,14 @@ func TestJumpAndForwards(t *testing.T) {
 			t.Errorf("forward on %d: %q", p, s)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	for _, kind := range []string{"socks5", "socks4"} {
 		d := proxyDialer(model.ProxyOptions{Kind: kind, Host: "127.0.0.1", Port: dp}, "", directDial, nil)
 		for _, host := range []string{"127.0.0.1", "localhost"} {
-			if s := get(d(ctx, net.JoinHostPort(host, webPort))); !strings.HasSuffix(s, "hello") {
+			// Each dial gets its own deadline, independent of earlier HTTP reads.
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			conn, err := d(ctx, net.JoinHostPort(host, webPort))
+			cancel()
+			if s := get(conn, err); !strings.HasSuffix(s, "hello") {
 				t.Errorf("%s via %s: %q", host, kind, s)
 			}
 		}

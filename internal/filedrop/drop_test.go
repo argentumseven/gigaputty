@@ -46,11 +46,22 @@ func TestURIs(t *testing.T) {
 func TestDropRejectsInvalidPaths(t *testing.T) {
 	bad := []string{"", "relative.cfg", "//server/path", "/line\nbreak", "/nul\x00", "/" + strings.Repeat("a", MaxPayload)}
 	if runtime.GOOS == "windows" {
-		bad = append(bad, `\\server\share\foo`, `\\?\C:\foo`, `\\.\PhysicalDrive0`, `D:\a:b`, `C:\NUL.txt`, `C:\..\foo`, `C:foo`, `C:\a\CON`)
+		bad = append(bad, `\\server\share\foo`, `\\?\C:\foo`, `\\.\PhysicalDrive0`, `D:\a:b`, `C:\NUL.txt`, `C:\a\con .cfg`, `D:/Lpt2.log/test`, `C:\COM¹.txt`, `C:\..\foo`, `C:foo`, `C:\a\CON`)
 	}
 	for _, path := range bad {
 		if !errors.Is(Validate([]string{path}), ErrLocal) {
 			t.Errorf("accepted %q", path)
+		}
+	}
+}
+
+func TestDropWindowsTextFiles(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows drive paths")
+	}
+	for _, p := range []string{`C:\logs\console.txt`, `D:/etc/.config`, `C:\CONfig\nulled.cfg`, `C:\log\com10.txt`} {
+		if err := Validate([]string{p}); err != nil {
+			t.Errorf("rejected %q: %v", p, err)
 		}
 	}
 }

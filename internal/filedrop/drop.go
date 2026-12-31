@@ -115,11 +115,26 @@ func Validate(paths []string) error {
 		}
 		// Reject UNC/device paths and alternate streams before even statting a
 		// dragged path. An unsolicited network share can trigger authentication.
-		if runtime.GOOS == "windows" && (len(filepath.VolumeName(p)) != 2 || p[1] != ':' || strings.Contains(p[2:], ":") || !filepath.IsLocal(p[3:])) {
+		if runtime.GOOS == "windows" && !localDriveFile(p) {
 			return ErrLocal
 		}
 	}
 	return nil
+}
+
+// Windows 11 can treat NUL.txt as a regular file where earlier versions
+// resolve it as a device. Check each stem separately so all versions agree.
+func localDriveFile(p string) bool {
+	if len(p) < 4 || len(filepath.VolumeName(p)) != 2 || p[1] != ':' || !filepath.IsLocal(p[3:]) {
+		return false
+	}
+	for part := range strings.SplitSeq(filepath.ToSlash(p[3:]), "/") {
+		stem, _, _ := strings.Cut(part, ".")
+		if stem = strings.TrimRight(stem, " "); stem != "" && !filepath.IsLocal(stem) {
+			return false
+		}
+	}
+	return true
 }
 
 // URIs accepts the file manager's text/uri-list only. Never interpret
