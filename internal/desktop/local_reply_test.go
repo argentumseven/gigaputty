@@ -14,15 +14,21 @@ import (
 func TestLocalReplyDialog(t *testing.T) {
 	p := sit(t)
 	shell := model.LocalOptions{Command: "/bin/sh"}
-	split := "''"
+	split, end := "''", ""
 	if runtime.GOOS == "windows" {
-		shell, split = model.LocalOptions{Command: "cmd.exe", Args: []string{"/d", "/q"}}, "^"
+		shell = model.LocalOptions{Command: "cmd.exe", Args: []string{"/d", "/k", "prompt", "GP-ready$G"}}
+		// A ConPTY cursor move to the prompt need not include a line feed.
+		// Follow each marker with another printed line so it is complete.
+		split, end = "^", "&echo GP-end"
 	}
 	v := p.launch(model.Session{Name: "Lab console", Protocol: model.ProtoLocal, Local: shell}, false)
 	p.signIn(v)
+	if runtime.GOOS == "windows" {
+		p.wait("cmd.exe prompt", func() bool { return strings.Contains(v.all(), "GP-ready>") })
+	}
 	input := func(cmd string) {
 		t.Helper()
-		if err := p.a.Input(v.info.ID, cmd+"\r"); err != nil {
+		if err := p.a.Input(v.info.ID, cmd+end+"\r"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -32,6 +38,7 @@ func TestLocalReplyDialog(t *testing.T) {
 			t.Fatal(err)
 		}
 		input("echo match-" + split + action)
+		p.wait("shell output for "+action, func() bool { return strings.Contains(v.all(), "match-"+action) })
 		p.expect("Send once")
 		d := p.top()
 		if !d.safe || d.askID == "" || !p.reads("local shell") || !p.reads("Lab console") || d.k.vals["view:"] != "" {
