@@ -327,6 +327,34 @@ func (p *Profile) exportCopy(src, dst string, partial bool) error {
 		defer clear(plain)
 		write = func(w io.Writer) error { _, err := w.Write(plain); return err }
 	}
+	return newExport(dir, name, write)
+}
+
+// ExportText creates a user-requested, readable snapshot outside the profile.
+// Use the same directory and exclusive-create rules as log exports.
+func (p *Profile) ExportText(path, text string) error {
+	parent, name := filepath.Split(path)
+	var dir *os.Root
+	var err error
+	if p == nil {
+		dir, err = os.OpenRoot(parent)
+	} else {
+		if p.ScreenLocked() {
+			return ErrLocked
+		}
+		dir, err = p.exportDir(parent)
+	}
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return newExport(dir, name, func(w io.Writer) error {
+		_, err := io.WriteString(w, text)
+		return err
+	})
+}
+
+func newExport(dir *os.Root, name string, write func(io.Writer) error) error {
 	out, err := dir.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err

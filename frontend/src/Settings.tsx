@@ -112,6 +112,7 @@ export function SettingsDialog({ first }: { first: string }) {
               <Field label="Keep idle connections open" style={{ flex: '1 1 200px' }}><Select label="Keep idle connections open" value={String(v.keepAlive.seconds ?? 0)} options={[['0', 'Off'], ['30', 'Every 30 s'], ['60', 'Every minute'], ['300', 'Every 5 minutes']]} onChange={(n) => put({ keepAlive: { ...v.keepAlive, seconds: +n } })} /></Field>
               <Field label="By sending, empty for a packet nobody sees" style={{ flex: '1 1 200px' }}><Text mono value={v.keepAlive.send ?? ''} onChange={(send) => put({ keepAlive: { ...v.keepAlive, send } })} /></Field>
             </Row>
+            <span className="g">Keepalives never send text to local shells.</span>
             <Field label="When a session ends" style={{ maxWidth: 360 }}><Select label="When a session ends" value={v.onEnd || 'auto'} options={[['auto', 'Close shells of this computer, keep the others'], ['stay', 'Keep its tile'], ['close', 'Close its tile']]} onChange={(onEnd) => put({ onEnd })} /></Field>
             <Switch on={v.confirmClose} onChange={(confirmClose) => put({ confirmClose })}>Ask before a connected session is closed</Switch>
           </>}
@@ -204,13 +205,14 @@ function Triggers() {
         <Field label="Not again for" style={{ flex: '0 1 120px' }}><Select value={String(t.cooldownSec ?? 0)} options={[['0', 'No pause'], ['5', '5 s'], ['60', '1 minute'], ['600', '10 minutes']]} onChange={(n) => setT({ ...t, cooldownSec: +n })} /></Field>
       </div>
       {t.action !== 'mark' && t.action !== 'bell' && <Field label={t.action === 'send' ? 'Macro to send' : 'Message, empty shows the line'}><Text mono={t.action === 'send'} value={t.value ?? ''} onChange={(value) => setT({ ...t, value })} /></Field>}
+      {t.action === 'send' && <span className="g">Local shells, production sessions and dynamic macros ask first. Other fixed replies can be sent automatically.</span>}
       <PatternEditor value={t.pattern} onChange={(pattern) => setT({ ...t, pattern })} selected={piece} onSelect={setPiece} head={<strong style={{ fontWeight: 600 }}>When a line has</strong>} />
       <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}><Btn onClick={() => setT(null)}>Cancel</Btn><Btn pri why={!t.name ? 'Enter a name first.' : !t.pattern && 'Enter the text to wait for first.'} onClick={() => void attempt(api.SaveTrigger(t)).then((ok) => ok && setT(null))}>Save trigger</Btn></div>
     </>
   );
   return (
     <>
-      <span className="g">A trigger acts when a line of output matches, in every session.</span>
+      <span className="g">Triggers match lines of output. Local shells ask before each reply. Private tabs skip reply and script triggers.</span>
       {list.length > 0 && <Table
         label="Triggers" rows={list} id={(x) => x.id}
         cols={[

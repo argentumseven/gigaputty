@@ -264,7 +264,7 @@ func (c canvas) topbar() {
 		c.text(x+31, 11, 37, 25, fg, name)
 	}
 	right -= mode + 8
-	if w > 560 {
+	if w > 725 {
 		c.push("theme", btn{tip: "Window theme"}, right-104, 8, 104, 31, c.themes, false)
 		for i, col := range []ink{c.backdrop, c.accent, c.fg} {
 			c.dot(right-88+i*8, 23, 7, blend(c.border, c.fg, .2))
@@ -275,7 +275,10 @@ func (c canvas) topbar() {
 		right -= 112
 	}
 	ws := c.ws()
-	if w > 760 {
+	if c.comparing() && w > 760 {
+		right -= 169
+		c.push("compare-return", btn{icon: "left", name: "Back to workspace", tip: joined("Restore the terminal layout", c.keysFor("compare"))}, right, 8, 161, 31, c.hideCompare, false)
+	} else if w > 760 {
 		now := ws.picture()
 		c.outline(right-161, 8, 161, 31, min(c.radius, 9), c.base, c.border)
 		for i, v := range drawings {
@@ -349,22 +352,28 @@ func (c canvas) topbar() {
 		}
 		right -= 8
 	}
-	if right > 340 {
-		label := "Compare"
-		if !c.comparing() && c.comparison != nil && c.comparison.populated() && right > 480 {
-			label = "Resume comparison"
-		}
-		bw := firstInt(label == "Compare", 92, 160)
-		if right > 430+bw {
-			wide := right > 620+bw
-			width := firstInt(wide, 117, 31)
-			right -= width + 8
-			c.push("compare-files", btn{icon: "files", name: firstIf(wide, "Compare files", ""), tip: "Compare one or two local files"}, right, 8, width, 31, func() { c.compareFiles(-1) }, false)
-		}
-		right -= bw + 8
-		c.push("compare", btn{icon: "split", name: label, pri: c.comparing(), tip: joined("Show or hide Compare", c.keysFor("compare"))}, right, 8, bw, 31, c.toggleCompare, false)
+	// Compare is a workspace switch. Keep it at a fixed position, even
+	// when the current workspace has enough tabs to overflow.
+	start := 107
+	bw := firstInt(right >= 378, 100, 32)
+	c.push("compare", btn{icon: "split", name: firstIf(bw > 40, "Compare", ""), pri: c.comparing(), tip: joined("Show or hide Compare", c.keysFor("compare"))}, start, 8, bw, 31, c.toggleCompare, false)
+	if !c.comparing() && c.comparison != nil && c.comparison.populated() {
+		c.dot(start+bw-4, 9, 4, c.accent)
 	}
-	c.workspaces(107, right)
+	start += bw + 7
+	if right-start > 265 {
+		wide := right-start > 464
+		width := firstInt(wide, 122, 31)
+		right -= width + 8
+		c.push("compare-files", btn{icon: "files", name: firstIf(wide, "Compare files", ""), tip: "Compare one or two local files"}, right, 8, width, 31, func() { c.compareFiles(-1) }, false)
+	}
+	if right-start >= 103 {
+		c.workspaces(start, right)
+	} else if c.comparing() {
+		c.tool("compare-return-small", start, 8, 31, "left", "Back to workspace", false, c.hideCompare)
+	} else {
+		c.tool("space-add", start, 8, 31, "plus", "New workspace", false, func() { c.addSpace() })
+	}
 }
 
 // picture is the button of the toolbar that shows what the tiles look like.
@@ -421,7 +430,7 @@ func (c canvas) workspaces(x, right int) {
 	}
 	for i := from; i < to; i++ {
 		s, w := c.spaces[i], min(widths[i], max(40, room))
-		on := i == c.space
+		on := i == c.space && !c.comparing()
 		closes := s.root != nil || len(c.spaces) > 1
 		id := "space" + digits(i)
 		var tip string
@@ -576,7 +585,7 @@ func (c canvas) footer() {
 	// Hints fill what is left, the most useful at the right edge.
 	edge := w - 6
 	if c.comparing() {
-		if x+390 < w {
+		if c.comparison.ready() && x+390 < w {
 			c.small(w-390, 0, 380, h, c.sub, "Click a line number to ignore it   ·   Right-click for both sides")
 		}
 		return

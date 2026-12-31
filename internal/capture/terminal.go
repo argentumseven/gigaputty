@@ -22,6 +22,10 @@ type Terminal struct {
 	Settle time.Duration
 	// Patience is how long a device may say nothing at all.
 	Patience time.Duration
+	// Optional limits for unattended reads. StopAt rejects an interactive
+	// question without trying to answer it or copying it into an error.
+	StopAt   func(string) bool
+	MaxBytes int
 
 	mu      sync.Mutex
 	changed chan struct{}
@@ -115,7 +119,7 @@ func (t *Terminal) put(r rune) {
 		t.out = append(t.out, '\n')
 		t.lines++
 		t.line, t.col = t.line[:0], 0
-		if len(t.out) > MaxSize {
+		if len(t.out) > MaxSize || t.MaxBytes > 0 && len(t.out) > t.MaxBytes {
 			t.big, t.out = true, t.out[:0]
 		}
 	case '\b':
@@ -381,6 +385,11 @@ func Complaint(answer string) string {
 	return ""
 }
 
+var (
+	ErrQuestion = errors.New("the terminal needs input")
+	ErrTooLarge = errors.New("output limit exceeded")
+)
+
 // Run sends a command and returns what the device answers until its prompt comes
 // back.
 func (t *Terminal) Run(ctx context.Context, prompt, command string) (string, error) {
@@ -402,6 +411,9 @@ func (t *Terminal) Run(ctx context.Context, prompt, command string) (string, err
 		}
 		if t.big {
 			t.mu.Unlock()
+			if t.MaxBytes > 0 {
+				return "", ErrTooLarge
+			}
 			return "", fmt.Errorf("%q answers with more than %d MB", command, MaxSize>>20)
 		}
 		line, lines := text(t.line), t.lines
@@ -418,6 +430,12 @@ func (t *Terminal) Run(ctx context.Context, prompt, command string) (string, err
 		wait := patience
 		switch {
 		case lines > 0 && same(line, prompt):
+			wait = t.quiet()
+		case t.StopAt != nil && t.StopAt(line):
+			if quiet >= t.quiet() {
+				t.mu.Unlock()
+				return "", ErrQuestion
+			}
 			wait = t.quiet()
 		case pager.MatchString(line):
 			wait, answer = t.quiet()/5, " "

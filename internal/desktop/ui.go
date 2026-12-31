@@ -833,7 +833,9 @@ func (u *UI) selectTab(t *tab) {
 	}
 	if u.top() == nil {
 		if u.comparing() {
-			u.comparison.expanded = false
+			if !u.comparison.docked || t.blank || !term(u, t) {
+				u.hideCompare()
+			}
 			u.comparison.pending = source{}
 		}
 		u.focusOn(t)
@@ -863,6 +865,9 @@ func (u *UI) numbered(t *tab) *tab {
 
 // split opens an empty tile, in which anything can be started.
 func (u *UI) split(side string) {
+	if u.comparing() {
+		u.hideCompare()
+	}
 	w := u.ws()
 	t := u.blankTab()
 	if side != sideCenter {
@@ -986,6 +991,9 @@ func (u *UI) add(info app.TabInfo) *tab { return u.addAt(info, "") }
 func (u *UI) addAt(info app.TabInfo, side string) *tab {
 	if t := u.tabs[info.ID]; t != nil {
 		return t
+	}
+	if u.comparing() {
+		u.hideCompare()
 	}
 	t := u.numbered(&tab{ui: u, info: info})
 	t.reset(info)
@@ -1405,6 +1413,9 @@ func (u *UI) restore() {
 		info, err := u.a.RestoreTab(ref, quick)
 		if err != nil {
 			return nil
+		}
+		if u.comparing() {
+			u.hideCompare()
 		}
 		t := u.numbered(&tab{ui: u, info: info})
 		t.reset(info)

@@ -43,6 +43,25 @@ const diffLine = 21
 
 func violet(c canvas) ink { return firstInk(c.light(), rgb(0x7036ad), rgb(0xc4a2ff)) }
 
+// A targeted refresh may move the result as earlier lines realign. Resolve
+// its new position before folding, then scroll using the displayed rows.
+func (x *comparing) revealCommand(side, step int) {
+	s := x.sides[side]
+	if step <= 0 || step > s.commandCount() {
+		return
+	}
+	start := s.blocks[step-1].first
+	for i, pair := range x.list {
+		n := numberOn(pair, side)
+		if n >= start {
+			if s.commandAt(n) == step {
+				x.revealPair = i + 1
+			}
+			return
+		}
+	}
+}
+
 func (x *comparing) fold() {
 	x.rows, x.starts = x.rows[:0], x.starts[:0]
 	near := make([]bool, len(x.list))
@@ -134,6 +153,15 @@ func (x *comparing) table(c canvas) {
 		for i, r := range x.rows {
 			x.scroll.heights[i] = x.high(r)
 		}
+	}
+	if x.revealPair > 0 {
+		for i, r := range x.rows {
+			if r.pair+max(1, r.fold) >= x.revealPair {
+				x.scroll.center(i)
+				break
+			}
+		}
+		x.revealPair = 0
 	}
 	c.list(&x.scroll, 0, 0, w+10, c.height(), len(x.rows), func(c canvas, i int) int {
 		r := x.rows[i]
@@ -305,8 +333,17 @@ func (x *comparing) lineMenu(u *UI, side, n int, p diff.Pair) {
 	if p.A > 0 && p.B > 0 {
 		list = append(list, entry{name: firstIf(skip, "Restore both lines", "Ignore both lines"), run: func() { x.ignore(p, !skip) }})
 	}
+	if step := x.sides[side].commandAt(n); step != 0 && x.canRefresh(u) {
+		list = append(list, ruleLine, entry{name: "Refresh command " + digits(step) + "…", icon: "again", run: func() { x.refreshDialog(u, step) }})
+	}
 	if x.selection[0] == side && x.selection[1] > 0 && n >= x.selection[1] && n <= x.selection[2] {
 		list = append(list, ruleLine, entry{name: "Focus selection", icon: "snippet", run: func() { x.setScope("", x.selection) }}, entry{name: "Copy selected lines…", icon: "copy", run: func() { x.copySelection(u) }})
+		if !u.security.Strict() {
+			list = append(list, entry{name: "Save selected lines as…", icon: "download", run: func() { u.saveOutput("selected lines", x.selectedText()) }})
+		}
+	}
+	if !u.security.Strict() {
+		list = append(list, entry{name: "Save this source as…", icon: "download", run: func() { u.saveOutput("source", x.sourceText(side)) }})
 	}
 	if x.skipped() > 0 {
 		list = append(list, ruleLine, entry{name: "Review ignored lines…", run: func() { x.review(u) }})
@@ -314,10 +351,10 @@ func (x *comparing) lineMenu(u *UI, side, n int, p diff.Pair) {
 	u.openMenu(list...)
 }
 
-func (x *comparing) copySelection(u *UI) {
+func (x *comparing) selectedText() string {
 	i, from, to := x.selection[0], x.selection[1], x.selection[2]
 	if from == 0 {
-		return
+		return ""
 	}
 	var lines []string
 	for _, r := range x.rows {
@@ -329,11 +366,16 @@ func (x *comparing) copySelection(u *UI) {
 			lines = append(lines, x.lines[i][n-1])
 		}
 	}
-	if len(lines) == 0 {
+	return strings.Join(lines, "\n")
+}
+
+func (x *comparing) copySelection(u *UI) {
+	text := x.selectedText()
+	if text == "" {
 		u.toast("No visible, non-ignored lines selected")
 		return
 	}
-	x.previewCopy(u, "Copy selected lines", "Folded and ignored lines are excluded.", strings.Join(lines, "\n"))
+	x.previewCopy(u, "Copy selected lines", "Folded and ignored lines are excluded.", text)
 }
 
 func (x *comparing) review(u *UI) {

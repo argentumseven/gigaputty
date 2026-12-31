@@ -40,7 +40,7 @@ func signIn(t *testing.T, a *App, id, text string) job {
 	t.Helper()
 	tab, err := a.tab(id)
 	if err == nil {
-		err = tab.runMacro(a.ctx, text, &macroEnv{login: true})
+		err = tab.runMacro(a.ctx, text, &macroEnv{loginStep: 1})
 	}
 	if err != nil {
 		return job{State: "failed", Error: err.Error()}
@@ -468,7 +468,7 @@ func testButtons(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, env := range []*macroEnv{nil, {login: true}, {quiet: true}} {
+	for _, env := range []*macroEnv{nil, {loginStep: 1}, {trigger: &trigger{}}, {quiet: true}} {
 		if err := tab.runMacro(a.ctx, `show clock\r`, env); err == nil {
 			t.Error("ran by itself")
 		}

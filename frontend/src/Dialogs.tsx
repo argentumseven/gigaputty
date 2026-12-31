@@ -275,8 +275,11 @@ function AskDialog({ a }: { a: Ask }) {
     }
     case 'confirm':
       return (
-        <Modal width={q.code ? 560 : undefined} title={q.title || name} onClose={() => answer(false)} onSubmit={() => answer(true)} foot={<><Btn onClick={() => answer(false)}>No</Btn><Btn pri type="submit" style={q.danger ? { background: 'var(--prod)', color: '#fff' } : undefined}>{q.ok || 'Yes'}</Btn></>}>
+        <Modal width={q.code || q.template ? 560 : undefined} title={q.title || name} onClose={() => answer(false)} onSubmit={() => answer(!q.safe)} foot={q.safe
+          ? <><Btn onClick={() => answer(true)}>{q.ok || 'Yes'}</Btn><Btn pri type="submit">No</Btn></>
+          : <><Btn onClick={() => answer(false)}>No</Btn><Btn pri type="submit" style={q.danger ? { background: 'var(--prod)', color: '#fff' } : undefined}>{q.ok || 'Yes'}</Btn></>}>
           <span style={{ overflowWrap: 'anywhere' }}>{q.text}</span>
+          {q.template && <details><summary>Show saved macro</summary><Code>{q.template}</Code></details>}
           {q.code && <Code>{q.code}</Code>}
         </Modal>
       );

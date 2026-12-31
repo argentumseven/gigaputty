@@ -34,6 +34,7 @@ type document struct {
 	bytes  int
 	origin outputID
 	echo   uint64
+	blocks []commandBlock // only for reviewed session runs
 }
 type source struct {
 	*document
@@ -116,6 +117,7 @@ func (s source) view(full bool) diff.View {
 
 type compareState struct {
 	sides                          [2]source
+	plan                           *comparePlan
 	section                        string
 	span                           [3]int // side, first and last original line
 	full, spaces, metadata, follow bool
@@ -168,28 +170,31 @@ type diffRow struct {
 
 type comparing struct {
 	compareState
-	undo                             []compareState
-	open, expanded, docked, all      bool
-	width, layout                    int
-	pending                          source // selection taken before docking reflows the terminal
-	pendingID                        outputID
-	watchAfter, watchSeq             int
-	version                          int
-	loading                          [2]*fileRead
-	list                             []diff.Pair
-	lines                            [2][]string
-	sections                         []string
-	changed, removed, added, outside int
-	invalid                          string
-	folds                            map[int]bool
-	rows                             []diffRow
-	starts                           []int
-	at, cols                         int
-	unified                          bool
-	scroll, preview                  scroll
-	fullOffset                       float32
-	cursor                           [2]int // side, original line
-	selection                        [3]int
+	undo                                 []compareState
+	open, expanded, docked, canDock, all bool
+	controls                             *keep
+	cancel                               func()
+	width, layout                        int
+	pending                              source // selection taken before docking reflows the terminal
+	pendingID                            outputID
+	watchAfter, watchSeq                 int
+	version                              int
+	loading                              [2]*fileRead
+	list                                 []diff.Pair
+	lines                                [2][]string
+	sections                             []string
+	changed, removed, added, outside     int
+	invalid                              string
+	folds                                map[int]bool
+	rows                                 []diffRow
+	starts                               []int
+	at, cols                             int
+	unified                              bool
+	scroll, preview                      scroll
+	revealPair                           int // one-based aligned pair to show after layout
+	fullOffset                           float32
+	cursor                               [2]int // side, original line
+	selection                            [3]int
 }
 
 func (x *comparing) remember() {
@@ -229,6 +234,16 @@ func (x *comparing) restore() {
 func (x *comparing) swap() {
 	x.remember()
 	x.sides[0], x.sides[1] = x.sides[1], x.sides[0]
+	if x.plan != nil {
+		p := *x.plan
+		p.targets[0], p.targets[1] = p.targets[1], p.targets[0]
+		p.spaces[0], p.spaces[1] = p.spaces[1], p.spaces[0]
+		p.platform[0], p.platform[1] = p.platform[1], p.platform[0]
+		if p.mode == "same" {
+			p.targets[0].Commands = p.targets[1].Commands
+		}
+		x.plan = &p
+	}
 	x.span[0] = 1 - x.span[0]
 	x.follow = false
 	x.rebuild(true)
@@ -278,6 +293,7 @@ func (x *comparing) changes() int { return x.changed + x.removed + x.added }
 // Recompute on an actual input change, never on mouse movement or a cursor blink.
 func (x *comparing) rebuild(reset bool) {
 	x.pending = source{}
+	x.revealPair = 0
 	x.version++
 	x.loading = [2]*fileRead{}
 	x.changed, x.removed, x.added, x.outside = 0, 0, 0, 0

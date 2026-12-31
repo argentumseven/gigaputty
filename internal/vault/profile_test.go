@@ -180,6 +180,9 @@ func TestProfileExportLocations(t *testing.T) {
 		if err := p.ExportCopy(src, dst); err == nil {
 			t.Errorf("exported inside protected profile at %q", dst)
 		}
+		if err := p.ExportText(dst, "unprotected output"); err == nil {
+			t.Errorf("saved text inside protected profile at %q", dst)
+		}
 		if _, err := os.Lstat(dst); !os.IsNotExist(err) {
 			t.Errorf("export left a file at %q: %v", dst, err)
 		}

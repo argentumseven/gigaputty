@@ -346,16 +346,16 @@ export function SessionDialog({ first }: { first: Session }) {
           </>}
 
           {now === 'steps' && <>
-            <Head note="Steps wait for output before sending a macro. Keep passwords out of these plain-text fields. Use templates only with the matching device.">Steps</Head>
-            <div style={row}>
+            <Head note={x.protocol === 'local' ? 'This shell asks before sending each step. Declining stops the remaining steps.' : 'Steps wait for output before sending a macro. Keep passwords out of these plain-text fields. Use templates only with the matching device.'}>Steps</Head>
+            {x.protocol !== 'local' && <div style={row}>
               {([['Cisco IOS', 'terminal length 0'], ['Junos', 'set cli screen-length 0'], ['Huawei VRP', 'screen-length 0 temporary']] as const).map(([vendor, command]) =>
                 <Btn key={vendor} label={vendor + " · " + command} onClick={() => up({ loginSteps: [...(x.loginSteps ?? []), { expect: '[>#] ?$', send: command + '\\r' }] })}>Add {vendor} paging step</Btn>)}
-            </div>
+            </div>}
             {(x.loginSteps ?? []).map((p, i) => {
               const edit = (v: Partial<typeof p>) => up({ loginSteps: x.loginSteps!.map((y, k) => (k === i ? { ...y, ...v } : y)) });
               return <div key={i} style={{ display: 'flex', gap: 9, alignItems: 'flex-end' }}><Field label="Wait for, a pattern" style={{ flex: 1 }}><Text mono value={p.expect} onChange={(expect) => edit({ expect })} /></Field><Field label="Then send" style={{ flex: 1 }}><Text mono value={p.send} onChange={(send) => edit({ send })} /></Field><Btn style={{ height: 31 }} onClick={() => up({ loginSteps: x.loginSteps!.filter((_, k) => k !== i) })}>Remove</Btn></div>;
             })}
-            <div><Btn icon="plus" onClick={() => up({ loginSteps: [...(x.loginSteps ?? []), { expect: '[>#$] ?$', send: 'terminal length 0\\r' }] })}>Step</Btn></div>
+            <div><Btn icon="plus" onClick={() => up({ loginSteps: [...(x.loginSteps ?? []), { expect: '[>#$] ?$', send: x.protocol === 'local' ? '' : 'terminal length 0\\r' }] })}>Step</Btn></div>
             {isSSH && <>
               <Head>On the server</Head>
               <Field label="Run this in place of the shell"><Text mono value={x.ssh.command ?? ''} placeholder="tmux new -A -s main" onChange={(command) => ssh({ command })} /></Field>

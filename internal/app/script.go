@@ -547,10 +547,16 @@ func (a *App) approveScript(ctx context.Context, tab, file string, target model.
 		"title": title, "text": text, "ok": accept, "danger": true,
 		"code": fmt.Sprintf("%s  %s  %d", target.Protocol, target.Host, target.Port),
 	}
+	localTrigger := via != nil && target.Protocol == model.ProtoLocal
+	if localTrigger {
+		q["safe"], q["ok"] = true, "Run once"
+		q["text"] = "Run “" + filepath.Base(file) + "” for the local shell “" + or(name, "Local shell") + "”? This script can run commands and access files on this computer."
+		delete(q, "code")
+	}
 	if err := a.ask(ctx, tab, "confirm", q, &ok); err != nil {
 		return err
 	}
-	if !ok {
+	if !ok || localTrigger && !a.triggerActive(via) {
 		return transport.ErrCanceled
 	}
 	return nil

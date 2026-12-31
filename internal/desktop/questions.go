@@ -258,17 +258,24 @@ func (u *UI) ask(m map[string]any) {
 		d.ok("Create the vault", func() error { return reply(p.value()) })
 	case "confirm":
 		var v struct {
-			Title, Text, Code, Ok string
-			Danger                bool
+			Title, Text, Code, Ok, Template string
+			Danger, Safe                    bool
 		}
 		decode(q, &v)
 		d.title = first(v.Title, name, "Go on?")
-		d.no, d.danger = "No", v.Danger
-		if v.Code != "" {
+		d.no, d.danger, d.safe = "No", v.Danger, v.Safe
+		if v.Code != "" || v.Template != "" {
 			d.width = 560
 		}
+		show := false
 		d.body = func(f *form) {
 			f.plain(v.Text)
+			if v.Template != "" {
+				f.toggle("Show saved macro", &show)
+				if show {
+					f.view("", v.Template, 110)
+				}
+			}
 			if v.Code != "" {
 				f.view("", v.Code, min(260, 30+18*(1+strings.Count(v.Code, "\n"))))
 			}

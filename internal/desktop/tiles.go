@@ -385,7 +385,11 @@ func (c canvas) tile(ws *space, l *node, x, y, w, h int) {
 	place := image.Rect(x, y, x+w, y+h)
 	c.area(x, y, w, h, func(c canvas) {
 		defer clip.UniformRRect(image.Rectangle{Max: c.gtx.Constraints.Max}, c.p(c.radius)).Push(c.gtx.Ops).Pop()
-		c.tileHead(ws, l, on, w)
+		if c.comparing() {
+			c.compareTerminalHead(t, w)
+		} else {
+			c.tileHead(ws, l, on, w)
+		}
 		if t.blank {
 			c.area(0, headHigh, w, h-headHigh, func(c canvas) { c.launcher(t.launch, t, "") })
 			return
@@ -411,7 +415,7 @@ func (c canvas) tile(ws *space, l *node, x, y, w, h int) {
 			c.status(t, w, h)
 		}
 	})
-	if d := c.UI.carry; d != nil && c.mouse.In(place) && !(d.tab != nil && len(l.tabs) == 1 && t == d.tab) && (d.tab == nil || ws.of(d.tab) != nil) {
+	if d := c.UI.carry; !c.comparing() && d != nil && c.mouse.In(place) && !(d.tab != nil && len(l.tabs) == 1 && t == d.tab) && (d.tab == nil || ws.of(d.tab) != nil) {
 		c.dropOn(d, l, x, y, w, h)
 	}
 }

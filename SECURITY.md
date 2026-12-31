@@ -2,7 +2,7 @@
 
 GigaPuTTY runs locally. It needs no online account and has no telemetry or
 automatic update client. This guide covers the native desktop application in
-[v0.1.17](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.17).
+[v0.1.18](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.18).
 Restored tabs wait for you to connect. Inventory schedules start paused
 and can continue in the background once enabled. External programs and
 operating system services have their own [network behavior](README.md#offline-use).
@@ -138,11 +138,11 @@ For implementation details, see [profile encryption](internal/vault/profile.go),
 Use the [official releases](https://github.com/argentumseven/gigaputty/releases).
 Compare the file's SHA-256 digest with the same release's `SHA256SUMS.txt`.
 For stronger assurance, verify GitHub's signed build provenance against the
-repository and the intended tag. For the v0.1.17 Windows executable, run
+repository and the intended tag. For the v0.1.18 Windows executable, run
 the following with a recent GitHub CLI.
 
 ```sh
-gh attestation verify GigaPuTTY.exe --repo argentumseven/gigaputty --source-ref refs/tags/v0.1.17 --deny-self-hosted-runners
+gh attestation verify GigaPuTTY.exe --repo argentumseven/gigaputty --source-ref refs/tags/v0.1.18 --deny-self-hosted-runners
 ```
 
 Substitute your asset name and tag. Stop if verification fails. Provenance
@@ -424,6 +424,26 @@ GigaPuTTY sign-in.
   credentials and can outlive the original scrollback. Hiding the panel
   keeps the comparison available. Use **Clear comparison** to discard it.
   Ignoring a line only changes the comparison. Review any text you copy.
+  Terminal selections, file drops, **Replace left**, **Replace right** and
+  opening Compare send no commands.
+- **Run and compare** sends the reviewed command
+  lines to the two selected connections. Commands run with each session’s
+  existing privileges and can modify a device. Presets are editable.
+  Never include credentials. Shell history, session logs and remote auditing
+  can record the commands or output. Prompt detection is heuristic. The
+  runner can advance recognized pagers and stops on recognized login or
+  confirmation questions. Stopping cannot undo a command already sent.
+  Disabling automation blocks these runs. STIG hardening also blocks them.
+- **Refresh…** runs the reviewed commands again on the chosen side or
+  sides, with the same restrictions and production confirmation. Compare
+  retains the command list and response boundaries in memory separately
+  from device text. A line printed by a device cannot define a command to
+  rerun. Reconnecting requires a new session selection. **Undo** affects
+  local snapshots only.
+- **Save selection as…** and related output
+  actions create a new unencrypted file. An export can contain credentials
+  and remains on disk after a profile lock or reset. Saving a whole source
+  includes lines hidden from the diff. STIG hardening blocks these exports.
 - Remote terminal output has no direct access to the system clipboard.
   Copying text yourself exposes it to other programs and clipboard history.
   Paste removes control sequences and certain invisible characters. The
@@ -494,7 +514,16 @@ Treat remote output, imported profiles and automation inputs as untrusted.
   open tabs. The local API retains broader host-based approvals.
 - **Triggers.** Matching output can cause a fixed reply. Dynamic replies,
   scripts and production sends through triggers require approval. A device
-  can influence what appears on screen and which triggers fire.
+  can influence what appears on screen and which triggers fire. Private
+  tabs skip reply and script triggers.
+- **Local shells.** Each output-triggered reply,
+  triggered script and **After sign-in** step requires a separate decision
+  for that shell connection. A macro may send several commands. **Show
+  saved macro** displays the saved template, which can contain sensitive
+  literals. It does not substitute credentials or other runtime values.
+  Declining a sign-in step stops the sequence. Global and session keepalives
+  never send text to a local shell. These checks do not restrict shell
+  startup files, program arguments or commands you run yourself.
 - **Web requests.** A button can launch a request with its own saved token
   or password. Review the destination and any fields filled from terminal
   selections. Use HTTPS. The app blocks recognized secrets over remote

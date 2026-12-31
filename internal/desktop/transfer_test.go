@@ -32,6 +32,7 @@ type switchConfig struct {
 	singleChannel bool
 	noSFTP        bool
 	reply         string                   // response between command echo and the next prompt
+	answer        func(string) string      // full reply including the next prompt, if any
 	enable        func(answer string) bool // checks the hidden answer to the command enable
 }
 
@@ -119,8 +120,12 @@ func simulatedSwitch(t *testing.T, config switchConfig) (model.Session, *atomic.
 									if config.commands != nil {
 										config.commands <- line
 									}
+									reply := config.reply + config.prompt
+									if config.answer != nil {
+										reply = config.answer(line)
+									}
 									line, hidden = "", false
-									io.WriteString(channel, "\r\n"+config.reply+config.prompt)
+									io.WriteString(channel, "\r\n"+reply)
 								default:
 									line += string(b)
 									if !hidden {

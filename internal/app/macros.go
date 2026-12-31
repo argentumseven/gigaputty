@@ -50,10 +50,11 @@ type macroEnv struct {
 	enterAt int
 	last    time.Time // when it has sent something
 
-	login   bool // a sign-in step of the session
-	trusted bool // which has waited for this very question
-	quiet   bool // nobody is there to answer a question
-	web     bool // for a web request
+	loginStep int      // one-based for a sign-in step, zero otherwise
+	trigger   *trigger // set only for an output-triggered reply
+	trusted   bool     // which has waited for this very question
+	quiet     bool     // nobody is there to answer a question
+	web       bool     // for a web request
 }
 
 // Prompts whose answer is not echoed.
@@ -61,7 +62,7 @@ var hiddenPrompt = regexp.MustCompile(`(?i)(pass(word|phrase|code)?|secret|token
 
 func (e *macroEnv) Send(ctx context.Context, data string, own bool) error {
 	cur := e.t.stream.Current()
-	if own && !e.login && history.AsksSecret(cur) {
+	if own && e.loginStep == 0 && history.AsksSecret(cur) {
 		return errors.New(e.t.called() + ownText)
 	}
 	hidden := hiddenPrompt.MatchString(cur)
@@ -269,11 +270,11 @@ func (t *Tab) runMacro(ctx context.Context, text string, env *macroEnv) error {
 	if err := t.app.requireOpen(); err != nil {
 		return err
 	}
-	if t.app.security.Strict() && (env == nil || env.login || env.quiet) {
+	if t.app.security.Strict() && (env == nil || env.loginStep != 0 || env.trigger != nil || env.quiet) {
 		return errors.New("STIG hardening only runs a macro when you start it")
 	}
 	parse := macro.Parse
-	if env != nil && env.login {
+	if env != nil && env.loginStep != 0 {
 		parse = macro.ParseLogin
 	}
 	m, err := parse(text, t.app.snippet)
@@ -285,6 +286,13 @@ func (t *Tab) runMacro(ctx context.Context, text string, env *macroEnv) error {
 	}
 	if env == nil {
 		env = &macroEnv{}
+	}
+	// Parse before asking so edits to referenced snippets cannot change the
+	// approved macro. No variables, credentials or matching output go into it.
+	if env.loginStep != 0 || env.trigger != nil {
+		if err := t.approveReply(ctx, env, text); err != nil {
+			return err
+		}
 	}
 	env.t = t
 	env.from = t.stream.Mark()
@@ -332,7 +340,7 @@ func WrittenPassword(a *App, b model.Button) string {
 // login runs the sign-in steps of a session.
 func (t *Tab) login(ctx context.Context, pos textstream.Pos, steps []model.LoginStep) error {
 	for i, s := range steps {
-		env := &macroEnv{login: true}
+		env := &macroEnv{loginStep: i + 1}
 		if s.Expect != "" {
 			re, err := rx.Compile(s.Expect, false)
 			if err != nil {
@@ -513,21 +521,83 @@ type trigger struct {
 	model.Trigger
 	re *rx.Regexp
 
-	mu   sync.Mutex
-	last map[string]time.Time // per tab
+	mu      sync.Mutex
+	last    map[string]time.Time // per tab
+	pending sync.Map             // local connection attempts already handling this trigger
 }
 
-func (a *App) loadTriggers() {
-	if a.allowed("automation") != nil {
-		return
+// A fixed reply can submit a command to a local shell. Ask even when no
+// variables are involved, including for saved "After sign-in" steps.
+func (t *Tab) approveReply(ctx context.Context, env *macroEnv, text string) error {
+	t.mu.Lock()
+	local, name, guarded := t.session.Protocol == model.ProtoLocal, t.session.Name, t.guarded()
+	t.mu.Unlock()
+	tr := env.trigger
+	if !local && (tr == nil || !guarded && !strings.Contains(text, "{{")) {
+		return nil
 	}
-	list, err := a.store.Triggers()
-	if err != nil {
-		return
+	q := map[string]any{"danger": true}
+	if tr != nil {
+		q["title"] = "Allow output trigger “" + tr.Name + "”?"
+	} else {
+		q["title"] = fmt.Sprintf("Allow local sign-in step %d?", env.loginStep)
+	}
+	if local {
+		if err := t.app.allowed("automation"); err != nil {
+			return err
+		}
+		warning := "Send this macro to the local shell “" + or(name, "Local shell") + "”? It can run commands on this computer."
+		if tr == nil {
+			warning += " Declining stops the remaining sign-in steps."
+		}
+		q["text"], q["ok"], q["safe"], q["template"] = warning, "Send once", true, text
+	} else {
+		q["ok"] = "Allow once"
+		q["text"] = "Terminal output matched a trigger that can run commands or access local data. Only allow it on a trusted connection."
+	}
+	var ok bool
+	if err := t.app.ask(ctx, t.ID, "confirm", q, &ok); err != nil || !ok {
+		return transport.ErrCanceled
+	}
+	if local && tr != nil && !t.app.triggerActive(tr) {
+		return transport.ErrCanceled
+	}
+	return ctx.Err()
+}
+
+// A trigger can be edited, disabled or deleted while its question is open.
+func (a *App) triggerActive(tr *trigger) bool {
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Contains(a.triggers, tr)
+}
+
+// Called on startup and under configMu after each edit. Keep the cooldowns
+// and pending questions of unchanged rules. A disabled rule loses its old
+// identity even if it is re-enabled with exactly the same settings.
+func (a *App) loadTriggers() {
+	var list []model.Trigger
+	if a.allowed("automation") == nil {
+		if saved, err := a.store.Triggers(); err == nil {
+			list = saved
+		}
+	}
+	a.mu.Lock()
+	old := a.triggers
+	a.mu.Unlock()
+	existing := make(map[model.Trigger]*trigger, len(old))
+	for _, tr := range old {
+		existing[tr.Trigger] = tr
 	}
 	var out []*trigger
 	for _, t := range list {
 		if t.Disabled {
+			continue
+		}
+		if tr := existing[t]; tr != nil {
+			out = append(out, tr)
 			continue
 		}
 		if re, err := rx.Compile(t.Pattern, t.MatchCase); err == nil {
@@ -558,7 +628,7 @@ func (t *Tab) onLine(line string) {
 		return
 	}
 	t.mu.Lock()
-	only, life, production, private, gen := t.session.Triggers, t.life, t.guarded(), t.private, t.gen
+	only, life, local, private, gen := t.session.Triggers, t.life, t.session.Protocol == model.ProtoLocal, t.private, t.gen
 	t.mu.Unlock()
 	for _, tr := range list {
 		if len(only) > 0 && !slices.Contains(only, tr.ID) || !tr.re.Match(line) {
@@ -580,25 +650,23 @@ func (t *Tab) onLine(line string) {
 		}
 		switch tr.Action {
 		case "send", "script":
-			// Terminal output is untrusted. Automatic replies can send fixed
-			// text. Dynamic macros and local programs need explicit approval.
 			if life == nil || life.Err() != nil || private {
 				continue
 			}
 			ctx := bindAttempt(life, t, life)
-			confirm := production || strings.Contains(tr.Value, "{{")
 			a.start(ctx, t.ID, "macro", tr.Name, func(ctx context.Context, _ *job) error {
+				// A continuing stream of matching output must not stack copies
+				// of a local approval dialog, even after the cooldown expires.
+				if local {
+					if _, busy := tr.pending.LoadOrStore(life, true); busy {
+						return transport.ErrCanceled
+					}
+					defer tr.pending.Delete(life)
+				}
 				if tr.Action == "script" {
 					return a.runScript(ctx, t.ID, gen, tr.Value, nil, tr)
 				}
-				if confirm {
-					ok := false
-					q := map[string]any{"title": "Allow output trigger “" + tr.Name + "”?", "text": "Terminal output matched a trigger that can run commands or access local data. Only allow it on a trusted connection.", "ok": "Allow once", "danger": true}
-					if err := a.ask(ctx, t.ID, "confirm", q, &ok); err != nil || !ok {
-						return transport.ErrCanceled
-					}
-				}
-				return t.runMacro(ctx, tr.Value, nil)
+				return t.runMacro(ctx, tr.Value, &macroEnv{trigger: tr})
 			})
 		default:
 			t.flush()

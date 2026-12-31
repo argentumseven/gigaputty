@@ -40,16 +40,91 @@ For keyboard shortcuts, safe paste modes, storage and recovery see the
 
 ## Compare files and command output
 
-GigaPuTTY keeps the comparison in memory. **Compare** or
-**Ctrl+F8** opens the panel. Click the terminal to continue typing there.
-Click in the comparison to read it without sending keystrokes to the device.
+**Compare** or **Ctrl+F8** opens or resumes the comparison. **Back to
+workspace** restores the terminal layout. Selecting a workspace tab goes
+directly there. **Show terminal** docks the active terminal beside the
+comparison when there is enough room. Use the two menus beneath it to
+switch workspaces and sessions. **Maximize** fills the window with Compare
+again. Click in the comparison to read it without sending keystrokes to
+the device.
 
-- **Two servers.** Run `cat /etc/hosts` on the first server and choose
-  **Set baseline** below the terminal or in its context menu. Use the
-  session selector below the terminal to switch servers. Run the command
-  on the second server and choose **Compare with baseline**. If both
-  commands have run already, **Recent** lets you choose outputs that are
+### Compare two live sessions
+
+1. Connect both terminals and leave each at an idle command prompt.
+   Choose **Compare**. For a new command run over an existing comparison,
+   choose **Sessions…** in the comparison toolbar.
+2. Choose the **workspace** and then the **session** on each side.
+   The two sessions may share a workspace. Changing a workspace clears
+   that side’s target. Reconnecting requires selecting the session again.
+3. Open **Choose commands…**. Use **Add preset** to search by platform,
+   task or command. Click a command or group to append it to the draft.
+   You can edit the draft or paste your own commands, one per line.
+   Nothing runs when you add a preset. Check that the commands work on
+   your devices and software versions.
+   - For two Linux servers, try `cat /etc/hosts` followed by `ip route show`.
+   - **Platform** starts on **Auto** when Compare recognizes the platform.
+     With **Same on both**, the filter defaults to **All platforms** if the
+     two sessions differ or either is unknown. Compare uses the existing
+     session detection and sends no probes.
+   - Choose **Different on each side** for independent filters. For example,
+     search for **BGP summary** on Cisco IOS and Juniper Junos. Put matching
+     commands on the same line number. Compare shows the original output
+     from each device.
+   - To override detection, choose **All platforms** or a specific platform.
+     After you add a preset, the picker remembers the choice for that draft.
+     Choose **Auto** to follow detection again. Changing the target or
+     selecting a reconnected session resets its filter and keeps your commands.
+4. Check the destinations and every command. **Run and compare** sends
+   real input to the two terminals. Use read-only commands with no
+   passwords or interactive questions. The runner waits for the prompts
+   between pairs and labels results by command number. Each side accepts
+   up to 32 commands. An error leaves the previous comparison intact.
+   **Stop** skips the remaining commands. Check both sessions because a
+   command already sent can keep running.
+
+### Refresh live results
+
+Choose **Refresh…** to review the original devices and commands. Use
+**Both sides**, **Left only** or **Right only**, then choose **All commands**
+or one numbered command. Right-clicking a result line and choosing
+**Refresh command 2…**, for example, opens the review with that command
+selected. Check both previews before clicking the refresh button.
+
+For example, run `cat hosts` and `cat routes` in two SSH sessions. If only
+the second server's routes have changed, choose **Right only** and
+**Command 2**. Only `cat routes` runs on the right. Both copies of
+`hosts` and the left routes remain as captured. After a partial refresh,
+different blocks can represent different points in time.
+
+Ignored lines move with unchanged blocks. A changed block loses its old
+line markers so new data stays visible. A capture error or cancellation
+leaves the previous comparison intact. **Undo** restores the snapshots.
+Neither operation can reverse commands on a device. A reconnected session
+requires a new review through **Sessions…**.
+
+### Compare text you already have
+
+- **Quick comparison.** Select text in a terminal, right-click and choose
+  **Compare selection on left**. With an empty comparison, you stay in
+  the terminal. Select the other text in any session and choose **Compare
+  selection on right**. The diff opens directly. Either side can go first.
+  A **Replace** label means a side already has text. Use the **+** in
+  Compare to start fresh. No commands, clipboard or temporary files are
+  needed for these actions.
+- **Previous output.** With no selection, the terminal menu offers the
+  last available output. **Recent** lets you pick an earlier response
   still in scrollback. The two source headers let you replace either side.
+- **Replace a side.** With both sides filled, wait for the prompt in the
+  docked terminal. Choose **Use last output…** or select text and choose
+  **Use selection…**. Pick **Replace left** or **Replace right**. This
+  replaces that entire side with a snapshot and sends no commands. The
+  opposite side can still refresh its live results. **Undo** restores
+  the previous snapshot and its refresh options.
+- **Save a copy.** Right-click in a terminal to save a selection, the last
+  output or scrollback. In Compare, right-click a line or range, or use
+  the download icon to save either source or the differences in the
+  current view. Choose a new file name outside your protected profile.
+  Exports are unencrypted. Whole sources include ignored lines.
 - **Before and after.** Set the baseline before you make your change.
   Run the command again and compare. **Follow** listens for future runs
   of the same command at the same prompt in the second session. You run
@@ -80,10 +155,12 @@ a paired row to ignore both lines. Click the ignored count to review and
 restore exclusions. A new capture starts with no ignored lines on that side.
 The arrows move between changes. **All lines** also shows unchanged blocks.
 
-**Filters** initially ignores recognized configuration timestamps and byte
-counts. Review spacing and pattern filters before relying on a match.
-Terminal captures use rendered text and depend on the device prompt,
-wrapping, pagination and available scrollback. For a large or paginated
+File comparisons initially ignore recognized configuration timestamps and
+byte counts. Live command runs and fresh quick comparisons start unfiltered.
+Check **Filters** before relying on a match.
+Terminal selections and recent outputs depend on the rendered text,
+line wrapping and available scrollback. Live runs capture the response as
+it arrives and depend on recognizable prompts and pagination. For a large or paginated
 output, open the original text files instead. Compare accepts nonempty
 UTF-8 text up to 8 MiB, 100,000 lines and 16 KiB per line. It rejects
 control characters and hidden formatting that could disguise a difference.

@@ -183,7 +183,7 @@ func (u *UI) filePicker(local *app.App, title, initial string, dirs, many, save,
 					trouble = sentence(err.Error())
 					return
 				}
-				if readOnly && shown != "" && shown != got.Path {
+				if readOnly && !save && shown != "" && shown != got.Path {
 					name = ""
 				}
 				trouble, l, shown, dir, picked = "", got, got.Path, got.Path, nil
@@ -224,6 +224,9 @@ func (u *UI) filePicker(local *app.App, title, initial string, dirs, many, save,
 		name = e.Name
 	}
 	d.body = func(f *form) {
+		if save && readOnly {
+			f.warns("This creates an unencrypted text file. Check for credentials and other sensitive output before saving.")
+		}
 		y := f.next(31)
 		f.press(btn{icon: "chevu", tip: "The folder above this one", off: l.Parent == l.Path || shown == "", fn: func() { visit(l.Parent) }}, f.x, y, 31, 31)
 		b := f.bind(&dir, false, opt{mono: true})
@@ -370,6 +373,8 @@ func (u *UI) filePicker(local *app.App, title, initial string, dirs, many, save,
 				return nil
 			case !fi.IsDir() && dirs:
 				return errors.New("This is a file, not a folder")
+			case save && readOnly:
+				return errors.New("choose a new name. Existing files are never replaced")
 			case save:
 				d.stay = true
 				u.confirmDanger("Replace "+filepath.Base(p)+"?", "A file with this name is there already. Its content will be lost.", "Replace", func() {

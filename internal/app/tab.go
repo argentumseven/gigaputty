@@ -704,7 +704,11 @@ func (t *Tab) connect(tries, expected int) {
 	if !t.app.security.Strict() && len(steps) > 0 && !model.FilesOnly(made.Protocol) {
 		t.app.start(ctx, t.ID, "login", "Sign-in steps", func(ctx context.Context, _ *job) error { return t.login(ctx, pos, steps) })
 	}
-	t.beside(func() { t.keepAlive(ctx, conn) })
+	// A network keepalive macro would be interactive input on this computer,
+	// including in a private administrator shell.
+	if made.Protocol != model.ProtoLocal {
+		t.beside(func() { t.keepAlive(ctx, conn) })
+	}
 	t.beside(func() { t.readyToSave(ctx) })
 	if _, ok := conn.(*fileConn); !ok {
 		t.beside(func() { t.detect(ctx) })

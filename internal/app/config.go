@@ -436,12 +436,16 @@ func (a *App) SaveTrigger(t model.Trigger) (model.Trigger, error) {
 			return t, err
 		}
 	}
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
 	t, err := a.store.SaveTrigger(t)
 	a.loadTriggers()
 	return t, a.changed("triggers", err)
 }
 
 func (a *App) DeleteTrigger(id string) error {
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
 	err := a.store.DeleteTrigger(id)
 	a.loadTriggers()
 	return a.changed("triggers", err)

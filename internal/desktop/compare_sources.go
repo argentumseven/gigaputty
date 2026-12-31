@@ -20,6 +20,7 @@ func (u *UI) comparePanel() *comparing {
 func (u *UI) openCompare() {
 	x := u.comparePanel()
 	x.open = true
+	u.carry = nil
 	u.focus = x
 	u.wake()
 }
@@ -29,6 +30,12 @@ func (u *UI) hideCompare() {
 		return
 	}
 	x.open = false
+	// A pointer click or a workspace switch can follow the shortcut in the
+	// same frame. Do not debounce the next deliberate return to Compare.
+	if k, ok := parseChord(u.keysFor("compare")); ok && u.lastKey == k {
+		u.lastKey = chord{}
+	}
+	x.docked = false
 	x.version++ // A slow file read must not reopen a dismissed panel.
 	x.loading = [2]*fileRead{}
 	u.dropEpoch++
@@ -41,6 +48,9 @@ func (u *UI) toggleCompare() {
 	if u.comparing() {
 		u.hideCompare()
 		return
+	}
+	if t := u.current(); u.comparison == nil && (t == nil || !t.selected) && len(u.compareTerminals()) >= 2 {
+		u.comparePanel().expanded = true
 	}
 	// Resizing a terminal clears its selection. Preserve just the candidate
 	// during this opening, without implicitly changing either side.
@@ -152,14 +162,52 @@ func (u *UI) captureName() string {
 		return "Compare with baseline"
 	}
 	if t := u.current(); t != nil && (t.selected || x.hasPending(t)) {
-		return "Compare selection"
+		return "Use selection…"
 	}
-	return "Update comparison"
+	return "Use last output…"
 }
 
 func (u *UI) captureCurrent() {
-	i := u.comparePanel().nextSide()
-	u.takeCompare(u.current(), "", outputID{}, i)
+	x, t := u.comparePanel(), u.current()
+	if !x.ready() {
+		u.takeCompare(t, "", outputID{}, x.nextSide())
+		return
+	}
+	// Freeze the candidate at the click. The live terminal may scroll,
+	// reflow, or finish another command while the menu is open.
+	s := x.pending
+	title := "Use selection"
+	if !x.hasPending(t) {
+		if t == nil || !t.selected {
+			title = "Use last output"
+		}
+		var err error
+		s, err = t.takeOutput("", outputID{})
+		if err != nil {
+			u.toast(err.Error())
+			return
+		}
+	}
+	version := x.version
+	items := []entry{heading(title + " · " + s.extent(false))}
+	if span, ok := x.terminalSelection(t); ok {
+		items = append(items, entry{name: "Focus selection", icon: "snippet", run: func() {
+			if u.comparison == x && x.version == version {
+				x.setScope("", span)
+				u.openCompare()
+			}
+		}}, ruleLine)
+	}
+	for i, side := range []string{"left", "right"} {
+		items = append(items, entry{name: "Replace " + side, icon: side, note: x.sides[i].name, run: func() {
+			if u.comparison != x || x.version != version {
+				u.toast("The comparison changed. Choose a side again.")
+				return
+			}
+			x.put(u, i, s)
+		}})
+	}
+	u.openMenu(items...)
 }
 
 // Read-only native picker. Choosing a pair does not replace anything until
@@ -350,7 +398,7 @@ func (x *comparing) scopeMenu(u *UI) {
 	if x.clips() {
 		items = append(items, entry{name: "Excerpts", on: !x.full, kind: 't', run: func() { x.remember(); x.full = false; x.resetScope(); x.rebuild(true) }})
 	}
-	items = append(items, entry{name: "Full config", on: !x.scoped() && (!x.clips() || x.full), kind: 't', run: func() {
+	items = append(items, entry{name: firstIf(!x.clips() && len(x.sections) == 0, "Full text", "Full config"), on: !x.scoped() && (!x.clips() || x.full), kind: 't', run: func() {
 		if x.clips() && !x.full {
 			x.remember()
 			x.full = true

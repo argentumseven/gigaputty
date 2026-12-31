@@ -307,16 +307,35 @@ func (t *tab) heard() {
 
 func (u *UI) terminalMenu(t *tab) {
 	u.selectTab(t)
-	picked := strings.TrimSpace(t.selection())
+	selection := t.selection()
+	picked := strings.TrimSpace(selection)
 	items := []entry{u.item("copy"), u.item("paste"), u.item("paste-preview"),
 		u.item("select-all"), u.item("copy-all"), ruleLine,
 	}
-	if u.comparison != nil && u.comparison.populated() {
-		items = append(items, u.item("compare-current", u.captureName()), u.item("keep", "Start new comparison with this baseline"))
-	} else {
-		items = append(items, u.item("keep", firstIf(picked != "", "Set baseline from selection", "Set baseline")))
+	items = append(items, u.quickOutputs(t, selection)...)
+	items = append(items, ruleLine)
+	if u.comparison != nil && u.comparison.ready() && u.canCapture(t) {
+		items = append(items, u.item("keep", "Start new comparison with this baseline"))
 	}
 	items = append(items, u.item("compare", firstIf(u.comparing(), "Hide Compare", "Open Compare")), u.item("compare-files"))
+	if u.mayCompareCommands() {
+		items = append(items, u.item("compare-sessions"))
+	}
+	// Keep the controls that change how to open this menu within reach,
+	// even when the selection adds export and comparison actions.
+	items = append(items, ruleLine)
+	if !u.security.Strict() {
+		mode := u.state.Settings.RightClick
+		pastes := mode == "paste-only" || mode == "paste"
+		items = append(items, entry{name: firstIf(mode == "paste", "Copy or paste on right-click", "Paste on right-click"), note: firstIf(pastes, "Ctrl for menu", ""), kind: 't', on: pastes, run: func() {
+			u.set(func(s *model.Settings) { s.RightClick = firstIf(pastes, "menu", "paste-only") })
+			if !pastes {
+				u.toast("Right-click pastes. Ctrl + right-click opens the menu.")
+			}
+		}})
+	}
+	items = append(items, entry{name: "Mouse and paste settings…", run: func() { u.settings("Mouse and paste") }})
+	items = append(items, ruleLine)
 	quiet := u.item("quiet")
 	quiet.on, quiet.kind = t.quiet, 't'
 	items = append(items, quiet, ruleLine, u.item("find"))
@@ -336,17 +355,6 @@ func (u *UI) terminalMenu(t *tab) {
 		items = append(items, u.item("tunnels"))
 	}
 	items = append(items, u.item("transfer"), u.item("break"), u.item(firstIf(t.connected(), "disconnect", "connect")), u.settingsItem(t),
-		ruleLine, u.item("split-right"), u.item("split-below"), ruleLine)
-	if !u.security.Strict() {
-		mode := u.state.Settings.RightClick
-		pastes := mode == "paste-only" || mode == "paste"
-		items = append(items, entry{name: firstIf(mode == "paste", "Copy or paste on right-click", "Paste on right-click"), note: firstIf(pastes, "Ctrl for menu", ""), kind: 't', on: pastes, run: func() {
-			u.set(func(s *model.Settings) { s.RightClick = firstIf(pastes, "menu", "paste-only") })
-			if !pastes {
-				u.toast("Right-click pastes. Ctrl + right-click opens the menu.")
-			}
-		}})
-	}
-	items = append(items, entry{name: "Mouse and paste settings…", run: func() { u.settings("Mouse and paste") }})
+		ruleLine, u.item("split-right"), u.item("split-below"))
 	u.openMenuAt(image.Rectangle{Min: u.mouse, Max: u.mouse}, items...)
 }

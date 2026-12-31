@@ -371,6 +371,9 @@ func (u *UI) showSpace(i int) {
 	if i < 0 || i >= len(u.spaces) {
 		return
 	}
+	if u.comparing() {
+		u.hideCompare()
+	}
 	u.space = i
 	if t := u.front(); t != nil {
 		t.unread, t.alert = false, false

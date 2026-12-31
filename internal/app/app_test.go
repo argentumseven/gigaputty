@@ -38,6 +38,7 @@ type window struct {
 	runs     map[string]Run // with all of their output
 	asked    []string
 	reply    map[string]any // kind -> answer
+	confirm  chan string    // when set, the test answers confirmations itself
 	told     []string
 }
 
@@ -76,6 +77,10 @@ func (w *window) Emit(event string, data any) {
 		m := data.(map[string]any)
 		q, _ := json.Marshal(m["question"])
 		w.asked = append(w.asked, m["kind"].(string)+" "+string(q))
+		if w.confirm != nil && m["kind"] == "confirm" {
+			w.confirm <- m["id"].(string)
+			return
+		}
 		raw := json.RawMessage("null")
 		if v, ok := w.reply[m["kind"].(string)]; ok {
 			raw, _ = json.Marshal(v)
@@ -282,6 +287,7 @@ done`
 func TestLoginStepsTriggersAndLog(t *testing.T) {
 	t.Parallel()
 	a, w := open(t)
+	w.says("confirm", true)
 	s := shell(t)
 	s.LoginSteps = []model.LoginStep{{Expect: "not here", Send: `x\r`, Optional: true, TimeoutSec: 1}, {Expect: "#", Send: `echo logged-in\r`}}
 	log := filepath.Join(t.TempDir(), "session.log")
@@ -291,6 +297,9 @@ func TestLoginStepsTriggersAndLog(t *testing.T) {
 	}
 	id := connect(t, a, w, s)
 	w.wait("the trigger", func() bool { return strings.Contains(w.text(id), "\r\ntriggered\r\n") })
+	if q := w.questions(); len(q) != 2 || !strings.Contains(q[0], "local sign-in step 2") || !strings.Contains(q[1], "Allow output trigger") {
+		t.Fatalf("expected approval for the matched step and its reply, got %v", q)
+	}
 	a.CloseTab(id)
 	b, _ := os.ReadFile(log)
 	if !strings.Contains(string(b), "\nlogged-in\n") || strings.Contains(string(b), "\x1b") {

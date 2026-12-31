@@ -20,6 +20,10 @@ func (u *UI) suspendDrops() {
 	u.dropEpoch++
 	if x := u.comparison; x != nil {
 		x.loading = [2]*fileRead{}
+		if x.cancel != nil {
+			x.cancel()
+			x.cancel = nil
+		}
 	}
 }
 

@@ -786,7 +786,11 @@ const reattach = "tmux new -A -s main"
 func (e *sessionEditor) steps(f *form) {
 	f.profileWarning("Login steps are")
 	x := &e.x
-	f.head("Steps", "Each step waits for output and sends a macro. {{username}}, {{password}} and {{enable}} are those of this session. A password is sent only when the device asks for one.")
+	if x.Protocol == model.ProtoLocal {
+		f.head("Steps", "This shell asks before sending each step. Declining stops the remaining steps.")
+	} else {
+		f.head("Steps", "Each step waits for output and sends a macro. {{username}}, {{password}} and {{enable}} are those of this session. A password is sent only when the device asks for one.")
+	}
 	for i := range x.LoginSteps {
 		s := &x.LoginSteps[i]
 		f.row(flex(1, 170, func(f *form) { f.stepField("Wait for, a pattern", i, &s.Expect) }),
@@ -803,8 +807,10 @@ func (e *sessionEditor) steps(f *form) {
 		}
 	}
 	list := []btn{{name: "Step", icon: "plus", fn: add("")}}
-	for _, p := range pagingSteps {
-		list = append(list, btn{name: "No paging on " + p[0], tip: p[1], fn: add(p[1])})
+	if x.Protocol != model.ProtoLocal {
+		for _, p := range pagingSteps {
+			list = append(list, btn{name: "No paging on " + p[0], tip: p[1], fn: add(p[1])})
+		}
 	}
 	f.buttons(list...)
 	if !e.isSSH() {

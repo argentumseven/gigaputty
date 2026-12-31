@@ -386,6 +386,7 @@ func (u *UI) pageConnections(f *form) {
 		}
 		f.typed("By sending, empty for a packet nobody sees", v.KeepAlive.Send, opt{mono: true}, func(n string) { u.set(func(s *model.Settings) { s.KeepAlive.Send = n }) })
 	}))
+	f.note("Keepalives never send text to local shells.")
 	f.row(fix(400, func(f *form) {
 		f.choose("When a session ends", first(v.OnEnd, "auto"), options("auto", "Close shells of this computer, keep the others", "stay", "Keep its tile", "close", "Close its tile"), func(n string) { u.set(func(s *model.Settings) { s.OnEnd = n }) })
 	}))
@@ -691,7 +692,7 @@ func (p *triggersPage) draw(f *form) {
 			f.text(firstIf(t.Action == "send", "Macro to send", "Message, empty shows the line"), &t.Value, opt{mono: t.Action == "send"})
 		}
 		if t.Action == "send" {
-			f.warns("The program types this on its own whenever such a line appears, whoever wrote it. A server can print any text.")
+			f.warns("Any matching output can trigger a reply. Local shells, production sessions and dynamic macros ask first. Other fixed replies can be sent automatically.")
 		}
 		f.pattern(&p.pat, "When a line has", &t.Pattern, true)
 		f.toggle("Match case", &t.MatchCase)
@@ -708,7 +709,7 @@ func (p *triggersPage) draw(f *form) {
 		}}, btn{name: "Cancel", fn: func() { p.t = nil }})
 		return
 	}
-	f.note("A trigger acts when a line of output matches, in every session.")
+	f.note("Triggers match lines of output. Local shells ask before each reply. Private tabs skip reply and script triggers.")
 	edit := func(i int) { t := list[i]; p.t = &t; p.pat = patternEditor{} }
 	if len(list) > 0 {
 		names := map[string]string{}

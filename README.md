@@ -20,7 +20,7 @@ developers, and not endorsed by them.
 | Linux x64, portable | [Archive (.tar.gz)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-amd64.tar.gz) |
 | macOS, Apple silicon | [App (.zip)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-darwin-arm64.zip) |
 
-The downloads above track the latest GitHub release. [GigaPuTTY v0.1.17](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.17) adds [read-only comparisons](docs/workflows.md#compare-files-and-command-output) for files and terminal output. Drop two files together or compare commands from different sessions.
+The downloads above track the latest GitHub release. [GigaPuTTY v0.1.18](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.18) adds [live session comparisons](docs/workflows.md#compare-two-live-sessions), selective refresh and one-time approval for local shell replies. See the [Windows detection notice](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.18) for the previous x64 build.
 
 [Release notes](https://github.com/argentumseven/gigaputty/releases/latest) ·
 [SHA-256 checksums of the release](https://github.com/argentumseven/gigaputty/releases/latest/download/SHA256SUMS.txt) ·
@@ -212,10 +212,16 @@ limits.
   response. For example, capture `show running-config` from a privileged
   Cisco prompt. Compare with the previous capture using the same commands.
   Protect these files as carefully as credentials.
-- **Compare** opens a read-only panel beside
-  the terminal. Drop two local text files together or drop one on either
-  side. **Ctrl+F8** hides or resumes it. [Compare files, two SSH
-  sessions or selected lines](docs/workflows.md#compare-files-and-command-output).
+- **Compare** or **Ctrl+F8** opens or resumes a read-only comparison.
+  Drop two local text files together or drop one on either side.
+  [Compare files, two SSH sessions or selected lines](docs/workflows.md#compare-files-and-command-output).
+  Pick a workspace and session on each side,
+  then search presets by platform, task or command. Review and edit the
+  commands before running them on both sessions. [Refresh one command or
+  the whole set](docs/workflows.md#refresh-live-results) on either or both
+  sides. For a quick comparison,
+  right-click selected terminal text and send it directly to the left or right.
+  **Save selection as…** creates a separate plain-text file.
 
 The [workflow notes](docs/workflows.md) describe the equipment and server
 layouts, connection reuse and the public references used for this review.
@@ -834,9 +840,18 @@ shell startup files, the clipboard, OS memory and backups can leave records.
 
 **Automation and Terraform.** Treat remote output as untrusted. Scripts can
 read and write files with your account's privileges. Run only trusted scripts,
-macros and inventory commands. A matching output trigger can send fixed text.
-Dynamic replies, scripts and production sends through these triggers require
-approval. Review agent forwarding and certificate prompts separately.
+macros and inventory commands. On a non-production device a matching output
+trigger can send a fixed reply automatically. Dynamic replies, scripts and
+production sends through triggers require approval. Review agent forwarding
+and certificate prompts separately.
+
+**Local shells.** Each triggered reply and each
+**After sign-in** step asks first. **Show saved macro** reveals the template
+before substitution. **Send once** approves just that macro in the named
+shell. Declining a sign-in step stops the remaining steps. Private tabs skip
+reply and script triggers. Network keepalives never type into local shells.
+
+**Local API.**
 Only enable the loopback API with the capabilities a caller needs. Protect
 its bearer token and rotate it if exposed. Closing a production tab through the
 API requires approval. Reading its output requires separate approval, which
@@ -1167,7 +1182,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.17-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.18-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.

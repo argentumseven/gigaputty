@@ -14,7 +14,11 @@ import (
 func (c canvas) compareWorkspace(left, top, w, h int) {
 	x := c.comparison
 	t := c.current()
-	x.docked = term(c.UI, t) && !x.expanded && w >= 790
+	x.canDock = term(c.UI, t) && w >= max(790, 775+max(c.between, 6))
+	x.docked = x.canDock && !x.expanded
+	if !x.docked && c.gtx.Focused(t) && t != nil {
+		c.focus = x
+	}
 	if x.docked {
 		gap := max(c.between, 6)
 		usual := max(278, min(w*34/100, 620))
@@ -25,38 +29,17 @@ func (c canvas) compareWorkspace(left, top, w, h int) {
 		c.area(left, top+h-35, width, 35, func(c canvas) {
 			bw := 0
 			if c.canCapture(t) {
-				bw = min(width-44, firstInt(x.populated(), 190, 132))
+				bw = firstInt(x.populated(), 190, 132)
+				if x.ready() {
+					bw = 150
+				}
+				if width-bw < 190 {
+					bw = 32
+				}
 				label := c.captureName()
-				span, focus := x.terminalSelection(t)
-				if focus {
-					label = "Focus selection"
-				}
-				c.push("compare-current", btn{name: label, icon: "split", pri: true, tip: "Use the selection or latest command output"}, width-bw-4, 3, bw, 29, func() {
-					if focus {
-						x.setScope("", span)
-						c.openCompare()
-						return
-					}
-					c.captureCurrent()
-				}, false)
+				c.push("compare-current", btn{name: firstIf(bw > 32, label, ""), icon: "split", pri: true, tip: label + " · Use terminal text without sending a command"}, width-bw-4, 3, bw, 29, c.captureCurrent, false)
 			}
-			if c.hit("compare-sessions", 4, 3, width-bw-12, 29, "Switch terminal", func() {
-				var list []entry
-				for _, v := range c.tabsInOrder() {
-					if term(c.UI, v) {
-						list = append(list, entry{name: v.title(), kind: 't', on: v == t, run: func() { c.selectTab(v) }})
-					}
-				}
-				c.openMenu(list...)
-			}) {
-				c.box(4, 3, width-bw-12, 29, 5, c.hover)
-			}
-			c.icon("chev", 12, 12, 12, c.sub)
-			label := t.title()
-			if width-bw >= 242 {
-				label += "   ·   Switch session"
-			}
-			c.small(29, 0, width-bw-39, 35, c.fg, label)
+			c.compareSwitchers(t, width-bw-8)
 		})
 		c.grab("compare", left+width, top, gap, h, "Resize the terminal", width, 1, 265, w-510-gap, func(n int) { x.width = n }, usual)
 		left += width + gap
@@ -70,6 +53,63 @@ func (c canvas) compareWorkspace(left, top, w, h int) {
 	c.plate(left, top, w, h, c.side, false)
 	c.dropBounds = image.Rect(left, top, left+w, top+h)
 	c.area(left+1, top+1, w-2, h-2, func(c canvas) { x.panel(c) })
+}
+
+// These are navigation controls for the live terminal only. Changing
+// workspaces returns to its focused terminal and leaves the diff alone.
+func (c canvas) compareSwitchers(t *tab, width int) {
+	groups := c.compareGroups(false)
+	menu := func(id, label, tip string, x, w int, items []entry) {
+		if c.hit("compare-"+id, x, 3, w, 29, tip+" · "+label, func() { c.openMenu(items...) }) {
+			c.box(x, 3, w, 29, 5, c.hover)
+		}
+		c.icon("chev", x+6, 12, 12, c.sub)
+		c.small(x+23, 0, w-26, 35, c.fg, label)
+	}
+	var spaces, sessions []entry
+	label := c.ws().name
+	for _, g := range groups {
+		here := g.workspace == c.ws()
+		next := g.tabs[0]
+		for _, v := range g.tabs {
+			if v == g.workspace.focus {
+				next = v
+			}
+			if here {
+				label = g.name
+				sessions = append(sessions, entry{name: v.title(), note: "#" + digits(v.order), kind: 't', on: v == t, run: func() { c.selectTab(v) }})
+			}
+		}
+		spaces = append(spaces, entry{name: g.name, note: next.title(), kind: 't', on: here, run: func() { c.selectTab(next) }})
+	}
+	w := min(width/2, max(113, c.textW(label)+30))
+	menu("workspace", label, "Switch workspace", 4, w, spaces)
+	c.box(4+w, 8, 1, 19, 0, c.border)
+	menu("sessions", t.title(), "Switch session", w+6, width-w-2, sessions)
+}
+
+// The dock is a live view of one terminal, never another instance of the
+// workspace tile. Its header cannot drag, split, close or maximize hidden tiles.
+func (c canvas) compareTerminalHead(t *tab, w int) {
+	c.gradient(0, 0, w, headHigh, 0, c.focused)
+	c.touch("compare-terminal", 0, 0, w-36, headHigh, "Double-click to return to the workspace", touch{
+		click: func() { c.focusOn(t) }, double: c.hideCompare,
+	})
+	c.led(15, 16, t)
+	end := w - 36
+	if t.info.Guarded() {
+		end -= c.production(end-3, 7, t.info.ProductionCheck != "") + 8
+	}
+	c.strong(29, 0, end-33, headHigh, c.title, t.title())
+	c.tool("compare-terminal-full", w-32, 3, 26, "fill", "Return to the full terminal workspace", false, c.hideCompare)
+}
+
+func (x *comparing) toggleDock(u *UI) {
+	if !x.canDock {
+		return
+	}
+	x.expanded = x.docked
+	u.openCompare()
 }
 
 func (x *comparing) terminalSelection(t *tab) ([3]int, bool) {
@@ -122,6 +162,12 @@ func (x *comparing) keys(c canvas) {
 			c.later(c.lockNow)
 		case is("compare") || k == (chord{0, key.NameEscape}):
 			c.later(c.hideCompare)
+		case is("fill"):
+			c.later(func() { x.toggleDock(c.UI) })
+		case is("next-space"):
+			c.later(func() { c.stepSpace(1) })
+		case is("previous-space"):
+			c.later(func() { c.stepSpace(-1) })
 		case is("palette"):
 			c.later(c.palette1)
 		case k == (chord{key.ModShortcut, "Z"}):
@@ -130,7 +176,15 @@ func (x *comparing) keys(c canvas) {
 			c.later(func() { x.copySelection(c.UI) })
 		case k == (chord{key.ModShortcut, "V"}) && !x.ready():
 			c.later(func() { x.paste(c.UI, x.nextSide()) })
-		case e.Modifiers == 0:
+		default:
+			for i := range min(9, len(c.spaces)) {
+				if is("space-" + digits(i+1)) {
+					c.later(func() { c.showSpace(i) })
+				}
+			}
+			if e.Modifiers != 0 {
+				continue
+			}
 			switch e.Name {
 			case key.NameUpArrow, key.NameDownArrow, key.NameLeftArrow, key.NameRightArrow, key.NameSpace:
 				c.later(func() { x.moveCursor(c.UI, e.Name) })
@@ -171,17 +225,40 @@ func (x *comparing) panel(c canvas) {
 		c.tool("compare-"+id, edge, 6, 31, name, tip, on, fn)
 	}
 	icon("close", "x", joined("Hide Compare", c.keysFor("compare")), false, c.hideCompare)
-	if term(u, u.current()) && (x.docked || x.expanded) {
-		icon("expand", firstIf(x.expanded, "layout-cols", "fill"), firstIf(x.expanded, "Show terminal", "Expand comparison"), false, func() {
-			x.expanded = !x.expanded
-			u.openCompare()
-		})
+	if x.canDock {
+		label := firstIf(x.docked, "Maximize", "Show terminal")
+		name := firstIf(x.docked, "fill", "layout-cols")
+		if w >= 910 || !x.ready() && w >= 600 {
+			edge -= 135
+			c.push("compare-expand", btn{icon: name, name: label, tip: joined(label, c.keysFor("fill"))}, edge, 7, 130, 29, func() { x.toggleDock(u) }, false)
+		} else {
+			icon("expand", name, label, false, func() { x.toggleDock(u) })
+		}
+	}
+	if x.populated() && u.mayCompareCommands() {
+		if w >= 850 {
+			edge -= 111
+			c.push("compare-run", btn{name: "Sessions…", icon: "script", tip: "Run commands on two open sessions"}, edge, 7, 105, 29, u.sessionCompare, false)
+		} else {
+			icon("run", "script", "Compare sessions…", false, u.sessionCompare)
+		}
+	}
+	if x.canRefresh(u) {
+		refresh := func() { x.refreshDialog(u, 0) }
+		if w >= 680 {
+			edge -= 106
+			c.push("compare-refresh", btn{name: "Refresh…", icon: "again", tip: "Review and rerun all or selected commands"}, edge, 7, 100, 29, refresh, false)
+		} else {
+			icon("refresh", "again", "Refresh selected session commands…", false, refresh)
+		}
+	}
+	if x.populated() && !u.security.Strict() {
+		icon("save", "download", "Save output as a new text file", false, func() { x.saveMenu(u) })
 	}
 	if x.populated() {
 		icon("new", "plus", "New comparison", false, func() {
 			u.dropEpoch++
 			x.replace(compareState{metadata: true})
-			x.expanded = false
 		})
 	}
 	if len(x.undo) > 0 {
@@ -215,9 +292,12 @@ func (x *comparing) panel(c canvas) {
 		}
 	}
 	start := 12
-	if !x.ready() || edge > 310 {
+	if !x.ready() || edge > 300 {
 		c.icon("split", start, 14, 16, c.accent)
 		c.strong(start+23, 0, 68, 43, c.fg, "Compare")
+		if x.canDock {
+			c.touch("compare-title", start, 1, 90, 41, "Double-click to switch between full and split view", touch{double: func() { x.toggleDock(u) }, plain: true})
+		}
 		start += 94
 	}
 	if x.ready() {
@@ -227,6 +307,9 @@ func (x *comparing) panel(c canvas) {
 			c.tool("compare-back", start+width, 7, 29, "x", "Show full config", false, func() { x.setScope("", [3]int{}) })
 		}
 		label := x.scopeName()
+		if !x.scoped() && !x.clips() && len(x.sections) == 0 {
+			label = "Full text"
+		}
 		if !x.scoped() && (!x.clips() || x.full) && len(x.sections) > 0 && width >= 160 {
 			label = "Full config  ·  Section"
 		}
@@ -288,7 +371,10 @@ func (x *comparing) setup(c canvas) {
 	u, w, h := c.UI, c.width(), c.height()
 	pad := min(28, w/27)
 	width := w - 2*pad
-	have := x.populated()
+	if !x.populated() {
+		x.start(c)
+		return
+	}
 	side := x.nextSide()
 	top := pad
 	line := func(step int, label, hint string) {
@@ -299,29 +385,25 @@ func (x *comparing) setup(c canvas) {
 		c.text(pad, top, width, 21, c.sub, hint)
 		top += 33
 	}
-	if have {
-		s := x.sides[1-side]
-		c.strong(pad, top, width-110, 24, c.accent, firstIf(side == 1, "1   Baseline · Fixed", "Comparison · Choose the baseline next"))
-		c.push("compare-change", btn{name: "Change", icon: "chev"}, w-pad-97, top, 97, 29, func() { x.sources(u, 1-side) }, false)
-		top += 25
-		c.text(pad, top, width-100, 23, c.fg, s.name+" · "+s.extent(false))
-		top += 30
-		ph := min(max(30, h-top-160), 220)
-		c.box(pad, top, width, ph, 6, c.base)
-		lines := s.lines
-		if s.start > 0 {
-			lines = s.excerpt
-		}
-		c.list(&x.preview, pad+3, top+3, width-6, ph-6, len(lines), func(c canvas, i int) int {
-			c.numeral(4, 0, 42, 21, c.muted, digits(max(1, s.start)+i))
-			c.mono(57, 0, width-82, 21, c.fg, expand(lines[i]))
-			return 21
-		})
-		top += ph + pad
-		line(2, firstIf(side == 1, "Compare with", "Choose a baseline"), firstIf(x.docked, "Run the command again, switch sessions or choose another source.", "Open another file, paste text or choose a recent output."))
-	} else {
-		line(1, "Choose a baseline", "Use the last output, select terminal text or open a local file.")
+	s := x.sides[1-side]
+	c.strong(pad, top, width-110, 24, c.accent, firstIf(side == 1, "1   Baseline · Fixed", "Comparison · Choose the baseline next"))
+	c.push("compare-change", btn{name: "Change", icon: "chev"}, w-pad-97, top, 97, 29, func() { x.sources(u, 1-side) }, false)
+	top += 25
+	c.text(pad, top, width-100, 23, c.fg, s.name+" · "+s.extent(false))
+	top += 30
+	ph := min(max(30, h-top-160), 220)
+	c.box(pad, top, width, ph, 6, c.base)
+	lines := s.lines
+	if s.start > 0 {
+		lines = s.excerpt
 	}
+	c.list(&x.preview, pad+3, top+3, width-6, ph-6, len(lines), func(c canvas, i int) int {
+		c.numeral(4, 0, 42, 21, c.muted, digits(max(1, s.start)+i))
+		c.mono(57, 0, width-82, 21, c.fg, expand(lines[i]))
+		return 21
+	})
+	top += ph + pad
+	line(2, firstIf(side == 1, "Compare with", "Choose a baseline"), firstIf(x.docked, "Run the command again, switch sessions or choose another source.", "Open another file, paste text or choose a recent output."))
 	left := pad
 	add := func(id, name, icon string, wide int, pri bool, fn func()) {
 		if left+wide > w-pad && left > pad {
@@ -332,19 +414,77 @@ func (x *comparing) setup(c canvas) {
 		left += wide + 8
 	}
 	if t := u.current(); u.canCapture(t) && !x.docked {
-		add("take", firstIf(side == 1, "Compare with baseline", "Set baseline"), "split", firstInt(have, 190, 135), true, u.captureCurrent)
+		add("take", firstIf(side == 1, "Compare with baseline", "Set baseline"), "split", firstInt(side == 1, 190, 135), true, u.captureCurrent)
 	}
 	add("file", "Open file", "files", 102, left == pad, func() { u.compareFiles(side) })
 	add("paste", "Paste", "note", 85, false, func() { x.paste(u, side) })
 	if len(u.tabs) > 0 {
 		add("recent", "Recent", "history", 90, false, func() { x.sources(u, side) })
 	}
-	if !have {
-		top += 65
-		c.box(pad, top-16, width, 1, 0, c.border)
-		line(2, "Choose the comparison", "Your baseline stays fixed while you choose the second source.")
-		c.push("compare-pair", btn{name: "Compare files", icon: "files", tip: "Choose two files at once"}, pad, top, 136, 31, func() { u.compareFiles(-1) }, false)
-		c.small(pad+149, top, width-150, 31, c.sub, firstIf(c.drops != nil, "Or drop two files here.", "Select two files in one step."))
+}
+
+// The first view offers two independent workflows. Choosing sessions does not
+// move the active terminal or send input, even when both are already connected.
+func (x *comparing) start(c canvas) {
+	u, w, h := c.UI, c.width(), c.height()
+	width := min(770, w-32)
+	left := (w - width) / 2
+	y := max(8, min(116, (h-345)/2))
+	terminals := u.compareTerminals()
+	can := u.mayCompareCommands()
+	tall := h >= 365
+	if x.controls == nil {
+		x.controls = newKeep()
+	}
+	x.controls.begin()
+	c.icon("script", left, y+3, 18, c.accent)
+	c.strong(left+27, y, width-30, 23, c.fg, "Compare sessions")
+	y += 28
+	if can && len(terminals) >= 2 && h >= 300 {
+		f := c.form(x.controls, left, y, width)
+		x.planFor(u).selectPair(f)
+		y = f.y + 12
+	} else if tall || len(terminals) < 2 || !can {
+		c.text(left, y, width, 23, c.sub, firstIf(can, "Connect two terminals to run commands side by side.", "Session commands are disabled by security policy."))
+		y += 30
+	}
+	if can && len(terminals) >= 2 {
+		c.push("compare-run", btn{name: "Choose commands…", icon: "script", pri: true}, left, y, 177, 32, u.sessionCompare, false)
+		if width > 470 {
+			c.small(left+190, y, width-191, 32, c.sub, "Add a preset or write your own commands.")
+		}
+		y += 35
+	} else if can && tall {
+		c.push("compare-open", btn{name: "Back to workspace", icon: "left"}, left, y, 163, 30, u.hideCompare, false)
+		y += 33
+	}
+	y += firstInt(tall, 24, 8)
+	c.box(left, y, width, 1, 0, c.border)
+	y += firstInt(tall, 20, 7)
+	c.icon("files", left, y+3, 18, c.accent)
+	c.strong(left+27, y, width-30, 23, c.fg, "Files and captured text")
+	y += firstInt(tall, 31, 25)
+	if tall {
+		c.text(left, y, width, 22, c.sub, firstIf(c.drops != nil, "Drop two files here, or send any selection to the left or right from a terminal.", "Choose files or send a selection to either side from a terminal."))
+		y += 30
+	}
+	at := left
+	add := func(id, name, icon string, bw int, fn func()) {
+		if at+bw > left+width && at > left {
+			at = left
+			y += 38
+		}
+		c.push("compare-"+id, btn{name: name, icon: icon, pri: at == left && len(terminals) < 2}, at, y, bw, 31, fn, false)
+		at += bw + 8
+	}
+	add("pair", "Compare files", "files", 135, func() { u.compareFiles(-1) })
+	add("file", "Open file", "plus", 105, func() { u.compareFiles(0) })
+	add("paste", "Paste", "note", 85, func() { x.paste(u, 0) })
+	if len(u.tabs) > 0 {
+		add("recent", "Recent", "history", 95, func() { x.sources(u, 0) })
+	}
+	if u.canCapture(u.current()) && !x.docked {
+		add("take", u.captureName(), "split", 138, u.captureCurrent)
 	}
 }
 
@@ -363,7 +503,7 @@ func (x *comparing) sourceBar(c canvas) {
 			c.push("compare-follow", btn{pri: x.follow, name: firstIf(bw > 31, label, ""), icon: firstIf(bw > 31, "", "again"), tip: label + " future runs of the same command in this session. No command is sent."}, w-bw-6, 58, bw, 29, func() { x.setFollow(c.UI) }, false)
 		}
 		tag := sideNames[i]
-		details := s.extent(x.full) + firstIf(i == 0, " · Fixed", "")
+		details := s.extent(x.full) + firstIf(i == 0 && s.commandCount() == 0, " · Fixed", "")
 		if c.hit("compare-source"+digits(i), at, 48, width, 49, s.name+" · "+details+"\nChange source", func() { x.sources(c.UI, i) }) {
 			c.box(at, 48, width, 49, 6, c.hover)
 		}

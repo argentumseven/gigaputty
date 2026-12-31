@@ -80,8 +80,9 @@ func init() {
 		command{id: "copy-all", name: "Copy all of the output", icon: "copy", when: term, run: func(u *UI, t *tab) { u.copy(t.all()) }},
 		command{id: "keep", name: "Keep the last output to compare", icon: "plus", when: term, run: func(u *UI, t *tab) { u.takeCompare(t, "", outputID{}, -1) }},
 		command{id: "compare", name: "Compare outputs…", icon: "split", keys: "Ctrl+F8", run: func(u *UI, _ *tab) { u.toggleCompare() }},
+		command{id: "compare-sessions", name: "Compare sessions…", icon: "split", when: func(u *UI, _ *tab) bool { return u.mayCompareCommands() }, run: func(u *UI, _ *tab) { u.sessionCompare() }},
 		command{id: "compare-files", name: "Compare files…", icon: "files", run: func(u *UI, _ *tab) { u.compareFiles(-1) }},
-		command{id: "compare-current", name: "Compare with baseline", icon: "split", when: func(u *UI, t *tab) bool {
+		command{id: "compare-current", name: "Compare selection or last output…", icon: "split", when: func(u *UI, t *tab) bool {
 			return term(u, t) && u.comparison != nil && u.comparison.populated()
 		}, run: func(u *UI, _ *tab) { u.captureCurrent() }},
 		command{id: "quiet", name: "Tell me when the output stops", icon: "bell", when: online, on: func(u *UI, t *tab) bool { return t != nil && t.quiet }, run: func(u *UI, t *tab) { t.tellWhenQuiet() }},
@@ -262,6 +263,17 @@ func (u *UI) settingsItem(t *tab) entry {
 }
 
 func (u *UI) usable(c *command) bool {
+	if u.comparing() {
+		switch c.id {
+		case "fill":
+			return u.comparison.docked
+		case "show-all", "set-aside", "broadcast", "next-tile":
+			return false
+		}
+		if strings.HasPrefix(c.id, "move-") || strings.HasPrefix(c.id, "focus-") {
+			return false
+		}
+	}
 	if u.security.Strict() {
 		switch c.id {
 		case "broadcast", "copy-all", "config", "log", "log-start", "log-to", "tunnels", "export", "export-notes", "exchange":
@@ -596,6 +608,10 @@ func (u *UI) beside(side string, move bool) {
 }
 
 func (u *UI) fill() {
+	if u.comparing() {
+		u.hideCompare()
+		return
+	}
 	w := u.ws()
 	switch {
 	case w.full || len(w.root.leaves()) > 1:
