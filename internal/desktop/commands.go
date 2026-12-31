@@ -78,8 +78,12 @@ func init() {
 		command{id: "copy", name: "Copy", icon: "copy", keys: "Alt+C", also: []string{"Ctrl+Shift+C", "Ctrl+Insert"}, when: func(u *UI, t *tab) bool { return t != nil && t.selected }, run: func(u *UI, t *tab) { u.copy(t.selection()) }},
 		command{id: "select-all", name: "Select everything", when: term, run: func(u *UI, t *tab) { t.selectAll() }},
 		command{id: "copy-all", name: "Copy all of the output", icon: "copy", when: term, run: func(u *UI, t *tab) { u.copy(t.all()) }},
-		command{id: "keep", name: "Keep the last output to compare", icon: "plus", when: term, run: func(u *UI, t *tab) { u.keepOutput(t) }},
-		command{id: "compare", name: "Compare outputs…", icon: "split", run: func(u *UI, _ *tab) { u.compare(nil, nil, "") }},
+		command{id: "keep", name: "Keep the last output to compare", icon: "plus", when: term, run: func(u *UI, t *tab) { u.takeCompare(t, "", outputID{}, -1) }},
+		command{id: "compare", name: "Compare outputs…", icon: "split", keys: "Ctrl+F8", run: func(u *UI, _ *tab) { u.toggleCompare() }},
+		command{id: "compare-files", name: "Compare files…", icon: "files", run: func(u *UI, _ *tab) { u.compareFiles(-1) }},
+		command{id: "compare-current", name: "Compare with baseline", icon: "split", when: func(u *UI, t *tab) bool {
+			return term(u, t) && u.comparison != nil && u.comparison.populated()
+		}, run: func(u *UI, _ *tab) { u.captureCurrent() }},
 		command{id: "quiet", name: "Tell me when the output stops", icon: "bell", when: online, on: func(u *UI, t *tab) bool { return t != nil && t.quiet }, run: func(u *UI, t *tab) { t.tellWhenQuiet() }},
 		command{id: "paste", name: "Paste", icon: "note", keys: "Alt+V", also: []string{"Ctrl+Shift+V", "Shift+Insert"}, when: online, run: func(u *UI, t *tab) { u.paste(t, false) }},
 		command{id: "paste-preview", name: "Paste with preview…", when: online, run: func(u *UI, t *tab) { u.paste(t, true) }},
@@ -209,7 +213,7 @@ var otherWords = map[string]string{
 	"history": "commands typed shell history", "quiet": "notify silence done alert", "play": "replay recording asciinema", "settings": "preferences options about version", "guide": "help manual documentation", "scripts": "python javascript js", "libraries": "script scripts library packages modules pip wheel whl install python version", "automation": "ansible terraform netbox aws proxmox api awx vault",
 	"bigger": "zoom in font size", "smaller": "zoom out font size", "fill": "maximize zoom restore full screen fullscreen", "sidebar": "hosts tree", "split-right": "vertical tile pane", "split-below": "horizontal tile pane", "purge": "delete history forget", "vault-lock": "passwords",
 	"duplicate": "duplicate clone copy session tab", "connect": "reconnect retry", "admin-shell": "administrator elevate sudo root powershell", "local-shell": "powershell cmd bash zsh terminal wsl prompt", "connection": "cipher kex algorithms encryption host key tls version info", "quit": "exit quit", "disconnect": "hang up logout end",
-	"paste": "clipboard insert", "new-session": "add device host", "new-space": "window", "keep": "snapshot compare", "copy-all": "export screen", "bar": "toolbar macros", "layout": "panes toolbar window", "reset": "garbled fix",
+	"paste": "clipboard insert", "new-session": "add device host", "new-space": "window", "keep": "snapshot compare baseline", "copy-all": "export screen", "bar": "toolbar macros", "layout": "panes toolbar window", "reset": "garbled fix",
 }
 
 // settingsWords are the pages of the settings, with what else they are found by.
@@ -450,6 +454,10 @@ func (c canvas) shortcuts() {
 			}
 		}
 	}
+	if c.comparing() && (g.Focused(c.comparison) || c.focus == c.comparison || c.comparison.expanded || !c.comparison.docked) {
+		c.comparison.keys(c)
+		return
+	}
 	bindings := map[chord]func(){}
 	held := map[chord]bool{}
 	var filters []event.Filter
@@ -524,6 +532,9 @@ func (u *UI) zoom(by int) {
 }
 
 func (u *UI) togglePane(id string) {
+	if u.comparing() {
+		u.hideCompare()
+	}
 	if u.pane == id {
 		id = ""
 	}

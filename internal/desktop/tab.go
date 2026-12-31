@@ -42,6 +42,16 @@ func (t *tab) selectAll() {
 func (t *tab) lineOf(row int) int { return t.vt.gone + t.vt.ScrollbackLen() + row }
 func (t *tab) rowOf(line int) int { return line - t.vt.gone - t.vt.ScrollbackLen() }
 
+// A prompt may be redrawn in place. Keep a stable submission ID even if a
+// later mark replaces one on the same row or the terminal width changes.
+type commandMark struct {
+	line, run int
+}
+
+func (t *tab) marked(line int) bool {
+	return slices.ContainsFunc(t.marks, func(m commandMark) bool { return m.line == line })
+}
+
 // mark remembers the line in which something was sent. A pager that goes on is
 // no new command.
 func (t *tab) mark() {
@@ -53,7 +63,8 @@ func (t *tab) mark() {
 		return
 	}
 	n := t.lineOf(y)
-	t.marks = append(slices.DeleteFunc(t.marks, func(m int) bool { return m >= n }), n)
+	t.submitted++
+	t.marks = append(slices.DeleteFunc(t.marks, func(m commandMark) bool { return m.line >= n }), commandMark{n, t.submitted})
 	if h := t.ui.typed; h != nil && h.t == t && h.positions {
 		h.fresh = false
 	}
@@ -67,44 +78,6 @@ func (t *tab) rowsText(from, to int) string {
 		return ""
 	}
 	return strings.TrimRight(t.vt.Text(image.Pt(0, from), image.Pt(t.cols-1, to-1)), "\n") + "\n"
-}
-
-var promptPart = regexp.MustCompile(`^\S*?[#>$%]\s*(\S)`)
-
-// lastOutput is what came after the last line that was sent and had an answer,
-// without the line that is typed in now.
-func (t *tab) lastOutput() (title, text string, ok bool) {
-	if t.vt == nil || t.vt.IsAltScreen() {
-		return "", "", false
-	}
-	top := -t.vt.ScrollbackLen()
-	end := t.vt.CursorPosition().Y
-	for end > top && t.continues(end-1, t.cols) {
-		end--
-	}
-	for i := len(t.marks) - 1; i >= 0; i-- {
-		row := t.rowOf(t.marks[i])
-		if row < top || row >= end {
-			continue
-		}
-		start := row
-		for start > top && t.continues(start-1, t.cols) {
-			start--
-		}
-		from := row + 1
-		for from < end && t.continues(from-1, t.cols) {
-			from++
-		}
-		if text := t.rowsText(from, end); strings.TrimSpace(text) != "" {
-			title := promptPart.ReplaceAllString(strings.TrimSpace(t.rowsText(start, from)), "$1")
-			if r := []rune(title); len(r) > 60 {
-				title = string(r[:60])
-			}
-			return first(title, "the last output"), text, true
-		}
-		end = start
-	}
-	return "", "", false
 }
 
 // locateLine resolves an occurrence without putting its prompt or command
@@ -337,7 +310,13 @@ func (u *UI) terminalMenu(t *tab) {
 	picked := strings.TrimSpace(t.selection())
 	items := []entry{u.item("copy"), u.item("paste"), u.item("paste-preview"),
 		u.item("select-all"), u.item("copy-all"), ruleLine,
-		u.item("keep", firstIf(picked != "", "Keep the selection to compare", "")), u.item("compare")}
+	}
+	if u.comparison != nil && u.comparison.populated() {
+		items = append(items, u.item("compare-current", u.captureName()), u.item("keep", "Start new comparison with this baseline"))
+	} else {
+		items = append(items, u.item("keep", firstIf(picked != "", "Set baseline from selection", "Set baseline")))
+	}
+	items = append(items, u.item("compare", firstIf(u.comparing(), "Hide Compare", "Open Compare")), u.item("compare-files"))
 	quiet := u.item("quiet")
 	quiet.on, quiet.kind = t.quiet, 't'
 	items = append(items, quiet, ruleLine, u.item("find"))

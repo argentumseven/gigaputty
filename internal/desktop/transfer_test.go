@@ -23,6 +23,8 @@ import (
 // Simulate the Cisco banner, a one-channel limit and a disabled subsystem
 // independently. No shell or host files are exposed.
 type switchConfig struct {
+	prompt        string        // optional shell prompt instead of Cisco
+	commands      chan<- string // observe commands received by the server
 	signer        ssh.Signer    // Optional server identity
 	rotateTo      ssh.Signer    // Optional replacement on subsequent connections
 	notice        <-chan string // unsolicited output while the client is locked
@@ -47,6 +49,11 @@ func simulatedSwitch(t *testing.T, config switchConfig) (model.Session, *atomic.
 		}
 	}
 	cfg := &ssh.ServerConfig{ServerVersion: "SSH-2.0-Cisco-1.25", NoClientAuth: true}
+	if config.prompt == "" {
+		config.prompt = "lab-switch# "
+	} else {
+		cfg.ServerVersion = "SSH-2.0-OpenSSH_9.6p1"
+	}
 	cfg.AddHostKey(signer)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -85,7 +92,7 @@ func simulatedSwitch(t *testing.T, config switchConfig) (model.Session, *atomic.
 					switch r.Type {
 					case "shell":
 						r.Reply(true, nil)
-						io.WriteString(channel, "lab-switch# ")
+						io.WriteString(channel, config.prompt)
 						if config.notice != nil {
 							go func() {
 								if text, ok := <-config.notice; ok {
@@ -109,8 +116,11 @@ func simulatedSwitch(t *testing.T, config switchConfig) (model.Session, *atomic.
 									line, hidden = "", true
 									io.WriteString(channel, "\r\nPassword: ")
 								case b[0] == '\r':
+									if config.commands != nil {
+										config.commands <- line
+									}
 									line, hidden = "", false
-									io.WriteString(channel, "\r\n"+config.reply+"lab-switch# ")
+									io.WriteString(channel, "\r\n"+config.reply+config.prompt)
 								default:
 									line += string(b)
 									if !hidden {

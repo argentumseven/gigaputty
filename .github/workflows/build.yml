@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 env:
-  BUILD_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.16' }}
+  BUILD_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.17' }}
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -106,7 +106,7 @@ jobs:
       - name: Run Windows tests
         shell: pwsh
         run: |
-          go test ./internal/... | Tee-Object -Variable results
+          go test ./cmd/gigaputty ./internal/... | Tee-Object -Variable results
           $status = $LASTEXITCODE
           if ($status -ne 0) {
             $results | Select-String -Pattern '^\s*--- FAIL:|^panic:|^FAIL\s' -Context 0,3 | Select-Object -First 10 | ForEach-Object {

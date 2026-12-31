@@ -46,6 +46,12 @@ func (c canvas) draw() {
 	const foot = 29
 	top := 2*gap + 47
 	bottom := h - gap - foot - gap
+	if c.comparing() {
+		c.compareWorkspace(gap, top, w-2*gap, bottom-top)
+		c.plate(gap, h-gap-foot, w-2*gap, foot, c.bar, false)
+		c.area(gap, h-gap-foot, w-2*gap, foot, func(c canvas) { c.footer() })
+		return
+	}
 	if n := c.resultsHeight(); n > 0 {
 		c.plate(gap, bottom-n, w-2*gap, n, c.bar, false)
 		c.area(gap, bottom-n, w-2*gap, n, func(c canvas) { c.results() })
@@ -343,6 +349,21 @@ func (c canvas) topbar() {
 		}
 		right -= 8
 	}
+	if right > 340 {
+		label := "Compare"
+		if !c.comparing() && c.comparison != nil && c.comparison.populated() && right > 480 {
+			label = "Resume comparison"
+		}
+		bw := firstInt(label == "Compare", 92, 160)
+		if right > 430+bw {
+			wide := right > 620+bw
+			width := firstInt(wide, 117, 31)
+			right -= width + 8
+			c.push("compare-files", btn{icon: "files", name: firstIf(wide, "Compare files", ""), tip: "Compare one or two local files"}, right, 8, width, 31, func() { c.compareFiles(-1) }, false)
+		}
+		right -= bw + 8
+		c.push("compare", btn{icon: "split", name: label, pri: c.comparing(), tip: joined("Show or hide Compare", c.keysFor("compare"))}, right, 8, bw, 31, c.toggleCompare, false)
+	}
 	c.workspaces(107, right)
 }
 
@@ -474,17 +495,21 @@ func (c canvas) footer() {
 		}
 		return c.sub
 	}
-	piece("side", "folder", "Sessions", joined(firstIf(c.hideSide || c.squeezed, "Show", "Hide")+" the session list", c.keysFor("sidebar")), state(!c.hideSide && !c.squeezed), c.toggleSide)
-	piece("bar", "script", "Buttons", firstIf(c.hideBar, "Show", "Hide")+" the button bar", state(!c.hideBar), c.toggleBar)
-	colors, tip := "Highlighting", joined(firstIf(c.pane == "eye", "Hide", "Show")+" the highlighting pane", c.keysFor("highlighting"))+"\nRight click to turn it on or off"
-	if t := c.current(); c.colorless() {
-		colors = "Highlighting is off"
-	} else if t != nil && t.colorMode() == "off" {
-		colors = "Highlighting is off here"
-	} else if id := t.topSet(); id != "" && t.stack()[0].Off {
-		colors = "Highlighting is off for this system"
+	if c.comparing() {
+		piece("back", "left", "Return to workspace", c.keysFor("compare"), c.fg, c.hideCompare)
+	} else {
+		piece("side", "folder", "Sessions", joined(firstIf(c.hideSide || c.squeezed, "Show", "Hide")+" the session list", c.keysFor("sidebar")), state(!c.hideSide && !c.squeezed), c.toggleSide)
+		piece("bar", "script", "Buttons", firstIf(c.hideBar, "Show", "Hide")+" the button bar", state(!c.hideBar), c.toggleBar)
+		colors, tip := "Highlighting", joined(firstIf(c.pane == "eye", "Hide", "Show")+" the highlighting pane", c.keysFor("highlighting"))+"\nRight click to turn it on or off"
+		if t := c.current(); c.colorless() {
+			colors = "Highlighting is off"
+		} else if t != nil && t.colorMode() == "off" {
+			colors = "Highlighting is off here"
+		} else if id := t.topSet(); id != "" && t.stack()[0].Off {
+			colors = "Highlighting is off for this system"
+		}
+		piece("eye", "eye", colors, tip, state(c.pane == "eye"), func() { c.togglePane("eye") }, c.colorsMenu)
 	}
-	piece("eye", "eye", colors, tip, state(c.pane == "eye"), func() { c.togglePane("eye") }, c.colorsMenu)
 	c.box(x+4, 7, 1, 15, 0, c.border)
 	x += 11
 	up, logs := 0, 0
@@ -501,6 +526,14 @@ func (c canvas) footer() {
 		x += 9
 	}
 	piece("up", "", digits(up)+" connected", "", c.sub, nil)
+	if !c.comparing() && len(c.cast) == 0 {
+		if t := c.current(); c.canCapture(t) {
+			piece("capture", "split", c.captureName(), "Use the selection or last output", c.accent, c.captureCurrent)
+		}
+		if c.comparison != nil && c.comparison.populated() {
+			piece("clear-comparison", "x", "Clear comparison", "Discard comparison snapshots and undo", c.sub, c.clearCompare)
+		}
+	}
 	if n := len(c.cast); n > 0 {
 		name := fmt.Sprintf("Typing into %d sessions. Stop", n)
 		tw, _ := c.measureFont(name, 12, "", 0)
@@ -542,6 +575,12 @@ func (c canvas) footer() {
 	}
 	// Hints fill what is left, the most useful at the right edge.
 	edge := w - 6
+	if c.comparing() {
+		if x+390 < w {
+			c.small(w-390, 0, 380, h, c.sub, "Click a line number to ignore it   ·   Right-click for both sides")
+		}
+		return
+	}
 	for _, id := range []string{"palette", "open", "find", "broadcast", "fill"} {
 		cmd := commandByID[id]
 		keys := c.keysFor(id)

@@ -16,14 +16,15 @@ import (
 // dialog is a window over the others. body draws its content from top to
 // bottom, and its height follows from that.
 type dialog struct {
-	win    dialogWindow
-	title  string
-	width  int
-	k      *keep
-	body   func(*form)
-	tall   int
-	accept string
-	commit func() error
+	compareFiles *int // only a Compare file picker accepts external drops
+	win          dialogWindow
+	title        string
+	width        int
+	k            *keep
+	body         func(*form)
+	tall         int
+	accept       string
+	commit       func() error
 	// ready says what is still missing before it can be accepted.
 	ready func() string
 	// stay closes by itself, not after commit.

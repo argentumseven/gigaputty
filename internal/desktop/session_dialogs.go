@@ -241,7 +241,7 @@ func (u *UI) captured(t *tab, s *app.ConfigSaved) {
 	if differ > 0 {
 		d.foot = []btn{{name: "Show what changed", fn: func() {
 			u.finish(d)
-			u.compare(&sample{t.title() + ", " + last, s.Before}, &sample{t.title() + ", now", s.Text}, s.Ignore)
+			u.compareSaved(t.title(), last, s)
 		}}}
 	}
 	d.accept = "Done"

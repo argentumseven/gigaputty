@@ -576,3 +576,15 @@ func (v viewNames) split(s string) (host, view string) {
 	}
 	return s, ""
 }
+
+// OutputLabel uses the same disclosure rules as history. The opaque echo
+// identifier distinguishes commands with the same public label (cat …).
+// A match also requires the same prompt, including its working directory.
+func OutputLabel(line string) (label string, echo uint64) {
+	p, ok := read(line)
+	if !ok || p.command == "" || AskingForCredentials(line) {
+		return HiddenCommand, 0
+	}
+	label, _ = displayCommand(p.command)
+	return label, fingerprint(line)
+}

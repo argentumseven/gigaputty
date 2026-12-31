@@ -229,6 +229,9 @@ func (p *person) fill1() {
 	ck(p.a.SaveConnection(model.Connection{Kind: model.ConnTerraform, Name: "Lab", Dir: filepath.Join(home, "tf"), Tool: "/bin/true"}, nil))
 	ck(p.a.SaveRequest(model.Request{Name: "Ticket", Method: "GET", URL: "http://127.0.0.1:9/x"}, nil))
 	ck(p.a.SaveScript("hello.js", "print('hello')\n"))
-	p.outputs = []*sample{{"before", "a\nb\nc 1\n"}, {"after", "a\nb\nc 2\nd\n"}}
+	left, _ := newSource("before", "a\nb\nc 1\n")
+	right, _ := newSource("after", "a\nb\nc 2\nd\n")
+	p.comparison = &comparing{compareState: compareState{sides: [2]source{left, right}}}
+	p.comparison.rebuild(true)
 	p.drain()
 }

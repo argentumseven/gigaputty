@@ -206,8 +206,10 @@ func beside(a, b []string, a0, a1, b0, b1 int, out []Pair) []Pair {
 		}
 		where[w] = l
 	}
-	if len(twins) == 0 && a1-a0 == b1-b0 {
-		for i := range a1 - a0 {
+	// With no common leading words, pair replacements in order. Keep
+	// any extra lines on their original side, including unequal excerpts.
+	if len(twins) == 0 {
+		for i := range min(a1-a0, b1-b0) {
 			twins = append(twins, [2]int{a0 + i, b0 + i})
 		}
 	}

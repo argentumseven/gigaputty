@@ -40,7 +40,8 @@ type tab struct {
 	auto                            int // lines to scroll while the mouse selects beyond the edge
 	autoAt                          time.Time
 	drag                            image.Point
-	marks                           []int // lines in which something was sent, counted from the first one ever
+	submitted, sinceConnect         int // monotonically increasing command numbers
+	marks                           []commandMark
 	flash                           time.Time
 	find                            *find
 	sought                          string // what was searched last
@@ -100,6 +101,7 @@ func (t *tab) reset(info app.TabInfo) {
 	t.firstText, t.shown, t.cursorSet = time.Time{}, false, false
 	t.blinkStart = time.Time{}
 	t.marks = nil
+	t.sinceConnect = t.submitted
 	v := newScreen(max(2, t.cols), max(2, t.rows), min(100000, info.Terminal.Scrollback))
 	t.vt = v
 	t.bracket, t.mouse, t.selected = false, false, false
@@ -246,8 +248,13 @@ func (t *tab) begin() {
 func (t *tab) fit(cols, rows int) {
 	if t.cols != cols || t.rows != rows {
 		narrow, first := t.cols != cols, t.lineOf(0)
+		var back []int
+		if narrow {
+			back = t.markDistances()
+		}
 		t.cols, t.rows = cols, rows
 		t.vt.Resize(cols, rows)
+		t.reflowMarks(back)
 		t.scrolledBy(t.lineOf(0)-first, narrow)
 		if t.info.State != "new" {
 			t.ui.a.Resize(t.info.ID, cols, rows)
@@ -345,7 +352,7 @@ func (t *tab) keys(gtx layout.Context) {
 		if !ok {
 			break
 		}
-		if u.current() != t || u.top() != nil {
+		if u.current() != t || u.top() != nil || u.comparing() && (u.focus == u.comparison || u.comparison.expanded || !u.comparison.docked) {
 			continue
 		}
 		switch e := ev.(type) {

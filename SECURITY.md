@@ -2,7 +2,7 @@
 
 GigaPuTTY runs locally. It needs no online account and has no telemetry or
 automatic update client. This guide covers the native desktop application in
-[v0.1.16](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.16).
+[v0.1.17](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.17).
 Restored tabs wait for you to connect. Inventory schedules start paused
 and can continue in the background once enabled. External programs and
 operating system services have their own [network behavior](README.md#offline-use).
@@ -138,11 +138,11 @@ For implementation details, see [profile encryption](internal/vault/profile.go),
 Use the [official releases](https://github.com/argentumseven/gigaputty/releases).
 Compare the file's SHA-256 digest with the same release's `SHA256SUMS.txt`.
 For stronger assurance, verify GitHub's signed build provenance against the
-repository and the intended tag. For the v0.1.16 Windows executable, run
+repository and the intended tag. For the v0.1.17 Windows executable, run
 the following with a recent GitHub CLI.
 
 ```sh
-gh attestation verify GigaPuTTY.exe --repo argentumseven/gigaputty --source-ref refs/tags/v0.1.16 --deny-self-hosted-runners
+gh attestation verify GigaPuTTY.exe --repo argentumseven/gigaputty --source-ref refs/tags/v0.1.17 --deny-self-hosted-runners
 ```
 
 Substitute your asset name and tag. Stop if verification fails. Provenance
@@ -419,6 +419,11 @@ GigaPuTTY sign-in.
   for a hidden answer to a recognized password prompt. A malicious device
   can imitate that prompt. Verify the host first. Telnet and serial
   login steps can send saved credentials over an unencrypted link.
+- [Compare](docs/workflows.md#compare-files-and-command-output) keeps
+  read-only snapshots and undo history in memory. Captures can contain
+  credentials and can outlive the original scrollback. Hiding the panel
+  keeps the comparison available. Use **Clear comparison** to discard it.
+  Ignoring a line only changes the comparison. Review any text you copy.
 - Remote terminal output has no direct access to the system clipboard.
   Copying text yourself exposes it to other programs and clipboard history.
   Paste removes control sequences and certain invisible characters. The

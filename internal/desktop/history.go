@@ -144,8 +144,8 @@ func (h *historyPane) read(c canvas) {
 // away stay disabled until the oldest bookmark is dropped or the tab closes.
 func (h *historyPane) readPositions() {
 	h.mine = h.mine[:0]
-	for _, line := range slices.Backward(h.t.marks) {
-		h.mine = append(h.mine, history.HiddenLocation(line))
+	for _, m := range slices.Backward(h.t.marks) {
+		h.mine = append(h.mine, history.HiddenLocation(m.line))
 	}
 	h.seq, h.fresh, h.stale = h.t.seq, true, true
 	h.findCommand()
@@ -315,7 +315,7 @@ func (h *historyPane) findCommand() {
 		var ok bool
 		if h.positions {
 			row = e.SessionRow()
-			ok = row >= t.vt.gone && slices.Contains(t.marks, row)
+			ok = row >= t.vt.gone && t.marked(row)
 		} else {
 			row, ok = t.locateLine(e)
 		}
@@ -331,7 +331,7 @@ func (h *historyPane) findCommand() {
 
 func (h *historyPane) expired(r typedRow) bool {
 	if h.positions {
-		return h.t.vt == nil || r.e.SessionRow() < h.t.vt.gone || !slices.Contains(h.t.marks, r.e.SessionRow())
+		return h.t.vt == nil || r.e.SessionRow() < h.t.vt.gone || !h.t.marked(r.e.SessionRow())
 	}
 	return h.from == "window" && (r.e.RowsBack == 0 || r.key == h.at &&
 		(h.missing || h.marked && h.t.vt != nil && h.markRow < h.t.vt.gone))

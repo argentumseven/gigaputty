@@ -20,7 +20,7 @@ developers, and not endorsed by them.
 | Linux x64, portable | [Archive (.tar.gz)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-amd64.tar.gz) |
 | macOS, Apple silicon | [App (.zip)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-darwin-arm64.zip) |
 
-The downloads above track the latest GitHub release. [GigaPuTTY v0.1.16](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.16) adds clearer paste warnings, a profile-wide Enter setting and independent [right-click and middle-click actions](#terminal-paste).
+The downloads above track the latest GitHub release. [GigaPuTTY v0.1.17](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.17) adds [read-only comparisons](docs/workflows.md#compare-files-and-command-output) for files and terminal output. Drop two files together or compare commands from different sessions.
 
 [Release notes](https://github.com/argentumseven/gigaputty/releases/latest) ·
 [SHA-256 checksums of the release](https://github.com/argentumseven/gigaputty/releases/latest/download/SHA256SUMS.txt) ·
@@ -212,6 +212,10 @@ limits.
   response. For example, capture `show running-config` from a privileged
   Cisco prompt. Compare with the previous capture using the same commands.
   Protect these files as carefully as credentials.
+- **Compare** opens a read-only panel beside
+  the terminal. Drop two local text files together or drop one on either
+  side. **Ctrl+F8** hides or resumes it. [Compare files, two SSH
+  sessions or selected lines](docs/workflows.md#compare-files-and-command-output).
 
 The [workflow notes](docs/workflows.md) describe the equipment and server
 layouts, connection reuse and the public references used for this review.
@@ -1163,7 +1167,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.16-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.17-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.

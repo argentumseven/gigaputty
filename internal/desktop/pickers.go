@@ -135,6 +135,10 @@ func (u *UI) picker(title, initial string, dirs, many, save bool, accept func([]
 	if local == nil {
 		local = &app.App{}
 	}
+	return u.filePicker(local, title, initial, dirs, many, save, false, accept)
+}
+
+func (u *UI) filePicker(local *app.App, title, initial string, dirs, many, save, readOnly bool, accept func([]string)) *dialog {
 	d := u.show(title)
 	d.width = 780
 	answered := false
@@ -179,6 +183,9 @@ func (u *UI) picker(title, initial string, dirs, many, save bool, accept func([]
 					trouble = sentence(err.Error())
 					return
 				}
+				if readOnly && shown != "" && shown != got.Path {
+					name = ""
+				}
 				trouble, l, shown, dir, picked = "", got, got.Path, got.Path, nil
 				d.k.scroll("t:files").top()
 			})
@@ -205,6 +212,9 @@ func (u *UI) picker(title, initial string, dirs, many, save bool, accept func([]
 		if many {
 			if i := slices.Index(picked, e.Name); i >= 0 {
 				picked = slices.Delete(picked, i, i+1)
+			} else if readOnly && len(picked) == 2 {
+				u.toast("Two files selected. Click one again to remove it.")
+				return
 			} else {
 				picked = append(picked, e.Name)
 			}
@@ -221,7 +231,7 @@ func (u *UI) picker(title, initial string, dirs, many, save bool, accept func([]
 		f.sync(b, &dir)
 		if strings.TrimSpace(dir) != shown {
 			f.press(btn{name: "Go there", pri: true, fn: typed}, f.x+f.w-112, y, 112, 31)
-		} else {
+		} else if !readOnly {
 			f.press(btn{name: "New folder…", fn: func() {
 				u.askText("New folder", "Name", "", func(v string) {
 					if v == "" {
@@ -300,7 +310,25 @@ func (u *UI) picker(title, initial string, dirs, many, save bool, accept func([]
 		if wide {
 			f.x, f.w = f.x-side, f.w+side
 		}
-		if !dirs {
+		if readOnly && many && len(picked) > 0 {
+			// Show the comparison order explicitly, including names with commas.
+			y := f.next(48)
+			for i, role := range sideNames {
+				line := y + 24*i
+				f.small(f.x, line, 100, 24, f.sub, role)
+				s := "Choose a second file here or after opening the baseline."
+				if i < len(picked) {
+					s = picked[i]
+				}
+				f.text1(f.x+104, line, f.w-208, 24, f.fg, s)
+			}
+			if len(picked) == 2 {
+				f.press(btn{name: "Swap", fn: func() {
+					picked[0], picked[1] = picked[1], picked[0]
+					name = strings.Join(picked, ", ")
+				}}, f.x+f.w-92, y+8, 92, 31)
+			}
+		} else if !dirs {
 			f.text(firstIf(many, "Files", "File name"), &name, opt{focus: true})
 		}
 		f.toggle("Show hidden files", &hidden)

@@ -37,3 +37,61 @@ Sessions using the same account and tmux name can see the same remote shell.
 
 For keyboard shortcuts, safe paste modes, storage and recovery see the
 [README](../README.md). For test limitations see [verification](verification.md).
+
+## Compare files and command output
+
+GigaPuTTY keeps the comparison in memory. **Compare** or
+**Ctrl+F8** opens the panel. Click the terminal to continue typing there.
+Click in the comparison to read it without sending keystrokes to the device.
+
+- **Two servers.** Run `cat /etc/hosts` on the first server and choose
+  **Set baseline** below the terminal or in its context menu. Use the
+  session selector below the terminal to switch servers. Run the command
+  on the second server and choose **Compare with baseline**. If both
+  commands have run already, **Recent** lets you choose outputs that are
+  still in scrollback. The two source headers let you replace either side.
+- **Before and after.** Set the baseline before you make your change.
+  Run the command again and compare. **Follow** listens for future runs
+  of the same command at the same prompt in the second session. You run
+  each command yourself. Follow stays active when the panel is hidden.
+  It stops on disconnect or swap. It requires recognizable command echoes
+  and prompts, and is unavailable for excerpts, private sessions, STIG
+  and sessions with command history disabled.
+- **Two files.** Drag two local text files together from your file manager
+  onto the workspace or the Compare panel. The first file delivered by the
+  file manager goes on the left, the second on the right. Check the names
+  and use the center arrows to swap them if needed. You can also choose
+  **Compare files** in the toolbar or command palette and select **Open**.
+- **One file at a time.** With Compare open, drop a file on the highlighted
+  side. Either side can go first. A single drop when Compare is closed starts
+  a new baseline. To mix files with command output, use the other side’s
+  source menu. **Open file** works across folders. **Paste** previews the
+  clipboard as read-only text. Dropping a file never sends it to the device.
+  A failed pair leaves both sides intact. **Undo** restores replaced snapshots.
+- **Excerpts.** Select terminal text before taking each snapshot. Excerpts
+  captured inside recognized outputs retain the original line numbers.
+  Use the scope menu to return to the full outputs or focus a configuration
+  section. In Compare, drag over lines or Shift-click to select a range,
+  then right-click and choose **Focus selection**.
+
+Click a line number on either side to ignore it. Its violet dot stays
+visible while the other lines realign. Click again to restore it. Right-click
+a paired row to ignore both lines. Click the ignored count to review and
+restore exclusions. A new capture starts with no ignored lines on that side.
+The arrows move between changes. **All lines** also shows unchanged blocks.
+
+**Filters** initially ignores recognized configuration timestamps and byte
+counts. Review spacing and pattern filters before relying on a match.
+Terminal captures use rendered text and depend on the device prompt,
+wrapping, pagination and available scrollback. For a large or paginated
+output, open the original text files instead. Compare accepts nonempty
+UTF-8 text up to 8 MiB, 100,000 lines and 16 KiB per line. It rejects
+control characters and hidden formatting that could disguise a difference.
+
+**Copy selected lines** skips ignored lines and folded blocks.
+**Copy diff** previews changes in the current view. Manually ignored lines
+are listed by number. A pattern filter can still leave sensitive data in
+a changed line. Check the preview before sending text to the clipboard.
+**New** starts another comparison and can be undone. **Clear comparison**
+discards the snapshots and undo history. It leaves the terminal scrollback,
+original files and system clipboard alone.

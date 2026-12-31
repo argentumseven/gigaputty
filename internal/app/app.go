@@ -473,18 +473,30 @@ func (a *App) OpenText(title string) (TextFile, error) {
 	if err != nil || len(p) == 0 {
 		return TextFile{}, err
 	}
-	i, err := os.Stat(p[0])
+	f, err := a.readText(p[0], 32<<20)
+	f.Text = strings.ToValidUTF8(f.Text, "\uFFFD")
+	return f, err
+}
+
+// ReadComparison reads an explicit native picker selection. Keep paths out of
+// the RPC interface and leave invalid UTF-8 detectable by the comparison.
+func ReadComparison(a *App, path string) (TextFile, error) {
+	return a.readText(path, 8<<20)
+}
+
+func (a *App) readText(path string, limit int64) (TextFile, error) {
+	i, err := os.Stat(path)
 	if err != nil {
 		return TextFile{}, err
 	}
-	if !i.Mode().IsRegular() || i.Size() > 32<<20 {
-		return TextFile{}, errors.New("this file is no text, or larger than 32 MB")
+	if !i.Mode().IsRegular() || i.Size() > limit {
+		return TextFile{}, errors.New("choose a regular text file up to " + strconv.FormatInt(limit>>20, 10) + " MiB")
 	}
-	b, err := a.store.Profile.ReadSelected(p[0])
+	b, err := a.store.Profile.ReadSelected(path)
 	if err == nil && bytes.IndexByte(b, 0) >= 0 {
-		return TextFile{}, errors.New("this file is no text")
+		return TextFile{}, errors.New("this file contains binary data. Choose a text file")
 	}
-	return TextFile{Name: filepath.Base(p[0]), Text: strings.ToValidUTF8(string(b), "\uFFFD")}, err
+	return TextFile{Name: filepath.Base(path), Text: string(b)}, err
 }
 func (a *App) PickDir(title string) (string, error)        { return a.shell.OpenDir(title) }
 func (a *App) PickSave(title, name string) (string, error) { return a.shell.SaveFile(title, name) }

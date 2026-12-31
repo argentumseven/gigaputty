@@ -31,6 +31,7 @@ import (
 	"gioui.org/widget/material"
 
 	"github.com/argentumseven/gigaputty/internal/app"
+	"github.com/argentumseven/gigaputty/internal/filedrop"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
@@ -160,8 +161,11 @@ type UI struct {
 	jobs        map[string]job
 	past        []job // transfers that ended, the latest first
 	typed       *historyPane
-	outputs     []*sample // to compare, in memory only
-	prints      []string  // what scripts have printed
+	comparison  *comparing // transient, never part of window memory
+	drops       *filedrop.Target
+	dropBounds  image.Rectangle
+	dropEpoch   uint64
+	prints      []string // what scripts have printed
 	scriptsOpen bool
 	lastScript  job
 	ended       int                  // counts the copies that have ended
@@ -372,6 +376,7 @@ func (u *UI) drain() {
 }
 
 func (u *UI) Stop() {
+	u.suspendDrops()
 	close(u.done)
 	if u.gate != nil {
 		u.gate.Stop()
@@ -827,6 +832,10 @@ func (u *UI) selectTab(t *tab) {
 		u.tree.cursor, u.tree.picked = id, []string{id}
 	}
 	if u.top() == nil {
+		if u.comparing() {
+			u.comparison.expanded = false
+			u.comparison.pending = source{}
+		}
 		u.focusOn(t)
 	}
 	u.scheduleSave()
@@ -1011,6 +1020,8 @@ func (u *UI) drop(t *tab) {
 func (u *UI) refocus() {
 	if d := u.top(); d != nil {
 		u.focus = d.firstFocus()
+	} else if u.comparing() {
+		u.focus = u.comparison
 	} else if t := u.front(); t != nil {
 		u.focusOn(t)
 	} else {
@@ -1102,6 +1113,17 @@ func (u *UI) drawAll(gtx layout.Context) {
 	if u.carry != nil && !slices.ContainsFunc(slices.Collect(maps.Values(u.buttons)), func(h *hit) bool { return h.drag && u.frame-h.frame < 3 }) {
 		u.carry = nil // what was dragged is gone
 	}
+	if x := u.comparison; x != nil && x.follow {
+		if !x.canFollow(u) {
+			x.follow = false
+		} else if u.top() == nil && u.pop == nil {
+			t := u.tabs[x.sides[1].origin.tab]
+			if x.watchSeq != t.seq {
+				x.watchSeq = t.seq
+				x.refresh(t)
+			}
+		}
+	}
 	under.shortcuts()
 	background := under
 	if u.top() != nil {
@@ -1109,6 +1131,7 @@ func (u *UI) drawAll(gtx layout.Context) {
 	}
 	background.draw()
 	under.overlays()
+	c.drawFileDrops()
 	c.messages()
 	c.popover()
 	c.tooltip()
@@ -1122,6 +1145,7 @@ func (u *UI) Layout(gtx layout.Context) {
 		// Check before dispatching input, including on the first frame after sleep.
 		locked, deadline := u.profileKey.ScreenState()
 		if locked || u.gate != nil {
+			u.suspendDrops()
 			if locked && (u.security.Strict() || u.profileKey.IdleSignOut()) {
 				if u.profileKey.IdleSignOut() {
 					u.signedOut = u.idleReason()

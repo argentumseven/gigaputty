@@ -19,6 +19,7 @@ import (
 
 	backend "github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/desktop"
+	"github.com/argentumseven/gigaputty/internal/filedrop"
 	"github.com/argentumseven/gigaputty/internal/store"
 	"github.com/argentumseven/gigaputty/internal/transport"
 	"github.com/argentumseven/gigaputty/internal/vault"
@@ -158,6 +159,17 @@ func runProfile(dir, cache string, setup, first bool, selected, why *string) (bo
 			w.Option(app.Maximized.Option())
 		}
 		var view app.ViewEvent
+		var detach func()
+		var target *filedrop.Target
+		clearDrops := func(closing bool) {
+			if detach == nil {
+				return
+			}
+			ui.FileDrops(nil)
+			target.Closing = closing
+			w.Run(detach)
+			detach, target = nil, nil
+		}
 		var last desktop.Caption
 		syncCaption := func() {
 			theme := ui.Caption()
@@ -174,6 +186,15 @@ func runProfile(dir, cache string, setup, first bool, selected, why *string) (bo
 			ui.Idle(func() { next = w.Event() })
 			switch e := next.(type) {
 			case app.ViewEvent:
+				// Native registrations belong to this view and its event thread.
+				clearDrops(false)
+				if e.Valid() {
+					target = &filedrop.Target{Wake: w.Invalidate}
+					w.Run(func() { detach = attachDrops(e, target) })
+					if detach != nil {
+						ui.FileDrops(target)
+					}
+				}
 				view, last = e, desktop.Caption{}
 				syncCaption()
 			case app.ConfigEvent:
@@ -185,8 +206,13 @@ func runProfile(dir, cache string, setup, first bool, selected, why *string) (bo
 					e.Abort()
 					ui.AskQuit()
 					w.Perform(system.ActionRaise)
+				} else {
+					clearDrops(true)
 				}
 			case app.FrameEvent:
+				if target != nil && target.Frame != nil {
+					target.Frame()
+				}
 				gtx := app.NewContext(&ops, e)
 				if !size.Maximized && e.Size.X > 0 && e.Size.Y > 0 {
 					size.Width = int(e.Metric.PxToDp(e.Size.X))
@@ -210,6 +236,7 @@ func runProfile(dir, cache string, setup, first bool, selected, why *string) (bo
 					w.Perform(system.ActionClose)
 				}
 			case app.DestroyEvent:
+				clearDrops(false)
 				current.Store(nil)
 				if e.Err != nil {
 					return false, false, e.Err
