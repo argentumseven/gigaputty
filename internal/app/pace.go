@@ -384,7 +384,9 @@ func (s *sender) back(ctx context.Context, from textstream.Pos, sent string, end
 	begun := time.Now()
 	for {
 		_, quiet, more := s.t.stream.Next()
-		text := history.WithoutMessages(s.t.stream.Since(from))
+		// A console message can push an echoed space to the end of a
+		// finished row. Preserve it for intermediate chunks as well.
+		text := history.WithoutMessages(s.t.stream.Exact(from))
 		there := false
 		if end {
 			there = s.whole(from, sent)

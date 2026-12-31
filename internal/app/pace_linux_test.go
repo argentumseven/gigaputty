@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -371,6 +372,31 @@ func TestStrictBareEnter(t *testing.T) {
 	}
 	if j := w.finished("Paste"); j.State != "stopped" || len(c.lines()) != 0 || len(w.questions()) != 1 {
 		t.Fatalf("submitted pending input: %+v", j)
+	}
+}
+
+// A device log can interrupt an echo just after a space, before the sender
+// has finished typing the line. Losing that space stalls the next chunk.
+func TestIntermediateEchoInterruptedAfterSpace(t *testing.T) {
+	const sent = " description uplink 3 to the cor" // two 16-byte writes
+	const message = "\r\n*Mar  1 00:12:01.003: %LINK-3-UPDOWN: Interface Gi1/0/3, changed state to down\r\n"
+	for _, strict := range []bool{false, true} {
+		tab := &Tab{}
+		s := sender{t: tab, strict: strict, most: mostOut}
+		tab.stream.Write([]byte("sw-01(config-if)#"))
+		from := tab.stream.Cursor()
+		tab.stream.Write([]byte(" description " + message + "uplink 3 to the cor"))
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		err := s.back(ctx, from, sent, false)
+		cancel()
+		if err != nil {
+			t.Fatalf("strict %v: failed to recognize intermediate echo: %v", strict, err)
+		}
+		const rest = "e, port 9"
+		tab.stream.Write([]byte(rest))
+		if !s.whole(from, sent+rest) || s.whole(from, sent+"e, port 8") {
+			t.Fatal("final echo must still match the complete command")
+		}
 	}
 }
 
