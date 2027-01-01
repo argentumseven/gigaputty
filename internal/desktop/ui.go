@@ -631,7 +631,7 @@ func (u *UI) Emit(name string, data any) {
 				if b := info.Block; b != nil && !b.JustBlocked && before.Block != b && u.gate == nil {
 					u.blockedConnection(b)
 				}
-				if info.Ended && before.State != "closed" && (u.state.Settings.OnEnd == "close" || u.state.Settings.OnEnd == "auto" && info.Session.Protocol == "local") {
+				if info.Ended && before.State != "closed" && (u.state.Settings.OnEnd == "close" || u.state.Settings.OnEnd == "auto" && (info.Session.Protocol == "local" || info.Session.Protocol == model.ProtoKube && !info.Session.Kube.View())) {
 					u.a.CloseTab(info.ID)
 				}
 			}
@@ -1307,8 +1307,10 @@ func (u *UI) OpenURL(url string) {
 	case "darwin":
 		name = "open"
 	}
-	u.task(func() error { return exec.Command(name, args...).Run() })
+	u.task(func() error { return browse(name, args...) })
 }
+
+var browse = func(name string, args ...string) error { return exec.Command(name, args...).Run() }
 
 func (u *UI) choose(title, initial string, dirs, many, save bool) ([]string, error) {
 	result := make(chan []string, 1)
@@ -1367,7 +1369,7 @@ type memory struct {
 }
 
 func safeSession(s model.Session) *model.Session {
-	if s.Protocol == model.ProtoLocal || s.Proxy.Kind != "" || len(s.SSH.Jump) > 0 {
+	if s.Protocol == model.ProtoLocal || s.Protocol == model.ProtoKube || s.Proxy.Kind != "" || len(s.SSH.Jump) > 0 {
 		return nil
 	}
 	return &model.Session{Protocol: s.Protocol, Host: s.Host, Name: first(s.Host, s.Serial.Device), Port: s.Port, Serial: s.Serial, Username: s.Username, Production: s.Production, Criticality: s.Criticality}

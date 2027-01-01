@@ -65,6 +65,8 @@ func parts(exe string) ([]part, error) {
 	for name, f := range fonts {
 		out = append(out, part{name: "@fontsource/" + name, version: f.Version, kind: "npm", license: f.License, dir: filepath.Join(dir, name)})
 	}
+	// The listing of the IEEE came from this package.
+	out = append(out, part{name: "oui-data", version: "2.1.93", kind: "npm", license: "BSD-2-Clause", dir: "internal/maker"})
 	slices.SortFunc(out, func(a, b part) int { return cmp.Or(cmp.Compare(a.kind, b.kind), cmp.Compare(a.name, b.name)) })
 	return out, nil
 }

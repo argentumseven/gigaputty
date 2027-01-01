@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/macro"
@@ -57,25 +56,21 @@ func (u *UI) ask(m map[string]any) {
 		decode(q, &v)
 		d.width, d.no = 650, "Do not connect"
 		block := give("Revoke key", transport.Revoke)
-		d.left = []btn{{name: "Block key…", danger: true, fn: func() {
+		d.left = []btn{{name: firstIf(v.Changed, "Block new key…", "Block key…"), danger: true, fn: func() {
 			q := u.confirmDanger("Block the presented key?", blockScope+" This connection will be refused.", "Block and disconnect", block.fn)
 			q.width, q.safe = 560, true
 			q.body = withFingerprint(q.body, v.SHA256)
 		}}}
-		d.title = "First connection to " + v.Host
-		text := "Verify the device fingerprint independently. Trust and connect saves this key in the current profile. Just this once leaves it unsaved."
 		if v.Changed {
-			d.title = "The key of " + v.Host + " has changed"
-			text = "Verify the new fingerprint independently. Saving replaces the matching host, port and key type. Other key types stay trusted. Block key applies to the presented key."
-			d.safe = true
-			d.foot = []btn{give("Trust the new key", transport.Always), give("Just this once", transport.Once)}
-		} else {
-			d.foot = []btn{give("Just this once", transport.Once)}
-			d.ok("Trust and connect", func() error { return reply(transport.Always) })
+			u.changedKey(d, v, whose, reply)
+			return
 		}
+		d.title = "First connection to " + v.Host
+		d.foot = []btn{give("Just this once", transport.Once)}
+		d.ok("Trust and connect", func() error { return reply(transport.Always) })
 		d.body = func(f *form) {
 			whose(f)
-			f.plain(text)
+			f.plain("Verify the device fingerprint independently. Trust and connect saves this key in the current profile. Just this once leaves it unsaved.")
 			f.box(func(f *form) {
 				f.gap = 5
 				f.code(strings.TrimSpace(v.KeyType + "  " + firstIf(v.Bits > 0, digits(v.Bits)+" bits", "")))
@@ -84,17 +79,8 @@ func (u *UI) ask(m map[string]any) {
 				if v.MD5 != "" {
 					f.codeIn(f.sub, "MD5 "+v.MD5)
 				}
-				for _, k := range v.Known {
-					f.codeIn(f.canvas.bad, "Before: "+k)
-				}
 			})
-			if x := v.Certificate; x != nil {
-				f.box(func(f *form) {
-					day := func(n int64) string { return time.Unix(n, 0).Format("Jan 2, 2006") }
-					f.plain(fmt.Sprintf("It shows a certificate for %s, signed by %s, valid from %s to %s.", first(strings.Join(x.Names, ", "), x.Subject), x.Issuer, day(x.From), day(x.Until)))
-					f.warns(sentence(x.Problem))
-				})
-			}
+			f.shownCertificate(v.Certificate)
 			f.warns(v.Weak)
 		}
 	case "weak":

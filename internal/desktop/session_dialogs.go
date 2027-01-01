@@ -75,7 +75,7 @@ func (u *UI) details(t *tab) {
 			part(securityTitle(x))
 			securityRows(x, row)
 		}
-		if i.State == "open" && !x.Encrypted && x.Protocol != "" && i.Session.Protocol != "serial" && i.Session.Protocol != "local" {
+		if i.State == "open" && !x.Encrypted && x.Protocol != "" && x.Protocol != "local" && i.Session.Protocol != "serial" && i.Session.Protocol != "local" {
 			f.gap = 12
 			f.warns("This connection is not encrypted.")
 		}

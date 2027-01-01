@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -44,6 +45,7 @@ const (
 type Tab struct {
 	readApproval, readLogged *apiScope // protected by mu
 	temporary                bool
+	alike                    bool // made by beside
 	private                  bool
 	maintenance              bool // one interactive SSH attempt, never part of a saved session
 	supplied                 sync.Map
@@ -68,6 +70,8 @@ type Tab struct {
 	conn      transport.Conn
 	connInfo  transport.Info
 	cancel    context.CancelFunc
+	abandon   func(error) // ends the attempt and says why
+	from      *origin     // what the saved sessions of the attempt were
 	cols      int
 	rows      int
 	detected  string
@@ -151,7 +155,7 @@ func (t *Tab) info() TabInfo {
 		i.Since = t.since.UnixMilli()
 	}
 	switch t.conn.(type) {
-	case *transport.SSHConn, *fileConn:
+	case *transport.SSHConn, *fileConn, *kubeShell:
 		i.Files = true
 	}
 	return i
@@ -361,6 +365,8 @@ func endpoint(s model.Session) string {
 		return s.Serial.Device
 	case model.ProtoLocal:
 		return s.Local.Command
+	case model.ProtoKube:
+		return s.Kube.Namespace + "/" + s.Kube.Workload
 	}
 	port := orN(s.Port, model.DefaultPort(or(s.Protocol, "ssh")))
 	if port == 0 {
@@ -397,6 +403,11 @@ func (a *App) refresh() {
 	settings := a.settings()
 	for _, t := range a.allTabs() {
 		t.mu.Lock()
+		if t.state == "connecting" && t.from != nil && t.from.moved(tree.Sessions) {
+			// It is on the way to a server that the session does not name any
+			// more. A question of that server goes away with it.
+			t.abandon(errSessionMoved)
+		}
 		before := t.keeps()
 		if id := t.session.ID; id != "" && err == nil {
 			x := byID[id]
@@ -474,18 +485,24 @@ func (a *App) Start(tab string, cols, rows int) error {
 
 func (t *Tab) options(ctx context.Context) *transport.Options {
 	t.mu.Lock()
-	s, g, cols, rows := t.session, t.settings, t.cols, t.rows
+	s, g, cols, rows, abandon, alike := t.session, t.settings, t.cols, t.rows, t.abandon, t.alike
 	t.mu.Unlock()
-	o := t.app.options(&s, &g, t.prompter(), &t.got)
+	o, from := t.app.options(&s, &g, t.prompter(), &t.got, abandon)
 	o.Cols, o.Rows = cols, rows
 	if t.temporary {
-		o.Secrets = t.tabSecrets()
+		saved := o.Secrets
+		if o.Secrets = t.tabSecrets(); alike {
+			o.Secrets = besideSecrets{o.Secrets, saved}
+		}
 		o.Named = func(*model.Session, string, bool) {}
 		o.Allowed = func(*model.Session, []string) {}
 		o.Prepare = func(context.Context, *transport.Options) error { return nil }
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.life == ctx {
+		t.from = from
+	}
 	s.Username = or(s.Username, t.user)
 	named := o.Named
 	o.Named = func(x *model.Session, name string, save bool) {
@@ -503,15 +520,17 @@ func (t *Tab) options(ctx context.Context) *transport.Options {
 }
 
 // options is what a connection of a session needs. got receives the passwords
-// that a vault server provides.
-func (a *App) options(s *model.Session, g *model.Settings, p *prompter, got *sync.Map) *transport.Options {
+// that a vault server provides. stop ends the connection when a saved session
+// that it uses is for another server by now.
+func (a *App) options(s *model.Session, g *model.Settings, p *prompter, got *sync.Map, stop func(error)) (*transport.Options, *origin) {
+	from := a.origin(stop, s)
 	a.credential(s)
 	if a.security.Strict() {
 		s.SSH.Algorithms, s.SSH.Allow = "modern", nil
 		s.SSH.SendCodes, s.SSH.NoAgent = false, true
 	}
 	return &transport.Options{
-		Session: s, Settings: g, Cols: 80, Rows: 24, Prompter: p, Secrets: secrets{a.vault, a, p.tab, got}, Hosts: a.hosts, StrongOnly: a.allowed("oldEncryption") != nil,
+		Session: s, Settings: g, Cols: 80, Rows: 24, Prompter: p, Secrets: boundSecrets{secrets{a.vault, a, p.tab, got}, from}, Hosts: a.hosts, StrongOnly: a.allowed("oldEncryption") != nil,
 		ClearPassword: func() error { return a.allowed("insecureProtocols") },
 		SSH1Policy:    func() error { return a.allowed("insecureProtocols") },
 		Lookup: func(ref string) *model.Session {
@@ -519,6 +538,7 @@ func (a *App) options(s *model.Session, g *model.Settings, p *prompter, got *syn
 			if err != nil {
 				return nil
 			}
+			from.add(hop)
 			if a.security.Strict() {
 				if a.mayConnect(hop) != nil {
 					return nil
@@ -550,7 +570,7 @@ func (a *App) options(s *model.Session, g *model.Settings, p *prompter, got *syn
 			a.refresh()
 			p.note(err)
 		},
-	}
+	}, from
 }
 
 // note reports that something was not kept.
@@ -621,8 +641,9 @@ func (t *Tab) connect(tries, expected int) {
 	t.enc = charset(t.term.Encoding)
 	t.connInfo = transport.Info{}
 	t.since = time.Time{}
-	ctx, cancel := context.WithCancel(t.app.ctx)
-	t.life = ctx
+	ctx, abandon := context.WithCancelCause(t.app.ctx)
+	cancel := func() { abandon(nil) }
+	t.life, t.abandon, t.from = ctx, abandon, nil
 	maintenance := t.maintenance && t.gen == 0 && tries == 0
 	t.maintenance = false
 	t.gen++
@@ -647,9 +668,12 @@ func (t *Tab) connect(tries, expected int) {
 			if err = o.Prepare(ctx, o); err != nil {
 				return err
 			}
-			if model.FilesOnly(o.Session.Protocol) {
+			switch {
+			case model.FilesOnly(o.Session.Protocol):
 				conn, err = openFiles(ctx, o)
-			} else {
+			case o.Session.Protocol == model.ProtoKube:
+				conn, err = t.app.openKube(ctx, o)
+			default:
 				conn, err = transport.Open(ctx, o)
 			}
 			return err
@@ -664,9 +688,17 @@ func (t *Tab) connect(tries, expected int) {
 		}
 		return
 	}
+	// Whatever the attempt came to, this is why it ends.
+	abandoned := ctx.Err() != nil && !errors.Is(context.Cause(ctx), context.Canceled)
+	if abandoned {
+		if err == nil {
+			conn.Close()
+		}
+		err = context.Cause(ctx)
+	}
 	if err != nil {
 		t.state, t.status, t.err = "closed", "", err.Error()
-		stopped := errors.Is(err, transport.ErrCanceled) || ctx.Err() != nil
+		stopped := !abandoned && (errors.Is(err, transport.ErrCanceled) || ctx.Err() != nil)
 		if stopped {
 			// That was a decision and no fault.
 			t.status, t.err = "Canceled", ""
@@ -674,7 +706,7 @@ func (t *Tab) connect(tries, expected int) {
 			errors.As(err, &t.block)
 		}
 		_, crashed := errors.AsType[*fault.Error](err)
-		again := !crashed && t.block == nil && !t.app.security.Strict() && t.app.requireOpen() == nil && t.session.AutoReconnect && tries > 0 && !stopped
+		again := !crashed && t.block == nil && !t.app.security.Strict() && t.app.requireOpen() == nil && t.session.AutoReconnect && tries > 0 && !stopped && !abandoned
 		t.mu.Unlock()
 		cancel()
 		t.emit()
@@ -766,6 +798,9 @@ func (t *Tab) connect(tries, expected int) {
 	// What ends right after its start has a message that must stay to be read.
 	t.ended = !lost && (quits || left) && !t.closed && !stopped && lasted > 2*time.Second
 	again := !crashed && !t.app.security.Strict() && t.app.requireOpen() == nil && t.session.AutoReconnect && lost && !stopped && !t.closed && t.app.ctx.Err() == nil
+	if made.Protocol == model.ProtoKube && !made.Kube.View() && !stopped && saysNoShell.MatchString(t.stream.Tail(5)) {
+		t.err, t.ended = NoShell, false
+	}
 	t.mu.Unlock()
 	t.emit()
 	if again {
@@ -1532,9 +1567,9 @@ func (t *Tab) keepAlive(ctx context.Context, conn transport.Conn) {
 func (t *Tab) detect(ctx context.Context) {
 	t.mu.Lock()
 	version, key, private := t.connInfo.ServerVersion, t.connInfo.HostKeySHA256, t.private
-	local := t.session.Protocol == "local"
+	fixed := t.session.Protocol == model.ProtoLocal || t.session.Protocol == model.ProtoKube
 	t.mu.Unlock()
-	if local {
+	if fixed {
 		return
 	}
 	set := func(id, bar string) {
@@ -1608,6 +1643,9 @@ type system struct{ rules, bar string }
 // known returns the system of a session that needs no output to tell, so that
 // its colors and buttons are there from the first line on. t.mu must be held.
 func (t *Tab) known() (rules, bar string) {
+	if t.session.Protocol == model.ProtoKube { // no container starts services
+		return "linux-admin", "linux-other"
+	}
 	if t.session.Protocol == model.ProtoLocal {
 		command := strings.ToLower(t.session.Local.Command)
 		if runtime.GOOS == "windows" && !strings.Contains(command, "wsl") && !strings.Contains(command, "bash") {
@@ -1969,8 +2007,31 @@ func (p *prompter) HostKey(ctx context.Context, q transport.HostKeyQuestion) (d 
 		}
 		return d, errors.New("STIG hardening connects only to devices with a trusted host key. Verify the key, then add it to .ssh/known_hosts in your home folder or trust its authority in Settings, Known hosts")
 	}
-	err = p.a.ask(ctx, p.tab, "hostkey", q, &d)
-	return d, err
+	var x KeyAnswer
+	if err = p.a.ask(ctx, p.tab, "hostkey", q, &x); err != nil {
+		return d, err
+	}
+	if q.Changed && (x.Decision == transport.Always || x.Decision == transport.Once) && x.Fingerprint != q.SHA256 {
+		return d, errors.New("the new key was not confirmed, so it is not trusted")
+	}
+	return x.Decision, nil
+}
+
+// KeyAnswer is the answer about the key of a server. For a key that replaces a
+// trusted one it names the key that was confirmed, so that a stray click or an
+// answer to another question trusts nothing. Any other needs only the decision.
+type KeyAnswer struct {
+	Decision    transport.Decision `json:"decision"`
+	Fingerprint string             `json:"fingerprint,omitempty"`
+}
+
+func (k *KeyAnswer) UnmarshalJSON(b []byte) error {
+	*k = KeyAnswer{}
+	if len(b) > 0 && b[0] == '"' {
+		return json.Unmarshal(b, &k.Decision)
+	}
+	type plain KeyAnswer
+	return json.Unmarshal(b, (*plain)(k))
 }
 
 func (p *prompter) Weak(ctx context.Context, q transport.WeakQuestion) (d transport.Decision, err error) {

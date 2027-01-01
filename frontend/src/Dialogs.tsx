@@ -4,6 +4,7 @@ import { api, type LogStart, type Question } from './api';
 import { copy, type Ask } from './bridge';
 import { securityRows } from './security';
 import { ButtonEditor } from './Buttons';
+import { ChangedKey } from './ChangedKey';
 import { ImportDialog } from './Import';
 import { QuickConnect } from './Launcher';
 import { Palette } from './Palette';
@@ -184,25 +185,28 @@ function AskDialog({ a }: { a: Ask }) {
   const [many, setMany] = useState<Record<string, string>>(() => (a.kind === 'macro' ? Object.fromEntries((q as Question[]).map((x) => [x.label, x.default || x.choices?.[0] || ''])) : a.kind === 'challenge' ? Object.fromEntries((q.prompts as Challenge[]).map((p, i) => [i, p.value ?? ''])) : {}));
   const [wrong, setWrong] = useState<Record<string, string>>({});
   switch (a.kind) {
-    case 'hostkey':
-      return (
-        <Modal width={600} title={q.changed ? `The key of ${q.host} has changed` : `First connection to ${q.host}`} onClose={no}
-          foot={q.changed
-            ? <><Btn onClick={() => answer('always')}>Trust the new key</Btn><Btn onClick={() => answer('once')}>Just this once</Btn><Btn pri onClick={no}>Do not connect</Btn></>
-            : <><Btn onClick={no}>Do not connect</Btn><Btn onClick={() => answer('once')}>Just this once</Btn><Btn pri onClick={() => answer('always')}>Trust and connect</Btn></>}>
-          {name && name !== q.host && <span>For <strong style={{ fontWeight: 600 }}>{name}</strong></span>}
-          <span>{q.changed ? 'Someone may be listening in, or the device was replaced or reinstalled. Only go on when you know why the key is new.' : 'Compare the fingerprint with the one of the device before you trust it.'}</span>
-          <div className="m" style={plate}>
-            {q.keyType} {q.bits ? `${q.bits} bits` : ''}<br />{q.sha256}<br /><span className="g">MD5 {q.md5}</span>
-            {q.known?.map((k: string) => <div key={k} className="bad">Before: {k}</div>)}
-          </div>
+    case 'hostkey': {
+      const whose = name && name !== q.host && <span>For <strong style={{ fontWeight: 600 }}>{name}</strong></span>;
+      const more = <>
           {q.certificate && <div style={plate}>
             It shows a certificate for <strong>{q.certificate.names?.join(', ') || q.certificate.subject}</strong>, signed by <strong>{q.certificate.issuer}</strong>, valid from {new Date(q.certificate.from * 1000).toLocaleDateString()} to {new Date(q.certificate.until * 1000).toLocaleDateString()}.
             <div className="warn" style={{ paddingTop: 6 }}>{q.certificate.problem}</div>
           </div>}
           {q.weak && <span className="warn">{q.weak}</span>}
+      </>;
+      if (q.changed) return <ChangedKey q={q} answer={answer} plate={plate} whose={whose}>{more}</ChangedKey>;
+      return (
+        <Modal width={600} title={`First connection to ${q.host}`} onClose={no}
+          foot={<><Btn onClick={no}>Do not connect</Btn><Btn onClick={() => answer('once')}>Just this once</Btn><Btn pri onClick={() => answer('always')}>Trust and connect</Btn></>}>
+          {whose}
+          <span>Compare the fingerprint with the one of the device before you trust it.</span>
+          <div className="m" style={plate}>
+            {q.keyType} {q.bits ? `${q.bits} bits` : ''}<br />{q.sha256}<br /><span className="g">MD5 {q.md5}</span>
+          </div>
+          {more}
         </Modal>
       );
+    }
     case 'weak':
       return (
         <Modal width={560} title={`${q.host} needs ${q.what === 'obsolete encryption' ? q.what : `an obsolete ${q.what}`}`} onClose={no}

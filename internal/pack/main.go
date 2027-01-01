@@ -38,7 +38,7 @@ func main() {
 	log.SetFlags(0)
 	goos := flag.String("os", runtime.GOOS, "windows, linux or darwin")
 	arch := flag.String("arch", runtime.GOARCH, "amd64 or arm64")
-	ver := flag.String("version", "0.1.18", "version")
+	ver := flag.String("version", "0.1.19", "version")
 	flag.Parse()
 	if err := pack(*goos, *arch, strings.TrimPrefix(*ver, "v")); err != nil {
 		log.Fatal(err)
@@ -67,7 +67,13 @@ func pack(goos, arch, ver string) error {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	ldflags := "-s -w -X " + pkg + "/internal/app.Version=" + ver
+	// Keep function names in the Windows program, so that anyone who examines it
+	// can match what it does to this source.
+	strip := "-s -w"
+	if goos == "windows" {
+		strip = "-w"
+	}
+	ldflags := strip + " -X " + pkg + "/internal/app.Version=" + ver
 	tags, exe, cgo := "novulkan", filepath.Join(out, "gigaputty"), "1"
 	switch goos {
 	case "windows":
@@ -237,7 +243,7 @@ func resources(path, arch, ver string) error {
 	vi := version.Info{}
 	vi.SetFileVersion(ver)
 	vi.SetProductVersion(ver)
-	for k, v := range map[string]string{"ProductName": "GigaPuTTY", "FileDescription": "GigaPuTTY terminal", "FileVersion": ver, "ProductVersion": ver, "OriginalFilename": "GigaPuTTY.exe"} {
+	for k, v := range map[string]string{"CompanyName": "argentumseven", "LegalCopyright": "Copyright 2026 argentumseven. Apache License 2.0.", "ProductName": "GigaPuTTY", "FileDescription": "GigaPuTTY terminal", "FileVersion": ver, "ProductVersion": ver, "OriginalFilename": "GigaPuTTY.exe"} {
 		if err := vi.Set(version.LangDefault, k, v); err != nil {
 			return err
 		}

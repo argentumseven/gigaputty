@@ -219,6 +219,13 @@ func (a *App) mayConnect(s *model.Session) error {
 	switch s.Protocol {
 	case model.ProtoLocal:
 		return a.allowed("localShells")
+	case model.ProtoKube:
+		if s.Kube.On == "" || s.Kube.On == onWSL { // its program runs here
+			if err := a.allowed("localShells"); err != nil {
+				return err
+			}
+		}
+		return a.allowed("automation")
 	case model.ProtoTelnet, model.ProtoRlogin, model.ProtoRaw, model.ProtoFTP, model.ProtoSSH1:
 		return a.allowed("insecureProtocols")
 	}
@@ -296,6 +303,9 @@ func (a *App) settings() model.Settings {
 func (a *App) ask(ctx context.Context, tab, kind string, q, answer any) error {
 	if err := a.requireOpen(); err != nil {
 		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err // nobody waits for the answer
 	}
 	id, ch := store.NewID(), make(chan json.RawMessage, 1)
 	a.mu.Lock()

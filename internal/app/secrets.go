@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/store"
 	"github.com/argentumseven/gigaputty/internal/transport"
 	"github.com/argentumseven/gigaputty/internal/vault"
 )
@@ -49,15 +52,121 @@ func (s secrets) Get(key string) (string, bool) {
 	return v, ok
 }
 
+var (
+	errSessionMoved = errors.New("This session or its jump host was changed while it was connecting. Connect again to use the new settings")
+	errOtherServer  = errors.New("the address or sign-in of this session has changed since it connected")
+)
+
+// origin is what the saved sessions of a connection were when it began. The
+// passwords of a session follow it to another address. A connection to the
+// former one must not read them any more, and must not save its own there.
+type origin struct {
+	a    *App
+	stop func(error) // ends the attempt, nil when there is none
+
+	mu   sync.Mutex
+	list map[string]model.Session
+}
+
+func (a *App) origin(stop func(error), sessions ...*model.Session) *origin {
+	o := &origin{a: a, stop: stop, list: map[string]model.Session{}}
+	for _, s := range sessions {
+		o.add(s)
+	}
+	return o
+}
+
+// add has to come before a shared login is filled in. One that is not saved
+// has its passwords under its address, so it needs no check.
+func (o *origin) add(s *model.Session) {
+	if s.ID == "" {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if _, ok := o.list[s.ID]; !ok {
+		o.list[s.ID] = *s
+	}
+}
+
+// moved tells whether one of them leads to another server or account by now.
+func (o *origin) moved(now []model.Session) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.ContainsFunc(now, func(s model.Session) bool {
+		was, ok := o.list[s.ID]
+		return ok && !sameTarget(&was, &s)
+	})
+}
+
+// check compares with what is saved now. Without that nothing is safe to send.
+func (o *origin) check() error {
+	tree, err := o.a.store.Sessions()
+	if err == nil && o.moved(tree.Sessions) {
+		if err = errOtherServer; o.stop != nil {
+			err = errSessionMoved
+		}
+	}
+	if err != nil && o.stop != nil {
+		o.stop(err)
+	}
+	return err
+}
+
+// sameTarget tells whether two states of a session sign in to the same account
+// of the same server on the same way. The same address behind another jump host
+// can be another server.
+func sameTarget(was, now *model.Session) bool {
+	x := *was
+	if x.Username == "" { // given while connecting, and perhaps saved by that
+		x.Username = now.Username
+	}
+	return store.Covers(now, &x) && was.CredentialID == now.CredentialID && was.Proxy == now.Proxy && slices.Equal(was.SSH.Jump, now.SSH.Jump)
+}
+
+// boundSecrets are those of the servers that a connection was made for.
+type boundSecrets struct {
+	secrets
+	from *origin
+}
+
+// Get reads first and checks then. An edit holds the vault until the session is
+// saved as well, so whoever reads a new password also sees the new address.
+// Without a saved one the user would be asked, and not for the former server.
+func (s boundSecrets) Get(key string) (string, bool) {
+	v, ok := s.secrets.Get(key)
+	if s.from.check() != nil {
+		return "", false
+	}
+	return v, ok
+}
+
+func (s boundSecrets) Set(key, value string) error {
+	return s.a.keepIf(s.a.ctx, s.tab, key, value, s.from.check)
+}
+
+func (s boundSecrets) Remember(key, value string) { _ = s.a.vault.RememberIf(key, value, s.from.check) }
+
+func (s boundSecrets) Delete(key string) error {
+	return s.a.vault.Edit(removeSecrets(key), nil, false, s.from.check)
+}
+
 // keep stores a password. A vault that is locked, or that needs a passphrase
 // because the system has no place for its key, asks for it. When the user does
 // not want to save it after all, or must not, it is good until the program ends.
 func (a *App) keep(ctx context.Context, tab, key, value string) error {
+	return a.keepIf(ctx, tab, key, value, nil)
+}
+
+// keepIf lets check, if there is one, refuse it at the last moment.
+func (a *App) keepIf(ctx context.Context, tab, key, value string, check func() error) error {
 	if err := a.requireOpen(); err != nil {
 		return err
 	}
 	forNow := func(why string) error {
-		a.vault.Remember(key, value)
+		if err := a.vault.RememberIf(key, value, check); err != nil {
+			return err
+		}
 		a.shell.Emit("notice", map[string]any{"tab": tab, "text": why + ". It is used until the program ends"})
 		return nil
 	}
@@ -65,7 +174,7 @@ func (a *App) keep(ctx context.Context, tab, key, value string) error {
 		return forNow("Saving passwords is disabled by policy")
 	}
 	for {
-		err := a.vault.Set(key, value)
+		err := a.vault.SetIf(key, value, check)
 		if !errors.Is(err, vault.ErrSetup) && !errors.Is(err, vault.ErrLocked) {
 			return err
 		}
@@ -255,10 +364,13 @@ type temporarySecrets struct {
 
 func (t *Tab) tabSecrets() transport.Secrets {
 	s := secrets{t.app.vault, t.app, t.ID, &t.got}
-	if !t.temporary {
-		return s
+	if t.temporary {
+		return temporarySecrets{t, s}
 	}
-	return temporarySecrets{t, s}
+	t.mu.Lock()
+	now := t.session
+	t.mu.Unlock()
+	return boundSecrets{s, t.app.origin(nil, &now)}
 }
 func (s temporarySecrets) Get(k string) (string, bool) {
 	if s.t.app.requireOpen() != nil {

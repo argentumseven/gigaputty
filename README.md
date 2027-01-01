@@ -20,7 +20,7 @@ developers, and not endorsed by them.
 | Linux x64, portable | [Archive (.tar.gz)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-amd64.tar.gz) |
 | macOS, Apple silicon | [App (.zip)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-darwin-arm64.zip) |
 
-The downloads above track the latest GitHub release. [GigaPuTTY v0.1.18](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.18) adds [live session comparisons](docs/workflows.md#compare-two-live-sessions), selective refresh and one-time approval for local shell replies. See the [Windows detection notice](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.18) for the previous x64 build.
+The downloads above track the latest GitHub release. [GigaPuTTY v0.1.19](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.19) adds [Kubernetes](#kubernetes), a [right-click menu that fits what you click](#what-the-menu-offers) and a safer way to accept a changed server key. Its notes also cover the [false positive in v0.1.17](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.19).
 
 [Release notes](https://github.com/argentumseven/gigaputty/releases/latest) ·
 [SHA-256 checksums of the release](https://github.com/argentumseven/gigaputty/releases/latest/download/SHA256SUMS.txt) ·
@@ -70,7 +70,7 @@ username, password or device classification is assigned by that check.
 
 The program recognizes the system and colors its output: faults red, warnings
 yellow, what works green. There are rules for network equipment of many vendors,
-firewalls, Linux and Windows. The slider sets how thorough they are, for each
+firewalls, Linux with Kubernetes and containers, and Windows. The slider sets how thorough they are, for each
 kind of system on its own, and your profile remembers it. Right-click
 **Highlighting** at the bottom to turn the colors off everywhere or for one kind
 of system. Change every rule and color, or load your own `.ini` sets.
@@ -90,6 +90,16 @@ shows a macro as bubbles to click and tries it on sample output.
 **Ctrl+F5** finds commands and jumps back to their output. The list hides
 sensitive entries and unrecognized arguments. See [command history](#command-history-1)
 for what can be copied, saved or recovered after scrollback fills up.
+
+### Compare
+
+![Two core switches side by side after the same three commands: a VLAN that only the first one has, a shorter list of allowed VLANs, one added line and another time server](docs/images/compare.png)
+
+Click **Compare**, pick two connected sessions and the commands to run on both.
+The differences stand side by side, down to the part of a line that changed.
+**Refresh…** runs a command again after a fix. Two files, selected text and
+earlier output work too. See the
+[Compare guide](docs/workflows.md#compare-files-and-command-output).
 
 ### Files
 
@@ -180,7 +190,8 @@ limits.
   unelevated app needs Windows 11 24H2 or later with Sudo for Windows
   enabled in Inline mode. Windows prompts for approval. Unix systems use
   a system sudo or su login shell. Shell history and operating system
-  policy still apply. Local shells have no production or criticality labels.
+  policy still apply. Local shells have no production or criticality labels,
+  except AWS Session Manager sessions from an inventory.
 - **Tab** goes through the fields and buttons of a window, and Space or Enter
   uses them. Every shortcut can be changed under **Settings → Shortcuts**.
 - Under **Settings → Layout and tools**, choose Network equipment, Server
@@ -194,6 +205,9 @@ limits.
   A pending change needs a manual reconnect. Check its details first. The
   name, folder, tags, notes, production mark and criticality of your own
   sessions apply to an open tab right away while its address stays the same.
+  If you change the address, sign-in, proxy or jump hosts while the session is
+  still connecting, that attempt stops and you connect again. A password that
+  you save with the change never goes to the address from before.
 - A reconnect keeps the output of the tab and marks with a line when the old
   connection ended. **Connect again by itself when the connection breaks** in
   the session settings covers lost SSH, Telnet and raw connections. It leaves
@@ -258,6 +272,8 @@ Under **Settings → Mouse and paste**, choose preferences for this profile.
   **Paste only** reads the clipboard even when text is selected.
   **Copy selection or paste** copies selected text first. In either paste mode,
   **Ctrl + right-click** opens the menu.
+  The menu begins with what fits the place you click, see
+  [What the menu offers](#what-the-menu-offers).
 - **Middle-click** offers **Paste** (default), **Context menu** and **Do nothing**.
   For right-click paste with full menu access on the wheel button, select
   **Paste only** for right-click and **Context menu** for middle-click.
@@ -272,9 +288,61 @@ Under **Settings → Mouse and paste**, choose preferences for this profile.
   never submits an existing command. Inserting a command from history or
   choosing **Type it** leaves it at the prompt.
 
-For a one-time review, choose **Paste with preview…** from the terminal menu
+For a one-time review, choose **Paste with preview…** under **More** in the terminal menu
 or the command palette. STIG hardening requires review for every paste,
 keeps right-click on the menu and disables middle-click and automatic Enter.
+
+### What the menu offers
+
+The terminal menu looks at the text under the pointer. What fits it stands right
+below **Copy** and **Paste**. Each entry opens something or answers on the spot.
+The menu types no commands and changes nothing on a server.
+
+| Right-click this | The menu offers |
+| --- | --- |
+| What `kubectl` printed | A shell, logs, files and more in new tiles. See [From the output of `kubectl`](#from-the-output-of-kubectl) |
+| A line of `docker ps`, `podman ps`, `nerdctl ps` or `docker compose ps` | **Shell in** the container and **Follow the logs**, each in a new tile, and its published ports |
+| An IP address, or the name or host of a saved session, as in a list of LLDP or CDP neighbors | Its saved session, or **Connect to** the address over SSH |
+| A web address | **Open the link** and **Copy the link**. In an SSH session, a link to `localhost` opens through the connection. See [Links and ports of a server](#links-and-ports-of-a-server) |
+| A listening port in the output of `ss`, `netstat` or `lsof` | That port through SSH |
+| A file or folder on an SSH server or in a container, as in the output of `ls`, `find` or `grep` | **Download** and **Show in Files** |
+| A MAC address | Its vendor |
+
+Select several lines for more at once: **Vendors of** all MAC addresses in them, or
+**Connect to these addresses** in a tile each, up to eight.
+
+Other text adds nothing. **Copy this output** takes the whole answer of the command
+under the pointer. Saving and comparing are under **Save and compare**, everything
+else is under **More**.
+
+The vendors come from the public list of the IEEE, which is part of the program.
+Looking one up sends nothing.
+
+Files are offered only when the folder is known, from the prompt or from the title
+that most shells set. Files, ports and containers are offered only for the server of
+this connection, not after another `ssh` or in a shell inside a container. Files
+open with the rights of the account that signed in, also after `sudo -i`. A tile for
+a container is a connection of its own and signs in like the first one.
+
+### Links and ports of a server
+
+Jupyter, a development server or an admin page often prints a link such as
+`http://localhost:8888/?token=…`. In an SSH session that is the server, not your
+computer. **Open the link through SSH**, or **Ctrl** and a click on the link, leads
+a local port there and opens the page in your browser. It keeps the port number
+where that is possible. The same works for a port in the output of `ss`, `netstat`,
+`lsof` or `docker ps`. For a port without web pages, such as a database, the local
+address is copied instead.
+
+Each server has an address of its own for that, such as `127.83.12.9`, so that it
+does not get the cookies of other pages on `localhost`. A few programs answer only
+to `localhost`. The development server of Django shows **Bad Request** until you add
+the address to its `ALLOWED_HOSTS`. Or start a **Local tunnel** under
+[SSH tunneling](#ssh-tunneling) and open it as `localhost`.
+
+If the server cannot reach the port, GigaPuTTY says so before the browser opens.
+The tunnel listens on your computer only and ends with the connection. **SSH
+tunneling** lists it, where you can stop it before.
 
 ## SSH tunneling
 
@@ -307,6 +375,77 @@ machine can use the port. Opening it to everyone can give other machines
 access through your session. A remote listener also depends on the SSH
 server's binding policy. For SOCKS, configure the intended client explicitly
 and enable proxy DNS there if needed.
+
+## Kubernetes
+
+What runs in a cluster appears in the sidebar, with a folder for each namespace.
+`kubectl` does the work. It runs on a server you reach over SSH, or on your own
+computer.
+
+1. Choose **Automation → Connection… → Kubernetes**.
+2. Under **kubectl runs on**, choose the SSH session of a server that can use
+   `kubectl`. Nothing else is needed. The access stays on that server, so your
+   computer holds no kubeconfig for it.
+3. For a cluster that your own `kubectl` knows, choose **This computer** and the
+   cluster. This covers Amazon EKS and Azure AKS. `kubectl` calls `aws` and
+   `kubelogin` to sign in, as it does in a terminal.
+4. Choose **Connect**.
+
+| Do this | To get this |
+| --- | --- |
+| Double-click a workload | A shell in a pod that runs. Closing the tab also ends the shell in the pod |
+| Right-click, **Follow the logs** | The logs of all its pods, each line with the end of the pod's name. New pods join by themselves after a rollout, a restart or a change of scale |
+| Right-click, **Logs before the crash** | What the container that crashed last wrote until then, and how it ended, such as out of memory. It finds the pod and the container by itself |
+| Right-click, **Open a port…** | An address on your computer that leads to a service inside the cluster. It ends with its tab |
+| Right-click, **Check for problems** | Why its pods are not ready, in one window. See below |
+| Right-click, **What changed last** | The last two versions of the workload, side by side in Compare |
+| Open the **Files** pane in a shell tab | The files of the container. Upload and download as over SFTP |
+
+### From the output of `kubectl`
+
+Right-click what `kubectl` printed in a terminal. The menu offers what fits the
+line, and nothing where there is no Kubernetes output.
+
+| Right-click this | The menu offers |
+| --- | --- |
+| A pod in a list, in events or anywhere in the text | **Shell in** a new tile, **Follow the logs** and **Files of** the container. A pod that restarted or failed also has **Logs before the crash** |
+| A pod or workload that is not ready | **Why it is not ready** |
+| A deployment, stateful set or daemon set | The same for one of its pods, or the logs of all of them. **What changed last** compares the last two versions |
+| A service | **Open port** for each TCP port in the list |
+| An ingress | Its web addresses |
+| A secret | **Show the values**, decoded, each one hidden until you choose **Show** |
+| A node | **Connect to** it over SSH, with its saved session if there is one |
+| Several selected lines | A tile for each, up to eight |
+| A line in a log tab | A shell in the pod that wrote it |
+
+**Why it is not ready** brings together what otherwise takes `get`, `describe`,
+`get events` and `logs --previous`: why a pod cannot be scheduled, which image,
+config map or secret is missing, which probe fails, how a container ended and
+the last lines it wrote. Pods with the same trouble are listed once. **Copy**
+takes the text for a ticket.
+
+This works in a saved SSH session, a local shell, WSL and a tab of a cluster. No
+setup under **Connection…** is needed. `kubectl` must work for the account of the
+session without a terminal. It looks up the name first, so a tile only opens for
+something that the cluster has. If you went on to another server with `ssh` in the
+terminal, GigaPuTTY asks before it opens a name that two clusters can have.
+
+`kubectl logs --follow` by itself stays with the pods that were there when it
+started. A log tab reads up to ten pods at once. Logs and ports take no input.
+
+Each session stays with its cluster when somebody switches the current one in a
+terminal. Mark the SSH session as production and its workloads are marked too.
+For k3s, choose `sudo k3s kubectl` as the program, or give the account a
+kubeconfig of its own. `sudo` must not ask for a password there.
+
+A shell and the Files pane need `sh` in the container. If an image has none, the
+tile says so and offers **Open one beside it…**. `kubectl debug` then adds a
+temporary container to the pod that sees the processes and files of the first
+one. The image is `busybox:stable`, or the one you enter, which is remembered.
+The cluster lists that container until the pod is replaced and records its
+session in the log of the container, so type no passwords there. GigaPuTTY has no list of pods, no editor for manifests and no charts of a
+cluster, because `kubectl` in the SSH session does that as well or better. Use it
+there for a sidecar too.
 
 ## Files on a device
 
@@ -1015,6 +1154,20 @@ later. For old equipment, obsolete TLS and accepting any certificate are
 separate per-session choices. The administrator can disable these exceptions.
 Avoid cleartext protocols on untrusted networks.
 
+When a trusted key changes, the connection stops before sign-in and no
+password is sent. The dialog shows the old and the new key below each other.
+**Do not connect** is the default. If you replaced, reset or reinstalled the
+device, or its owner confirmed the new key, switch on **I know why this key
+changed**. Then choose **Replace old key** to save the new one, or **Connect
+once** to leave your saved keys as they are. **How to check the new key** shows
+where to find the fingerprint on the device. Nothing has to be copied or typed.
+
+The list of saved keys is encrypted with your profile. A replacement is written
+in one step, and only if the list did not change while the dialog was open.
+
+If the server hangs up while you check, GigaPuTTY connects once more without
+asking about the same key again. STIG hardening refuses changed keys.
+
 ## Reviewing and blocking SSH keys
 
 Open **Settings → Known hosts** or choose **Known hosts** from connection
@@ -1182,7 +1335,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.18-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.19-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.

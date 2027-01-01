@@ -105,6 +105,31 @@ func orLocalhost(h string) string {
 	return h
 }
 
+// Reach tells why the server cannot connect to a port, if it cannot.
+func (m *ForwardManager) Reach(host string, port int) error {
+	ended := make(chan error, 1)
+	go func() {
+		c, err := m.client.Dial("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+		if err == nil {
+			c.Close()
+		}
+		ended <- err
+	}()
+	var err error
+	select {
+	case err = <-ended:
+	case <-time.After(15 * time.Second):
+		err = errors.New("no answer")
+	}
+	if refused := (*ssh.OpenChannelError)(nil); errors.As(err, &refused) && refused.Reason == ssh.Prohibited {
+		return errors.New("this server does not allow SSH tunneling")
+	}
+	if err != nil {
+		return fmt.Errorf("the server cannot reach %s: %w", net.JoinHostPort(host, strconv.Itoa(port)), err)
+	}
+	return nil
+}
+
 // Start begins listening. The spec must have a unique ID.
 func (m *ForwardManager) Start(spec model.PortForward) error {
 	if spec.Kind != "dynamic" && (spec.DestHost == "" || spec.DestPort == 0) {

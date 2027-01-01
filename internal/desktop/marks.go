@@ -483,7 +483,7 @@ func (u *UI) askCriticality(list []model.Session, name string) {
 	levels := map[int]bool{}
 	n := 0
 	for _, s := range list {
-		if s.ID != "" && s.Protocol != model.ProtoLocal {
+		if s.ID != "" && s.HasDevice() {
 			ids = append(ids, s.ID)
 			levels[s.Criticality] = true
 			n = s.Criticality

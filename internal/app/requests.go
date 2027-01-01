@@ -225,6 +225,20 @@ func (a *App) SendRequest(id, tab string) (*automation.Answer, error) {
 	return nil, errors.New("this web request does not exist any more")
 }
 
+// sameRequest tells whether a request is still saved as it was read.
+func (a *App) sameRequest(r *model.Request) error {
+	v, err := a.store.Automation()
+	if err != nil {
+		return err
+	}
+	for i := range v.Requests {
+		if v.Requests[i].ID == r.ID && !same(&v.Requests[i], r) {
+			return errors.New(r.Name + " was changed meanwhile. Send it again to use the new settings")
+		}
+	}
+	return nil
+}
+
 func (a *App) send(r *model.Request, tab string) (*automation.Answer, error) {
 	qs, err := questions(r)
 	if err != nil {
@@ -249,7 +263,13 @@ func (a *App) send(r *model.Request, tab string) (*automation.Answer, error) {
 	secret := ""
 	if r.Auth != "" {
 		ok := false
-		if secret, ok = (secrets{a.vault, a, tab, nil}).Get(requestKey(r.ID)); !ok {
+		secret, ok = (secrets{a.vault, a, tab, nil}).Get(requestKey(r.ID))
+		// The questions above can stay open for long. A token that was saved
+		// along with another address meanwhile is not for the one from before.
+		if err := a.sameRequest(r); err != nil {
+			return nil, err
+		}
+		if !ok {
 			var save bool
 			if secret, save, err = (&prompter{a: a, tab: tab}).Secret(a.ctx, transport.SecretQuestion{Title: r.Name, Prompt: "Token or password", CanSave: r.ID != ""}); err != nil {
 				return nil, err

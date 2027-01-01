@@ -23,7 +23,10 @@ import (
 const onWSL = "wsl"
 
 // runner finds out where the tools of a connection run.
-func (a *App) runner(on string) (automation.Runner, error) {
+func (a *App) runner(on string) (automation.Runner, error) { return a.runnerOn(on, false) }
+
+// runnerOn has a connection of its own for what must not end with a tab.
+func (a *App) runnerOn(on string, own bool) (automation.Runner, error) {
 	if err := a.requireOpen(); err != nil {
 		return nil, err
 	}
@@ -34,33 +37,29 @@ func (a *App) runner(on string) (automation.Runner, error) {
 	case "":
 		return thisComputer{}, nil
 	case onWSL:
-		return &automation.Shell{Name: "Linux on this computer", Start: func(ctx context.Context, command string, out, errs io.Writer) error {
+		return &automation.Shell{Name: "Linux on this computer", Start: func(ctx context.Context, command string, in io.Reader, out, errs io.Writer) error {
 			// Without a shell in between, which would change the quotes.
 			script, _ := strings.CutPrefix(command, "sh -lc ")
-			return start(exec.CommandContext(ctx, "wsl.exe", "-e", "sh", "-lc", unquote(script)), out, errs)
+			return start(exec.CommandContext(ctx, "wsl.exe", "-e", "sh", "-lc", unquote(script)), in, out, errs)
 		}}, nil
 	}
 	s, err := a.session(on)
 	if err != nil {
 		return nil, errors.New("the session where the tools run does not exist any more")
 	}
-	return &automation.Shell{Name: s.Name, Start: func(ctx context.Context, command string, out, errs io.Writer) error {
+	return &automation.Shell{Name: s.Name, Start: func(ctx context.Context, command string, in io.Reader, out, errs io.Writer) error {
 		var run *ssh.Session
-		for try := 0; ; try++ {
-			c, err := a.toolSSH(ctx, *s, try > 0)
-			if err != nil {
-				return err
-			}
-			if run, err = c.NewSession(); err == nil {
-				break
-			} else if try > 0 {
-				return err
-			}
+		err := a.withSSH(ctx, *s, own, func(c *transport.SSHClient) (err error) {
+			run, err = c.NewSession()
+			return err
+		})
+		if err != nil {
+			return err
 		}
 		defer run.Close()
-		run.Stdout, run.Stderr = out, errs
+		run.Stdin, run.Stdout, run.Stderr = in, out, errs
 		defer context.AfterFunc(ctx, func() { run.Close() })()
-		err := run.Run(command)
+		err = run.Run(command)
 		var e *ssh.ExitError
 		if errors.As(err, &e) {
 			return &automation.ExitError{Program: "sh", Code: e.ExitStatus()}
@@ -85,9 +84,54 @@ type toolClient struct {
 	client  *transport.SSHClient
 }
 
+// withSSH lets fn open something on an SSH connection to the server of a
+// session. own leaves out the connections of open tabs, which end with them.
+func (a *App) withSSH(ctx context.Context, s model.Session, own bool, fn func(*transport.SSHClient) error) error {
+	for try := 0; ; try++ {
+		c, err := a.toolSSH(ctx, s, try > 0, own)
+		if err != nil {
+			return err
+		}
+		switch err = fn(c); {
+		case err == nil || ctx.Err() != nil:
+			return err
+		case transport.Full(err):
+			return a.moreSSH(ctx, s, fn)
+		case try > 0 || c.Alive():
+			return err
+		}
+	}
+}
+
+// moreSSH is for when a server opens no more on the first connection.
+func (a *App) moreSSH(ctx context.Context, s model.Session, fn func(*transport.SSHClient) error) error {
+	l := &a.links
+	l.moreMu.Lock()
+	defer l.moreMu.Unlock()
+	for _, c := range slices.Clone(l.more) {
+		if c.session.ID != s.ID || !same(c.session, s) {
+			continue
+		}
+		err := fn(c.client)
+		if err == nil || !transport.Full(err) && c.client.Alive() {
+			return err
+		}
+		if !transport.Full(err) {
+			c.client.Close()
+			l.more = slices.DeleteFunc(l.more, func(x toolClient) bool { return x.client == c.client })
+		}
+	}
+	c, err := a.dialTool(ctx, &s)
+	if err != nil {
+		return err
+	}
+	l.more = append(l.more, toolClient{s, c})
+	return fn(c)
+}
+
 // toolSSH uses the connection of an open tab, or opens one of its own that
 // stays for the next time.
-func (a *App) toolSSH(ctx context.Context, expected model.Session, fresh bool) (*transport.SSHClient, error) {
+func (a *App) toolSSH(ctx context.Context, expected model.Session, fresh, own bool) (*transport.SSHClient, error) {
 	id := expected.ID
 	s, err := a.session(id)
 	if err != nil {
@@ -96,7 +140,7 @@ func (a *App) toolSSH(ctx context.Context, expected model.Session, fresh bool) (
 	if !same(*s, expected) {
 		return nil, errors.New("the session for these tools changed. Review the connection and reopen it before running commands")
 	}
-	if !fresh {
+	if !fresh && !own {
 		for _, t := range a.allTabs() {
 			t.mu.Lock()
 			c, ok := t.conn.(*transport.SSHConn)
@@ -120,19 +164,35 @@ func (a *App) toolSSH(ctx context.Context, expected model.Session, fresh bool) (
 	if quiet(ctx) {
 		return nil, errors.New("the session where the tools run is not open")
 	}
-	if s.Protocol != model.ProtoSSH && s.Protocol != "" {
-		return nil, errors.New(s.Name + " is no SSH session, so no tools can run there")
-	}
-	g := a.settings()
-	o := a.options(s, &g, &prompter{a: a}, &a.links.got)
-	if err := o.Prepare(ctx, o); err != nil {
-		return nil, err
-	}
-	c, err := transport.DialSSH(ctx, o)
+	c, err := a.dialTool(ctx, s)
 	if err != nil {
 		return nil, err
 	}
 	a.links.tools[id] = toolClient{expected, c}
+	return c, nil
+}
+
+func (a *App) dialTool(ctx context.Context, s *model.Session) (*transport.SSHClient, error) {
+	if s.Protocol != model.ProtoSSH && s.Protocol != "" {
+		return nil, errors.New(s.Name + " is no SSH session, so no tools can run there")
+	}
+	g, to := a.settings(), *s
+	dial, abandon := context.WithCancelCause(ctx)
+	defer abandon(nil)
+	o, _ := a.options(&to, &g, &prompter{a: a}, &a.links.got, abandon)
+	why := func(err error) error {
+		if cause := context.Cause(dial); cause != nil && ctx.Err() == nil {
+			return cause
+		}
+		return err
+	}
+	if err := o.Prepare(dial, o); err != nil {
+		return nil, why(err)
+	}
+	c, err := transport.DialSSH(dial, o)
+	if err != nil {
+		return nil, why(err)
+	}
 	return c, nil
 }
 
@@ -158,7 +218,15 @@ func morePlaces() []string {
 	return []string{"/usr/local/bin", "/opt/homebrew/bin", "/snap/bin", filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin")}
 }
 
-func (thisComputer) Run(ctx context.Context, dir string, env, args []string, out, errs io.Writer) error {
+func (x thisComputer) Run(ctx context.Context, dir string, env, args []string, out, errs io.Writer) error {
+	return x.run(ctx, dir, env, args, nil, out, errs)
+}
+
+func (x thisComputer) Feed(ctx context.Context, args []string, in io.Reader, out, errs io.Writer) error {
+	return x.run(ctx, "", nil, args, in, out, errs)
+}
+
+func (thisComputer) run(ctx context.Context, dir string, env, args []string, in io.Reader, out, errs io.Writer) error {
 	name, path := args[0], os.Getenv("PATH")
 	for _, p := range morePlaces() {
 		if !slices.Contains(filepath.SplitList(path), p) {
@@ -174,7 +242,7 @@ func (thisComputer) Run(ctx context.Context, dir string, env, args []string, out
 	c.Dir = localDir(dir)
 	c.Env = append(append(os.Environ(), "PATH="+path), env...)
 	finish := interruptible(c)
-	err := start(c, out, errs)
+	err := start(c, in, out, errs)
 	if ctx.Err() != nil {
 		finish()
 		return ctx.Err()
@@ -191,9 +259,9 @@ func isFile(p string) bool {
 	return err == nil && !i.IsDir()
 }
 
-func start(c *exec.Cmd, out, errs io.Writer) error {
+func start(c *exec.Cmd, in io.Reader, out, errs io.Writer) error {
 	hideWindow(c)
-	c.Stdout, c.Stderr = out, errs
+	c.Stdin, c.Stdout, c.Stderr = in, out, errs
 	c.WaitDelay = 10 * time.Second
 	err := c.Run()
 	var e *exec.ExitError

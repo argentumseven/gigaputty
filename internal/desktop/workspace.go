@@ -17,7 +17,7 @@ import (
 
 // protocols are those that can be chosen, with their names.
 var protocols = []struct{ id, name string }{
-	{"ssh", "SSH"}, {"telnet", "Telnet"}, {"telnets", "Telnet over TLS"}, {"serial", "Serial"}, {"local", "Local shell"},
+	{"ssh", "SSH"}, {"telnet", "Telnet"}, {"telnets", "Telnet over TLS"}, {"serial", "Serial"}, {"local", "Local shell"}, {model.ProtoKube, "Kubernetes"},
 	{"sftp", "SFTP, files only"}, {"scp", "SCP, files only"}, {"ftps", "FTP over TLS"}, {"ftp", "FTP"}, {"ssh1", "SSH-1"}, {"rlogin", "RLogin"}, {"raw", "Raw TCP"},
 }
 
@@ -35,7 +35,8 @@ func protocolName(id string) string {
 func (u *UI) protocolsFor(now string) []option {
 	var out []option
 	for _, p := range protocols {
-		off := p.id == "local" && u.isOff("localShells") || slices.Contains([]string{"telnet", "ftp", "ssh1", "rlogin", "raw"}, p.id) && u.isOff("insecureProtocols")
+		off := p.id == "local" && u.isOff("localShells") || p.id == model.ProtoKube || // an inventory finds these
+			slices.Contains([]string{"telnet", "ftp", "ssh1", "rlogin", "raw"}, p.id) && u.isOff("insecureProtocols")
 		if u.security.Strict() && !model.UsesSSH(p.id) && p.id != model.ProtoSerial {
 			off = true
 		}
@@ -99,7 +100,7 @@ func address(proto, input string) (model.Session, error) {
 		proto, input, _ = strings.Cut(input, "://")
 		s.Protocol = strings.ToLower(proto)
 	}
-	if !known(s.Protocol) || s.Protocol == "local" || s.Protocol == "serial" {
+	if !known(s.Protocol) || s.Protocol == "local" || s.Protocol == model.ProtoKube || s.Protocol == "serial" {
 		return s, errors.New("Choose a network protocol, or open a local shell or serial console separately")
 	}
 	prefix, host, ok := strings.Cut(input, "@")
@@ -214,6 +215,8 @@ func summary(s model.Session) string {
 		return s.Serial.Device + ", " + digits(s.Serial.Baud) + " baud"
 	case "local":
 		return first(s.Local.Command, "Local shell")
+	case model.ProtoKube:
+		return s.Kube.Namespace + "/" + s.Kube.Workload
 	}
 	return target(s)
 }
@@ -248,6 +251,9 @@ func addressOf(s model.Session) string {
 		return "serial " + s.Serial.Device
 	case "local":
 		return "local " + s.Name
+	case model.ProtoKube:
+		b, _ := json.Marshal(s.Kube)
+		return "kube " + string(b)
 	}
 	port := s.Port
 	if port == 0 {

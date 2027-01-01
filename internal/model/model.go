@@ -18,6 +18,7 @@ const (
 	ProtoRaw     = "raw"
 	ProtoSerial  = "serial"
 	ProtoLocal   = "local"
+	ProtoKube    = "kube" // a workload of a cluster, through kubectl
 	// File transfers without a terminal.
 	ProtoSFTP = "sftp"
 	ProtoSCP  = "scp"
@@ -73,6 +74,7 @@ type Session struct {
 	Telnet   TelnetOptions   `json:"telnet"`
 	Serial   SerialOptions   `json:"serial"`
 	Local    LocalOptions    `json:"local"`
+	Kube     KubeOptions     `json:"kube,omitzero"`
 	Proxy    ProxyOptions    `json:"proxy"`
 	Terminal TerminalOptions `json:"terminal"`
 
@@ -90,10 +92,15 @@ type Session struct {
 	Source string `json:"source,omitempty"`
 }
 
-// Device labels describe an endpoint, including a serial console. Local
-// programs have no device to classify, even when read from an older profile.
+// HasDevice tells whether there is a device to classify, which includes a
+// serial console. A local program has none, unless an inventory has found it:
+// then it is the way to a device, as the aws program is to an instance.
+func (s *Session) HasDevice() bool { return s.Protocol != ProtoLocal || s.Source != "" }
+
+// NormalizeDeviceLabels drops labels that describe nothing, even when they
+// are read from an older profile.
 func (s *Session) NormalizeDeviceLabels() {
-	if s.Protocol == ProtoLocal {
+	if !s.HasDevice() {
 		s.Production, s.Criticality = false, 0
 	}
 }
@@ -199,6 +206,30 @@ type LocalOptions struct {
 	Args    []string `json:"args,omitempty"`
 	Dir     string   `json:"dir,omitempty"`
 }
+
+// DebugImage has a shell for containers that come without one.
+const DebugImage = "busybox:stable"
+
+// KubeOptions name something that runs in a cluster, and the kubectl that
+// reaches it.
+type KubeOptions struct {
+	On     string `json:"on,omitempty"`     // SSH session whose computer runs kubectl, wsl, empty = this computer
+	Tool   string `json:"tool,omitempty"`   // empty = kubectl. Words are separated by spaces, as in sudo k3s kubectl
+	Config string `json:"config,omitempty"` // kubeconfig file, empty = the usual one
+	// Context is the cluster in that file, empty = the current one.
+	Context   string `json:"context,omitempty"`
+	Namespace string `json:"namespace"`
+	Workload  string `json:"workload"` // as deployment/web
+
+	Selector string `json:"selector,omitempty"` // of its pods
+	Show     string `json:"show,omitempty"`     // empty = a shell, debug = one of another image, logs, crash, port
+	Image    string `json:"image,omitempty"`    // for debug
+	Port     int    `json:"port,omitempty"`     // of the service, for port
+	Bind     int    `json:"bind,omitempty"`     // on this computer, 0 = any that is free
+}
+
+// View tells that it is something to read, not a shell.
+func (k *KubeOptions) View() bool { return k.Show != "" && k.Show != "debug" }
 
 type ProxyOptions struct {
 	Kind     string `json:"kind,omitempty"` // "", socks5, socks4, http, https (http inside of TLS)
@@ -345,11 +376,12 @@ type Settings struct {
 	KeepAlive    KeepAlive         `json:"keepAlive"`
 	ConnectSec   int               `json:"connectSec"` // below 0 = until the user stops it
 	CopyOnSelect bool              `json:"copyOnSelect"`
-	RightClick   string            `json:"rightClick"`  // menu, paste (copy selection first), paste-only
-	MiddleClick  string            `json:"middleClick"` // paste, menu, none
-	PasteGuard   string            `json:"pasteGuard"`  // multiline, always, production
-	PasteEnter   bool              `json:"pasteEnter"`  // append one Enter to terminal pastes
-	BellStyle    string            `json:"bellStyle"`   // visual, sound, none
+	KubeImage    string            `json:"kubeImage,omitempty"` // of the shell beside a container that has none
+	RightClick   string            `json:"rightClick"`          // menu, paste (copy selection first), paste-only
+	MiddleClick  string            `json:"middleClick"`         // paste, menu, none
+	PasteGuard   string            `json:"pasteGuard"`          // multiline, always, production
+	PasteEnter   bool              `json:"pasteEnter"`          // append one Enter to terminal pastes
+	BellStyle    string            `json:"bellStyle"`           // visual, sound, none
 	ConfirmClose bool              `json:"confirmClose"`
 	OnEnd        string            `json:"onEnd"` // what a tile does when its session ends: auto, close, stay
 	RestoreTabs  bool              `json:"restoreTabs"`

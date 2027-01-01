@@ -74,6 +74,9 @@ func (c *console) run() {
 						skip = 3
 					}
 					skip-- // an option, which has three bytes when there is no answer
+					if x >= 240 && x < 250 {
+						skip = 0 // a command has two, such as the one of a keepalive
+					}
 					continue
 				}
 				if x == 0 {

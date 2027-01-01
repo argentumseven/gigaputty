@@ -552,5 +552,6 @@ func TestSaveOpenConnection(t *testing.T) {
 	}
 	p.terminalMenu(v)
 	p.look()
+	p.click("More")
 	p.expect("Settings of this session…")
 }

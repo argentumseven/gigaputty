@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"image"
 	"path/filepath"
 	"strings"
 	"time"
@@ -78,27 +79,41 @@ func (u *UI) spotCompare(i int, s source) {
 	x.put(u, i, s)
 }
 
-func (u *UI) quickOutputs(t *tab, selection string) []entry {
+// quickOutputs are the entries for what is selected, or else for the output that
+// someone points at: near are those for the menu itself, more those for saving
+// and comparing.
+func (u *UI) quickOutputs(t *tab, selection string, p image.Point) (near, more []entry) {
 	// Resolve a last answer by its original mark, never by whichever command
 	// happened to finish most recently while the context menu was open.
 	var id outputID
+	kind := "selection"
 	if selection == "" {
-		spans := t.outputSpans()
-		if len(spans) > 0 {
+		// The output that someone points at is meant, else the last one.
+		kind = "last output"
+		if at, ok := t.outputAt(p); ok {
+			id, kind = at, "this output"
+		} else if spans := t.outputSpans(); len(spans) > 0 {
 			id = spans[0].id
 		}
 	}
-	var items []entry
 	if selection != "" || id.tab != "" {
-		kind := firstIf(selection != "", "selection", "last output")
 		get := func() (source, error) {
 			if selection != "" {
 				return newSource(t.title()+" · Selection", selection)
 			}
 			return t.takeOutput("last", id)
 		}
+		if kind == "this output" {
+			near = append(near, entry{name: "Copy this output", icon: "copy", run: func() {
+				if s, err := get(); err != nil {
+					u.problem(err)
+				} else {
+					u.copy(strings.Join(s.lines, "\n"))
+				}
+			}})
+		}
 		if !u.security.Strict() {
-			items = append(items, entry{name: "Save " + kind + " as…", icon: "download", run: func() {
+			more = append(more, entry{name: "Save " + kind + " as…", icon: "download", run: func() {
 				if selection != "" {
 					u.saveOutput(kind, selection)
 					return
@@ -116,7 +131,7 @@ func (u *UI) quickOutputs(t *tab, selection string) []entry {
 			if x := u.comparison; x != nil && x.sides[i].document != nil {
 				note = "Replace"
 			}
-			items = append(items, entry{name: "Compare " + kind + " on " + side, icon: side, note: note, run: func() {
+			more = append(more, entry{name: "Compare " + kind + " on " + side, icon: side, note: note, run: func() {
 				s, err := get()
 				if err != nil {
 					u.problem(err)
@@ -126,8 +141,11 @@ func (u *UI) quickOutputs(t *tab, selection string) []entry {
 			}})
 		}
 	}
-	if !u.security.Strict() {
-		items = append(items, entry{name: "Save scrollback as…", icon: "download", run: func() { u.saveOutput("scrollback", t.all()) }})
+	if selection != "" { // someone who selects wants to do something with it
+		near, more = more, nil
 	}
-	return items
+	if !u.security.Strict() {
+		more = append(more, entry{name: "Save scrollback as…", icon: "download", run: func() { u.saveOutput("scrollback", t.all()) }})
+	}
+	return near, more
 }

@@ -703,6 +703,8 @@ func (u *UI) press(b model.Button) {
 			u.toast("No session is connected.")
 		case t == nil:
 			u.toast("Open a session first.")
+		case t.info.Session.Kube.View():
+			u.toast(t.title() + " is there to read. Nothing can be typed into it.")
 		default:
 			u.toast(t.title() + " is not connected.")
 		}

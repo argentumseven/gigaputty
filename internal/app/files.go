@@ -88,6 +88,9 @@ func (a *App) remote(tab string) (remoteFS, error) {
 	t.mu.Lock()
 	conn := t.conn
 	t.mu.Unlock()
+	if k, ok := conn.(*kubeShell); ok {
+		return k.files, nil
+	}
 	if f, ok := conn.(*fileConn); ok {
 		if f.fs == nil {
 			return nil, errors.New("SCP copies a file by name. Use SFTP to browse folders")
@@ -193,7 +196,11 @@ func (a *App) ListRemote(tab, dir string) (Listing, error) {
 	}
 	for i, x := range infos { // show links to directories as directories
 		if x.Mode()&os.ModeSymlink != 0 {
-			if st, err := f.stat(path.Join(dir, x.Name())); err == nil {
+			if p, ok := x.(podInfo); ok { // known already
+				if st := p.target(); st != nil {
+					infos[i] = linkInfo{st, x}
+				}
+			} else if st, err := f.stat(path.Join(dir, x.Name())); err == nil {
 				infos[i] = linkInfo{st, x}
 			}
 		}
@@ -349,6 +356,12 @@ func (a *App) DeleteRemote(tab string, paths []string) error {
 	for _, p := range paths {
 		if path.Clean(p) == "/" || path.Clean(p) == "." {
 			return errors.New("refusing to delete " + p)
+		}
+		if s, ok := f.(*podSet); ok {
+			if err := s.removeAll(p); err != nil {
+				return fmt.Errorf("%s: %w", p, err)
+			}
+			continue
 		}
 		if err := del(p); err != nil {
 			return fmt.Errorf("%s: %w", p, err)

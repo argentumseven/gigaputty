@@ -577,6 +577,66 @@ func (v viewNames) split(s string) (host, view string) {
 	return s, ""
 }
 
+// Prompted tells who gives a command where, as the prompt of a line has it.
+func Prompted(line string) (user, host string) {
+	p, ok := read(line)
+	if !ok {
+		return "", ""
+	}
+	return p.user, p.host
+}
+
+// HasPrompt tells whether a line has the form of a prompt, with or without a
+// command behind it.
+func HasPrompt(line string) bool {
+	_, ok := read(line)
+	return ok
+}
+
+// Waiting is a prompt behind which nothing was typed yet.
+type Waiting struct {
+	// System has the form of its prompt: shell, windows, cisco, junos, fortios,
+	// vrp, sros, routeros or tmsh.
+	System     string
+	User, Host string
+	Dir        string // as the prompt has it, often shortened
+	Sign       string
+}
+
+var systems = map[kind]string{shell: "shell", windows: "windows", cisco: "cisco", junos: "junos", fortios: "fortios", vrp: "vrp", sros: "sros", routeros: "routeros", tmsh: "tmsh"}
+
+// At tells where a line waits for a command.
+func At(line string) (w Waiting, ok bool) {
+	line = strings.TrimRight(line, " ")
+	if !IsPrompt(line) {
+		return w, false
+	}
+	p, ok := read(line)
+	if !ok {
+		p, _ = read(line + " ")
+	}
+	return p.waiting(), true
+}
+
+func (p *prompt) waiting() Waiting {
+	return Waiting{systems[p.kind], p.user, p.host, p.dir, p.sign}
+}
+
+// The prompt of the small shell that most containers have.
+var reSmall = regexp.MustCompile(`^(~|/[\w./+@~-]*) ([#$]) (.*)$`)
+
+// Given tells which command a line has behind its prompt, and where it was given.
+func Given(line string) (w Waiting, command string, ok bool) {
+	if m := reSmall.FindStringSubmatch(line); m != nil {
+		return Waiting{System: "shell", Dir: m[1], Sign: m[2]}, strings.TrimSpace(m[3]), true
+	}
+	p, ok := read(line)
+	if !ok {
+		return w, "", false
+	}
+	return p.waiting(), p.command, true
+}
+
 // OutputLabel uses the same disclosure rules as history. The opaque echo
 // identifier distinguishes commands with the same public label (cat …).
 // A match also requires the same prompt, including its working directory.

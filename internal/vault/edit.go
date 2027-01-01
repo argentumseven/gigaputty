@@ -87,13 +87,13 @@ func (v *Vault) Edit(values map[string]*string, copies map[string]string, tempor
 	}
 	// Compare only the sealed entries being changed so another window's
 	// unrelated updates survive a failed configuration write.
-	apply := func(before, after map[string][]byte) error {
+	apply := func(before, after map[string][]byte, ours bool) error {
 		if len(changes) == 0 {
 			return nil
 		}
 		return v.change(func(m map[string][]byte) error {
 			for k := range changes {
-				if !bytes.Equal(m[k], before[k]) {
+				if !ours && !bytes.Equal(m[k], before[k]) {
 					return errors.New("vault changed in another window, reload before retrying")
 				}
 				if after[k] == nil {
@@ -105,14 +105,20 @@ func (v *Vault) Edit(values map[string]*string, copies map[string]string, tempor
 			return nil
 		})
 	}
-	if err := apply(diskValues, changes); err != nil {
+	// commit can give a session another address. Another window must never see
+	// a secret next to an address that it is not for, so what changes is out of
+	// the vault until both are written.
+	if err := apply(diskValues, nil, false); err != nil {
 		return err
 	}
 	if err := commit(); err != nil {
-		if undo := apply(changes, diskValues); undo != nil {
+		if undo := apply(nil, diskValues, false); undo != nil {
 			return errors.Join(err, fmt.Errorf("vault rollback failed, review saved secrets: %w", undo))
 		}
 		return err
+	}
+	if err := apply(nil, changes, true); err != nil {
+		return fmt.Errorf("the change is saved without its secrets, enter them again: %w", err)
 	}
 	for k, b := range mem {
 		if b == nil {

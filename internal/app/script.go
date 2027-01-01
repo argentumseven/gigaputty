@@ -523,7 +523,7 @@ func (a *App) RunScriptAt(tab string, generation int, path string, args []string
 }
 
 func (a *App) approveScript(ctx context.Context, tab, file string, target model.Session, check string, via *trigger) error {
-	production := (target.Production || check != "") && target.Protocol != model.ProtoLocal
+	production := (target.Production || check != "") && target.HasDevice()
 	if !production && via == nil {
 		return nil
 	}

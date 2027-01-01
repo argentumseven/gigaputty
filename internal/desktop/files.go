@@ -37,6 +37,8 @@ type fileSide struct {
 	order   []string // the names as they stand
 	focus   bool     // a place for the keyboard
 	place   image.Rectangle
+	want    string // to go to when the list comes
+	show    bool   // the cursor is to be in view
 }
 
 type filesState struct {
@@ -67,7 +69,7 @@ func (u *UI) filesPane(t *tab) *filesState {
 	}
 	if s.protocol == "" {
 		switch proto := t.info.Session.Protocol; {
-		case model.FilesOnly(proto):
+		case model.FilesOnly(proto) || proto == model.ProtoKube:
 			s.protocol = proto
 		case proto == model.ProtoSSH || u.security.Strict():
 			s.protocol = model.ProtoSFTP
@@ -83,6 +85,24 @@ func (u *UI) filesPane(t *tab) *filesState {
 func (s *filesState) visit(dir string) {
 	s.asked = true
 	s.open(&s.there, dir)
+}
+
+// goTo marks an entry of a list, or opens it if it is a folder.
+func (s *filesState) goTo(x *fileSide, name string) {
+	i := slices.IndexFunc(x.list.Entries, func(e app.Entry) bool { return e.Name == name })
+	switch {
+	case i < 0:
+		if name != "/" {
+			s.ui.toast(name + " is not in " + x.list.Path)
+		}
+	case x.list.Entries[i].Dir:
+		s.open(x, s.join(x, name))
+	default:
+		if strings.HasPrefix(name, ".") {
+			s.hidden = true
+		}
+		x.picked, x.cursor, x.show = []string{name}, name, true
+	}
 }
 
 func (s *filesState) mine(x *fileSide) bool { return x == &s.here }
@@ -119,6 +139,10 @@ func (s *filesState) open(x *fileSide, dir string) {
 				return slices.ContainsFunc(l.Entries, func(e app.Entry) bool { return e.Name == n })
 			}
 			x.picked = slices.DeleteFunc(x.picked, func(n string) bool { return !has(n) })
+			if want := x.want; want != "" {
+				x.want = ""
+				s.goTo(x, want)
+			}
 			if mine {
 				u.lastDir = l.Path
 			}
@@ -420,7 +444,7 @@ func (s *filesState) menu(x *fileSide) {
 	} else {
 		items = append(items,
 			entry{name: "Download", icon: "down", off: !ready || len(list) == 0, run: func() { s.copy(x) }},
-			entry{name: "Edit…", icon: "edit", off: one == "" || e.Dir, run: func() { s.edit(one) }},
+			entry{name: "Edit…", icon: "edit", off: one == "" || e.Dir || s.protocol == model.ProtoKube, run: func() { s.edit(one) }},
 			entry{name: "Rename…", off: one == "", keys: "F2", run: func() { s.rename(one) }},
 			entry{name: "Permissions…", icon: "lock", off: one == "", run: func() { s.permissions(e) }},
 		)
@@ -452,6 +476,9 @@ func (s *filesState) toggleHidden() {
 // Methods are explicit. Choosing a protocol never probes a device or sends
 // credentials. Only an SSH terminal can share its connection with SFTP/SCP.
 func (s *filesState) methods() []option {
+	if s.t.info.Session.Protocol == model.ProtoKube {
+		return options(model.ProtoKube, "kubectl")
+	}
 	opts := options("sftp", "SFTP", "scp", "SCP")
 	if !s.ui.security.Strict() {
 		opts = append(opts, option{value: "ftps", name: "FTP over TLS"})
@@ -561,6 +588,9 @@ func (c canvas) filesOf(t *tab) {
 	u := c.UI
 	s := u.filesPane(t)
 	s.k.begin()
+	if !s.asked && t.info.Files && t.info.State == "open" && t.info.Session.Protocol == model.ProtoKube {
+		s.visit("") // a cluster does not mind, other than some devices
+	}
 	if s.ended != u.ended {
 		// A transfer that has ended changes one of the lists.
 		s.ended = u.ended
@@ -766,6 +796,11 @@ func (s *filesState) column(c canvas, x *fileSide) {
 		},
 	}
 	f.table(s.table(x), len(rows), tb, cols...)
+	if x.show && len(x.order) > 0 {
+		x.show = false
+		s.k.scroll("t:" + s.table(x)).scrollTo(slices.Index(x.order, x.cursor))
+		u.wake()
+	}
 	if s.drag != nil && s.drag != x && u.mouse.In(x.place) && x.read {
 		c.box(3, 3, w-6, h-6, min(c.radius, 8), ink{R: c.accent.R, G: c.accent.G, B: c.accent.B, A: 26})
 	}
@@ -775,7 +810,7 @@ func (s *filesState) column(c canvas, x *fileSide) {
 // a folder, and for protocols that transfer individual files by name.
 func (s *filesState) remoteHeader(f *form, y int) {
 	f.icon("server", f.x, y+7, 16, f.accent)
-	f.label(f.x+22, y, 102, 31, 14, f.fg, "Remote device", font.Medium)
+	f.label(f.x+22, y, 102, 31, 14, f.fg, firstIf(s.protocol == model.ProtoKube, "Container", "Remote device"), font.Medium)
 	host := first(s.t.info.Session.Host, s.t.title())
 	space := f.w - 128
 	width := min(146, f.w-65)
@@ -803,6 +838,8 @@ func (s *filesState) closed(f *form, x *fileSide) {
 	switch {
 	case t.info.State != "open":
 		f.note("Not connected.")
+	case t.info.Session.Protocol == model.ProtoKube && !t.info.Files:
+		f.note("Open a shell of the pod to see its files.")
 	case !s.browsing():
 		if !s.single() {
 			if s.protocol == model.ProtoSCP && errors.Is(x.trouble, app.ErrFileChannelLimit) {

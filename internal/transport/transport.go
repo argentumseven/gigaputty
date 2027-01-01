@@ -124,6 +124,8 @@ type HostKeyQuestion struct {
 	Changed bool     `json:"changed"`
 	Known   []string `json:"known,omitempty"` // previously trusted fingerprints
 	Weak    string   `json:"weak,omitempty"`
+	// Show is a command that shows the fingerprint on the server, if it runs OpenSSH.
+	Show string `json:"show,omitempty"`
 	// Certificate is the X.509 certificate of the server, when it does not
 	// prove enough.
 	Certificate *ServerCertificate `json:"certificate,omitempty"`

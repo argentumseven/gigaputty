@@ -111,7 +111,7 @@ func (a *App) SaveSession(s model.Session, p Passwords) (model.Session, error) {
 // adopt makes the open tabs of an address belong to the session that it is
 // saved as.
 func (a *App) adopt(loose, saved *model.Session) {
-	if loose.Protocol == model.ProtoLocal {
+	if loose.Protocol == model.ProtoLocal || loose.Protocol == model.ProtoKube {
 		return
 	}
 	a.mu.Lock()
@@ -236,10 +236,10 @@ func (a *App) EditSessions(ids []string, p SessionPatch) error {
 			set(&s.Color, p.Color)
 			set(&s.SSH.Algorithms, p.Algorithms)
 			set(&s.Logging.Auto, p.AutoLog)
-			if p.Production != nil && s.Protocol != model.ProtoLocal {
+			if p.Production != nil && s.HasDevice() {
 				s.Production = *p.Production
 			}
-			if p.Criticality != nil && s.Protocol != model.ProtoLocal {
+			if p.Criticality != nil && s.HasDevice() {
 				s.Criticality = *p.Criticality
 			}
 			if p.Highlight != nil {

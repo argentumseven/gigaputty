@@ -42,6 +42,10 @@ type tab struct {
 	drag                            image.Point
 	submitted, sinceConnect         int // monotonically increasing command numbers
 	marks                           []commandMark
+	named, told                     string     // the title and the folder that a shell has set since the last command
+	home                            shellPlace // of the first command, which the connection leads to
+	settled                         bool
+	menuAt                          image.Point // where the right button was pressed
 	flash                           time.Time
 	find                            *find
 	sought                          string // what was searched last
@@ -81,8 +85,9 @@ func (t *tab) title() string {
 	return first(s.Name, s.Host, s.Serial.Device, s.Local.Command, "Local shell")
 }
 
+// online tells whether there is somebody to type to.
 func (t *tab) online() bool {
-	return t.info.State == "open" && !model.FilesOnly(t.info.Session.Protocol)
+	return t.info.State == "open" && !model.FilesOnly(t.info.Session.Protocol) && !t.info.Session.Kube.View()
 }
 
 func (t *tab) stop() {
@@ -101,6 +106,7 @@ func (t *tab) reset(info app.TabInfo) {
 	t.firstText, t.shown, t.cursorSet = time.Time{}, false, false
 	t.blinkStart = time.Time{}
 	t.marks = nil
+	t.named, t.told, t.home, t.settled = "", "", shellPlace{}, false
 	t.sinceConnect = t.submitted
 	v := newScreen(max(2, t.cols), max(2, t.rows), min(100000, info.Terminal.Scrollback))
 	t.vt = v
@@ -118,6 +124,9 @@ func (t *tab) reset(info app.TabInfo) {
 		EnableMode: func(m ansi.Mode) { mode(m, true) }, DisableMode: func(m ansi.Mode) { mode(m, false) },
 		CursorStyle: func(cvt.CursorStyle, bool) { t.cursorSet = true },
 		Bell:        t.bell,
+		// They only help to find the files that a command has printed.
+		Title:            func(s string) { t.named = firstIf(len(s) < 5000, s, "") },
+		WorkingDirectory: func(s string) { t.told = firstIf(len(s) < 5000, s, "") },
 	})
 	if info.Generation < 1 {
 		go drainReplies(v, nil, nil)
@@ -528,6 +537,7 @@ func (t *tab) pointers(gtx layout.Context, corner image.Point, cw, ch int) {
 			t.vt.SetScrollOffset(t.vt.ScrollOffset() - n)
 		case pointer.Press:
 			if e.Buttons.Contain(pointer.ButtonSecondary) {
+				t.menuAt = p
 				mode := u.state.Settings.RightClick
 				paste := mode == "paste" || mode == "paste-only"
 				switch {
@@ -542,6 +552,7 @@ func (t *tab) pointers(gtx layout.Context, corner image.Point, cw, ch int) {
 				continue
 			}
 			if e.Buttons.Contain(pointer.ButtonTertiary) {
+				t.menuAt = p
 				switch u.state.Settings.MiddleClick {
 				case "menu":
 					u.later(func() { u.terminalMenu(t) })
@@ -552,7 +563,7 @@ func (t *tab) pointers(gtx layout.Context, corner image.Point, cw, ch int) {
 			}
 			if e.Modifiers.Contain(key.ModShortcut) {
 				if l := t.linkAt(p); l != "" {
-					u.OpenURL(l)
+					u.openLink(t, l)
 					continue
 				}
 			}

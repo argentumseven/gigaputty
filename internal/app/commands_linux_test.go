@@ -373,3 +373,21 @@ func must[T any](x T, err error) T {
 	}
 	return x
 }
+
+// What keeps a quiet connection open takes no key from what is typed next.
+func TestKeepAliveTakesNoKeys(t *testing.T) {
+	t.Parallel()
+	a, w := open(t)
+	c := &console{}
+	s := c.telnet(t)
+	s.KeepAlive.Seconds = 1
+	id := connect(t, a, w, s)
+	w.wait("the prompt", func() bool { return strings.Contains(w.text(id), "sw-01#") })
+	for range 2 {
+		time.Sleep(2500 * time.Millisecond)
+		give(a, w, id, "show users")
+	}
+	if got := c.lines(); !slices.Equal(got, []string{"show users", "show users"}) {
+		t.Errorf("the device got %q", got)
+	}
+}

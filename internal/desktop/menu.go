@@ -244,7 +244,7 @@ func (c canvas) popover() {
 		names, notes := 0, 0
 		p.list.heights = make([]int, len(p.items))
 		for i, v := range p.items {
-			p.list.heights[i] = firstInt(v.kind == 'l', 11, 28)
+			p.list.heights[i] = firstInt(v.kind == 'l', 12, 28) // whole pixels at every scale, or it would scroll by one
 			p.h += p.list.heights[i]
 			if v.kind == 'l' {
 				continue

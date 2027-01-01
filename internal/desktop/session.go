@@ -172,7 +172,7 @@ func (u *UI) session(s model.Session) {
 		u.tree.reveal = saved.ID
 		open := slices.ContainsFunc(u.all(), func(t *tab) bool {
 			x := t.info.Session
-			return x.ID == saved.ID || x.ID == "" && x.Host == saved.Host && x.Username == saved.Username && saved.Protocol != model.ProtoLocal
+			return x.ID == saved.ID || x.ID == "" && x.Host == saved.Host && x.Username == saved.Username && saved.Protocol != model.ProtoLocal && saved.Protocol != model.ProtoKube
 		})
 		switch {
 		case open:
@@ -223,7 +223,7 @@ func (u *UI) all() []*tab {
 }
 
 func (e *sessionEditor) isNet() bool {
-	return e.x.Protocol != model.ProtoSerial && e.x.Protocol != model.ProtoLocal
+	return e.x.Protocol != model.ProtoSerial && e.x.Protocol != model.ProtoLocal && e.x.Protocol != model.ProtoKube
 }
 func (e *sessionEditor) isSSH() bool {
 	return model.UsesSSH(e.x.Protocol)
@@ -291,6 +291,8 @@ func (e *sessionEditor) main(f *form) {
 		}))
 		f.path("Start in this folder", &x.Local.Dir, "Start in this folder", pathDir, opt{hint: "Your home folder"})
 		f.area("Its arguments, one in each line", &e.args, 62)
+	case x.Protocol == model.ProtoKube:
+		e.workload(f)
 	default:
 		port := model.DefaultPort(x.Protocol)
 		f.row(kind, flex(1, 210, func(f *form) {
@@ -315,7 +317,7 @@ func (e *sessionEditor) main(f *form) {
 		f.text1(f.x+10, y, f.w-34, 31, col, first(x.Folder, "No folder"))
 		f.icon("chev", f.x+f.w-20, y+10, 11, f.sub)
 	}), fix(140, func(f *form) { f.marker("Color", &x.Color) }))
-	if x.Protocol != model.ProtoLocal {
+	if x.HasDevice() {
 		f.scale(&x.Criticality)
 		f.toggle("Production: mark it, and ask before buttons and before pastes with a line break", &x.Production)
 	}

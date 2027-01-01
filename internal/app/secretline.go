@@ -222,7 +222,11 @@ func (e *macroEnv) password(ctx context.Context, name string) (p password, err e
 	ok := false
 	if p.value, ok = t.tabSecrets().Get(p.key); !ok {
 		p.asked = true
-		if p.value, p.save, err = t.prompter().Secret(ctx, transport.SecretQuestion{Title: s.Name, Prompt: title, CanSave: s.ID != "" || s.CredentialID != ""}); err != nil {
+		q := transport.SecretQuestion{Title: s.Name, Prompt: title, CanSave: s.ID != "" || s.CredentialID != ""}
+		if b, bound := t.tabSecrets().(boundSecrets); bound && errors.Is(b.from.check(), errOtherServer) {
+			q.CanSave, q.Notes = false, []string{"This session was edited after it connected. The saved password is for its new settings, so it is not sent to this server."}
+		}
+		if p.value, p.save, err = t.prompter().Secret(ctx, q); err != nil {
 			return p, err
 		}
 	}

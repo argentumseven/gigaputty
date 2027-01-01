@@ -36,6 +36,7 @@ type dialog struct {
 	no       string
 	required bool   // cannot dismiss without successful authentication
 	safe     bool   // not to accept is the better answer
+	sure     bool   // the user has shown by now that accepting is right
 	click    string // says why Enter alone does not accept
 	cancel   func()
 	// leave can keep the window open, because of changes that are not saved.
@@ -405,7 +406,7 @@ func (c canvas) footerButtons(d *dialog) []btn {
 	}
 	var list []btn
 	if no != "" {
-		list = append(list, btn{name: no, fn: c.cancel, pri: d.safe})
+		list = append(list, btn{name: no, fn: c.cancel, pri: d.safe && !d.sure})
 	}
 	for _, b := range d.foot {
 		if b.needs && d.ready != nil {
@@ -414,7 +415,7 @@ func (c canvas) footerButtons(d *dialog) []btn {
 		list = append(list, b)
 	}
 	if d.accept != "" {
-		b := btn{name: d.accept, pri: !d.safe, tip: firstIf(d.k.lines, shortcut("Ctrl+Enter"), ""), fn: func() { c.submit(d) }}
+		b := btn{name: d.accept, pri: !d.safe || d.sure, tip: firstIf(d.k.lines, shortcut("Ctrl+Enter"), ""), fn: func() { c.submit(d) }}
 		if d.danger && !d.safe {
 			b.alarm = true
 		}

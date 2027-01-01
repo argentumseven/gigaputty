@@ -210,6 +210,10 @@ func TestDetect(t *testing.T) {
 		{"SSH-2.0-Cisco-1.25", "Type help or '?' for a list of available commands.", "cisco-asa"},
 		{"", "Microsoft Windows [Version 10.0.22631]", "windows-admin"},
 		{"SSH-2.0-weird", "hello", ""},
+		{"", "[admin@core] > ", "mikrotik-routeros"},
+		{"", "[admin@core 2] /interface ethernet> print", "mikrotik-routeros"},
+		{"", "[root@web nginx]# cat a > b", ""}, // Red Hat in a folder
+		{"", "[ops@web work dir]$ ls", ""},
 	} {
 		if got := l.Detect(tc.version, tc.output); got != tc.want {
 			t.Errorf("Detect(%q, %q) = %q, want %q", tc.version, tc.output, got, tc.want)

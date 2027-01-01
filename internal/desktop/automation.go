@@ -24,6 +24,7 @@ var linkKinds = []linkKind{
 	{model.ConnNetBox, "NetBox", "Devices and virtual machines become sessions", "Sessions built from an inventory and kept up to date", "https://netbox.example.net"},
 	{model.ConnAWS, "AWS", "EC2 instances become sessions", "Sessions built from running instances and kept up to date", ""},
 	{model.ConnProxmox, "Proxmox", "Virtual machines and containers become sessions", "Sessions built from machines and kept up to date", "https://pve-01.example.net:8006"},
+	{model.ConnKubernetes, "Kubernetes", "Shells, logs and ports of a cluster, through a server or your own kubectl", "Sessions built from what runs in a cluster", ""},
 	{model.ConnVault, "Vault", "Passwords and signed SSH certificates when a session connects", "Credentials fetched at connect time, never written to disk", "https://vault.example.net:8200"},
 }
 

@@ -2,7 +2,7 @@
 
 GigaPuTTY runs locally. It needs no online account and has no telemetry or
 automatic update client. This guide covers the native desktop application in
-[v0.1.18](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.18).
+[v0.1.19](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.19).
 Restored tabs wait for you to connect. Inventory schedules start paused
 and can continue in the background once enabled. External programs and
 operating system services have their own [network behavior](README.md#offline-use).
@@ -129,6 +129,10 @@ automation credentials. Text typed into a note or button follows the
 same encryption process as other profile documents. A password there is visible to
 anyone able to read that document in the app.
 
+A connection can read a saved password only while the session still names
+the server, account, proxy and jump hosts that the connection was made for.
+The check runs each time a password is read or saved.
+
 For implementation details, see [profile encryption](internal/vault/profile.go),
 [local and portable key storage](internal/vault/instance.go) and
 [vault entries](internal/vault/vault.go).
@@ -138,11 +142,11 @@ For implementation details, see [profile encryption](internal/vault/profile.go),
 Use the [official releases](https://github.com/argentumseven/gigaputty/releases).
 Compare the file's SHA-256 digest with the same release's `SHA256SUMS.txt`.
 For stronger assurance, verify GitHub's signed build provenance against the
-repository and the intended tag. For the v0.1.18 Windows executable, run
+repository and the intended tag. For the v0.1.19 Windows executable, run
 the following with a recent GitHub CLI.
 
 ```sh
-gh attestation verify GigaPuTTY.exe --repo argentumseven/gigaputty --source-ref refs/tags/v0.1.18 --deny-self-hosted-runners
+gh attestation verify GigaPuTTY.exe --repo argentumseven/gigaputty --source-ref refs/tags/v0.1.19 --deny-self-hosted-runners
 ```
 
 Substitute your asset name and tag. Stop if verification fails. Provenance
@@ -350,6 +354,10 @@ See the [SSH preference list](internal/xssh/algos_ext.go),
    Verify each jump host and the final target. For SSH certificates,
    **Fingerprint** identifies the device public key. Connection security
    lists the certificate fingerprint separately.
+   A changed key is never accepted with one click. You state that the change
+   is expected, and the answer has to name the key that was on screen. The
+   app cannot know whether you checked the device. STIG hardening refuses
+   changed keys.
 2. **Trust and connect** saves a key in this profile. **Just this once**,
    external OpenSSH trust and certificate validation show the device key
    while connected without creating a new trust entry. A deliberate
@@ -541,6 +549,63 @@ Treat remote output, imported profiles and automation inputs as untrusted.
   cannot undo work already completed. Terraform plans and run output may
   contain secrets. Secure the working directory and check for abandoned
   plans and retained controller logs.
+- **Kubernetes.** `kubectl` uses the rights of the account that runs it,
+  on the SSH server or on this computer. GigaPuTTY reads no kubeconfig and
+  stores none. A kubeconfig can name programs that `kubectl` starts, so use
+  only files you trust. Give the account the rights it needs instead of
+  `cluster-admin`. Logs are text from the cluster: GigaPuTTY
+  keeps their colors and drops every other control sequence, and a pod cannot
+  write a line in another pod's name. In a shell, output reaches the terminal
+  as it does over SSH. Closing a shell tab sends a hangup to what it started in
+  the pod. If the connection breaks first, that shell can stay. An opened port
+  listens on a loopback address, where other programs on this computer can use it.
+- **Kubernetes names in a terminal.** Output can show any text, also names made
+  up to be clicked. The right-click menu takes only names, a namespace, a
+  context and the web address of an ingress from it, and never a program or a
+  kubeconfig. The address of a node comes from the cluster. Nothing runs
+  until you choose an entry. Then `kubectl` looks the name up with the rights of
+  the session, and the tile opens only if the cluster has it. Of the programs, a
+  command line can only choose between the usual ones, such as `k3s kubectl` or
+  `sudo kubectl`.
+- **Other names in a terminal.** The same menu reads addresses, paths, ports and
+  containers. It offers nothing by itself beyond the entries, types nothing into the
+  terminal and has no entry that changes something on a server. A new connection
+  checks the host key like any other.
+- **Containers from output.** A tile runs `docker exec` or `docker logs`, or the same
+  of `podman` or `nerdctl`, as the command of an SSH connection of its own. Only the
+  name of the container comes from the screen, and only if it has nothing but
+  letters, digits, dots, dashes and underscores. The password of the first tab is
+  used again for the same server and stays in memory. Passwords of jump hosts are
+  read when it connects, and a jump host that leads elsewhere by then gets none.
+  When the tile closes or the connection breaks, the server ends the shell in the
+  container and what it started. If `sudo` needs a password for that, the shell can
+  stay. A session that logs by itself logs these tiles too. STIG hardening turns
+  them off.
+- **Files from output.** The folder comes from the prompt and from the window
+  title that the shell sets, so a server decides which of its own files an entry
+  means. The title is used for nothing else.
+- **Ports from output.** A click leads a port of this computer to the port that the
+  text names. The entry names the machine if it is not the server itself. The port
+  listens on a loopback address, where other programs on this computer can use it
+  until the session ends. The connection is made by the server, with the same limits
+  as any tunnel. STIG hardening turns this off.
+- **Cookies and tunnels.** A browser sends the cookies of a host to all of its ports.
+  Behind `localhost`, a server would get those of every web app on this computer. So
+  each server, and each service of a cluster, gets a loopback address of its own, such
+  as `127.83.12.9`. macOS has only `127.0.0.1`, where this protection is missing. Your
+  own entries under **SSH tunneling** listen where you say.
+- **Vendors of MAC addresses** come from a list inside the program. Nothing is sent.
+- **Secrets of a cluster.** **Show the values** reads them with the rights of the
+  session. They are in the memory of that window only, in no terminal, log,
+  history or file, and it drops them when it closes. **Copy** puts one on the
+  clipboard, where other programs can read it.
+- **Files of a container.** They pass through `kubectl exec`. Names are quoted,
+  and the content of a file never reaches the shell that lists folders. Each
+  upload is compared with the size that arrived, because `kubectl` can lose the
+  end of its input without an error.
+- **Shell beside a container.** `kubectl debug` writes what is typed and shown
+  there to the log of the temporary container. The window says so before it
+  opens. Use an image from a registry you trust.
 - **CLI output.** A successful process exit with an inherited output pipe may produce a
   warning after a playbook or apply. Check the actual device state before
   retrying. Incomplete inventory, host verification and plan output still

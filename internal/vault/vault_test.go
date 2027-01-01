@@ -585,3 +585,42 @@ func TestSystemKeyCleanupError(t *testing.T) {
 		t.Fatal(string(b))
 	}
 }
+
+// Another window reads the vault while an address and its secret change. It must
+// never find the new secret before the new address is written.
+func TestEditHidesSecretsUntilSaved(t *testing.T) {
+	path, r := filepath.Join(t.TempDir(), "vault.json"), ring()
+	v := Open(path, r)
+	if err := v.Protect("", Protection{Passphrase: good}); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Set("session:1:password", "old"); err != nil {
+		t.Fatal(err)
+	}
+	other := Open(path, r)
+	if err := other.Unlock(good); err != nil {
+		t.Fatal(err)
+	}
+	next := "new"
+	edit := func(result error) error {
+		return v.Edit(map[string]*string{"session:1:password": &next}, nil, false, func() error {
+			if s, ok := other.Get("session:1:password"); ok {
+				t.Errorf("another window reads %q before the address is saved", s)
+			}
+			return result
+		})
+	}
+	failed := errors.New("disk full")
+	if err := edit(failed); !errors.Is(err, failed) {
+		t.Fatal(err)
+	}
+	if s, _ := other.Get("session:1:password"); s != "old" {
+		t.Fatalf("%q after a failed change", s)
+	}
+	if err := edit(nil); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := other.Get("session:1:password"); s != next {
+		t.Fatalf("%q after the change", s)
+	}
+}

@@ -639,7 +639,7 @@ func (s *Store) editRecent(f func([]Recent) []Recent) error {
 
 // Touch records that a connection was made.
 func (s *Store) Touch(x *model.Session) error {
-	if x.ID == "" && (x.Protocol == model.ProtoLocal || x.Proxy.Kind != "" || len(x.SSH.Jump) > 0) {
+	if x.ID == "" && (x.Protocol == model.ProtoLocal || x.Protocol == model.ProtoKube || x.Proxy.Kind != "" || len(x.SSH.Jump) > 0) {
 		return nil
 	}
 	entry := Recent{ID: x.ID, At: time.Now()}

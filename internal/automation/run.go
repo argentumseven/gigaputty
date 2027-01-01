@@ -25,6 +25,11 @@ type Runner interface {
 	Where() string
 }
 
+// Feeder is a Runner whose programs can read something.
+type Feeder interface {
+	Feed(ctx context.Context, args []string, in io.Reader, out, errs io.Writer) error
+}
+
 // ExitError is a program that ended with a code other than 0.
 type ExitError struct {
 	Program string

@@ -208,6 +208,11 @@ func TestReasons(t *testing.T) {
 		t.Error(s)
 	}
 
+	// So does a server that offers to ask something and then asks nothing.
+	if s := explain(errors.New("ssh: handshake failed: ssh: unexpected message type 51 (expected 60)"), "10.0.0.1:22", duringSignIn, "admin", "", nil).Error(); s != "10.0.0.1 did not let admin in." {
+		t.Error(s)
+	}
+
 	port := freePort(t)
 	s := *o.Session
 	s.Port = port

@@ -21,8 +21,8 @@ export interface CodePreview { code: string; until: number; name?: string; issue
 export interface Commands { list: Typed[] | null; unsaved?: string; }
 export interface ConfigPlan { commands: string; path: string; exists: string; last?: string; }
 export interface ConfigSaved { path: string; lines: number; text: string; before?: string; beforePath?: string; beforeAt?: string; ignore: string; }
-export interface Connection { id: string; kind: string; name: string; url?: string; username?: string; method?: string; org?: string; namespace?: string; regions?: string; profile?: string; dir?: string; inventory?: string; tool?: string; on?: string; refreshMin?: number; fills?: Fill[]; logins?: Login[]; }
-export interface ConnectionView { id: string; kind: string; name: string; url?: string; username?: string; method?: string; org?: string; namespace?: string; regions?: string; profile?: string; dir?: string; inventory?: string; tool?: string; on?: string; refreshMin?: number; fills?: Fill[]; logins?: Login[];  secret: boolean; health: Health; found: number; looked?: string; counts: number[] | null; }
+export interface Connection { id: string; kind: string; name: string; url?: string; username?: string; method?: string; org?: string; namespace?: string; regions?: string; profile?: string; dir?: string; inventory?: string; tool?: string; on?: string; config?: string; context?: string; refreshMin?: number; fills?: Fill[]; logins?: Login[]; }
+export interface ConnectionView { id: string; kind: string; name: string; url?: string; username?: string; method?: string; org?: string; namespace?: string; regions?: string; profile?: string; dir?: string; inventory?: string; tool?: string; on?: string; config?: string; context?: string; refreshMin?: number; fills?: Fill[]; logins?: Login[];  secret: boolean; health: Health; found: number; looked?: string; counts: number[] | null; }
 export interface Credential { id: string; name: string; username: string; identityFile?: string; storeKey?: string; }
 export interface CredentialStore { name: string; works: boolean; problem?: string; }
 export interface Detail { output: string; report?: Report; }
@@ -50,6 +50,10 @@ export interface KeepAlive { seconds?: number; send?: string; }
 export interface Kept { id: string; path: string; count: number; size: number; next?: boolean; }
 export interface Known { name: string; addr?: string; }
 export interface KnownHost { line: number; hosts: string; keyType: string; sha256: string; authority?: boolean; revoked?: boolean; note?: string; }
+export interface KubeOptions { on?: string; tool?: string; config?: string; context?: string; namespace: string; workload: string; selector?: string; show?: string; image?: string; port?: number; bind?: number; }
+export interface KubeTargets { sessions: Session[] | null; doubt?: string; }
+export interface KubeText { command: string; things: KubeThing[] | null; }
+export interface KubeThing { kind: string; name: string; end?: boolean; namespace?: string; state?: string; ready?: number; want?: number; restarts?: number; ports?: number[]; hosts?: string[]; }
 export interface Launch { template: string; hosts: string[] | null; all: boolean; dryRun: boolean; diff: boolean; answers: Record<string, string> | null; }
 export interface Library { name: string; version: string; was?: string; wanted: boolean; neededBy?: string[]; summary?: string; author?: string; page?: string; hash?: string; }
 export interface LibraryPlan { id: string; items: Library[] | null; }
@@ -83,9 +87,11 @@ export interface ProxyOptions { kind?: string; host?: string; port?: number; use
 export interface PythonInfo { path: string; version: string; problem?: string; dir: string; fetch?: string; packages: Library[] | null; }
 export interface Question { label: string; default?: string; choices?: string[]; secret?: boolean; pattern?: string; }
 export interface Rating { ok: boolean; share: number; text: string; hint?: string; }
+export interface Reason { title: string; text?: string; log?: boolean; }
 export interface Recent { id?: string; session?: Session; at: string; }
 export interface Recording { width: number; height: number; title: string; events: Event[] | null; }
 export interface Ref { id: string; level?: number; }
+export interface RemoteFile { path: string; size: number; dir: boolean; }
 export interface Report { hosts?: HostResult[]; changes?: Change[]; problems?: Problem[]; applied?: boolean; notes?: string[]; }
 export interface Request { id: string; name: string; method: string; url: string; headers?: Header[]; body?: string; auth?: string; authName?: string; confirm?: boolean; }
 export interface RequestView { id: string; name: string; method: string; url: string; headers?: Header[]; body?: string; auth?: string; authName?: string; confirm?: boolean;  secret: boolean; }
@@ -99,15 +105,18 @@ export interface SSHOptions { algorithms?: string; custom: AlgorithmSet; allow?:
 export interface SavedSecret { key: string; kind: string; for: string; gone: boolean; }
 export interface ScriptFile { path: string; name: string; language: string; about?: string; }
 export interface ScriptList { dir: string; files: ScriptFile[] | null; }
+export interface Secret { key: string; value: string; size: number; text: boolean; }
 export interface SerialOptions { device?: string; baud?: number; dataBits?: number; parity?: string; stopBits?: string; flow?: string; noDtr?: boolean; noRts?: boolean; }
 export interface SerialPort { serialNumber?: string; name: string; product?: string; usb?: string; }
 export interface ServeEvent { time: number; kind: string; peer: string; action: string; name?: string; size?: number; level?: number; error?: string; }
 export interface ServerStatus { kind: string; dir: string; host?: string; port?: number; user?: string; password?: string; write?: boolean; overwrite?: boolean; limitGB?: number; minutes?: number; oldAlgorithms?: boolean; legacyPeer?: string; certFile?: string; keyFile?: string;  remaining: number; listening: string; fingerprint?: string; certificate?: string; ends?: number; }
 export interface ServerView { running: ServerStatus[] | null; log: ServeEvent[] | null; addresses: Address[] | null; dir: string; }
-export interface Session { id: string; name: string; folder?: string; protocol: string; host?: string; port?: number; username?: string; credentialId?: string; tags?: string[]; notes?: string; color?: string; production?: boolean; criticality?: number; ssh: SSHOptions; telnet: TelnetOptions; serial: SerialOptions; local: LocalOptions; proxy: ProxyOptions; terminal: TerminalOptions; highlight: HighlightOptions; logging: LogOptions; loginSteps?: LoginStep[]; keepAlive: KeepAlive; autoReconnect?: boolean; buttonBar?: string; triggers?: string[]; source?: string; }
+export interface Service { Name: string; IP: string; Ports: ServicePort[] | null; Fits: boolean; }
+export interface ServicePort { Port: number; Name: string; }
+export interface Session { id: string; name: string; folder?: string; protocol: string; host?: string; port?: number; username?: string; credentialId?: string; tags?: string[]; notes?: string; color?: string; production?: boolean; criticality?: number; ssh: SSHOptions; telnet: TelnetOptions; serial: SerialOptions; local: LocalOptions; kube?: KubeOptions; proxy: ProxyOptions; terminal: TerminalOptions; highlight: HighlightOptions; logging: LogOptions; loginSteps?: LoginStep[]; keepAlive: KeepAlive; autoReconnect?: boolean; buttonBar?: string; triggers?: string[]; source?: string; }
 export interface SessionPatch { folder?: string; username?: string; credentialId?: string; production?: boolean; color?: string; criticality?: number; buttonBar?: string; algorithms?: string; highlight?: HighlightOptions; autoLog?: string; }
 export interface Set { id: string; name: string; description?: string; category?: string; builtin: boolean; wordMode?: boolean; matchCase?: boolean; include?: Include[]; detect?: string; detectOutput?: string; rules: Rule[] | null; samples?: string[]; }
-export interface Settings { appearance: string; accent?: string; terminal: TerminalOptions; highlight: HighlightOptions; overAnsi: boolean; logging: LogOptions; algorithms: string; authorities: AuthorityOptions; keepAlive: KeepAlive; connectSec: number; copyOnSelect: boolean; rightClick: string; middleClick: string; pasteGuard: string; pasteEnter: boolean; bellStyle: string; confirmClose: boolean; onEnd: string; restoreTabs: boolean; scriptDir?: string; pythonPath?: string; keymap?: Record<string, string>; wordChars: string; vaultLockMin: number; keepLogDays?: number; }
+export interface Settings { appearance: string; accent?: string; terminal: TerminalOptions; highlight: HighlightOptions; overAnsi: boolean; logging: LogOptions; algorithms: string; authorities: AuthorityOptions; keepAlive: KeepAlive; connectSec: number; copyOnSelect: boolean; kubeImage?: string; rightClick: string; middleClick: string; pasteGuard: string; pasteEnter: boolean; bellStyle: string; confirmClose: boolean; onEnd: string; restoreTabs: boolean; scriptDir?: string; pythonPath?: string; keymap?: Record<string, string>; wordChars: string; vaultLockMin: number; keepLogDays?: number; }
 export interface Snippet { id: string; name: string; folder?: string; body: string; tags?: string[]; }
 export interface Source { name: string; note: string; command: string; }
 export interface State { version: string; dir: string; settings: Settings; folders: string[] | null; sessions: Session[] | null; credentials: Credential[] | null; bars: ButtonBar[] | null; snippets: Snippet[] | null; triggers: Trigger[] | null; vault: Status; shells: LocalShell[] | null; tabs: TabInfo[] | null; recent: Recent[] | null; problems: string[] | null; policy: Policy; }
@@ -122,7 +131,9 @@ export interface TerminalOptions { type?: string; encoding?: string; scrollback?
 export interface TextFile { name: string; text: string; }
 export interface Theme { name: string; colors: Record<string, string> | null; }
 export interface Trigger { id: string; name: string; pattern: string; matchCase?: boolean; action: string; value?: string; cooldownSec?: number; disabled?: boolean; }
+export interface Trouble { pods: string[] | null; reasons: Reason[] | null; }
 export interface Typed { command: string; user?: string; host?: string; level?: string; path?: string[]; known?: boolean; dir?: string; at?: number; when?: string; refused?: string; cut?: boolean; origin?: number; rowsBack?: number; hidden?: boolean; shell?: boolean; }
+export interface Version { number: number; at: string; text: string; }
 export interface Visit { tab: string; list: Typed[] | null; }
 export interface Workspace { id: string; name: string; state: string; text: string; at?: string; url?: string; }
 export interface X509Authority { id: string; subject: string; issuer: string; until: number; expired?: boolean; }
@@ -179,6 +190,7 @@ export const api = {
   ExportCSV: (path: string, ids: string[], notes: boolean) => call<void>('ExportCSV', [path, ids, notes]),
   ExportRuleSet: (id: string, path: string, format: string) => call<void>('ExportRuleSet', [id, path, format]),
   ExportSessions: (path: string, ids: string[]) => call<void>('ExportSessions', [path, ids]),
+  FindRemote: (tab: string, p: string) => call<RemoteFile>('FindRemote', [tab, p]),
   Fonts: () => call<string[]>('Fonts', []),
   ForgetHost: (row: KnownHost) => call<void>('ForgetHost', [row]),
   ForgetHosts: (authorities: boolean) => call<number>('ForgetHosts', [authorities]),
@@ -198,6 +210,14 @@ export const api = {
   JoinLocal: (dir: string, name: string) => call<string>('JoinLocal', [dir, name]),
   Kept: () => call<Kept[]>('Kept', []),
   KnownHosts: () => call<KnownHost[]>('KnownHosts', []),
+  KubeClusters: (k: KubeOptions) => call<string[]>('KubeClusters', [k]),
+  KubeCrashed: (k: KubeOptions) => call<boolean>('KubeCrashed', [k]),
+  KubeSecrets: (k: KubeOptions) => call<Secret[]>('KubeSecrets', [k]),
+  KubeServices: (k: KubeOptions) => call<Service[]>('KubeServices', [k]),
+  KubeTargets: (tab: string, x: KubeText) => call<KubeTargets>('KubeTargets', [tab, x]),
+  KubeVersions: (k: KubeOptions) => call<Version[]>('KubeVersions', [k]),
+  KubeWhy: (k: KubeOptions) => call<Trouble[]>('KubeWhy', [k]),
+  LeadTo: (tab: string, host: string, port: number) => call<string>('LeadTo', [tab, host, port]),
   ListLocal: (dir: string) => call<Listing>('ListLocal', [dir]),
   ListRemote: (tab: string, dir: string) => call<Listing>('ListRemote', [tab, dir]),
   LogPlan: (tab: string) => call<LogStart>('LogPlan', [tab]),

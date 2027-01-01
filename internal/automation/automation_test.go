@@ -682,7 +682,7 @@ func here(t *testing.T, tools map[string]string) *Shell {
 			t.Fatal(err)
 		}
 	}
-	return &Shell{Name: "ops-server", Start: func(ctx context.Context, command string, out, errs io.Writer) error {
+	return &Shell{Name: "ops-server", Start: func(ctx context.Context, command string, in io.Reader, out, errs io.Writer) error {
 		c := exec.CommandContext(ctx, "sh", "-c", "echo Welcome; "+command)
 		c.Env = append(os.Environ(), "HOME="+bin, "PATH="+bin+":"+os.Getenv("PATH"))
 		os.MkdirAll(filepath.Join(bin, ".local"), 0o755)

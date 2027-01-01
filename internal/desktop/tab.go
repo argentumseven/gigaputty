@@ -46,6 +46,7 @@ func (t *tab) rowOf(line int) int { return line - t.vt.gone - t.vt.ScrollbackLen
 // later mark replaces one on the same row or the terminal width changes.
 type commandMark struct {
 	line, run int
+	at        shellPlace
 }
 
 func (t *tab) marked(line int) bool {
@@ -64,7 +65,13 @@ func (t *tab) mark() {
 	}
 	n := t.lineOf(y)
 	t.submitted++
-	t.marks = append(slices.DeleteFunc(t.marks, func(m commandMark) bool { return m.line >= n }), commandMark{n, t.submitted})
+	line, _, _, _ := t.joined(y, t.wraps)
+	at := t.placeNow(strings.TrimRight(line, " "))
+	if !t.settled { // the first prompt is that of the connection
+		t.home, t.settled = at, true
+	}
+	t.named, t.told = "", "" // the next prompt tells it again
+	t.marks = append(slices.DeleteFunc(t.marks, func(m commandMark) bool { return m.line >= n }), commandMark{n, t.submitted, at})
 	if h := t.ui.typed; h != nil && h.t == t && h.positions {
 		h.fresh = false
 	}
@@ -203,36 +210,52 @@ func (t *tab) onMatch() bool {
 
 var links = regexp.MustCompile(`https?://[^\s"'<>` + "`" + `\\{}|^\x00-\x1f]+`)
 
+// joined is the line that a row belongs to, with its first and last row. at is
+// where places stand in it, or -1.
+func (t *tab) joined(row int, goesOn func(row int) bool, places ...image.Point) (line string, start, end int, at []int) {
+	return t.joinedMost(row, goesOn, 6, places...)
+}
+
+// joinedMost goes at most some rows to either side.
+func (t *tab) joinedMost(row int, goesOn func(row int) bool, most int, places ...image.Point) (line string, start, end int, at []int) {
+	start, end = row, row
+	top := -t.vt.ScrollbackLen()
+	if row >= 0 && t.vt.IsAltScreen() { // what scrolled away belongs to the other one
+		top = 0
+	}
+	for n := 0; start > top && n < most && goesOn(start-1); n++ {
+		start--
+	}
+	for n := 0; end < t.rows-1 && n < most && goesOn(end); n++ {
+		end++
+	}
+	at = slices.Repeat([]int{-1}, len(places))
+	var b strings.Builder
+	for y := start; y <= end; y++ {
+		for x := range t.cols {
+			for i, p := range places {
+				if y == p.Y && x == p.X {
+					at[i] = b.Len()
+				}
+			}
+			if v := t.cell(x, y); v == nil || v.Content == "" && v.Width != 0 {
+				b.WriteByte(' ')
+			} else if v.Width != 0 {
+				b.WriteString(v.Content)
+			}
+		}
+	}
+	return b.String(), start, end, at
+}
+
 // linkAt is the address of a web page at a place, also over several rows.
 func (t *tab) linkAt(p image.Point) string {
 	if t.vt == nil || p.X < 0 {
 		return ""
 	}
-	start, end := p.Y, p.Y
-	top := -t.vt.ScrollbackLen()
-	for n := 0; start > top && n < 6 && t.continues(start-1, t.cols); n++ {
-		start--
-	}
-	for n := 0; end < t.rows-1 && n < 6 && t.continues(end, t.cols); n++ {
-		end++
-	}
-	var line strings.Builder
-	at := -1
-	for y := start; y <= end; y++ {
-		for x := range t.cols {
-			if y == p.Y && x == p.X {
-				at = line.Len()
-			}
-			if v := t.cell(x, y); v == nil || v.Content == "" && v.Width != 0 {
-				line.WriteByte(' ')
-			} else if v.Width != 0 {
-				line.WriteString(v.Content)
-			}
-		}
-	}
-	s := line.String()
+	s, _, _, at := t.joined(p.Y, func(y int) bool { return t.continues(y, t.cols) }, p)
 	for _, m := range links.FindAllStringIndex(s, -1) {
-		if at >= m[0] && at < m[1] {
+		if at[0] >= m[0] && at[0] < m[1] {
 			link := strings.TrimRight(s[m[0]:m[1]], ".,;:!?")
 			if strings.HasSuffix(link, ")") && !strings.Contains(link, "(") {
 				link = strings.TrimSuffix(link, ")")
@@ -305,15 +328,31 @@ func (t *tab) heard() {
 
 // ---- the menu of the right button
 
+// terminalMenu has what is used with what it is opened on. It has to fit into a
+// small window without scrolling, so all the rest is one step further.
 func (u *UI) terminalMenu(t *tab) {
 	u.selectTab(t)
-	selection := t.selection()
-	picked := strings.TrimSpace(selection)
-	items := []entry{u.item("copy"), u.item("paste"), u.item("paste-preview"),
-		u.item("select-all"), u.item("copy-all"), ruleLine,
+	near, more := u.quickOutputs(t, t.selection(), t.menuAt)
+	at := image.Rectangle{Min: u.mouse, Max: u.mouse}
+	next := func(name, icon string, items []entry) entry {
+		items = usableOnly(items)
+		return entry{name: name, icon: icon, note: "›", run: func() { u.openMenuAt(at, items...) }}
 	}
-	items = append(items, u.quickOutputs(t, selection)...)
-	items = append(items, ruleLine)
+	items := []entry{u.item("copy"), u.item("paste"), ruleLine}
+	items = append(append(items, u.pointedItems(t, t.menuAt)...), ruleLine)
+	items = append(append(items, near...), u.item("find"), ruleLine)
+	settings := u.settingsItem(t)
+	if s := t.settings(); s.ID == "" && s.Protocol != model.ProtoLocal { // not saved yet
+		items = append(items, settings)
+		settings.off = true
+	}
+	items = append(items, u.item("split-right"), u.item("split-below"), u.item(firstIf(t.connected(), "disconnect", "connect")), ruleLine,
+		next("Save and compare", "split", append(more, u.compareItems(t)...)), next("More", "more", u.moreItems(t, settings)))
+	u.openMenuAt(at, usableOnly(items, "Copy", "Paste", "Connect")...)
+}
+
+func (u *UI) compareItems(t *tab) []entry {
+	items := []entry{u.item("copy-all"), ruleLine}
 	if u.comparison != nil && u.comparison.ready() && u.canCapture(t) {
 		items = append(items, u.item("keep", "Start new comparison with this baseline"))
 	}
@@ -321,9 +360,22 @@ func (u *UI) terminalMenu(t *tab) {
 	if u.mayCompareCommands() {
 		items = append(items, u.item("compare-sessions"))
 	}
-	// Keep the controls that change how to open this menu within reach,
-	// even when the selection adds export and comparison actions.
-	items = append(items, ruleLine)
+	return items
+}
+
+func (u *UI) moreItems(t *tab, settings entry) []entry {
+	quiet := u.item("quiet")
+	quiet.on, quiet.kind = t.quiet, 't'
+	items := []entry{u.item("paste-preview"), u.item("select-all"), u.item("clear"), u.item("reset"), ruleLine, quiet, u.item("history"), u.item("config")}
+	if t.info.Logging != "" {
+		items = append(items, u.item("log-stop"))
+	} else {
+		items = append(items, u.item("log-start"), u.item("log-to"))
+	}
+	if u.usable(commandByID["tunnels"]) {
+		items = append(items, u.item("tunnels"))
+	}
+	items = append(items, u.item("transfer"), u.item("break"), ruleLine, settings)
 	if !u.security.Strict() {
 		mode := u.state.Settings.RightClick
 		pastes := mode == "paste-only" || mode == "paste"
@@ -334,27 +386,5 @@ func (u *UI) terminalMenu(t *tab) {
 			}
 		}})
 	}
-	items = append(items, entry{name: "Mouse and paste settings…", run: func() { u.settings("Mouse and paste") }})
-	items = append(items, ruleLine)
-	quiet := u.item("quiet")
-	quiet.on, quiet.kind = t.quiet, 't'
-	items = append(items, quiet, ruleLine, u.item("find"))
-	if len(picked) < 80 && strings.ContainsAny(picked, ".:") && !strings.ContainsAny(picked, " \n") {
-		if s, err := address("ssh", picked); err == nil {
-			s.Username = first(s.Username, t.info.Session.Username)
-			items = append(items, entry{name: "Connect to " + picked, icon: "plus", run: func() { u.launch(s, false) }})
-		}
-	}
-	items = append(items, u.item("clear"), u.item("reset"), ruleLine, u.item("history"), u.item("config"))
-	if t.info.Logging != "" {
-		items = append(items, u.item("log-stop"))
-	} else {
-		items = append(items, u.item("log-start"), u.item("log-to"))
-	}
-	if u.usable(commandByID["tunnels"]) {
-		items = append(items, u.item("tunnels"))
-	}
-	items = append(items, u.item("transfer"), u.item("break"), u.item(firstIf(t.connected(), "disconnect", "connect")), u.settingsItem(t),
-		ruleLine, u.item("split-right"), u.item("split-below"))
-	u.openMenuAt(image.Rectangle{Min: u.mouse, Max: u.mouse}, items...)
+	return append(items, entry{name: "Mouse and paste settings…", run: func() { u.settings("Mouse and paste") }})
 }

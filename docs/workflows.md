@@ -111,8 +111,8 @@ requires a new review through **Sessions…**.
   A **Replace** label means a side already has text. Use the **+** in
   Compare to start fresh. No commands, clipboard or temporary files are
   needed for these actions.
-- **Previous output.** With no selection, the terminal menu offers the
-  last available output. **Recent** lets you pick an earlier response
+- **Previous output.** With no selection, **Save and compare** in the
+  terminal menu takes the output under the pointer. **Recent** lets you pick an earlier response
   still in scrollback. The two source headers let you replace either side.
 - **Replace a side.** With both sides filled, wait for the prompt in the
   docked terminal. Choose **Use last output…** or select text and choose
@@ -120,8 +120,8 @@ requires a new review through **Sessions…**.
   replaces that entire side with a snapshot and sends no commands. The
   opposite side can still refresh its live results. **Undo** restores
   the previous snapshot and its refresh options.
-- **Save a copy.** Right-click in a terminal to save a selection, the last
-  output or scrollback. In Compare, right-click a line or range, or use
+- **Save a copy.** Right-click in a terminal to save a selection. **Save and
+  compare** has the output under the pointer and the scrollback. In Compare, right-click a line or range, or use
   the download icon to save either source or the differences in the
   current view. Choose a new file name outside your protected profile.
   Exports are unencrypted. Whole sources include ignored lines.

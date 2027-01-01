@@ -194,7 +194,8 @@ func explain(err error, addr, stage, user, server string, allowed []string) erro
 		if server == "" {
 			text += " Is this an SSH port?"
 		}
-	case strings.Contains(raw, "unable to authenticate"):
+	// The second one comes when a server offers to ask something and then does not.
+	case strings.Contains(raw, "unable to authenticate"), strings.Contains(raw, "unexpected message type 51 (expected 60)"):
 		text = fmt.Sprintf("%s did not let %s in.", host, user)
 		if len(allowed) > 0 && !slices.Contains(allowed, "password") && !slices.Contains(allowed, "keyboard-interactive") {
 			text += fmt.Sprintf(" It does not take passwords, only: %s.", printable(strings.Join(allowed, ", "), 200))

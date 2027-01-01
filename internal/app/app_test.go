@@ -82,6 +82,13 @@ func (w *window) Emit(event string, data any) {
 			return
 		}
 		raw := json.RawMessage("null")
+		if f, ok := w.reply[m["kind"].(string)].(func() any); ok { // does something before it answers
+			go func() {
+				raw, _ := json.Marshal(f())
+				w.app.Answer(m["id"].(string), raw)
+			}()
+			return
+		}
 		if v, ok := w.reply[m["kind"].(string)]; ok {
 			raw, _ = json.Marshal(v)
 		}

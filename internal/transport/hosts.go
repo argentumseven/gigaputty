@@ -505,6 +505,9 @@ func (h *HostStore) checkIdentity(ctx context.Context, o *Options, addr string, 
 		Changed: len(known) > 0, Certificate: shown,
 	}
 	q.Known = reviewedKeys(known)
+	if identity != nil && !strings.HasPrefix(addr, "ssh1.") && shown == nil {
+		q.Show = showKey(key.Type())
+	}
 	if key.Type() == ssh.InsecureKeyAlgoDSA {
 		q.Weak = "DSA keys are obsolete"
 	} else if key.Type() == ssh.KeyAlgoRSA && q.Bits < 2048 {
@@ -516,6 +519,12 @@ func (h *HostStore) checkIdentity(ctx context.Context, o *Options, addr string, 
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if d == Always || d == Once {
+		// Another tab may have asked the same, and this very key is trusted now.
+		if source, _, block, err := h.inspectHost(addr, key); err == nil && block == nil && source != "" {
+			return accept(source, key)
+		}
 	}
 	switch d {
 	case Always:

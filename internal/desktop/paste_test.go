@@ -96,16 +96,19 @@ func TestPasteOnlyAndEditablePreview(t *testing.T) {
 		p.press(p.stage.Min.X+100, p.stage.Min.Y+90, pointer.ButtonSecondary, mod)
 	}
 	right(0)
+	p.click("More")
 	p.click("Paste on right-click")
 	if p.state.Settings.RightClick != "paste-only" {
 		t.Fatal("menu toggle did not enable paste-only")
 	}
 	right(key.ModCtrl)
+	p.click("More")
 	p.click("Paste on right-click")
 	if p.state.Settings.RightClick != "menu" {
 		t.Fatal("menu toggle did not restore the context menu")
 	}
 	right(0)
+	p.click("More")
 	p.click("Mouse and paste settings…")
 	p.click("Context menu")
 	p.click("Paste only")
@@ -141,6 +144,7 @@ func TestPasteOnlyAndEditablePreview(t *testing.T) {
 		t.Fatalf("unexpected text or final Enter at the switch: %q", got)
 	}
 	right(key.ModCtrl)
+	p.click("More")
 	p.click("Paste with preview…")
 	p.clipboardReply("show arp")
 	p.expect("Text to paste (editable)")
@@ -227,6 +231,7 @@ func TestMiddleClickMenuAndPasteEnter(t *testing.T) {
 	}
 	v.selectAll()
 	mouse(pointer.ButtonTertiary)
+	p.click("More")
 	p.expect("Mouse and paste settings…")
 	p.expect("Paste with preview…")
 	if p.router.ClipboardRequested() || !v.selected {
@@ -251,6 +256,7 @@ func TestMiddleClickMenuAndPasteEnter(t *testing.T) {
 		t.Fatal(v.all())
 	}
 	mouse(pointer.ButtonTertiary)
+	p.click("More")
 	p.click("Mouse and paste settings…")
 	p.click("Context menu")
 	p.click("Do nothing")

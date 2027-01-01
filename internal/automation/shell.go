@@ -15,7 +15,7 @@ type Shell struct {
 	Name string
 	// Start runs a command line until it ends. A code other than 0 has to be
 	// reported as an ExitError.
-	Start func(ctx context.Context, command string, out, errs io.Writer) error
+	Start func(ctx context.Context, command string, in io.Reader, out, errs io.Writer) error
 }
 
 func (s *Shell) Where() string { return s.Name }
@@ -73,9 +73,23 @@ func home(dir string) string {
 	return Quote(dir)
 }
 
+// morePlaces are where programs are that a login shell may not look for.
+const morePlaces = `PATH="$PATH:$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin:/snap/bin:/var/lib/rancher/rke2/bin"; `
+
 func (s *Shell) script(ctx context.Context, script string, out, errs io.Writer) error {
-	// The login shell may be anything, and has the usual places in its PATH.
-	return s.Start(ctx, "sh -lc "+Quote(`PATH="$PATH:$HOME/.local/bin:/usr/local/bin"; `+script), out, errs)
+	return s.Start(ctx, Login(morePlaces+script), nil, out, errs)
+}
+
+// Login is a command line for a script, as the login shell may be anything.
+func Login(script string) string { return "sh -lc " + Quote(script) }
+
+// InHome is a script that turns into a program, in the home folder.
+func InHome(args []string) string {
+	words := make([]string, len(args))
+	for i, x := range args {
+		words[i] = Quote(x)
+	}
+	return morePlaces + "cd && exec " + strings.Join(words, " ")
 }
 
 // tree lists a program and all that it has started, which Ctrl+C in a terminal
@@ -118,6 +132,12 @@ func (s *Shell) Run(ctx context.Context, dir string, env, args []string, out, er
 		e.Program = args[0]
 	}
 	return err
+}
+
+// Feed runs a program that reads from in. Nothing of it stays when ctx ends, as
+// its input ends then too.
+func (s *Shell) Feed(ctx context.Context, args []string, in io.Reader, out, errs io.Writer) error {
+	return s.Start(ctx, Login(InHome(args)), in, out, errs)
 }
 
 func (s *Shell) Files(ctx context.Context, dir string, ends ...string) ([]File, error) {

@@ -14,6 +14,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 
+	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/model"
 )
 
@@ -770,8 +771,11 @@ func (t *tab) address() string {
 	if model.FilesOnly(s.Protocol) {
 		proto = s.Protocol // not the ssh under it
 	}
-	if s.Protocol == "local" {
+	switch s.Protocol {
+	case "local":
 		return "local shell"
+	case model.ProtoKube:
+		proto = "kubernetes"
 	}
 	to := first(t.info.Endpoint, summary(s))
 	if s.Username != "" && !strings.Contains(to, "@") {
@@ -907,6 +911,9 @@ func (c canvas) status(t *tab, w, h int) {
 		c.push(id+"stop", btn{name: "Stop"}, w/2-33, y+84, 66, 29, func() { go c.a.Disconnect(t.info.ID) }, false)
 		return
 	}
+	if !busy && t.info.Error == "" && t.info.Session.Kube.Show == "crash" {
+		return // a text that is complete has lost no connection
+	}
 	text := first(sentence(t.info.Error), t.info.Status, firstIf(busy, "Connecting…", firstIf(t.info.Ended, "The session has ended", "Not connected")))
 	if !busy && !t.ended.IsZero() {
 		text += "\nOffline since " + clock(t.ended, time.Now())
@@ -937,6 +944,11 @@ func (c canvas) status(t *tab, w, h int) {
 	}
 	if busy {
 		put(btn{name: "Stop", fn: func() { go c.a.Disconnect(t.info.ID) }})
+		return
+	}
+	if t.info.Error == app.NoShell {
+		put(btn{name: "Open one beside it…", icon: "server", pri: true, fn: func() { c.kubeBeside(t) }})
+		put(btn{name: "Close", fn: func() { c.closeTab(t) }})
 		return
 	}
 	put(btn{name: "Connect", icon: "again", pri: true, tip: "Enter connects again as well", fn: func() { c.selectTab(t); t.start() }})

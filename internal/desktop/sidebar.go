@@ -60,6 +60,9 @@ func (u *UI) loose() []*loose {
 		if i.Private || i.Temporary || i.Deleted || u.sessionByID(i.Session.ID) != nil {
 			continue
 		}
+		if i.Session.Protocol == model.ProtoKube { // what it shows is in the list already
+			continue
+		}
 		k := addressOf(i.Session)
 		if i.Session.Protocol == "local" {
 			k = i.ID
@@ -861,7 +864,7 @@ func (u *UI) tabItems(tabs []*tab) []entry {
 func devicesOnly(list []model.Session) []model.Session {
 	var out []model.Session
 	for _, s := range list {
-		if s.Protocol != model.ProtoLocal {
+		if s.HasDevice() {
 			out = append(out, s)
 		}
 	}
@@ -900,6 +903,9 @@ func (u *UI) sessionMenu(list []model.Session) {
 		items = append(items, entry{name: "Open " + name, icon: "chevr", keys: "Enter", run: func() { u.openAll(list, false) }})
 	}
 	items = append(items, entry{name: "Open in a new workspace", icon: "split", run: func() { u.openAll(list, true) }})
+	if one && s.Protocol == model.ProtoKube && s.Kube.Workload != "" {
+		items = append(append(items, ruleLine), append(u.workloadItems(s), ruleLine)...)
+	}
 	items = append(items, u.tabItems(tabs)...)
 	items = append(items, ruleLine)
 	if one {
@@ -919,8 +925,11 @@ func (u *UI) sessionMenu(list []model.Session) {
 			u.askColor("Color of "+name, s.Color, func(v string) { u.edit(ids, app.SessionPatch{Color: &v}, "") })
 		}})
 	if devices := devicesOnly(list); len(devices) > 0 {
-		items = append(items, entry{name: "Criticality…", icon: "gauge", run: func() { u.askCriticality(list, name) }},
-			entry{name: "Login…", icon: "key", run: func() { u.anchor = at; u.loginMenu(devices) }})
+		items = append(items, entry{name: "Criticality…", icon: "gauge", run: func() { u.askCriticality(list, name) }})
+		// kubectl signs in to a cluster by itself.
+		if !slices.ContainsFunc(devices, func(s model.Session) bool { return s.Protocol == model.ProtoKube }) {
+			items = append(items, entry{name: "Login…", icon: "key", run: func() { u.anchor = at; u.loginMenu(devices) }})
+		}
 	}
 	if !fixed {
 		items = append(items, entry{name: "Move to a folder…", icon: "folder", run: func() {

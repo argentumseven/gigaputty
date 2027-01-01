@@ -2,17 +2,18 @@ package model
 
 // Kinds of connections to other tools.
 const (
-	ConnAnsible   = "ansible"
-	ConnTerraform = "terraform"
-	ConnNetBox    = "netbox"
-	ConnAWS       = "aws"
-	ConnProxmox   = "proxmox"
-	ConnVault     = "vault"
+	ConnAnsible    = "ansible"
+	ConnTerraform  = "terraform"
+	ConnNetBox     = "netbox"
+	ConnAWS        = "aws"
+	ConnProxmox    = "proxmox"
+	ConnKubernetes = "kubernetes"
+	ConnVault      = "vault"
 )
 
 // Connection is another tool that the program works with. Its token lives in
 // the vault. Without a URL Ansible, Terraform and AWS are used through their
-// command line tools.
+// command line tools, and Kubernetes always is.
 type Connection struct {
 	ID       string `json:"id"`
 	Kind     string `json:"kind"`
@@ -30,6 +31,9 @@ type Connection struct {
 	Inventory string `json:"inventory,omitempty"` // ansible, below Dir unless it is absolute
 	Tool      string `json:"tool,omitempty"`      // program to run instead of the usual one
 	On        string `json:"on,omitempty"`        // session whose computer runs the tool, empty = this one
+
+	Config  string `json:"config,omitempty"`  // kubernetes: kubeconfig file
+	Context string `json:"context,omitempty"` // kubernetes: cluster in that file
 
 	RefreshMin int     `json:"refreshMin,omitempty"` // 0 = only by hand
 	Fills      []Fill  `json:"fills,omitempty"`

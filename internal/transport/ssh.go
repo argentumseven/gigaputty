@@ -104,13 +104,22 @@ func dialSSH(ctx context.Context, o *Options, dial dialFunc) (*SSHClient, error)
 	maintenance := o.Maintenance && !o.StrongOnly && preset == "modern" && s.Protocol == model.ProtoSSH && s.Proxy.Kind == "" && len(s.SSH.Jump) == 0
 	auth := &authenticator{o: o, ctx: ctx, strong: preset == "modern"}
 	defer auth.close()
+	keys := &keyAnswers{Prompter: o.Prompter}
+	again := false
 	for range 8 {
-		client, err := connectSSH(ctx, o, dial, addr, preset, set, smallGroups, auth)
+		client, err := connectSSH(ctx, o, dial, addr, preset, set, smallGroups, auth, keys)
 		if err == nil {
 			return client, nil
 		}
 		if ctx.Err() != nil || errors.Is(err, ErrCanceled) {
 			return nil, ErrCanceled
+		}
+		if left, ok := errors.AsType[hungUp](err); ok {
+			if err = left.error; !again {
+				again = true
+				o.Prompter.Status("The server hung up meanwhile. Connecting to " + addr + " again")
+				continue
+			}
 		}
 		q := WeakQuestion{Host: addr}
 		var neg *ssh.AlgorithmNegotiationError
@@ -175,7 +184,7 @@ func dialSSH(ctx context.Context, o *Options, dial dialFunc) (*SSHClient, error)
 	return nil, errors.New("the server and this program cannot agree on encryption")
 }
 
-func connectSSH(ctx context.Context, o *Options, dial dialFunc, addr, preset string, set model.AlgorithmSet, smallGroups bool, auth *authenticator) (*SSHClient, error) {
+func connectSSH(ctx context.Context, o *Options, dial dialFunc, addr, preset string, set model.AlgorithmSet, smallGroups bool, auth *authenticator, keys *keyAnswers) (*SSHClient, error) {
 	raw, err := reach(ctx, o, dial, addr)
 	if err != nil {
 		return nil, err
@@ -189,6 +198,8 @@ func connectSSH(ctx context.Context, o *Options, dial dialFunc, addr, preset str
 		set.HostKeys = o.Hosts.preferKnown(o.Settings, addr, set.HostKeys)
 	}
 	stage := beforeSignIn
+	trust := *o
+	trust.Prompter, keys.asked = keys, false
 	cfg := &ssh.ClientConfig{
 		User:              o.Session.Username,
 		UserCallback:      auth.user,
@@ -215,7 +226,7 @@ func connectSSH(ctx context.Context, o *Options, dial dialFunc, addr, preset str
 			return nil
 		}
 		defer auth.interacting()()
-		if err := o.Hosts.checkIdentity(ctx, o, addr, key, &info.SSHHost); err != nil {
+		if err := o.Hosts.checkIdentity(ctx, &trust, addr, key, &info.SSHHost); err != nil {
 			return err
 		}
 		stage = duringSignIn
@@ -239,7 +250,11 @@ func connectSSH(ctx context.Context, o *Options, dial dialFunc, addr, preset str
 		if auth.canceled || errors.Is(err, ErrCanceled) {
 			return nil, ErrCanceled
 		}
-		return nil, explain(err, addr, stage, o.Session.Username, nc.line(), auth.allowed)
+		err = explain(err, addr, stage, o.Session.Username, nc.line(), auth.allowed)
+		if keys.asked && stage == duringSignIn && auth.allowed == nil {
+			return nil, hungUp{err} // before it has heard who signs in
+		}
+		return nil, err
 	}
 	auth.succeeded()
 	client := &SSHClient{Client: ssh.NewClient(conn, chans, reqs)}

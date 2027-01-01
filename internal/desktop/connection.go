@@ -54,6 +54,9 @@ func newLinkEditor(c model.Connection, v *app.ConnectionView) *linkEditor {
 	if c.ID != "" && linkWays[c.Kind][0] != "" && (c.Kind == model.ConnAWS && c.Username == "" || c.Kind != model.ConnAWS && c.URL == "") {
 		e.way = "tool"
 	}
+	if c.Kind == model.ConnKubernetes { // always through kubectl
+		e.way = "tool"
+	}
 	e.had = e.way
 	e.secret.saved = v != nil && v.Secret
 	return e
@@ -248,6 +251,10 @@ func (w *automationWindow) save(e *linkEditor, v *app.ConnectionView) {
 }
 
 func (e *linkEditor) fields(f *form, w *automationWindow) {
+	if e.x.Kind == model.ConnKubernetes {
+		e.cluster(f, w)
+		return
+	}
 	u, x := w.u, &e.x
 	text := func(label string, p *string, hint string) func(*form) {
 		return func(f *form) { f.text(label, p, opt{mono: true, hint: hint}) }
@@ -498,7 +505,8 @@ func (e *linkEditor) folders(f *form, w *automationWindow, v *app.ConnectionView
 			e.look(w, false)
 		}
 	}
-	f.head("Folders", firstIf(len(x.Fills) > 1, "A device goes into the first folder that fits. ", "")+"Generated folders are read only. Your notes and changes on a session survive a refresh.")
+	one, many2 := e.things()
+	f.head("Folders", firstIf(len(x.Fills) > 1, "A "+one+" goes into the first folder that fits. ", "")+firstIf(x.Kind == model.ConnKubernetes, "Each namespace gets a folder inside. ", "")+"Generated folders are read only. Your notes and changes on a session survive a refresh.")
 	count := func(i int) string {
 		if e.found != nil && i < len(e.found.Counts) {
 			return digits(e.found.Counts[i])
@@ -509,7 +517,7 @@ func (e *linkEditor) folders(f *form, w *automationWindow, v *app.ConnectionView
 		return ""
 	}
 	if len(x.Fills) > 0 {
-		f.foldRows("fill", []string{"Folder", "Filled with devices where", "Sessions", "Rules and buttons"}, []float32{1.2, 1.5, -64, 1}, len(x.Fills), &e.open, func(c canvas, i int, at, wd []int) {
+		f.foldRows("fill", []string{"Folder", "Filled with " + many2 + " where", "Sessions", "Rules and buttons"}, []float32{1.2, 1.5, -64, 1}, len(x.Fills), &e.open, func(c canvas, i int, at, wd []int) {
 			v := x.Fills[i]
 			c.icon("folder", at[0], 13, 14, c.sub)
 			name := first(v.Folder, "New folder")
@@ -545,16 +553,24 @@ func (e *linkEditor) folders(f *form, w *automationWindow, v *app.ConnectionView
 	list := []btn{{name: "Folder", icon: "plus", fn: func() {
 		x.Fills = append(x.Fills, model.Fill{Folder: x.Name})
 		e.open = len(x.Fills)
-	}}, {name: firstIf(e.found != nil, "Read the list again", "Read the list of devices"), icon: "again", off: busy, fn: func() { e.look(w, true) }}}
+	}}, {name: firstIf(e.found != nil, "Read the list again", "Read the list of "+many2), icon: "again", off: busy, fn: func() { e.look(w, true) }}}
 	f.buttons(list...)
 	switch {
 	case e.problem != "":
 		f.warns(e.problem)
 	case e.asking:
-		f.note("Reading the list of devices…")
+		f.note("Reading the list of " + many2 + "…")
 	case e.found != nil:
-		f.note(capital(many(e.found.Total, "device", "devices")) + " there.")
+		f.note(capital(many(e.found.Total, one, many2)) + " there.")
 	}
+}
+
+// things names what an inventory lists.
+func (e *linkEditor) things() (one, more string) {
+	if e.x.Kind == model.ConnKubernetes {
+		return "workload", "workloads"
+	}
+	return "device", "devices"
 }
 
 func (e *linkEditor) fill(f *form, w *automationWindow, i int) {
@@ -605,7 +621,8 @@ func (e *linkEditor) fill(f *form, w *automationWindow, i int) {
 	}}
 	bw := f.widthOf(b)
 	f.press(b, f.x, y, bw, 29)
-	say := "Read the list of devices below to choose from what is there."
+	_, things := e.things()
+	say := "Read the list of " + things + " below to choose from what is there."
 	if e.found != nil {
 		say = firstIf(e.asking || e.filters() != e.looked, "", "Finds nothing")
 		if i < len(e.found.Samples) && len(e.found.Samples[i]) > 0 {
@@ -614,14 +631,18 @@ func (e *linkEditor) fill(f *form, w *automationWindow, i int) {
 	}
 	f.small(f.x+bw+12, y, f.w-bw-12, 29, f.sub, say)
 	f.gap = 12
-	ssm := v.Protocol == "ssm"
+	cluster := x.Kind == model.ConnKubernetes
+	ssm := v.Protocol == "ssm" || cluster // neither has an address
 	protocols := options("", "SSH", "telnet", "Telnet", "telnets", "Telnet over TLS", "sftp", "SFTP, files only", "scp", "SCP, files only")
 	if x.Kind == model.ConnAWS {
 		protocols = append(protocols, option{value: "ssm", name: "Session Manager"})
 	}
-	cells := []cell{flex(1, 200, func(f *form) { f.text("Folder", &v.Folder) }), fix(170, func(f *form) {
-		f.choose("Protocol", v.Protocol, protocols, func(s string) { v.Protocol, v.Port = s, 0 })
-	})}
+	cells := []cell{flex(1, 200, func(f *form) { f.text("Folder", &v.Folder) })}
+	if !cluster {
+		cells = append(cells, fix(170, func(f *form) {
+			f.choose("Protocol", v.Protocol, protocols, func(s string) { v.Protocol, v.Port = s, 0 })
+		}))
+	}
 	if !ssm {
 		at := linkAddresses[x.Kind]
 		if at == nil {
@@ -673,7 +694,7 @@ func (e *linkEditor) fill(f *form, w *automationWindow, i int) {
 			e.open, e.condsOf = i+by+1, 0
 		}
 	}
-	f.buttons(btn{name: "Earlier", off: i == 0, tip: "A device goes into the first folder that fits", fn: move(-1)}, btn{name: "Later", off: i == len(x.Fills)-1, fn: move(1)},
+	f.buttons(btn{name: "Earlier", off: i == 0, tip: "Each goes into the first folder that fits", fn: move(-1)}, btn{name: "Later", off: i == len(x.Fills)-1, fn: move(1)},
 		btn{name: "Remove", right: true, fn: func() { x.Fills = slices.Delete(x.Fills, i, i+1); e.open, e.condsOf = 0, 0 }})
 }
 

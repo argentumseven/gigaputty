@@ -774,13 +774,22 @@ func (v *Vault) MemoryOnly() {
 func (v *Vault) Forbid(err error) { v.forbidden = err }
 
 // Set stores a secret.
-func (v *Vault) Set(key, value string) error {
+func (v *Vault) Set(key, value string) error { return v.SetIf(key, value, nil) }
+
+// SetIf stores a secret when check, if there is one, agrees. No edit of the
+// vault by this program comes between the two.
+func (v *Vault) SetIf(key, value string, check func() error) error {
 	if v.forbidden != nil {
 		return v.forbidden
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	err := v.change(func(m map[string][]byte) (err error) {
+		if check != nil {
+			if err := check(); err != nil {
+				return err
+			}
+		}
 		m[key], err = sealEntry(v.key.bytes(), key, value)
 		return err
 	})
@@ -828,18 +837,28 @@ func (v *Vault) change(fn func(m map[string][]byte) error) error {
 }
 
 // Remember keeps a secret until the vault is locked or the program ends.
-func (v *Vault) Remember(key, value string) {
+func (v *Vault) Remember(key, value string) { _ = v.RememberIf(key, value, nil) }
+
+// RememberIf is to Remember what SetIf is to Set.
+func (v *Vault) RememberIf(key, value string, check func() error) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.Profile.ScreenLocked() {
-		return
+		return nil
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	if v.once == nil {
 		v.once = hide(random())
 	}
-	if data, err := sealEntry(v.once.bytes(), key, value); err == nil {
+	data, err := sealEntry(v.once.bytes(), key, value)
+	if err == nil {
 		v.memory[key] = data
 	}
+	return err
 }
 
 // Forget drops a secret that is only in memory, and tells whether there was one.

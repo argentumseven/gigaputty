@@ -37,6 +37,9 @@ type links struct {
 
 	toolsMu sync.Mutex
 	tools   map[string]toolClient
+	moreMu  sync.Mutex
+	more    []toolClient   // for servers that limit what runs on one connection
+	leaving sync.WaitGroup // what is still to end in a cluster
 	looking sync.Map
 	got     sync.Map
 
@@ -74,6 +77,12 @@ func (a *App) startLinks() {
 }
 
 func (a *App) stopLinks() {
+	left := make(chan struct{})
+	go func() { a.links.leaving.Wait(); close(left) }()
+	select {
+	case <-left:
+	case <-time.After(3 * time.Second): // a cluster that does not answer
+	}
 	a.stopAPI()
 	a.links.toolsMu.Lock()
 	defer a.links.toolsMu.Unlock()
@@ -81,6 +90,12 @@ func (a *App) stopLinks() {
 		c.client.Close()
 	}
 	clear(a.links.tools)
+	a.links.moreMu.Lock()
+	defer a.links.moreMu.Unlock()
+	for _, c := range a.links.more {
+		c.client.Close()
+	}
+	a.links.more = nil
 	a.links.http.CloseIdleConnections()
 }
 
@@ -148,7 +163,7 @@ type link struct {
 
 // kindNames are for messages.
 var kindNames = map[string]string{
-	model.ConnAnsible: "Ansible", model.ConnTerraform: "Terraform", model.ConnNetBox: "NetBox", model.ConnAWS: "AWS", model.ConnProxmox: "Proxmox", model.ConnVault: "Vault",
+	model.ConnAnsible: "Ansible", model.ConnTerraform: "Terraform", model.ConnNetBox: "NetBox", model.ConnAWS: "AWS", model.ConnProxmox: "Proxmox", model.ConnKubernetes: "Kubernetes", model.ConnVault: "Vault",
 }
 
 func (a *App) connection(id string) (model.Connection, error) {
@@ -193,6 +208,13 @@ func (a *App) link(ctx context.Context, id string) (*link, error) {
 			}
 		} else {
 			secret, ok = secrets{a.vault, a, "", nil}.Get(secretKey(id))
+		}
+		// Reading it can wait for a passphrase. A token that was saved along
+		// with another address meanwhile is not for the one from before.
+		if now, err := a.connection(id); err != nil {
+			return nil, err
+		} else if !same(now, c) {
+			return nil, errors.New(name + " was changed meanwhile. Try again to use the new settings")
 		}
 		if !ok {
 			if quiet(ctx) {
@@ -259,6 +281,8 @@ func (a *App) build(l *link, name string) error {
 			l.inventory = l.terraform
 		case model.ConnAWS:
 			l.inventory = &automation.AWS{HTTP: a.links.http, KeyID: l.Username, Secret: l.secret, Regions: automation.Regions(l.Regions), Run: run, Tool: l.Tool, Profile: l.Profile}
+		case model.ConnKubernetes:
+			l.inventory = kubeOf(&l.Connection, run)
 		default:
 			return errors.New("enter the address of " + name)
 		}
@@ -360,7 +384,7 @@ func (a *App) Automation() AutomationView {
 		x := ConnectionView{Connection: c, Secret: a.vault.Has(secretKey(c.ID)), Health: a.links.health[c.ID], Found: len(f.Sessions), Looked: f.At, Counts: make([]int, len(c.Fills))}
 		for i, fill := range c.Fills {
 			for _, s := range f.Sessions {
-				if s.Folder == strings.Trim(fill.Folder, "/") {
+				if fillFolder(&c, &s) == strings.Trim(fill.Folder, "/") {
 					x.Counts[i]++
 				}
 			}
@@ -376,6 +400,15 @@ func (a *App) Automation() AutomationView {
 	return out
 }
 
+// fillFolder is the folder that a session was put into. Each namespace has one
+// of its own inside of that.
+func fillFolder(c *model.Connection, s *model.Session) string {
+	if i := strings.LastIndexByte(s.Folder, '/'); c.Kind == model.ConnKubernetes {
+		return s.Folder[:max(i, 0)]
+	}
+	return s.Folder
+}
+
 // SaveConnection stores a connection. A secret replaces the stored one, and an
 // empty one removes it.
 func (a *App) SaveConnection(c model.Connection, secret *string) (model.Connection, error) {
@@ -387,6 +420,14 @@ func (a *App) SaveConnection(c model.Connection, secret *string) (model.Connecti
 		c.ID = store.NewID()
 	}
 	c.Name = or(strings.TrimSpace(c.Name), kindNames[c.Kind])
+	if c.Kind == model.ConnKubernetes {
+		if err := checkKube(&c); err != nil {
+			return c, err
+		}
+		if fresh && len(c.Fills) == 0 { // all of it, which is what most want
+			c.Fills = []model.Fill{{Folder: c.Name}}
+		}
+	}
 	for i := range c.Fills {
 		f := &c.Fills[i]
 		if f.Folder = strings.Trim(strings.TrimSpace(f.Folder), "/"); f.Folder == "" {
@@ -665,10 +706,19 @@ func (a *App) find(ctx context.Context, l *link) ([]model.Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	// What runs in a cluster counts as much as the server that leads there.
+	over := model.Session{}
+	if l.Kind == model.ConnKubernetes && l.On != "" {
+		if s, err := a.session(l.On); err == nil {
+			over = *s
+		}
+	}
 	out := []model.Session{}
 	for i := range hosts {
 		if n := fill(&hosts[i]); n >= 0 {
-			out = append(out, sessionOf(l, &hosts[i], &l.Fills[n]))
+			s := sessionOf(l, &hosts[i], &l.Fills[n])
+			s.Production, s.Criticality = s.Production || over.Production, orN(s.Criticality, over.Criticality)
+			out = append(out, s)
 		}
 	}
 	return out, nil
@@ -684,6 +734,9 @@ func sessionOf(l *link, h *automation.Host, f *model.Fill) model.Session {
 	}
 	if s.Host == "" {
 		s.Host = h.Name
+	}
+	if l.Kind == model.ConnKubernetes {
+		kubeSession(l, h, f, &s)
 	}
 	if f.RuleSet != "" {
 		s.Highlight = model.HighlightOptions{Mode: "sets", Sets: []model.RuleSet{{ID: f.RuleSet}}}

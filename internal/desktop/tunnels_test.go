@@ -3,6 +3,7 @@ package desktop
 import (
 	"testing"
 
+	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/model"
 )
 
@@ -10,7 +11,7 @@ func TestTunnelWords(t *testing.T) {
 	busy := map[int]bool{8443: true, 8444: true}
 	free := func(n int) bool { return !busy[n] }
 	for dest, want := range map[int]int{443: 8445, 80: 8080, 22: 2222, 23: 10023, 8006: 8006} {
-		if n := localPort(dest, free); n != want {
+		if n := app.LocalPort(dest, free); n != want {
 			t.Error(dest, n)
 		}
 	}

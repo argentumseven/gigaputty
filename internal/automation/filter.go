@@ -16,6 +16,8 @@ type Host struct {
 	Attrs map[string][]string `json:"attrs"` // what filters look at
 	Tags  []string            `json:"tags"`
 	Notes string              `json:"notes"`
+
+	Below string `json:"below,omitempty"` // folder inside of the one that it goes into
 }
 
 func (h *Host) attr(key string, values ...string) {

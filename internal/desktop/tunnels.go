@@ -14,30 +14,6 @@ import (
 	"github.com/argentumseven/gigaputty/internal/transport"
 )
 
-// localPort proposes a port of this computer that leads to one elsewhere: a
-// free one that is easy to recognize.
-func localPort(dest int, free func(int) bool) int {
-	at := map[int]int{22: 2222, 80: 8080, 443: 8443, 3389: 13389, 5900: 15900}[dest]
-	if at == 0 {
-		at = firstInt(dest < 1024, dest+10000, dest)
-	}
-	for n := at; n < at+50 && n < 65536; n++ {
-		if free(n) {
-			return n
-		}
-	}
-	return at
-}
-
-func portIsFree(n int) bool {
-	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(n)))
-	if err != nil {
-		return false
-	}
-	l.Close()
-	return true
-}
-
 func hostPort(host string, port int) string {
 	return net.JoinHostPort(first(host, "localhost"), strconv.Itoa(port))
 }
@@ -109,7 +85,7 @@ func (u *UI) tunnels(t *tab) {
 			return 0
 		}
 		if free[dest] == 0 {
-			free[dest] = localPort(dest, portIsFree)
+			free[dest] = app.LocalPort(dest, app.PortIsFree)
 		}
 		return free[dest]
 	}
