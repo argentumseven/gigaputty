@@ -20,7 +20,7 @@ developers, and not endorsed by them.
 | Linux x64, portable | [Archive (.tar.gz)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-linux-amd64.tar.gz) |
 | macOS, Apple silicon | [App (.zip)](https://github.com/argentumseven/gigaputty/releases/latest/download/gigaputty-darwin-arm64.zip) |
 
-The downloads above track the latest GitHub release. [GigaPuTTY v0.1.19](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.19) adds [Kubernetes](#kubernetes), a [right-click menu that fits what you click](#what-the-menu-offers) and a safer way to accept a changed server key. Its notes also cover the [false positive in v0.1.17](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.19).
+The downloads above track the latest GitHub release. [GigaPuTTY v0.1.20](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.20) fixes the [right-click menu](#what-the-menu-offers) after `su` and other ways to become another user, and [calls you when a long command ends](#when-a-long-command-ends). [v0.1.19](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.19) added [Kubernetes](#kubernetes) and that menu. Its notes also cover the false positive in v0.1.17.
 
 [Release notes](https://github.com/argentumseven/gigaputty/releases/latest) ·
 [SHA-256 checksums of the release](https://github.com/argentumseven/gigaputty/releases/latest/download/SHA256SUMS.txt) ·
@@ -321,8 +321,25 @@ Looking one up sends nothing.
 Files are offered only when the folder is known, from the prompt or from the title
 that most shells set. Files, ports and containers are offered only for the server of
 this connection, not after another `ssh` or in a shell inside a container. Files
-open with the rights of the account that signed in, also after `sudo -i`. A tile for
-a container is a connection of its own and signs in like the first one.
+open with the rights of the account that signed in, also after `su -` or `sudo -i`.
+
+A tile for a container is a connection of its own and signs in like the first one.
+If you became root or another user in the terminal, the tile does the same in the
+way you did: with `su`, `sudo` or `doas`. `su` and `sudo` can ask for their password
+again in the new tile. It goes to the server only, and GigaPuTTY does not keep it.
+Where a script or an alias made you root, the tile uses `sudo` if the server has it
+and `su` if not. If it cannot tell how you became another user than root, it offers
+no shell and no logs.
+
+### When a long command ends
+
+For an upgrade or a long copy, choose **More → Tell me when the output stops** in the
+right-click menu and go on with something else. When nothing has come for 10 seconds,
+you hear the sound of your system and the title bar of the tile shows **Output
+stopped** with the time, until you come back to it. If another program is in front,
+the button in the Windows taskbar flashes, the icon in the macOS Dock jumps, or your
+Linux desktop shows a notification. It does not name the session. Set **Bell** to
+**Nothing** in the settings for no sound.
 
 ### Links and ports of a server
 
@@ -1335,7 +1352,7 @@ It refuses to overwrite a profile. Move a used copy out before rebuilding.
 Linux packaging uses Python 3, dpkg and patchelf to stage shared libraries
 and the corresponding notices. To also build a DEB and RPM, install the
 `rpm` and `binutils` build tools on x86-64 Debian or Ubuntu. Run
-`bash build/linux-packages.sh dist/gigaputty-0.1.19-linux-amd64.tar.gz` with
+`bash build/linux-packages.sh dist/gigaputty-0.1.20-linux-amd64.tar.gz` with
 the archive you just built. For an offline rebuild, populate the Go
 module cache and install the platform build tools first. For example, run
 `GOTOOLCHAIN=local GOPROXY=off go run ./internal/pack -os windows -arch amd64`.

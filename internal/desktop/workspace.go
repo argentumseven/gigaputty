@@ -382,7 +382,7 @@ func (u *UI) showSpace(i int) {
 	}
 	u.space = i
 	if t := u.front(); t != nil {
-		t.unread, t.alert = false, false
+		t.unread, t.alert, t.silent = false, false, time.Time{}
 	}
 	u.refocus()
 	u.scheduleSave()

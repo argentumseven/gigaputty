@@ -87,6 +87,8 @@ func (k *Kube) kubectl(ctx context.Context, args ...string) ([]byte, error) {
 	return b, kubeHelp(err)
 }
 
+const noSudo = "This server has no sudo. kubectl runs here as the account that signed in, not as the user that su switched to in the terminal. Give that account a kubeconfig of its own, or sign in as root."
+
 // kubeHelp adds what to do about the usual troubles.
 func kubeHelp(err error) error {
 	var e *ExitError
@@ -96,6 +98,9 @@ func kubeHelp(err error) error {
 	for _, x := range []struct{ has, then string }{
 		{"permission denied", "This account cannot read the access file of the cluster. Choose sudo in front of the program, or give the account a kubeconfig of its own."},
 		{"a password is required", "sudo asks for a password here. Allow this account to run kubectl without one, or give it a kubeconfig of its own."},
+		{"sudo: not found", noSudo},
+		{"sudo: command not found", noSudo},
+		{"sudoers", "sudo does not allow this account to run kubectl. Give it a kubeconfig of its own, or sign in as root."},
 		{"localhost:8080", "kubectl knows no cluster here. Choose a kubeconfig file, or another program such as k3s kubectl."},
 		{"devicelogin", "kubelogin wants a code in a browser. Run kubelogin convert-kubeconfig -l azurecli once, and it uses the sign-in of az."},
 		{"at the cluster scope", "This account may not look into all namespaces. Enter those that it may use."},

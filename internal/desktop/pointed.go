@@ -21,14 +21,15 @@ import (
 type spot struct {
 	t       *tab
 	at      image.Point
-	line    string     // whole, also if it goes over several rows
-	word    string     // at the place
-	picked  string     // what is selected, if that is one word
-	byte    int        // where the place is in the line
-	command string     // that printed this line, without its prompt
-	from    int        // the row in which it was given
-	where   shellPlace // and where that was
-	shell   bool       // of a Unix system
+	line    string         // whole, also if it goes over several rows
+	word    string         // at the place
+	picked  string         // what is selected, if that is one word
+	byte    int            // where the place is in the line
+	command string         // that printed this line, without its prompt
+	from    int            // the row in which it was given
+	where   shellPlace     // and where that was
+	as      []pointed.Turn // how the shell came to its user
+	shell   bool           // of a Unix system
 }
 
 // reader has the entries for one kind of thing. The first one that has any

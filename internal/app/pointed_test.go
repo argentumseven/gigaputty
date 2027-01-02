@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/pointed"
 	"github.com/argentumseven/gigaputty/internal/transport"
 )
 
@@ -36,7 +38,7 @@ func TestContainerSignsInAlike(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := Container(a, first.ID, "docker", "web", true)
+	next, err := Container(a, first.ID, "docker", nil, "web", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +61,7 @@ func TestContainerSignsInAlike(t *testing.T) {
 	if first, err = a.NewTab(far.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if next, err = Container(a, first.ID, "docker", "web", true); err != nil {
+	if next, err = Container(a, first.ID, "docker", nil, "web", true); err != nil {
 		t.Fatal(err)
 	}
 	tab, _ := a.tab(next.ID)
@@ -77,11 +79,11 @@ func TestContainerSignsInAlike(t *testing.T) {
 	}
 
 	for _, name := range []string{"", "-v", "a b", "a;reboot", "a'b", "$(reboot)", "a\nb"} {
-		if _, err := Container(a, first.ID, "docker", name, false); err == nil {
+		if _, err := Container(a, first.ID, "docker", nil, name, false); err == nil {
 			t.Errorf("%q counts as a container", name)
 		}
 	}
-	if _, err := Container(a, first.ID, "sudo reboot", "web", false); err == nil {
+	if _, err := Container(a, first.ID, "sudo reboot", nil, "web", false); err == nil {
 		t.Error("any program can be run")
 	}
 
@@ -89,7 +91,7 @@ func TestContainerSignsInAlike(t *testing.T) {
 	far.Host = "moved.test"
 	other := "another"
 	saved(t, a, far, Passwords{Login: &other})
-	if next, err = Container(a, first.ID, "docker", "web", true); err != nil {
+	if next, err = Container(a, first.ID, "docker", nil, "web", true); err != nil {
 		t.Fatal(err)
 	}
 	tab, _ = a.tab(next.ID)
@@ -103,7 +105,7 @@ func TestContainerSignsInAlike(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Container(a2, local.ID, "docker", "web", true); err == nil {
+	if _, err := Container(a2, local.ID, "docker", nil, "web", true); err == nil {
 		t.Error("a local shell has no server")
 	}
 }
@@ -140,7 +142,7 @@ esac`})
 	if err != nil {
 		t.Fatal(err)
 	}
-	i, err := Container(a, first.ID, "podman", "web-1", false)
+	i, err := Container(a, first.ID, "podman", nil, "web-1", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,6 +162,81 @@ esac`})
 	})
 	if strings.Contains(i.Session.SSH.Command, "\n") {
 		t.Error("csh takes no command of several lines")
+	}
+}
+
+// Each step to another user is the one that was typed. These stand-ins tell who
+// they were asked for, and run the command through a shell as the real ones do.
+func TestBecome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs the shell of a Unix system")
+	}
+	as := func(name string) string {
+		return `user=root; login=; case "$1" in -n) shift;; -H) shift; login=' login';; esac; [ "$1" = - ] && { shift; login=' login'; }; [ "$1" = -u ] && { user=$2; shift 2; }; ` +
+			map[string]string{"su": `user=$1; shift; [ "$1" = -- ] && shift; shift; set -- sh -c "$1"; `}[name] + `echo "` + name + ` $user$login"; AS="$AS>$user"; export AS; exec "$@"`
+	}
+	stand := map[string]string{"sudo": as("sudo"), "doas": as("doas"), "su": as("su"), "docker": `echo "$AS: docker $*"`, "id": `echo ${UID_NOW:-1000}`, "uname": "echo Linux"}
+	all := tools(t, stand)
+	delete(stand, "sudo")
+	without := tools(t, stand)
+	for _, bin := range []string{all, without} { // and nothing else, such as the sudo of this computer
+		if err := os.Symlink("/bin/sh", filepath.Join(bin, "sh")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const asks = "su asks for the password of root on this server.\n"
+	root := func(by string, login bool) pointed.Turn { return pointed.Turn{By: by, User: "root", Login: login} }
+	for _, tc := range []struct {
+		name, bin, uid string
+		as             []pointed.Turn
+		want           string
+	}{
+		{"nobody else", all, "", nil, ": docker it's\n"},
+		{"su", without, "", []pointed.Turn{root("su", true)}, asks + "su root login\n>root: docker it's\n"},
+		{"su in the same folder", without, "", []pointed.Turn{root("su", false)}, asks + "su root\n>root: docker it's\n"},
+		{"sudo", all, "", []pointed.Turn{root("sudo", false)}, "sudo root\n>root: docker it's\n"},
+		{"sudo -i", all, "", []pointed.Turn{root("sudo", true)}, "sudo root login\n>root: docker it's\n"},
+		{"sudo su", all, "", []pointed.Turn{root("sudo su", true)}, "sudo root\nsu root login\n>root>root: docker it's\n"},
+		{"doas", all, "", []pointed.Turn{root("doas", false)}, "doas root\n>root: docker it's\n"},
+		{"two steps", without, "", []pointed.Turn{root("su", true), {By: "su", User: "deploy", Login: true}}, asks + "su root login\nsu asks for the password of deploy on this server.\nsu deploy login\n>root>deploy: docker it's\n"},
+		{"root needs no password", without, "0", []pointed.Turn{{By: "su", User: "deploy"}}, "su deploy\n>deploy: docker it's\n"},
+		{"sudo to another", all, "", []pointed.Turn{{By: "sudo", User: "deploy"}}, "sudo deploy\n>deploy: docker it's\n"},
+		{"unknown with sudo", all, "", []pointed.Turn{root("", false)}, "sudo root\n>root: docker it's\n"},
+		{"unknown without sudo", without, "", []pointed.Turn{root("", false)}, asks + "su root login\n>root: docker it's\n"},
+		{"unknown, but root already", all, "0", []pointed.Turn{root("", false)}, ": docker it's\n"},
+	} {
+		command, err := become(`docker "it's"`, tc.as)
+		if err != nil {
+			t.Fatal(tc.name, err)
+		}
+		if strings.Contains(command, "\n") {
+			t.Errorf("%s: csh takes no command of several lines", tc.name)
+		}
+		for _, sh := range []string{"sh", "bash", "zsh", "fish", "tcsh"} {
+			file, err := exec.LookPath(sh)
+			if err != nil {
+				continue
+			}
+			c := exec.Command(file, "-c", command)
+			c.Env = append(os.Environ(), "PATH="+tc.bin, "UID_NOW="+tc.uid, "HOME="+t.TempDir())
+			if out, err := c.CombinedOutput(); string(out) != tc.want || err != nil {
+				t.Errorf("%s in %s: %v\n%s\n is %q\nnot %q", tc.name, sh, err, command, out, tc.want)
+			}
+		}
+	}
+	// The su of BSD and macOS takes no -- of its own.
+	os.WriteFile(filepath.Join(without, "uname"), []byte("#!/bin/sh\necho FreeBSD"), 0o755)
+	os.WriteFile(filepath.Join(without, "su"), []byte("#!/bin/sh\necho \"$*\""), 0o755)
+	command, _ := become("docker ps", []pointed.Turn{root("su", true)})
+	c := exec.Command("/bin/sh", "-c", command)
+	c.Env = []string{"PATH=" + without}
+	if out, err := c.Output(); string(out) != asks+"- root -c docker ps\n" || err != nil {
+		t.Errorf("on BSD it runs su %q %v", out, err)
+	}
+	for _, bad := range []pointed.Turn{{By: "su", User: "root; reboot"}, {By: "sudo", User: "-s"}, {By: "sudo", User: ""}, {By: "reboot", User: "deploy"}, {User: "deploy"}} {
+		if c, err := become("docker ps", []pointed.Turn{bad}); err == nil {
+			t.Errorf("%+v becomes %s", bad, c)
+		}
 	}
 }
 

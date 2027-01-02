@@ -23,9 +23,12 @@ const (
 // Thing is what a place in a line names.
 type Thing struct {
 	Kind, Text string
-	// Tool runs containers, and On tells that one runs.
+	// Tool runs containers, and On tells that one runs. In front of it stands
+	// sudo or doas if it was typed so, also as sudo -u deploy.
 	Tool string
 	On   bool
+	// As is the user that the command had for itself, as with su -c.
+	As *Turn
 	// Ports of Host, which is the machine itself for a container.
 	Host  string
 	Ports []int

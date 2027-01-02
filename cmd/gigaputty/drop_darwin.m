@@ -67,3 +67,9 @@ static BOOL drag(NSView *view, id<NSDraggingInfo> sender, int count) {
     return drag(self, sender, 0);
 }
 @end
+
+void askForAttention(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSApp requestUserAttention:NSCriticalRequest];
+    });
+}

@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/pointed"
 	"github.com/argentumseven/gigaputty/internal/store"
 	"github.com/argentumseven/gigaputty/internal/transport"
 )
@@ -23,8 +24,9 @@ type RemoteFile struct {
 	Dir  bool   `json:"dir"`
 }
 
-// FindRemote looks for a file whose path can begin with the home folder.
-func (a *App) FindRemote(tab, p string) (r RemoteFile, err error) {
+// FindRemote looks for a file whose path can begin with the home folder. With
+// read it must also be one that can be read.
+func (a *App) FindRemote(tab, p string, read bool) (r RemoteFile, err error) {
 	f, err := a.remote(tab)
 	if err != nil {
 		return r, err
@@ -44,7 +46,13 @@ func (a *App) FindRemote(tab, p string) (r RemoteFile, err error) {
 	if err != nil {
 		return r, err
 	}
-	r.Size, r.Dir = i.Size(), i.IsDir()
+	if r.Size, r.Dir = i.Size(), i.IsDir(); read && i.Mode().IsRegular() {
+		b, err := f.open(r.Path, 0)
+		if err != nil {
+			return r, err
+		}
+		b.Close()
+	}
 	return r, nil
 }
 
@@ -145,7 +153,11 @@ func PortIsFree(n int) bool {
 	return true
 }
 
-var containerName = regexp.MustCompile(`^[A-Za-z0-9][\w.\-]*$`)
+var (
+	containerName = regexp.MustCompile(`^[A-Za-z0-9][\w.\-]*$`)
+	containerTool = regexp.MustCompile(`^(?:(sudo|doas)((?: -u [A-Za-z_][\w.\-]*)?) )?(docker|podman|nerdctl)$`)
+	userName      = regexp.MustCompile(`^[A-Za-z_][\w.\-]*$`)
+)
 
 // The first command of containerShell ends what the second one has started.
 // docker exec returns when its terminal is gone, but podman exec goes on. So
@@ -155,28 +167,103 @@ const containerShell = `e() { %s </dev/null >/dev/null 2>&1; }; trap 'e; sleep 2
 	`exec 3<&0; %s <&3 3<&- & p=$!; wait $p; s=$?; e; exit $s`
 
 // Container is a tab of its own on the server of another one, with a shell in
-// a container or with its logs. It is an action of the window only.
-func Container(a *App, tab, tool, name string, logs bool) (TabInfo, error) {
-	bare, sudo := strings.CutPrefix(tool, "sudo ")
-	if !slices.Contains([]string{"docker", "podman", "nerdctl"}, bare) || !containerName.MatchString(name) {
+// a container or with its logs. as are the steps in which the one in the other
+// terminal became the user who runs the tool. It is an action of the window only.
+func Container(a *App, tab, tool string, as []pointed.Turn, name string, logs bool) (TabInfo, error) {
+	m := containerTool.FindStringSubmatch(tool)
+	if m == nil || !containerName.MatchString(name) {
 		return TabInfo{}, errors.New(name + " is no container")
 	}
+	from := ""
+	if m[2] != "" { // the folder of one user can be closed to another
+		from = "cd /; "
+	}
 	if logs {
-		return a.beside(tab, name+" logs", tool+" logs -f --tail 1000 "+name)
+		command, err := become(from+tool+" logs -f --tail 1000 "+name, as)
+		if err != nil {
+			return TabInfo{}, err
+		}
+		return a.beside(tab, name+" logs", command)
 	}
 	// A container keeps a shell whose terminal is gone, with all the rights
 	// that it has. So the server ends what the shell has started when the tab
 	// closes or the connection breaks.
 	id := store.NewID()
-	inside := shellQuote("command -v bash >/dev/null 2>&1 && exec bash; exec sh")
-	ends := tool
-	if sudo {
-		ends = "sudo -n " + bare // nobody is there any more to type a password
+	inside := quoted("command -v bash >/dev/null 2>&1 && exec bash; exec sh")
+	script := func(tool, ends string) string {
+		return fmt.Sprintf(containerShell, ends+" exec "+name+" sh -c "+quoted(fmt.Sprintf(insideEnd, id)),
+			tool+" exec -it -e TERM=xterm-256color -e GIGAPUTTY_TAB="+id+" "+name+" sh -c "+inside)
 	}
-	script := fmt.Sprintf(containerShell, ends+" exec "+name+" sh -c "+shellQuote(fmt.Sprintf(insideEnd, id)),
-		tool+" exec -it -e TERM=xterm-256color -e GIGAPUTTY_TAB="+id+" "+name+" sh -c "+inside)
-	return a.beside(tab, name, "sh -c "+shellQuote(script))
+	// Nobody is there at the end to type a password again. So all of it runs as
+	// the other user, and not only the tool. Where sudo allows no more than the
+	// tool, this works as long as sudo remembers the password.
+	command := "sh -c " + quoted(script(m[3], m[3]))
+	switch to := strings.TrimPrefix(m[2], " -u "); m[1] {
+	case "doas":
+		as = append(slices.Clip(as), pointed.Turn{By: "doas", User: or(to, "root")})
+	case "sudo":
+		all, err := become(command, []pointed.Turn{{By: "sudo", User: or(to, "root")}})
+		if err != nil {
+			return TabInfo{}, err
+		}
+		command = "sh -c " + quoted("sudo -l"+m[2]+" sh >/dev/null && exec "+all+"; "+from+script(tool, "sudo -n"+m[2]+" "+m[3]))
+	}
+	command, err := become(command, as)
+	if err != nil {
+		return TabInfo{}, err
+	}
+	return a.beside(tab, name, command)
 }
+
+// become runs a command as the user that the steps lead to. Each step is the
+// one that was typed, because a server often allows only one of them: many have
+// no sudo, and others know no password of root. What asks for a password does
+// so in the terminal, and only the server gets it.
+func become(command string, as []pointed.Turn) (string, error) {
+	for _, t := range slices.Backward(as) {
+		if !userName.MatchString(t.User) {
+			return "", errors.New(t.User + " is no user")
+		}
+		// The folder of one user can be closed to another.
+		sudo := "sh -c " + quoted("cd /; PATH=$PATH:/usr/local/sbin:/usr/local/bin; "+command)
+		su := "su " + t.User + ` "$@" -c ` + quoted("cd /; "+command)
+		if t.Login {
+			su = "su - " + t.User + ` "$@" -c ` + quoted(command)
+		}
+		// With -c of its own, su takes the terminal away from many users, and
+		// then a shell learns neither the size of the tile nor its end. Behind
+		// -- it belongs to the shell. Other systems than Linux have only that.
+		const keep = `[ "$(uname)" = Linux ] && set -- --; `
+		ask := keep + `[ "$(id -u)" = 0 ] || echo "su asks for the password of ` + t.User + ` on this server."; exec `
+		to := ""
+		if t.User != "root" {
+			to = "-u " + t.User + " "
+		}
+		switch t.By {
+		case "sudo":
+			if t.Login {
+				to = "-H " + to
+			}
+			command = "sudo " + to + sudo
+		case "doas":
+			command = "doas " + to + sudo
+		case "sudo su":
+			command = "sh -c " + quoted(keep+"exec sudo "+su)
+		case "su":
+			command = "sh -c " + quoted(ask+su)
+		default: // not seen
+			if t.User != "root" {
+				return "", errors.New("it is not known how to become " + t.User + " here")
+			}
+			command = "sh -c " + quoted(`if [ "$(id -u)" = 0 ]; then exec `+sudo+`; elif command -v sudo >/dev/null 2>&1; then exec sudo `+sudo+`; fi; `+ask+`su - root "$@" -c `+quoted(command))
+		}
+	}
+	return command, nil
+}
+
+// quoted is for commands in commands. Every shell reads it the same, also fish,
+// for which a backslash means something between single quotes.
+func quoted(s string) string { return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'" }
 
 // beside opens a tab that runs one command on the server of another one.
 // Whoever has signed in there does not type the same passwords again.

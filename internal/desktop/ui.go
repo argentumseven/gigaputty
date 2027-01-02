@@ -92,10 +92,13 @@ type UI struct {
 	tipHold              image.Point // no tips until the mouse leaves this place
 	toasts               []note
 	unseen               bool // work is done without a frame
-	carry                *carry
-	area                 image.Point // the place for the tiles
-	opened               int         // counts the tabs, for their order in the bar
-	zoned                int         // frame in which a place to drop something was shown
+	// Attention makes the system point at the window while another program is
+	// in front. It gets no names, because some systems keep what they show.
+	Attention func()
+	carry     *carry
+	area      image.Point // the place for the tiles
+	opened    int         // counts the tabs, for their order in the bar
+	zoned     int         // frame in which a place to drop something was shown
 
 	// panels
 	hideBar, hideSide, squeezed bool
@@ -827,7 +830,7 @@ func (u *UI) selectTab(t *tab) {
 		w.show(l)
 	}
 	w.focus = t
-	t.unread, t.alert = false, false
+	t.unread, t.alert, t.silent = false, false, time.Time{}
 	if id := t.info.Session.ID; id != "" && len(u.tree.picked) < 2 {
 		u.tree.cursor, u.tree.picked = id, []string{id}
 	}

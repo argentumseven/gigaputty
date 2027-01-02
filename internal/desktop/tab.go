@@ -12,6 +12,7 @@ import (
 	"github.com/argentumseven/gigaputty/internal/capture"
 	"github.com/argentumseven/gigaputty/internal/history"
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/pointed"
 )
 
 // wipe clears the output and what is remembered of it.
@@ -47,6 +48,7 @@ func (t *tab) rowOf(line int) int { return line - t.vt.gone - t.vt.ScrollbackLen
 type commandMark struct {
 	line, run int
 	at        shellPlace
+	as        []pointed.Turn // how the shell came to its user
 }
 
 func (t *tab) marked(line int) bool {
@@ -71,7 +73,8 @@ func (t *tab) mark() {
 		t.home, t.settled = at, true
 	}
 	t.named, t.told = "", "" // the next prompt tells it again
-	t.marks = append(slices.DeleteFunc(t.marks, func(m commandMark) bool { return m.line >= n }), commandMark{n, t.submitted, at})
+	t.as = t.turned(at)
+	t.marks = append(slices.DeleteFunc(t.marks, func(m commandMark) bool { return m.line >= n }), commandMark{n, t.submitted, at, t.as})
 	if h := t.ui.typed; h != nil && h.t == t && h.positions {
 		h.fresh = false
 	}
@@ -291,7 +294,7 @@ func (t *tab) bell() {
 	t.ui.wake()
 }
 
-const quietFor = 10 * time.Second
+var quietFor = 10 * time.Second // shorter in tests
 
 // tellWhenQuiet tells once when nothing has come for a while, as after an
 // upgrade or a long copy.
@@ -301,7 +304,8 @@ func (t *tab) tellWhenQuiet() {
 		t.quietTimer.Stop()
 	}
 	if t.quiet {
-		t.ui.toast("You are told when nothing has come for 10 seconds.")
+		t.silent = time.Time{}
+		t.ui.toast("GigaPuTTY calls you when nothing has come for 10 seconds.")
 		t.heard()
 	}
 }
@@ -319,12 +323,28 @@ func (t *tab) heard() {
 			if !t.quiet || u.spaceOf(t) < 0 {
 				return
 			}
-			t.quiet = false
+			t.quiet, t.silent = false, time.Now()
 			t.alert = t != u.current()
 			u.toast(t.title() + " has been silent for 10 seconds.")
+			u.call(t)
 		})
 	})
 }
+
+// call gets the attention of someone who waits for a tab and does something
+// else meanwhile, perhaps in another program. The title bar of the tile tells
+// it until someone comes back to it.
+func (u *UI) call(t *tab) {
+	t.flash = time.Now()
+	if u.state.Settings.BellStyle != "none" {
+		go sound()
+	}
+	if u.Attention != nil {
+		u.Attention()
+	}
+}
+
+var sound = func() { beep() } // another one in tests
 
 // ---- the menu of the right button
 

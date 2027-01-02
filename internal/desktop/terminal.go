@@ -24,6 +24,7 @@ import (
 
 	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/model"
+	"github.com/argentumseven/gigaputty/internal/pointed"
 )
 
 type tab struct {
@@ -36,14 +37,16 @@ type tab struct {
 	seq                             int  // goes up with everything that comes in
 	quiet                           bool // tell when nothing comes any more
 	quietTimer                      *time.Timer
+	silent                          time.Time // when that was told, until someone comes back
 	clicks                          int
 	auto                            int // lines to scroll while the mouse selects beyond the edge
 	autoAt                          time.Time
 	drag                            image.Point
 	submitted, sinceConnect         int // monotonically increasing command numbers
 	marks                           []commandMark
-	named, told                     string     // the title and the folder that a shell has set since the last command
-	home                            shellPlace // of the first command, which the connection leads to
+	as                              []pointed.Turn // of the last mark
+	named, told                     string         // the title and the folder that a shell has set since the last command
+	home                            shellPlace     // of the first command, which the connection leads to
 	settled                         bool
 	menuAt                          image.Point // where the right button was pressed
 	flash                           time.Time
@@ -106,7 +109,7 @@ func (t *tab) reset(info app.TabInfo) {
 	t.firstText, t.shown, t.cursorSet = time.Time{}, false, false
 	t.blinkStart = time.Time{}
 	t.marks = nil
-	t.named, t.told, t.home, t.settled = "", "", shellPlace{}, false
+	t.named, t.told, t.home, t.settled, t.as = "", "", shellPlace{}, false, nil
 	t.sinceConnect = t.submitted
 	v := newScreen(max(2, t.cols), max(2, t.rows), min(100000, info.Terminal.Scrollback))
 	t.vt = v
@@ -421,7 +424,7 @@ func (t *tab) keys(gtx layout.Context) {
 }
 
 func (t *tab) typed() {
-	t.selected = false
+	t.selected, t.silent = false, time.Time{}
 	t.vt.SetScrollOffset(0)
 	t.blinkStart = time.Time{}
 }

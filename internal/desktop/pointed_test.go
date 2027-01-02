@@ -20,14 +20,16 @@ import (
 // shows puts text in a terminal, and a prompt behind it.
 func (p *person) shows(t *tab, text string) {
 	t.vt.Write([]byte("\x1b[?1049l\x1b[2J\x1b[H" + strings.ReplaceAll(text, "\n", "\r\n")))
-	t.selected, t.marks = false, nil
+	t.selected, t.marks, t.as = false, nil, nil
 	p.look()
 	// A command that someone gives leaves a mark at its line.
 	for y := range t.rows {
 		if line := strings.TrimRight(t.rowsText(y, y+1), " \n"); y < t.vt.CursorPosition().Y {
 			if _, command, ok := history.Given(line); ok && command != "" {
 				t.submitted++
-				t.marks = append(t.marks, commandMark{t.lineOf(y), t.submitted, t.placeNow(line)})
+				at := t.placeNow(line)
+				t.as = t.turned(at)
+				t.marks = append(t.marks, commandMark{t.lineOf(y), t.submitted, at, t.as})
 			}
 		}
 	}

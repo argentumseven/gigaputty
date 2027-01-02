@@ -12,3 +12,4 @@ gigaputty-data/
 
 # Icon and version of the Windows program, made for each build.
 /cmd/gigaputty/*.syso
+__pycache__/

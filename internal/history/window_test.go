@@ -391,10 +391,27 @@ func TestIsPrompt(t *testing.T) {
 func TestHostOf(t *testing.T) {
 	for line, want := range map[string]string{
 		"sw-01#": "sw-01", "sw-01(config-if)# ": "sw-01", "admin@fw-01> ": "fw-01", "ops@web-01:~$ ": "web-01", "<core-01>": "core-01",
+		"alpine:~# ": "alpine", "alpine:/etc/apk$ ": "alpine", "[sudo] password for ops: ": "",
 		"RP/0/RP0/CPU0:pe-01#": "pe-01", "[admin@gw] > ": "gw", "[~core-01-GE1/0/1]": "", "sw-01#show run": "", "Password: ": "", "PS C:\\> ": "", "": "",
 	} {
 		if got := HostOf(line); got != want {
 			t.Errorf("%q is of %q, not of %q", line, got, want)
+		}
+	}
+}
+
+func TestGivenOnAlpine(t *testing.T) {
+	for line, want := range map[string]Waiting{
+		"alp:~# docker ps":                   {"shell", "root", "alp", "~", "#"},
+		"alp:/home/ops# docker ps":           {"shell", "root", "alp", "/home/ops", "#"},
+		"alp:~/a$ docker ps":                 {"shell", "", "alp", "~/a", "$"},
+		"alp:/#docker ps":                    {}, // no blank, as in an address
+		"see http://a.test/# there":          {},
+		"[sudo] password for ops: docker ps": {},
+	} {
+		w, command, ok := Given(line)
+		if w != want || ok != (want.Host != "") || ok && command != "docker ps" {
+			t.Errorf("%q is %+v %q %v", line, w, command, ok)
 		}
 	}
 }

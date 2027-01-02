@@ -629,6 +629,26 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 			edge = at - 8
 		}
 	}
+	if !t.silent.IsZero() || t.quiet {
+		name, tip, fn := "Waits for silence", "You are called when nothing has come for 10 seconds. Click to stop that", t.tellWhenQuiet
+		if !t.silent.IsZero() {
+			name, tip, fn = "Output stopped "+t.silent.Format("15:04"), "Nothing came for 10 seconds", func() { c.selectTab(t) }
+		}
+		if edge < 300 {
+			name = firstIf(t.quiet, "Waits", "Stopped")
+		}
+		tw, _ := c.measureFont(name, 12, "", 0)
+		at := edge - tw - 18
+		part("silent", at, 6, tw+17, 20, tip, fn)
+		if t.quiet {
+			c.outline(at, 6, tw+17, 20, 4, face.top, sub)
+			c.label(at+8, 6, tw+8, 20, 12, sub, name, font.Medium)
+		} else {
+			c.box(at, 6, tw+17, 20, 4, c.warn)
+			c.label(at+8, 6, tw+8, 20, 12, rgb(0x14161a), name, font.Medium)
+		}
+		edge = at - 8
+	}
 	x := 12
 	if several {
 		x = c.tabStrip(l, on, fg, face.top, edge)

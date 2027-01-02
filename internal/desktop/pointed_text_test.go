@@ -122,6 +122,61 @@ const (
 	ended   = `0011223344ff   busybox   "sh"   3 days ago   Exited (1) 3 days ago   job`
 )
 
+// A tile of its own gets to the same user in the way that was used here.
+func TestMenuKnowsTheWayToRoot(t *testing.T) {
+	p := sit(t)
+	s := p.terminal()
+	s.info.Session.Protocol, s.home = model.ProtoSSH, shellPlace{user: "ops", host: "web"}
+	const root, list = "root@web:~# ", "docker ps\n" + running + "\n"
+	for _, tc := range []struct{ screen, want string }{
+		{"ops@web:~$ " + list + "ops@web:~$ ", "docker []"},
+		{"ops@web:~$ sudo " + list + "ops@web:~$ ", "sudo docker []"},
+		{"ops@web:~$ sudo docker ps\n[sudo] password for ops: \n" + running + "\nops@web:~$ ", "sudo docker []"},
+		{"ops@web:~$ su -\nPassword: \n" + root + list + root, "docker [{su root true}]"},
+		{"ops@web:~$ su -\nPassword: \nsu: Authentication failure\nops@web:~$ su\nPassword: \n" + root + list + root, "docker [{su root false}]"},
+		{"ops@web:~$ sudo -i\n" + root + list + root, "docker [{sudo root true}]"},
+		{"ops@web:~$ sudo su -\n" + root + "cd /etc\n" + root + list + root, "docker [{sudo su root true}]"},
+		{"ops@web:~$ doas su -\n" + root + list + root, "docker [{doas root false}]"},
+		{"ops@web:~$ ./admin\n" + root + list + root, "docker [{ root false}]"}, // by whatever it runs
+		{"ops@web:~$ su -\n" + root + "su - deploy\ndeploy@web:~$ " + list + "deploy@web:~$ ", "docker [{su root true} {su deploy true}]"},
+		{"ops@web:~$ sudo -u deploy -i\ndeploy@web:~$ " + list + "deploy@web:~$ ", "docker [{sudo deploy true}]"},
+		{"ops@web:~$ su -\n" + root + "su - amy\namy@web:~$ su - deploy\nPassword: \ndeploy@web:~$ " + list + "deploy@web:~$ ", "docker [{su root true} {su deploy true}]"},
+		{"ops@web:~$ su -\n" + root + "sudo -u deploy -s\ndeploy@web:~$ " + list + "deploy@web:~$ ", "docker [{su root true} {sudo deploy false}]"},
+		{"ops@web:~$ su -\n" + root + "./to deploy\ndeploy@web:~$ " + list + "deploy@web:~$ ", "docker [{su root true} {su deploy true}]"},
+		{"ops@web:~$ su -\n" + root + "exit\nops@web:~$ " + list + "ops@web:~$ ", "docker []"},
+		{"ops@web:~$ su -\n" + root + "su - deploy\ndeploy@web:~$ exit\n" + root + list + root, "docker [{su root true}]"},
+		{"ops@web:~$ su -\n" + root + "docker exec -it db bash\nroot@8f3b2c1d4e5f:/# exit\n" + root + list + root, "docker [{su root true}]"},
+		{"ops@web:~$ su -c 'docker ps'\nPassword: \n" + running + "\nops@web:~$ ", "docker [{su root false}]"},
+		{"ops@web:~$ ./admin\ndeploy@web:~$ " + list + "deploy@web:~$ ", "unknown"}, // root could not do it in its place
+	} {
+		p.shows(s, tc.screen)
+		x := s.spotAt(p.where(s, "nginx"))
+		got := "unknown"
+		if c, ok := x.place().Row(); !ok {
+			got = "no container"
+		} else if as, ok := x.asThere(c); ok {
+			got = fmt.Sprint(c.Tool, " ", as)
+		}
+		if got != tc.want {
+			t.Errorf("%q\n is %s\n not %s", tc.screen, got, tc.want)
+		}
+	}
+	// Alpine names only root, and that by the sign.
+	s.home = shellPlace{host: "alp"}
+	for screen, want := range map[string]string{
+		"alp:~$ su -\nPassword: \nalp:~# " + list + "alp:~# ":               "[{su root true}]",
+		"alp:~$ su -\nalp:~# exit\nalp:~$ " + list + "alp:~$ ":              "[]",
+		"alp:~$ su\nPassword: \nalp:/home/ops# " + list + "alp:/home/ops# ": "[{su root false}]",
+	} {
+		p.shows(s, screen)
+		x := s.spotAt(p.where(s, "nginx"))
+		c, _ := x.place().Row()
+		if as, ok := x.asThere(c); !ok || fmt.Sprint(as) != want {
+			t.Errorf("%q is %v %v, not %s", screen, as, ok, want)
+		}
+	}
+}
+
 // A real server, real tools and what someone does with what they print.
 func TestFilesAndPortsFromOutput(t *testing.T) {
 	if runtime.GOOS == "windows" {

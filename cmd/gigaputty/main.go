@@ -151,6 +151,13 @@ func runProfile(dir, cache string, setup, first bool, selected, why *string) (bo
 			return true, false, nil
 		}
 	}
+	var inFront atomic.Bool
+	var shown atomic.Pointer[app.ViewEvent]
+	ui.Attention = func() {
+		if v := shown.Load(); v != nil && !inFront.Load() {
+			go attention(*v)
+		}
+	}
 	for {
 		w := new(app.Window)
 		current.Store(w)
@@ -196,9 +203,11 @@ func runProfile(dir, cache string, setup, first bool, selected, why *string) (bo
 					}
 				}
 				view, last = e, desktop.Caption{}
+				shown.Store(&e)
 				syncCaption()
 			case app.ConfigEvent:
 				size.Maximized = e.Config.Mode == app.Maximized
+				inFront.Store(e.Config.Focused)
 			case *app.ClosingEvent:
 				// The window stays while it asks. It can be closed from the bar of
 				// the system while it is minimized, and nobody would see the question.
@@ -238,6 +247,7 @@ func runProfile(dir, cache string, setup, first bool, selected, why *string) (bo
 			case app.DestroyEvent:
 				clearDrops(false)
 				current.Store(nil)
+				shown.Store(nil)
 				if e.Err != nil {
 					return false, false, e.Err
 				}

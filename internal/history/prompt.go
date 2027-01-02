@@ -36,6 +36,7 @@ type prompt struct {
 
 var (
 	reShell    = regexp.MustCompile(`^(?:\([\w.\- ]+\) ?)?(\[?)([\w.\-\\]+)@([\w.\-]+)(?::(~|~?/[^#$%>]*|\d+|)|[ ]([^\]#$%>]*?))? ?\]?([#$%]) ?(.*)$`)
+	reAlpine   = regexp.MustCompile(`^([\w.\-]+):(~(?:/[^\s#$]*)?|/[^\s#$]*)([#$])(?: (.*))?$`) // names only root, by its sign
 	reCisco    = regexp.MustCompile(`^(?:RP/\d+/\w+/CPU\d+:)?([\w.\-/@:+]*\w)(?:\(([\w.\-:/ +]+)\))?([#>])\s?(.*)$`)
 	reAruba    = regexp.MustCompile(`^\(([\w.\-]+)\) [*^]{0,2}\[[\w/\-]+\] ?(?:\(([^()]+)\) ?)?([#>])\s?(.*)$`)
 	reFortinet = regexp.MustCompile(`^([\w.\-]+) (?:\(([^()]+)\) )?([#$]) ?(.*)$`)
@@ -57,7 +58,7 @@ var (
 // read tells whether a line has the form of a prompt, with or without a command.
 // Text can have it by chance, so more than the form is needed to believe it.
 func read(line string) (p prompt, ok bool) {
-	if !strings.ContainsAny(line, "#>$%]") {
+	if !strings.ContainsAny(line, "#>$%]") || sudo.MatchString(line) { // which a Huawei with that name would show
 		return p, false
 	}
 	rest := func(k kind, sign, command string) (prompt, bool) {
@@ -125,6 +126,12 @@ func read(line string) (p prompt, ok bool) {
 			p.user, p.host, p.dir = m[2], m[3], strings.TrimSpace(m[4]+m[5])
 			return rest(shell, m[6], m[7])
 		}
+	}
+	if m := reAlpine.FindStringSubmatch(line); m != nil {
+		if p.host, p.dir = m[1], m[2]; m[3] == "#" {
+			p.user = "root"
+		}
+		return rest(shell, m[3], m[4])
 	}
 	if m := reExtreme.FindStringSubmatch(line); m != nil {
 		p.host = m[1]

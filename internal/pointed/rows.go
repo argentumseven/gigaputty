@@ -86,7 +86,7 @@ var (
 
 	psRow     = regexp.MustCompile(`^[0-9a-f]{12}\s+\S.*\s\s+(Up|Exited|Created|Restarting|Paused|Dead|Removal|Initialized)\b.*\s([A-Za-z0-9][\w.\-]*)(?:,\S+)?$`)
 	composed  = regexp.MustCompile(`^([A-Za-z0-9][\w.\-]*)\s+\S+\s+"[^"]*"\s+\S+\s+.*?\s(Up|Exited|Created|Restarting|Paused)\b`)
-	runsWith  = regexp.MustCompile(`(?:^|[\s;&|])((?:sudo )?(?:docker|podman|nerdctl))\s`)
+	runsWith  = regexp.MustCompile(`(?:^|[\s;&|/])(docker|podman|nerdctl)\s+(\S*)`)
 	published = regexp.MustCompile(`(?:0\.0\.0\.0|127\.0\.0\.1|\[::1?\]|::1?):(\d{2,5})->\d+/tcp`)
 )
 
@@ -125,8 +125,12 @@ func (p *Place) container(line string) (x Thing, ok bool) {
 	} else {
 		return Thing{}, false
 	}
-	if t := runsWith.FindStringSubmatch(p.Command); t != nil {
-		x.Tool = t[1]
+	command := p.Command
+	if t, inside, ok := once(command); ok {
+		x.As, command = &t, inside
+	}
+	if x.Tool, ok = tool(command); !ok {
+		return Thing{}, false
 	}
 	for _, m := range published.FindAllStringSubmatch(line, -1) {
 		if n, _ := strconv.Atoi(m[1]); n > 0 && n < 65536 && !slices.Contains(x.Ports, n) {
@@ -134,6 +138,33 @@ func (p *Place) container(line string) (x Thing, ok bool) {
 		}
 	}
 	return x, true
+}
+
+// tool is how a command runs its containers. Options in front of what it does
+// lead to other ones, as on another computer, and there the same name can mean
+// something else.
+func tool(command string) (string, bool) {
+	at := runsWith.FindStringSubmatchIndex(command)
+	if at == nil {
+		return "docker", !strings.Contains(command, "DOCKER_HOST=")
+	}
+	name, next := command[at[2]:at[3]], command[at[4]:at[5]]
+	before := parts.Split(command[:at[2]], -1)
+	words := strings.Fields(before[len(before)-1])
+	if strings.HasPrefix(next, "-") || slices.ContainsFunc(words, func(s string) bool {
+		return strings.HasPrefix(s, "DOCKER_") || strings.HasPrefix(s, "CONTAINER_")
+	}) {
+		return "", false
+	}
+	for i, w := range words {
+		if by := path.Base(w); by == "sudo" || by == "doas" {
+			if user := ranAs(words[i+1:], "root"); user != "root" {
+				by += " -u " + user
+			}
+			return by + " " + name, true
+		}
+	}
+	return name, true
 }
 
 func unquote(s string) string {

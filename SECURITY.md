@@ -2,7 +2,7 @@
 
 GigaPuTTY runs locally. It needs no online account and has no telemetry or
 automatic update client. This guide covers the native desktop application in
-[v0.1.19](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.19).
+[v0.1.20](https://github.com/argentumseven/gigaputty/releases/tag/v0.1.20).
 Restored tabs wait for you to connect. Inventory schedules start paused
 and can continue in the background once enabled. External programs and
 operating system services have their own [network behavior](README.md#offline-use).
@@ -142,11 +142,11 @@ For implementation details, see [profile encryption](internal/vault/profile.go),
 Use the [official releases](https://github.com/argentumseven/gigaputty/releases).
 Compare the file's SHA-256 digest with the same release's `SHA256SUMS.txt`.
 For stronger assurance, verify GitHub's signed build provenance against the
-repository and the intended tag. For the v0.1.19 Windows executable, run
+repository and the intended tag. For the v0.1.20 Windows executable, run
 the following with a recent GitHub CLI.
 
 ```sh
-gh attestation verify GigaPuTTY.exe --repo argentumseven/gigaputty --source-ref refs/tags/v0.1.19 --deny-self-hosted-runners
+gh attestation verify GigaPuTTY.exe --repo argentumseven/gigaputty --source-ref refs/tags/v0.1.20 --deny-self-hosted-runners
 ```
 
 Substitute your asset name and tag. Stop if verification fails. Provenance
@@ -578,9 +578,16 @@ Treat remote output, imported profiles and automation inputs as untrusted.
   used again for the same server and stays in memory. Passwords of jump hosts are
   read when it connects, and a jump host that leads elsewhere by then gets none.
   When the tile closes or the connection breaks, the server ends the shell in the
-  container and what it started. If `sudo` needs a password for that, the shell can
-  stay. A session that logs by itself logs these tiles too. STIG hardening turns
-  them off.
+  container and what it started. If `sudo` allows an account only `docker` and wants
+  a password for it, the shell can stay. A session that logs by itself logs these
+  tiles too. STIG hardening turns them off.
+- **Tiles as another user.** To run as the same user, a tile repeats the steps from
+  the sign-in to that user with `su`, `sudo` or `doas`. GigaPuTTY reads them from the
+  prompts and commands on screen. Of each step it keeps only the program, the name of
+  the user and whether it was a login shell, in the memory of the tab until it closes
+  or reconnects. It keeps neither the command nor a password. A server can show a
+  false prompt, and then a tile asks for a password on the same server that showed it.
+  The command of a tile is never saved with the workspace or the recent connections.
 - **Files from output.** The folder comes from the prompt and from the window
   title that the shell sets, so a server decides which of its own files an entry
   means. The title is used for nothing else.

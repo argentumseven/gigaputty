@@ -1,10 +1,12 @@
 package desktop
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"net/netip"
 	"net/url"
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -112,9 +114,10 @@ func (x *spot) looksAt() {
 	cursor, _, _, _ := t.joined(t.vt.CursorPosition().Y, t.wraps)
 	cursor = strings.TrimRight(cursor, " ")
 	now, waits := history.At(cursor)
+	x.as = t.as
 	switch {
 	case mark != nil:
-		x.where = mark.at
+		x.where, x.as = mark.at, mark.as
 	case line != "" && history.HasPrompt(line):
 		x.where = t.placeNow(line)
 	case len(t.marks) > 0:
@@ -280,11 +283,11 @@ func (u *UI) readRow(x *spot) (items []entry) {
 		}
 		return []entry{u.openPort(x.t, c.Host, c.Ports[0], "")}
 	}
-	if tool, ok := x.asThere(c.Tool); ok {
+	if as, ok := x.asThere(c); ok {
 		if c.On {
-			items = append(items, u.container(x.t, "Shell in ", tool, c.Text, false))
+			items = append(items, u.container(x.t, "Shell in ", c, as, false))
 		}
-		items = append(items, u.container(x.t, "Follow the logs of ", tool, c.Text, true))
+		items = append(items, u.container(x.t, "Follow the logs of ", c, as, true))
 	}
 	for _, n := range c.Ports[:min(3, len(c.Ports))] {
 		items = append(items, u.openPort(x.t, "localhost", n, c.Text))
@@ -292,19 +295,73 @@ func (u *UI) readRow(x *spot) (items []entry) {
 	return items
 }
 
-// asThere runs a tool as the user who ran it in the terminal.
-func (x *spot) asThere(tool string) (string, bool) {
-	me, there := x.t.home.user, x.where.user
-	if there == "root" && me != "root" && me != "" && !strings.HasPrefix(tool, "sudo ") {
-		return "sudo " + tool, true
+// turned tells how the shell at a place became that of its user, counted from
+// the user of the connection. The command behind the prompt before it tells
+// what was done, and is not kept.
+func (t *tab) turned(at shellPlace) []pointed.Turn {
+	switch {
+	case !sameHost(at.host, t.home.host): // in a container, or on another computer for now
+		return t.as
+	case at.user == t.home.user:
+		return nil
+	case at.user == "": // not told
+		return t.as
 	}
-	return tool, me == there || me == "" || there == "" || there == "root"
+	for i, x := range t.as {
+		if x.User == at.user { // went back with exit
+			return t.as[:i+1]
+		}
+	}
+	how := pointed.Turn{User: at.user}
+	for i := len(t.marks) - 1; i >= 0; i-- {
+		y := t.rowOf(t.marks[i].line)
+		if y < -t.vt.ScrollbackLen() {
+			break
+		}
+		line, _, _, _ := t.joined(y, t.wraps)
+		// The answers to sudo and su stand behind a question, not behind a prompt.
+		if w, command, ok := history.Given(strings.TrimRight(line, " ")); ok && command != "" {
+			if w.Host == "" || sameHost(w.Host, t.home.host) {
+				how = pointed.Became(command, at.user)
+			}
+			break
+		}
+	}
+	// Root becomes anyone without a password, whoever was in between.
+	as, root := t.as, t.home.user == "root"
+	if i := slices.IndexFunc(as, func(x pointed.Turn) bool { return x.User == "root" }); root || i >= 0 {
+		if as = as[:i+1]; how.By != "sudo" {
+			how.By, how.Login = "su", how.Login || how.By == ""
+		}
+	}
+	return append(slices.Clip(as), how)
 }
 
-func (u *UI) container(t *tab, does, tool, name string, logs bool) entry {
-	return entry{name: does + name, icon: firstIf(logs, "note", "server"), run: func() {
+// asThere tells how to become the user who gave the command, and whether that
+// is known. Only the way to root can be left to the server.
+func (x *spot) asThere(c pointed.Thing) (as []pointed.Turn, ok bool) {
+	me, there := x.t.home.user, x.where.user
+	as = x.as
+	switch {
+	case there == me || there == "":
+		as = nil
+		// Steps after the sign-in can have changed the user before the first prompt.
+		if login := x.t.info.Session.Username; there == "root" && login != "" && login != "root" {
+			as = []pointed.Turn{{User: "root"}}
+		}
+	case len(as) == 0 || as[len(as)-1].User != there:
+		as = []pointed.Turn{{User: there}}
+	}
+	if c.As != nil {
+		as = append(slices.Clip(as), *c.As)
+	}
+	return as, !slices.ContainsFunc(as, func(t pointed.Turn) bool { return t.By == "" && t.User != "root" })
+}
+
+func (u *UI) container(t *tab, does string, c pointed.Thing, as []pointed.Turn, logs bool) entry {
+	return entry{name: does + c.Text, icon: firstIf(logs, "note", "server"), run: func() {
 		id := t.info.ID
-		fetch(u, func() (app.TabInfo, error) { return app.Container(u.a, id, tool, name, logs) }, func(i app.TabInfo) { u.add(i) })
+		fetch(u, func() (app.TabInfo, error) { return app.Container(u.a, id, c.Tool, as, c.Text, logs) }, func(i app.TabInfo) { u.add(i) })
 	}}
 }
 
@@ -338,11 +395,21 @@ func (u *UI) fileEntries(x *spot, named string) (items []entry) {
 	}
 	name, id := path.Base(file), t.info.ID
 	shown := shortened(name, 40)
-	do := func(fn func(app.RemoteFile)) func() {
-		return func() { fetch(u, func() (app.RemoteFile, error) { return u.a.FindRemote(id, file) }, fn) }
+	me, there := first(t.info.Session.Username, t.home.user), x.where.user
+	other := me != "" && there != "" && there != me
+	do := func(read bool, fn func(app.RemoteFile)) func() {
+		return func() {
+			fetch(u, func() (app.RemoteFile, error) {
+				r, err := u.a.FindRemote(id, file, read)
+				if other && errors.Is(err, os.ErrPermission) {
+					err = fmt.Errorf("no permission to read %s. Files come over the connection, which is signed in as %s, also while the terminal goes on as %s", name, me, there)
+				}
+				return r, err
+			}, fn)
+		}
 	}
 	if name != "/" && name != "~" {
-		items = append(items, entry{name: "Download " + shown, icon: "download", run: do(func(r app.RemoteFile) {
+		items = append(items, entry{name: "Download " + shown, icon: "download", run: do(true, func(r app.RemoteFile) {
 			if err := u.a.Download(id, []string{r.Path}, app.Downloads(), "rename"); err != nil {
 				u.problem(err)
 				return
@@ -351,7 +418,7 @@ func (u *UI) fileEntries(x *spot, named string) (items []entry) {
 		})})
 	}
 	if u.showTool("files") {
-		items = append(items, entry{name: "Show " + shown + " in Files", icon: "files", run: do(func(r app.RemoteFile) { u.showFile(t, r.Path) })})
+		items = append(items, entry{name: "Show " + shown + " in Files", icon: "files", run: do(false, func(r app.RemoteFile) { u.showFile(t, r.Path) })})
 	}
 	return items
 }
