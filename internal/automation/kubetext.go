@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // What kubectl has printed in a terminal is enough to go on from there. This
@@ -214,9 +215,17 @@ func ReadKubeCommand(line string) (x KubeAsked) {
 		x.Other = slices.ContainsFunc(w[:at], func(s string) bool { return strings.HasPrefix(s, "KUBECONFIG=") })
 		if name := strings.TrimSuffix(lastPart(w[at]), ".exe"); name != "k" {
 			before := at
-			for before > 0 && slices.Contains([]string{"k3s", "microk8s", "sudo"}, lastPart(w[before-1])) {
+			for before > 0 {
+				s := lastPart(w[before-1])
+				if slices.Contains([]string{"-E", "-H", "-EH", "-HE", "-n"}, s) && slices.Contains(w[:before-1], "sudo") {
+					before--
+					continue
+				}
+				if !slices.Contains([]string{"k3s", "microk8s", "sudo"}, s) {
+					break
+				}
 				before--
-				name = lastPart(w[before]) + " " + name
+				name = s + " " + name
 			}
 			if slices.Contains(KubeTools, name) {
 				x.Tool = name
@@ -267,6 +276,8 @@ type KubeFound struct{ Namespace, Workload, Name, Selector string }
 type KubeMissing string
 
 func (e KubeMissing) Error() string { return string(e) }
+
+var noAnswer = regexp.MustCompile(`Unable to connect to the server|The connection to the server .* was refused`)
 
 func (k *Kube) missing(x KubeThing) error {
 	return KubeMissing("this cluster has no " + x.Kind + " " + x.Name + " now" + pick(k.Context != "", " (context "+k.Context+")", ""))
@@ -319,11 +330,14 @@ func (k *Kube) Find(ctx context.Context, asked KubeAsked, x KubeThing) (*KubeFou
 	}
 	var first error
 	for _, p := range places {
-		args := append([]string{"get", x.Kind + "s", "--field-selector=metadata.name=" + x.Name, "-o", "go-template=" + kubeList}, p...)
+		args := append([]string{"get", x.Kind + "s", "--field-selector=metadata.name=" + x.Name, "--request-timeout=15s", "-o", "go-template=" + kubeList}, p...)
 		b, err := k.kubectl(ctx, args...)
 		if err != nil {
 			if first == nil {
 				first = err
+			}
+			if noAnswer.MatchString(err.Error()) { // it is not there anywhere else either
+				break
 			}
 			continue
 		}
@@ -366,6 +380,22 @@ func (k *Kube) Writer(ctx context.Context, namespace, workload, selector, end st
 	}
 	return nil, KubeMissing("the pod that wrote this is gone")
 }
+
+// OwnConfig is the kubeconfig that a terminal of the same user has, from what
+// its shell reads at the begin. Most systems skip that for a command without a
+// terminal, which would then ask another cluster, or none. Of several files at
+// once it is none of them.
+func (k *Kube) OwnConfig(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	b, _ := output(ctx, k.Run, "", "sh", "-c", `exec "${SHELL:-sh}" -ic 'printf "\n==%s==\n" "$KUBECONFIG"' </dev/null`)
+	if m := ownConfig.FindSubmatch(b); m != nil {
+		return string(m[1])
+	}
+	return ""
+}
+
+var ownConfig = regexp.MustCompile(`(?m)^==(/[^:=\r\n]+)==\r?$`)
 
 // Whoever tells who and where the programs run.
 func (k *Kube) Whoever(ctx context.Context) (user, host string) {

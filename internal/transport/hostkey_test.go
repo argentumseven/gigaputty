@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/vault"
@@ -86,6 +88,50 @@ func TestServerLeavesDuringKeyQuestion(t *testing.T) {
 				t.Errorf("shows %q", f.hostKeys[0].Show)
 			}
 		})
+	}
+}
+
+// A key that changes again meanwhile is another question, and the server may
+// hang up during that one too.
+func TestServerLeavesTwice(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	o, f := options(t, model.Session{Protocol: model.ProtoSSH, Host: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, Username: "admin", SSH: model.SSHOptions{NoAgent: true}})
+	f.host = Always
+	keys := []ssh.Signer{newSigner(t), newSigner(t), newSigner(t)}
+	leave := make(chan chan bool, 1)
+	o.Prompter = answering{f, func() Decision {
+		left := make(chan bool)
+		leave <- left
+		<-left
+		return Always
+	}}
+	var reached atomic.Int32
+	go func() {
+		for {
+			nc, err := l.Accept()
+			if err != nil {
+				return
+			}
+			n := int(reached.Add(1)) - 1
+			cfg := &ssh.ServerConfig{NoClientAuth: true}
+			cfg.AddHostKey(keys[min(n, len(keys)-1)])
+			if n < len(keys) {
+				go func() { left := <-leave; nc.Close(); close(left) }()
+			}
+			go ssh.NewServerConn(nc, cfg)
+		}
+	}()
+	c, err := DialSSH(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	if n := reached.Load(); n != 4 {
+		t.Errorf("%d connections", n)
 	}
 }
 
@@ -169,6 +215,128 @@ func TestSameKeyTrustedMeanwhile(t *testing.T) {
 			if err := second(d, other); !errors.Is(err, errTrustChanged) {
 				t.Errorf("%s, changed %v: another key: %v", d, changed, err)
 			}
+		}
+	}
+}
+
+// One answer does for all tabs that ask about the same key at the same time.
+// The others go on, or stop if the key was blocked.
+func TestOneAnswerForAllTabs(t *testing.T) {
+	const addr = "sw1.example:22"
+	for _, d := range []Decision{Always, Once, Revoke, Reject} {
+		for _, changed := range []bool{false, true} {
+			name := fmt.Sprint(d, ", changed ", changed)
+			h := &HostStore{Path: filepath.Join(t.TempDir(), "known_hosts")}
+			o, f := options(t, model.Session{Protocol: model.ProtoSSH, Host: "sw1.example", Port: 22})
+			f.host = Always
+			if changed {
+				if err := h.check(t.Context(), o, addr, newSigner(t).PublicKey()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			key, other := newSigner(t).PublicKey(), newSigner(t).PublicKey()
+			ctx, cancel := context.WithCancel(t.Context())
+			asked, ended := make(chan bool, 2), map[bool]chan error{true: make(chan error, 1), false: make(chan error, 1)}
+			for same, k := range map[bool]ssh.PublicKey{true: key, false: other} {
+				p := *o
+				p.Prompter = waitingPrompter{f, asked}
+				go func() { ended[same] <- h.check(ctx, &p, addr, k) }()
+			}
+			<-asked
+			<-asked
+			p := *o
+			p.Prompter = answering{f, func() Decision { return d }}
+			first := h.check(t.Context(), &p, addr, key)
+			if (first == nil) != (d == Always || d == Once) {
+				t.Errorf("%s: %v", name, first)
+			}
+			if d == Always || d == Revoke {
+				if err := <-ended[true]; (err == nil) != (d == Always) || d == Revoke && !errors.Is(err, errKeyRevoked) {
+					t.Errorf("%s: the next tab says %v", name, err)
+				}
+			}
+			// What was not decided for good, and another key, still wait.
+			time.Sleep(10 * time.Millisecond)
+			for same, c := range ended {
+				select {
+				case err := <-c:
+					t.Errorf("%s, same key %v: does not wait any more: %v", name, same, err)
+				default:
+				}
+			}
+			cancel()
+			if err := <-ended[false]; !errors.Is(err, context.Canceled) {
+				t.Errorf("%s: %v", name, err)
+			}
+			if d == Once || d == Reject {
+				<-ended[true]
+			}
+			if len(h.open) != 0 {
+				t.Errorf("%s: %d questions stay", name, len(h.open))
+			}
+		}
+	}
+}
+
+// waitingPrompter has nobody in front of it.
+type waitingPrompter struct {
+	Prompter
+	asked chan<- bool
+}
+
+func (w waitingPrompter) HostKey(ctx context.Context, _ HostKeyQuestion) (Decision, error) {
+	w.asked <- true
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+// The old key can stand in the user's own file of OpenSSH, which is never
+// written. The new one counts all the same, and the question says what stays.
+func TestChangedKeyOfOpenSSH(t *testing.T) {
+	const addr = "[192.0.2.7]:2222"
+	old, older, next := newSigner(t).PublicKey(), newSigner(t).PublicKey(), newSigner(t).PublicKey()
+	for _, c := range []struct {
+		name          string
+		own, outside  []ssh.PublicKey
+		known, stands []ssh.PublicKey
+	}{
+		{"only there", nil, []ssh.PublicKey{old}, []ssh.PublicKey{old}, []ssh.PublicKey{old}},
+		{"in both", []ssh.PublicKey{old}, []ssh.PublicKey{old}, []ssh.PublicKey{old}, []ssh.PublicKey{old}},
+		{"another one there", []ssh.PublicKey{old}, []ssh.PublicKey{older}, []ssh.PublicKey{old, older}, []ssh.PublicKey{older}},
+		{"two there", nil, []ssh.PublicKey{old, older}, []ssh.PublicKey{old, older}, []ssh.PublicKey{old, older}},
+		{"only here", []ssh.PublicKey{old}, nil, []ssh.PublicKey{old}, nil},
+	} {
+		lines := func(keys []ssh.PublicKey) []byte {
+			var b bytes.Buffer
+			for _, k := range keys {
+				b.WriteString(addr + " " + string(ssh.MarshalAuthorizedKey(k)))
+			}
+			return b.Bytes()
+		}
+		dir := t.TempDir()
+		h := &HostStore{Path: filepath.Join(dir, "known_hosts"), System: filepath.Join(dir, "openssh")}
+		for file, b := range map[string][]byte{h.Path: lines(c.own), h.System: lines(c.outside)} {
+			if err := os.WriteFile(file, b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		o, f := options(t, model.Session{Protocol: model.ProtoSSH, Host: "192.0.2.7", Port: 2222})
+		for _, f.host = range []Decision{Once, Always} {
+			if err := h.check(t.Context(), o, addr, next); err != nil {
+				t.Errorf("%s, %s: %v", c.name, f.host, err)
+			}
+		}
+		if q := f.hostKeys[0]; !q.Changed || !slices.Equal(q.Known, reviewedKeys(c.known)) || !slices.Equal(q.Outside, reviewedKeys(c.stands)) {
+			t.Errorf("%s: asked %+v", c.name, q)
+		}
+		if rows, err := h.List(); err != nil || len(rows) != 1 || rows[0].SHA256 != fingerprintSHA256(next.Marshal()) {
+			t.Errorf("%s: saved %+v, %v", c.name, rows, err)
+		}
+		if b, err := os.ReadFile(h.System); err != nil || !bytes.Equal(b, lines(c.outside)) {
+			t.Errorf("%s: the file of OpenSSH is changed, %v", c.name, err)
+		}
+		if err := h.check(t.Context(), o, addr, next); err != nil || len(f.hostKeys) != 2 {
+			t.Errorf("%s: asks again, %v", c.name, err)
 		}
 	}
 }

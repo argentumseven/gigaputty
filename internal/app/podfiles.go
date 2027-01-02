@@ -328,6 +328,11 @@ func (s *podSet) list(p string) ([]os.FileInfo, error) {
 	return infos, nil
 }
 
+func (s *podSet) real(p string) (string, error) {
+	out, err := s.do("readlink -f " + podPath(p))
+	return strings.TrimSuffix(out, "\n"), err
+}
+
 func (s *podSet) home() (string, error) {
 	out, err := s.do(s.begin() + "pwd")
 	return strings.TrimSuffix(out, "\n"), err

@@ -51,7 +51,9 @@ var (
 	rePower    = regexp.MustCompile(`^(?:\[([\w.\-]+)\]: )?PS ([^<>|]+)(>) ?(.*)$`)
 	reCmd      = regexp.MustCompile(`^(?:([\w.\-\\]+)@([\w.\-]+) )?([A-Za-z]:\\[^<>|]*)(>) ?(.*)$`)
 
-	haState  = regexp.MustCompile(`^(?:active|passive|non-functional|suspended|initial|tentative|active-primary|active-secondary)`)
+	haState = regexp.MustCompile(`^(?:active|passive|non-functional|suspended|initial|tentative|active-primary|active-secondary)`)
+	// Many put the time or the result of the last command before the prompt.
+	ahead    = regexp.MustCompile(`^(?:\[?\d{1,2}:\d\d(?::\d\d)?(?: ?[AaPp][Mm])?\]?|\[\d{1,3}\]) ?`)
 	question = regexp.MustCompile(`(?i)(?:login|user ?name|password|passcode|passphrase)[^:]{0,40}:\s*$|\?\s*$|[\[(](?:y(?:es)?/n(?:o)?|confirm)[^\])]*[\])]:?\s*$|--\s*more\s*--|\((?:END|more)`)
 )
 
@@ -60,6 +62,11 @@ var (
 func read(line string) (p prompt, ok bool) {
 	if !strings.ContainsAny(line, "#>$%]") || sudo.MatchString(line) { // which a Huawei with that name would show
 		return p, false
+	}
+	if first := ahead.FindString(line); first != "" && reShell.MatchString(line[len(first):]) {
+		p, ok = read(line[len(first):])
+		p.start += len([]rune(first))
+		return p, ok
 	}
 	rest := func(k kind, sign, command string) (prompt, bool) {
 		p.kind, p.sign = k, sign

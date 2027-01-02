@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -484,14 +485,14 @@ func (a *authenticator) challenge(name, instruction string, questions []string, 
 	return out, nil
 }
 
-// usedCodes holds the last time slot of every secret that was used. Servers
-// refuse a code that they have seen.
+// usedCodes holds the last time slot of every secret that was used, by its
+// hash, because two sessions can have the same. Servers refuse a code that they
+// have seen.
 var usedCodes sync.Map
 
 // code makes a one-time code that was not used yet. That can take a moment.
 func (a *authenticator) code() (c otp.Code, ok bool) {
-	key := CodeKey(a.o.Session)
-	secret, ok := a.o.Secrets.Get(key)
+	secret, ok := a.o.Secrets.Get(CodeKey(a.o.Session))
 	if !ok {
 		return c, false
 	}
@@ -500,6 +501,7 @@ func (a *authenticator) code() (c otp.Code, ok bool) {
 		a.o.Prompter.Status("One-time code: " + err.Error())
 		return c, false
 	}
+	key := sha256.Sum256([]byte(secret))
 	for {
 		c = k.At(time.Now())
 		last, used := usedCodes.Load(key)

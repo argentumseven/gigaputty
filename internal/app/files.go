@@ -538,6 +538,7 @@ func (r remoteSet) preserve(part, dst string, old os.FileInfo, when time.Time) e
 
 func (r remoteSet) home() (string, error)               { return r.c.RealPath(".") }
 func (r remoteSet) abs(p string) (string, error)        { return r.c.RealPath(p) }
+func (r remoteSet) real(p string) (string, error)       { return r.c.RealPath(p) }
 func (r remoteSet) lstat(p string) (os.FileInfo, error) { return r.c.Lstat(p) }
 func (r remoteSet) removeDir(p string) error            { return r.c.RemoveDirectory(p) }
 func (r remoteSet) chmod(p string, m os.FileMode) error { return r.c.Chmod(p, m) }
@@ -629,7 +630,7 @@ func (a *App) copyFiles(tab string, up bool, paths []string, dir, policy string,
 				if err != nil {
 					return err
 				}
-			} else if err := c.selected(p, "."); err != nil {
+			} else if err := c.selectedAs(followed(fs, p), path.Base(p), "."); err != nil {
 				return err
 			}
 		}
@@ -638,6 +639,23 @@ func (a *App) copyFiles(tab string, up bool, paths []string, dir, policy string,
 		}
 		return nil
 	}), nil
+}
+
+// followed is the file that a link leads to. Much of /etc and all that
+// Kubernetes puts into a pod are links, and who picks one wants the file. Links
+// in folders and to folders are not followed.
+func followed(fs remoteFS, p string) string {
+	r, ok := fs.(interface{ real(string) (string, error) })
+	if i, err := fs.lstat(p); !ok || err != nil || i.Mode()&os.ModeSymlink == 0 {
+		return p
+	}
+	if i, err := fs.stat(p); err != nil || !i.Mode().IsRegular() {
+		return p
+	}
+	if to, err := r.real(p); err == nil && path.IsAbs(to) {
+		return to
+	}
+	return p
 }
 
 // Upload and Download copy files and folders over SFTP. policy says what to do

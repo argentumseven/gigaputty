@@ -33,6 +33,7 @@ type word struct {
 	at         image.Rectangle
 	s          string
 	room, need int // in width, need is 0 when it has several lines
+	ink        ink
 }
 
 type canvas struct {
@@ -76,7 +77,7 @@ func (c canvas) dot(x, y, r int, col ink) { c.box(x-r, y-r, r*2, r*2, r, col) }
 
 // shows tells a test which text is where, as far as it can be seen, and
 // whether it fits.
-func (c canvas) shows(x, y, w, h, size int, face font.Typeface, s string) {
+func (c canvas) shows(x, y, w, h, size int, face font.Typeface, s string, col ink) {
 	if c.reader == nil {
 		return
 	}
@@ -85,7 +86,7 @@ func (c canvas) shows(x, y, w, h, size int, face font.Typeface, s string) {
 		need, _ = c.measureFont(s, size, face, 0)
 	}
 	if at := image.Rect(c.ox+x, c.oy+y, c.ox+x+w, c.oy+y+h).Intersect(c.seen); !at.Empty() {
-		c.reader(word{at: at, s: s, room: w, need: need})
+		c.reader(word{at: at, s: s, room: w, need: need, ink: col})
 	}
 }
 
@@ -93,7 +94,7 @@ func (c canvas) label(x, y, w, h, size int, fg ink, s string, weight font.Weight
 	if s == "" || w < 1 {
 		return
 	}
-	c.shows(x, y, w, h, size, "", s)
+	c.shows(x, y, w, h, size, "", s, fg)
 	if s == c.tipText && c.tipSeen == c.frame { // no need to say what can be read
 		if at := image.Rect(c.ox+x, c.oy+y, c.ox+x+w, c.oy+y+h); at.In(c.tipPlace) && at.In(c.seen) {
 			if need, _ := c.measure(s, size, false, 0); need+4 <= w {

@@ -49,8 +49,13 @@ type Tab struct {
 	private                  bool
 	maintenance              bool // one interactive SSH attempt, never part of a saved session
 	supplied                 sync.Map
-	ID                       string
-	app                      *App
+	// accepted are the server keys that were accepted once for the connection of
+	// this tab. vouched come from the tab that this one was opened from, and count
+	// for its first connection.
+	accepted, vouched sync.Map
+	kubeconfig        *string // of a terminal there, nil = not asked yet
+	ID                string
+	app               *App
 
 	emitMu          sync.Mutex
 	productionCheck string // under mu, never saved
@@ -653,6 +658,7 @@ func (t *Tab) connect(tries, expected int) {
 	t.emit()
 
 	var conn transport.Conn
+	t.accepted.Clear() // they were for the connection before
 	o := t.options(ctx)
 	err := t.app.mayConnect(o.Session)
 	if err == nil && maintenance && t.app.security.Strict() && o.Session.Protocol == model.ProtoSSH {
@@ -1116,6 +1122,8 @@ func (t *Tab) closeIf(scope *apiScope) bool {
 	t.mu.Lock()
 	t.kept.Close()
 	t.supplied.Clear()
+	t.accepted.Clear()
+	t.vouched.Clear()
 	t.got.Clear()
 	t.typedIn.Clear()
 	t.spots, t.begun = nil, ""
@@ -1987,12 +1995,13 @@ func (a *App) ReadRecording(path string) (*termlog.Recording, error) {
 // the window.
 type prompter struct {
 	a      *App
+	of     *Tab // nil without one
 	tab    string
 	status func(msg string, hint bool)
 }
 
 func (t *Tab) prompter() *prompter {
-	return &prompter{t.app, t.ID, func(msg string, hint bool) {
+	return &prompter{t.app, t, t.ID, func(msg string, hint bool) {
 		t.mu.Lock()
 		t.status, t.hint = msg, hint
 		t.mu.Unlock()
@@ -2007,12 +2016,22 @@ func (p *prompter) HostKey(ctx context.Context, q transport.HostKeyQuestion) (d 
 		}
 		return d, errors.New("STIG hardening connects only to devices with a trusted host key. Verify the key, then add it to .ssh/known_hosts in your home folder or trust its authority in Settings, Known hosts")
 	}
+	id := q.Host + " " + q.SHA256
+	if p.of != nil {
+		if _, ok := p.of.vouched.LoadAndDelete(id); ok {
+			p.of.accepted.Store(id, true)
+			return transport.Once, nil
+		}
+	}
 	var x KeyAnswer
 	if err = p.a.ask(ctx, p.tab, "hostkey", q, &x); err != nil {
 		return d, err
 	}
 	if q.Changed && (x.Decision == transport.Always || x.Decision == transport.Once) && x.Fingerprint != q.SHA256 {
 		return d, errors.New("the new key was not confirmed, so it is not trusted")
+	}
+	if p.of != nil && x.Decision == transport.Once {
+		p.of.accepted.Store(id, true)
 	}
 	return x.Decision, nil
 }

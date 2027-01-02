@@ -105,8 +105,7 @@ func dialSSH(ctx context.Context, o *Options, dial dialFunc) (*SSHClient, error)
 	auth := &authenticator{o: o, ctx: ctx, strong: preset == "modern"}
 	defer auth.close()
 	keys := &keyAnswers{Prompter: o.Prompter}
-	again := false
-	for range 8 {
+	for try := range 8 {
 		client, err := connectSSH(ctx, o, dial, addr, preset, set, smallGroups, auth, keys)
 		if err == nil {
 			return client, nil
@@ -115,8 +114,8 @@ func dialSSH(ctx context.Context, o *Options, dial dialFunc) (*SSHClient, error)
 			return nil, ErrCanceled
 		}
 		if left, ok := errors.AsType[hungUp](err); ok {
-			if err = left.error; !again {
-				again = true
+			// Somebody answered in this very attempt, so it does not go on forever.
+			if err = left.error; try < 7 {
 				o.Prompter.Status("The server hung up meanwhile. Connecting to " + addr + " again")
 				continue
 			}

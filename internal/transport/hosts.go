@@ -37,6 +37,47 @@ type HostStore struct {
 	Authorities   string // folder of the X.509 authorities that the user added
 	OnTrustChange func() // a connection saved or blocked a presented key
 	mu            sync.Mutex
+	asking        sync.Mutex
+	open          map[*openQuestion]bool
+}
+
+// openQuestion is about a key that nobody has decided on yet.
+type openQuestion struct {
+	addr string
+	key  ssh.PublicKey
+	end  func()
+}
+
+// question returns the context to ask in. It ends when another tab trusts or
+// blocks that very key, so that one answer does for all.
+func (h *HostStore) question(ctx context.Context, addr string, key ssh.PublicKey) (context.Context, func()) {
+	ctx, end := context.WithCancel(ctx)
+	q := &openQuestion{addr, key, end}
+	h.asking.Lock()
+	defer h.asking.Unlock()
+	if h.open == nil {
+		h.open = map[*openQuestion]bool{}
+	}
+	h.open[q] = true
+	return ctx, func() {
+		end()
+		h.asking.Lock()
+		defer h.asking.Unlock()
+		delete(h.open, q)
+	}
+}
+
+func (h *HostStore) trustChanged() {
+	if h.OnTrustChange != nil {
+		h.OnTrustChange()
+	}
+	h.asking.Lock()
+	defer h.asking.Unlock()
+	for q := range h.open {
+		if source, _, block, err := h.inspectHost(q.addr, q.key); err == nil && (source != "" || block != nil) {
+			q.end()
+		}
+	}
 }
 
 // KnownHost is one stored entry.
@@ -505,6 +546,13 @@ func (h *HostStore) checkIdentity(ctx context.Context, o *Options, addr string, 
 		Changed: len(known) > 0, Certificate: shown,
 	}
 	q.Known = reviewedKeys(known)
+	if h.System != "" {
+		_, outside, _, err := (&HostStore{System: h.System}).inspectHost(addr, key)
+		if err != nil {
+			return err
+		}
+		q.Outside = reviewedKeys(outside)
+	}
 	if identity != nil && !strings.HasPrefix(addr, "ssh1.") && shown == nil {
 		q.Show = showKey(key.Type())
 	}
@@ -513,11 +561,25 @@ func (h *HostStore) checkIdentity(ctx context.Context, o *Options, addr string, 
 	} else if key.Type() == ssh.KeyAlgoRSA && q.Bits < 2048 {
 		q.Weak = fmt.Sprintf("a %d-bit RSA key can be forged by a determined attacker", q.Bits)
 	}
-	d, err := o.Prompter.HostKey(ctx, q)
-	if err != nil {
-		return err
+	asked, over := h.question(ctx, addr, key)
+	d, err := o.Prompter.HostKey(asked, q)
+	decided := asked.Err() != nil
+	over()
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
-	if err := ctx.Err(); err != nil {
+	if err != nil && decided {
+		source, _, block, err := h.inspectHost(addr, key)
+		switch {
+		case err != nil:
+			return err
+		case block != nil:
+			return block.failure()
+		case source != "":
+			return accept(source, key)
+		}
+	}
+	if err != nil {
 		return err
 	}
 	if d == Always || d == Once {
@@ -531,9 +593,7 @@ func (h *HostStore) checkIdentity(ctx context.Context, o *Options, addr string, 
 		if err := h.remember(addr, key, q.Known); err != nil {
 			return err
 		}
-		if h.OnTrustChange != nil {
-			h.OnTrustChange()
-		}
+		h.trustChanged()
 		return accept(HostProfile, key)
 	case Once:
 		if err := h.recheck(addr, key, q.Known); err != nil {
@@ -552,9 +612,7 @@ func (h *HostStore) checkIdentity(ctx context.Context, o *Options, addr string, 
 		if err != nil {
 			return err
 		}
-		if h.OnTrustChange != nil {
-			h.OnTrustChange()
-		}
+		h.trustChanged()
 		return (&RevokedHostKey{Address: addr, Fingerprint: q.SHA256, InProfile: true, JustBlocked: true}).failure()
 	}
 	return errors.New("the host key was not accepted")

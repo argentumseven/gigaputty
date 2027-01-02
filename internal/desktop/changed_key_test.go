@@ -127,6 +127,33 @@ func TestChangedKeySmallWindow(t *testing.T) {
 	p.expect("deletes the old one")
 }
 
+// The old key can stand in the file of OpenSSH, which stays as it is.
+func TestChangedKeyOfOpenSSH(t *testing.T) {
+	const old, older = "ssh-ed25519 SHA256:n4bQgYhMfWWaL+qgxVrQFaO/TxsrC4Is0V1sFbDwCgg", "ssh-ed25519 SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"
+	for _, c := range []struct {
+		host           string
+		known, outside []string
+		button, shows  string
+	}{
+		{"192.0.2.7:2222", []string{old}, []string{old}, "Trust new key", `ssh-keygen -R "[192.0.2.7]:2222"`},
+		{"sw1.test:22", []string{old, older}, []string{older}, "Replace old key", `ssh-keygen -R "sw1.test"`},
+		{"[2001:db8::7]:22", []string{old}, []string{old}, "Trust new key", `ssh-keygen -R "2001:db8::7"`},
+		{"$(id):22", []string{old}, []string{old}, "Trust new key", ""},
+	} {
+		p := sit(t)
+		p.ask(map[string]any{"id": "x", "tab": "", "kind": "hostkey", "question": transport.HostKeyQuestion{
+			Host: c.host, KeyType: "ssh-ed25519", SHA256: "SHA256:uU0nuZNNPgilLlLX2n2r+sSE7+N6U4DukIj3rOLvzek", Changed: true, Known: c.known, Outside: c.outside,
+		}})
+		p.look()
+		p.click(knowsWhy)
+		p.expect("in ~/.ssh/known_hosts")
+		p.expect("The old key stays trusted until you remove it there")
+		if !p.sees(c.button) || c.shows != "" && !p.reads(c.shows) || p.reads("ssh-keygen -R") != (c.shows != "") || p.reads("deletes the old one") {
+			t.Errorf("%s: shows\n%s", c.host, p.all())
+		}
+	}
+}
+
 // A key of another type stands beside the old one. A certificate of a web
 // service has no command that shows its key.
 func TestChangedKeyOfAnotherType(t *testing.T) {

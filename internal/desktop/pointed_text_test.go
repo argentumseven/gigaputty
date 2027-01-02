@@ -76,6 +76,27 @@ func TestMenuReadsText(t *testing.T) {
 	if got := p.offers(s, p.where(s, "b.conf")); got != "Download b.conf, Show b.conf in Files" {
 		t.Errorf("in tmux a file offers %q", got)
 	}
+	// Another pane can be another user's or lead to another server.
+	tmux := func(rows ...string) {
+		s.vt.Write([]byte("\x1b[2J\x1b[H" + strings.Join(rows, "\r\n") + fmt.Sprintf("\x1b7\x1b[%d;1H[main] 0:bash*\x1b8", s.rows)))
+		p.look()
+	}
+	tmux("ops@web:~$ docker ps  │root@web:~# docker ps", "NAMES  STATUS         │NAMES  STATUS", "web-1  Up 2 hours     │web-2  Up 2 hours", "ops@web:~$            │root@web:~# ")
+	for _, at := range []string{"web-1", "web-2"} {
+		if got := p.offers(s, p.where(s, at)); got != "" {
+			t.Errorf("side by side in tmux, %s offers %q", at, got)
+		}
+	}
+	tmux("root@web:~# docker ps", "NAMES  STATUS", "web-1  Up 2 hours", "root@web:~# ", strings.Repeat("─", s.cols), "web-2  Up 2 hours", "ops@web:~$ docker ps", "NAMES  STATUS", "web-3  Up 2 hours", "ops@web:~$ ")
+	for at, want := range map[string]string{"web-1": "web-1", "web-2": "", "web-3": "web-3"} {
+		if want != "" {
+			want = "Shell in " + want + ", Follow the logs of " + want
+		}
+		if got := p.offers(s, p.where(s, at)); got != want {
+			t.Errorf("one below the other in tmux, %s offers %q", at, got)
+		}
+	}
+	tmux("ops@web:/srv$ ls", "a.conf  b.conf", "ops@web:~$ ")
 	s.vt.Write([]byte(fmt.Sprintf("\x1b7\x1b[%d;1H\x1b[2K\x1b8", s.rows)))
 	p.look()
 	if got := p.offers(s, p.where(s, "b.conf")); got != "" { // an editor or a pager shows such a text
@@ -154,7 +175,7 @@ func TestMenuKnowsTheWayToRoot(t *testing.T) {
 		got := "unknown"
 		if c, ok := x.place().Row(); !ok {
 			got = "no container"
-		} else if as, ok := x.asThere(c); ok {
+		} else if as, maybe, ok := x.asThere(c); ok && !maybe {
 			got = fmt.Sprint(c.Tool, " ", as)
 		}
 		if got != tc.want {
@@ -165,14 +186,14 @@ func TestMenuKnowsTheWayToRoot(t *testing.T) {
 	s.home = shellPlace{host: "alp"}
 	for screen, want := range map[string]string{
 		"alp:~$ su -\nPassword: \nalp:~# " + list + "alp:~# ":               "[{su root true}]",
-		"alp:~$ su -\nalp:~# exit\nalp:~$ " + list + "alp:~$ ":              "[]",
+		"alp:~$ su -\nalp:~# exit\nalp:~$ " + list + "alp:~$ ":              "[{ root false}]",
 		"alp:~$ su\nPassword: \nalp:/home/ops# " + list + "alp:/home/ops# ": "[{su root false}]",
 	} {
 		p.shows(s, screen)
 		x := s.spotAt(p.where(s, "nginx"))
 		c, _ := x.place().Row()
-		if as, ok := x.asThere(c); !ok || fmt.Sprint(as) != want {
-			t.Errorf("%q is %v %v, not %s", screen, as, ok, want)
+		if as, maybe, ok := x.asThere(c); !ok || fmt.Sprint(as) != want || maybe != strings.Contains(want, "{ root") {
+			t.Errorf("%q is %v %v %v, not %s", screen, as, maybe, ok, want)
 		}
 	}
 }
@@ -197,9 +218,11 @@ func TestFilesAndPortsFromOutput(t *testing.T) {
 		}
 	}
 	// It tells what it was asked, as docker would do it.
+	const pod = "web-79bdcc98f5-95qjq"
 	tools := filepath.Join(dir, "bin")
 	os.Mkdir(tools, 0o755)
 	os.WriteFile(filepath.Join(tools, "docker"), []byte("#!/bin/sh\ncase \"$1\" in\nps) echo '"+running+"' ;;\nexec) if [ \"$2\" != -it ]; then echo \"$*\" > \"$0.ended\"; exit; fi; echo \"inside $7 with $4\"; shift 7; exec \"$@\" ;;\nlogs) echo \"log: $*\"; sleep 60 ;;\nesac\n"), 0o755)
+	os.WriteFile(filepath.Join(tools, "kubectl"), []byte("#!/bin/sh\ncase \"$1\" in\nget) printf 'NAME READY STATUS RESTARTS AGE\\n"+pod+"   1/1   Running   0   5m\\n' ;;\nexec) if [ \"$2\" != -it ]; then echo \"$*\" > \"$0.ended\"; exit; fi; echo \"inside $5 in $4\"; shift 6; exec \"$@\" ;;\nlogs) echo \"log: $*\"; sleep 60 ;;\nesac\n"), 0o755)
 	port := sshdtest.Start(t, sshd, fmt.Sprintf("HostKey %s\nAuthorizedKeysFile %s.pub\nStrictModes no\nUsePAM no\nPidFile none\nListenAddress 127.0.0.1\nSubsystem sftp internal-sftp\nSetEnv PATH=%s:%s\n", host, key, tools, os.Getenv("PATH")))
 	web := httpServer(t)
 	work, home := filepath.Join(dir, "work dir"), t.TempDir()
@@ -333,6 +356,34 @@ func TestFilesAndPortsFromOutput(t *testing.T) {
 		return strings.HasPrefix(string(b), "exec web-1 sh -c ") && strings.Contains(string(b), "GIGAPUTTY_TAB=") && strings.Contains(string(b), "kill -HUP")
 	})
 
+	// So does a pod, also over a connection that is not saved.
+	p.selectTab(s)
+	p.look()
+	fresh()
+	give("kubectl get pods -n shop")
+	if got := p.offers(s, p.where(s, pod)); got != "Shell in "+pod+", Follow the logs of "+pod {
+		t.Errorf("a pod offers %q", got)
+	}
+	for what, want := range map[string]string{"Shell in": "inside pod/" + pod + " in shop", "Follow the logs": "log: logs -f --tail=1000 -n shop pod/" + pod} {
+		n := len(p.tabs)
+		p.chooses(s, pod, what)
+		p.wait("a tile", func() bool { return len(p.tabs) == n+1 })
+		p.wait(want, func() bool {
+			for id, x := range p.tabs {
+				if x != s && strings.Contains(x.all(), want) {
+					p.a.CloseTab(id)
+					return true
+				}
+			}
+			return false
+		})
+		p.wait("its end", func() bool { return len(p.tabs) == n })
+	}
+	p.wait("the end of the shell in the pod", func() bool {
+		b, _ := os.ReadFile(filepath.Join(tools, "kubectl.ended"))
+		return strings.HasPrefix(string(b), "exec -n shop pod/"+pod+" -- sh -c ") && strings.Contains(string(b), "kill -HUP")
+	})
+
 	// Behind this server is another machine, whose files are not here.
 	p.shows(s, "[ops@web1 work dir]$ ssh db1\n[ops@db1 etc]$ ls -l /etc/hosts\n-rw-r--r-- 1 root root 12 Jan  1 10:00 /etc/hosts\n[ops@db1 etc]$ ")
 	if got := p.offers(s, p.where(s, "-rw-")); strings.Contains(got, "Download") || strings.Contains(got, "Files") {
@@ -355,4 +406,36 @@ func httpServer(t *testing.T) int {
 	go srv.Serve(l)
 	t.Cleanup(func() { srv.Close() })
 	return l.Addr().(*net.TCPAddr).Port
+}
+
+func TestLocal(t *testing.T) {
+	for link, want := range map[string]string{
+		"http://localhost:3000/a":  "localhost 3000 true",
+		"https://LOCALHOST/":       "localhost 443 true",
+		"http://127.0.0.1:81":      "localhost 81 true",
+		"http://127.0.0.53:53/":    "127.0.0.53 53 true",
+		"http://[::1]:9090/":       "localhost 9090 true",
+		"http://0.0.0.0:8000":      "localhost 8000 true",
+		"http://10.1.2.3/x":        "10.1.2.3 80 false",
+		"https://localhost.evil.x": "localhost.evil.x 443 false",
+	} {
+		if host, port, ok := local(link); fmt.Sprint(host, " ", port, " ", ok) != want {
+			t.Errorf("%s is %s %d %t, not %s", link, host, port, ok, want)
+		}
+	}
+}
+
+// The message about a slow answer is gone when the answer is there.
+func TestWaitingEndsWithTheAnswer(t *testing.T) {
+	p := sit(t)
+	slow, quick := p.waiting("a slow server"), p.waiting("a quick server")
+	quick()
+	p.expect("Waiting for a slow server")
+	if p.reads("a quick server") {
+		t.Error("it says to wait for what is there")
+	}
+	slow()
+	if p.look(); p.reads("Waiting for") {
+		t.Error("it stays although the answer is there")
+	}
 }

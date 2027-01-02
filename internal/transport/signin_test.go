@@ -401,6 +401,26 @@ func TestSecondFactor(t *testing.T) {
 	}
 }
 
+// A saved session and a tab of its own on the same server have one secret.
+func TestCodeOfTwoSessions(t *testing.T) {
+	d := startDevice(t, ssh.ServerConfig{NoClientAuth: true}, "never")
+	code := func(id string, limit time.Duration) (otp.Code, bool) {
+		o, _ := quick(t, d, "admin")
+		o.Session.ID = id
+		o.Secrets.Set(CodeKey(o.Session), "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U")
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		defer cancel()
+		return (&authenticator{o: o, ctx: ctx}).code()
+	}
+	first, ok := code("saved", time.Minute)
+	if !ok {
+		t.Fatal("there is no code")
+	}
+	if next, ok := code("", 50*time.Millisecond); ok && next.Slot == first.Slot {
+		t.Error("the code is used twice")
+	}
+}
+
 // signCertificate makes a certificate file for a public key file.
 func signCertificate(t *testing.T, ca ssh.Signer, pubFile, to string, kind uint32, names []string, from, until time.Time) *ssh.Certificate {
 	t.Helper()

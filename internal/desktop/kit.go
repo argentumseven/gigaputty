@@ -113,7 +113,7 @@ func (c canvas) para(x, y, w, size int, fg ink, s string, mono bool) int {
 		return 0
 	}
 	_, h := c.measure(s, size, mono, w)
-	c.shows(x, y, w, h, 0, "", s)
+	c.shows(x, y, w, h, 0, "", s, fg)
 	c.area(x, y, w, h+3, func(c canvas) {
 		face := font.Typeface("")
 		if mono {
@@ -130,7 +130,7 @@ func (c canvas) textFont(x, y, w, h, size int, fg ink, s string, face font.Typef
 	if s == "" || w <= 0 {
 		return
 	}
-	c.shows(x, y, w, h, size, face, s)
+	c.shows(x, y, w, h, size, face, s, fg)
 	c.area(x, y, w, h, func(c canvas) {
 		l := c.labelOf(s, size, fg, face, false)
 		l.MaxLines = 1
@@ -520,7 +520,7 @@ func (c canvas) field(e *widget.Editor, x, y, w, h int, o opt) {
 		off = 32
 	}
 	if c.reader != nil && e.Mask == 0 {
-		c.shows(x+off, y+1, w-off-6, h-2, 0, "", first(e.Text(), o.hint))
+		c.shows(x+off, y+1, w-off-6, h-2, 0, "", first(e.Text(), o.hint), c.fg)
 	}
 	c.area(x+off, y+1, w-off-6, h-2, func(c canvas) {
 		for e.Mask != 0 { // the editor would copy what is behind the dots
@@ -674,7 +674,7 @@ func (c canvas) push(id string, b btn, x, y, w, h int, fn func(), dim bool) {
 		c.icon(b.icon, at, y+(h-14)/2, 14, fg)
 	}
 	if b.name != "" {
-		c.shows(left, y, x+w-left-3, h, 13, "", b.name)
+		c.shows(left, y, x+w-left-3, h, 13, "", b.name, c.fg)
 		c.area(left, y, x+w-left-3, h, func(c canvas) {
 			l := c.labelOf(b.name, 13, fg, "", false)
 			l.MaxLines = 1

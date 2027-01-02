@@ -96,8 +96,10 @@ func checkTransferName(n string) error {
 	return nil
 }
 
-func (c *copier) selected(src, dir string) error {
-	n := c.from.base(src)
+func (c *copier) selected(src, dir string) error { return c.selectedAs(src, c.from.base(src), dir) }
+
+// selectedAs copies what someone has picked under another name.
+func (c *copier) selectedAs(src, n, dir string) error {
 	if err := checkTransferName(n); err != nil {
 		return err
 	}

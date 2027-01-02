@@ -49,6 +49,8 @@ type commandMark struct {
 	line, run int
 	at        shellPlace
 	as        []pointed.Turn // how the shell came to its user
+	prompt    string         // that the command stands behind, as far as it was seen
+	did       *deed
 }
 
 func (t *tab) marked(line int) bool {
@@ -68,19 +70,38 @@ func (t *tab) mark() {
 	n := t.lineOf(y)
 	t.submitted++
 	line, _, _, _ := t.joined(y, t.wraps)
-	at := t.placeNow(strings.TrimRight(line, " "))
-	if !t.settled { // the first prompt is that of the connection
-		t.home, t.settled = at, true
-	}
+	t.begins()
+	at := t.arrive(t.placeNow(strings.TrimRight(line, " ")), y)
 	t.named, t.told = "", "" // the next prompt tells it again
-	t.as = t.turned(at)
-	t.marks = append(slices.DeleteFunc(t.marks, func(m commandMark) bool { return m.line >= n }), commandMark{n, t.submitted, at, t.as})
+	d := did(line, t.prompt)
+	t.kubeSet = t.kubeSet || d != nil && d.cluster
+	t.marks = append(slices.DeleteFunc(t.marks, func(m commandMark) bool { return m.line >= n }), commandMark{n, t.submitted, at, t.as, t.prompt, d})
+	t.prompt = ""
 	if h := t.ui.typed; h != nil && h.t == t && h.positions {
 		h.fresh = false
 	}
 	if len(t.marks) > 40 {
 		t.marks = t.marks[1:]
 	}
+}
+
+// begins remembers the prompt, when the first key of a command comes. That is
+// the only way to tell one that someone has made from what stands behind it.
+func (t *tab) begins() {
+	if t.vt == nil || t.vt.IsAltScreen() {
+		return
+	}
+	c := t.vt.CursorPosition()
+	line, start, _, at := t.joined(c.Y, t.wraps, image.Pt(min(c.X, t.cols-1), c.Y))
+	here := t.lineOf(start)
+	if t.prompt != "" && t.promptAt == here {
+		return
+	}
+	t.prompt, t.promptAt = "", here
+	if n := len(t.marks); n > 0 && t.marks[n-1].line == t.lineOf(c.Y) && t.marks[n-1].did != nil && did(line, t.marks[n-1].prompt) != nil {
+		return // the echo of Enter is still to come
+	}
+	t.prompt = line[:max(0, at[0])]
 }
 
 func (t *tab) rowsText(from, to int) string {

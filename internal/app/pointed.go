@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 
+	"github.com/argentumseven/gigaputty/internal/automation"
 	"github.com/argentumseven/gigaputty/internal/model"
 	"github.com/argentumseven/gigaputty/internal/pointed"
 	"github.com/argentumseven/gigaputty/internal/store"
@@ -46,7 +48,11 @@ func (a *App) FindRemote(tab, p string, read bool) (r RemoteFile, err error) {
 	if err != nil {
 		return r, err
 	}
-	if r.Size, r.Dir = i.Size(), i.IsDir(); read && i.Mode().IsRegular() {
+	if r.Size, r.Dir = i.Size(), i.IsDir(); read && !r.Dir && !i.Mode().IsRegular() {
+		return r, errors.New("there is nothing to copy in a device, pipe or socket: " + r.Path)
+	} else if l, err := f.lstat(r.Path); read && r.Dir && err == nil && l.Mode()&os.ModeSymlink != 0 {
+		return r, errors.New("this link leads to another folder. Show it in Files and copy from there: " + r.Path)
+	} else if read && !r.Dir {
 		b, err := f.open(r.Path, 0)
 		if err != nil {
 			return r, err
@@ -78,7 +84,7 @@ func (a *App) LeadTo(tab, host string, port int) (string, error) {
 	s := t.info().Session
 	at := ownAddress(strings.ToLower(s.Host), itoa(s.Port), s.Proxy.Host, strings.Join(s.SSH.Jump, " "))
 	for _, f := range open {
-		if f.Kind == "local" && f.DestPort == port && strings.EqualFold(f.DestHost, host) && f.BindHost == at {
+		if f.Kind == "local" && f.DestPort == port && (strings.EqualFold(f.DestHost, host) || host == "localhost" && f.DestHost == usualAddress) && f.BindHost == at {
 			return net.JoinHostPort(at, itoa(f.BindPort)), nil
 		}
 	}
@@ -91,7 +97,12 @@ func (a *App) LeadTo(tab, host string, port int) (string, error) {
 	}
 	// Ask first, or the browser would only tell that the page does not load.
 	if err := c.Forwards.Reach(host, port); err != nil {
-		return "", err
+		// PermitOpen of a server compares what is written, and small systems
+		// do not know the name.
+		if host != "localhost" || c.Forwards.Reach(usualAddress, port) != nil {
+			return "", err
+		}
+		host = usualAddress
 	}
 	n := LocalPort(port, func(n int) bool {
 		return at != usualAddress && freeAt(at, n) == nil || at == usualAddress && PortIsFree(n)
@@ -160,81 +171,176 @@ var (
 )
 
 // The first command of containerShell ends what the second one has started.
-// docker exec returns when its terminal is gone, but podman exec goes on. So
-// the shell waits beside it, where the hangup reaches it at once. It is one
-// line because csh takes no more.
-const containerShell = `e() { %s </dev/null >/dev/null 2>&1; }; trap 'e; sleep 2; e; kill $p; exit' HUP; ` +
-	`exec 3<&0; %s <&3 3<&- & p=$!; wait $p; s=$?; e; exit $s`
+// docker exec returns when its terminal is gone, but podman exec and kubectl
+// exec go on. So the shell waits beside it, where the hangup reaches it at once.
+// Not everything between passes that on, so it also looks by itself whether the
+// terminal is still there. It is one line because csh takes no more.
+const containerShell = `e() { %s </dev/null >/dev/null 2>&1; }; trap 'e; sleep 2; e; kill $p $w; exit' HUP; ` +
+	`exec 3<&0; %s <&3 3<&- & p=$!; while sleep 5; do [ -t 3 ] || { kill -HUP $$; exit; }; done & w=$!; wait $p; s=$?; kill $w; e; exit $s`
 
 // Container is a tab of its own on the server of another one, with a shell in
 // a container or with its logs. as are the steps in which the one in the other
-// terminal became the user who runs the tool. It is an action of the window only.
-func Container(a *App, tab, tool string, as []pointed.Turn, name string, logs bool) (TabInfo, error) {
+// terminal became the user who runs the tool, maybe only for a container that the
+// account itself does not see. It is an action of the window only.
+func Container(a *App, tab, tool string, as []pointed.Turn, maybe bool, name string, logs bool) (TabInfo, error) {
 	m := containerTool.FindStringSubmatch(tool)
 	if m == nil || !containerName.MatchString(name) {
 		return TabInfo{}, errors.New(name + " is no container")
 	}
-	from := ""
+	x := inside{by: m[1], to: m[2], tool: m[3], logs: "logs -f --tail 1000 " + name}
 	if m[2] != "" { // the folder of one user can be closed to another
-		from = "cd /; "
+		x.first = "cd /; "
 	}
-	if logs {
-		command, err := become(from+tool+" logs -f --tail 1000 "+name, as)
-		if err != nil {
-			return TabInfo{}, err
+	title := name + " logs"
+	if !logs {
+		id := store.NewID()
+		title = name
+		x.shell = "exec -it -e TERM=xterm-256color -e GIGAPUTTY_TAB=" + id + " " + name + " sh -c " + quoted("command -v bash >/dev/null 2>&1 && exec bash; exec sh")
+		x.end = "exec " + name + " sh -c " + quoted(fmt.Sprintf(insideEnd, id))
+	}
+	direct, command, err := x.command(as)
+	if err != nil {
+		return TabInfo{}, err
+	}
+	return a.beside(tab, title, orElse(maybe, tool, name, direct, command))
+}
+
+// KubeBeside is a tab like that of a container for something in a cluster, where
+// kubectl needs a password or is only another user's. What the terminal shows
+// of the command tells how kubectl was run.
+func KubeBeside(a *App, tab, command string, as []pointed.Turn, thing automation.KubeThing, logs bool) (TabInfo, error) {
+	asked := automation.ReadKubeCommand(command)
+	space := or(thing.Namespace, asked.Namespace)
+	if _, _, ok := automation.KubeWorkload(thing.Kind + "/" + thing.Name); !ok || thing.End || space != "" && !automation.KubeSafe(space) {
+		return TabInfo{}, errKubeName
+	}
+	if asked.Other {
+		return TabInfo{}, errKubeOther
+	}
+	if strings.HasPrefix(asked.Context, "-") {
+		return TabInfo{}, errKubeName
+	}
+	where := ""
+	if asked.Context != "" {
+		where += " --context=" + quoted(asked.Context)
+	}
+	if space != "" {
+		where += " -n " + space
+	}
+	x := inside{tool: or(asked.Tool, "kubectl")}
+	if tool, ok := strings.CutPrefix(x.tool, "sudo "); ok {
+		x.by, x.tool = "sudo", tool
+	}
+	what := where + " " + thing.Kind + "/" + thing.Name
+	x.logs = "logs -f --tail=1000" + what
+	title := thing.Name + " logs"
+	if !logs {
+		id := store.NewID()
+		title = thing.Name
+		x.shell = "exec -it" + what + " -- sh -c " + quoted(fmt.Sprintf(insideShell, id))
+		x.end = "exec" + what + " -- sh -c " + quoted(fmt.Sprintf(insideEnd, id))
+	}
+	// The file of the administrator, which kubeadm and RKE2 have root name in
+	// what only a terminal reads.
+	x.first = kubePlaces
+	_, all, err := x.command(as)
+	if err != nil {
+		return TabInfo{}, err
+	}
+	return a.beside(tab, title, all)
+}
+
+const kubePlaces = `PATH="$PATH:/usr/local/bin:/snap/bin:/var/lib/rancher/rke2/bin"; ` +
+	`for c in /etc/kubernetes/admin.conf /etc/rancher/rke2/rke2.yaml; do [ -n "$KUBECONFIG" ] || [ -e "$HOME/.kube/config" ] || [ ! -r $c ] || export KUBECONFIG=$c; done; `
+
+// inside is something that a program of the server opens in a container.
+type inside struct {
+	by, to string // sudo or doas, if the program was run with it, and " -u someone"
+	tool   string
+	first  string // what the shell does before
+	// What the program gets for the logs, or for a shell and to end what that
+	// has started.
+	logs, shell, end string
+}
+
+// command is what the account runs itself, and what it runs as the user that
+// the steps lead to.
+func (x *inside) command(as []pointed.Turn) (direct, all string, err error) {
+	before := ""
+	if x.by != "" {
+		before = x.by + x.to + " "
+	}
+	if x.shell == "" {
+		direct = before + x.tool + " " + x.logs
+		if x.first != "" {
+			direct = "sh -c " + quoted(x.first+"exec "+direct)
 		}
-		return a.beside(tab, name+" logs", command)
+		all, err = become(direct, as)
+		return direct, all, err
 	}
 	// A container keeps a shell whose terminal is gone, with all the rights
 	// that it has. So the server ends what the shell has started when the tab
 	// closes or the connection breaks.
-	id := store.NewID()
-	inside := quoted("command -v bash >/dev/null 2>&1 && exec bash; exec sh")
 	script := func(tool, ends string) string {
-		return fmt.Sprintf(containerShell, ends+" exec "+name+" sh -c "+quoted(fmt.Sprintf(insideEnd, id)),
-			tool+" exec -it -e TERM=xterm-256color -e GIGAPUTTY_TAB="+id+" "+name+" sh -c "+inside)
+		return x.first + fmt.Sprintf(containerShell, ends+" "+x.end, tool+" "+x.shell)
 	}
 	// Nobody is there at the end to type a password again. So all of it runs as
 	// the other user, and not only the tool. Where sudo allows no more than the
 	// tool, this works as long as sudo remembers the password.
-	command := "sh -c " + quoted(script(m[3], m[3]))
-	switch to := strings.TrimPrefix(m[2], " -u "); m[1] {
+	direct = "sh -c " + quoted(script(x.tool, x.tool))
+	switch to := or(strings.TrimPrefix(x.to, " -u "), "root"); x.by {
 	case "doas":
-		as = append(slices.Clip(as), pointed.Turn{By: "doas", User: or(to, "root")})
+		as = append(slices.Clip(as), pointed.Turn{By: "doas", User: to})
 	case "sudo":
-		all, err := become(command, []pointed.Turn{{By: "sudo", User: or(to, "root")}})
+		shell, err := become(direct, []pointed.Turn{{By: "sudo", User: to}})
 		if err != nil {
-			return TabInfo{}, err
+			return "", "", err
 		}
-		command = "sh -c " + quoted("sudo -l"+m[2]+" sh >/dev/null && exec "+all+"; "+from+script(tool, "sudo -n"+m[2]+" "+m[3]))
+		direct = "sh -c " + quoted(mayBe(x.to, x.tool)+"exec "+shell+"; "+onceMore(x.to, x.tool)+script(before+x.tool, "sudo -n"+x.to+" "+x.tool))
 	}
-	command, err := become(command, as)
-	if err != nil {
-		return TabInfo{}, err
-	}
-	return a.beside(tab, name, command)
+	all, err = become(direct, as)
+	return direct, all, err
 }
 
-// become runs a command as the user that the steps lead to. Each step is the
-// one that was typed, because a server often allows only one of them: many have
-// no sudo, and others know no password of root. What asks for a password does
-// so in the terminal, and only the server gets it.
+// orElse runs the other command only if the account does not see the container.
+func orElse(maybe bool, tool, name, direct, other string) string {
+	if !maybe || direct == other {
+		return other
+	}
+	return "sh -c " + quoted("if "+tool+" container inspect "+name+" >/dev/null 2>&1; then exec "+direct+"; fi; exec "+other)
+}
+
+// become runs a command, one program with what it gets, as the user that the
+// steps lead to. Each step is the one that was typed, because a server often
+// allows only one of them: many have no sudo, and others know no password of
+// root. What asks for a password does so in the terminal, and only the server
+// gets it.
 func become(command string, as []pointed.Turn) (string, error) {
-	for _, t := range slices.Backward(as) {
+	for i, t := range slices.Backward(as) {
 		if !userName.MatchString(t.User) {
 			return "", errors.New(t.User + " is no user")
 		}
-		// The folder of one user can be closed to another.
-		sudo := "sh -c " + quoted("cd /; PATH=$PATH:/usr/local/sbin:/usr/local/bin; "+command)
-		su := "su " + t.User + ` "$@" -c ` + quoted("cd /; "+command)
+		// The folder of one user can be closed to another. Without exec, a shell
+		// would stay in between and keep the end of the terminal to itself.
+		sudo := "sh -c " + quoted("cd /; PATH=$PATH:/usr/local/sbin:/usr/local/bin; exec "+command)
+		su := "su " + t.User + ` "$@" -c ` + quoted("cd /; exec "+command)
 		if t.Login {
-			su = "su - " + t.User + ` "$@" -c ` + quoted(command)
+			su = "su - " + t.User + ` "$@" -c ` + quoted("exec "+command)
 		}
 		// With -c of its own, su takes the terminal away from many users, and
 		// then a shell learns neither the size of the tile nor its end. Behind
 		// -- it belongs to the shell. Other systems than Linux have only that.
 		const keep = `[ "$(uname)" = Linux ] && set -- --; `
-		ask := keep + `[ "$(id -u)" = 0 ] || echo "su asks for the password of ` + t.User + ` on this server."; exec `
+		ask := keep + `[ "$(id -u)" = 0 ] || echo "su asks for the password of ` + t.User + ` on this server."; `
+		// The same where sudo allows no shell in front of su.
+		watched := "exec sh -c " + quoted(fmt.Sprintf(whileConnected, command)) + " sh "
+		only := "su " + t.User + ` "$@" -c ` + quoted("cd /; "+watched) + "$PPID"
+		if t.Login {
+			only = "su - " + t.User + ` "$@" -c ` + quoted(watched) + "$PPID"
+		}
+		// su does not care about the end of the terminal. A shell in front of it
+		// ends then, and the system tells all that it has left.
+		const end = "; exit $?"
 		to := ""
 		if t.User != "root" {
 			to = "-u " + t.User + " "
@@ -248,18 +354,50 @@ func become(command string, as []pointed.Turn) (string, error) {
 		case "doas":
 			command = "doas " + to + sudo
 		case "sudo su":
-			command = "sh -c " + quoted(keep+"exec sudo "+su)
+			command = "sh -c " + quoted(mayBe("", "su")+"exec sudo sh -c "+quoted(keep+fmt.Sprintf(passHangup, su))+"; "+onceMore("", "su")+keep+"exec sudo "+only)
 		case "su":
-			command = "sh -c " + quoted(ask+su)
+			if i > 0 && strings.HasPrefix(or(as[i-1].By, "sudo"), "sudo") {
+				command = "sh -c " + quoted(keep+fmt.Sprintf(passHangup, su))
+			} else {
+				command = "sh -c " + quoted(ask+su+end)
+			}
 		default: // not seen
 			if t.User != "root" {
 				return "", errors.New("it is not known how to become " + t.User + " here")
 			}
-			command = "sh -c " + quoted(`if [ "$(id -u)" = 0 ]; then exec `+sudo+`; elif command -v sudo >/dev/null 2>&1; then exec sudo `+sudo+`; fi; `+ask+`su - root "$@" -c `+quoted(command))
+			command = "sh -c " + quoted(`if [ "$(id -u)" = 0 ]; then exec `+sudo+`; elif command -v sudo >/dev/null 2>&1; then exec sudo `+sudo+`; fi; `+ask+`su - root "$@" -c `+quoted("exec "+command)+end)
 		}
 	}
 	return command, nil
 }
+
+// mayBe begins a command for those who may run everything with sudo, and not only
+// one tool. To answer that, sudo asks for the password of the account. SUSE wants
+// the one of root for the command itself, so two in a row. It goes without the
+// question there, unless sudo answers about the tool without a password. Where
+// sudo remembers none, as hardening guides want it, it says why it asks again.
+func mayBe(to, tool string) string {
+	return "{ grep -qs suse /etc/os-release && ! sudo -n -l" + to + " " + tool + " >/dev/null 2>&1; } || " +
+		"{ sudo -l" + to + " sh >/dev/null && { sudo -n -l" + to + " sh >/dev/null 2>&1 || echo \"sudo on this server remembers no password, so it asks once more.\"; }; } && "
+}
+
+// onceMore is for those who may run only the tool. They have answered sudo
+// already, and without a word the same question looks like a wrong password.
+func onceMore(to, tool string) string {
+	return "sudo -n -l" + to + " " + tool + ` >/dev/null 2>&1 || echo "If sudo asks again, it did not keep the password."; `
+}
+
+// The sudo of Ubuntu since 25.10 tells only the program that it has started about
+// the end of the terminal. su ignores that, and what runs behind it would stay
+// for good. So a shell between them passes the hangup on.
+const passHangup = `trap "trap '' HUP; kill -HUP 0; wait" HUP; trap "kill 0" INT; exec 3<&0; %s <&3 3<&- & wait $!`
+
+// whileConnected is for a shell behind su that nothing tells about the end of the
+// terminal. It gets the number of the process that it was started from, which is
+// the one of the SSH server for this connection, and looks whether that is there.
+// Systems without /proc have another sudo, which ends what it has started.
+const whileConnected = `trap "trap '' HUP; kill -HUP 0; wait" HUP; trap "kill 0" INT; exec 3<&0; %s <&3 3<&- & p=$!; ` +
+	`w=; [ -d /proc/$1 ] && { while sleep 5; do [ -d /proc/$1 ] || { kill -HUP $$; exit; }; done </dev/null >/dev/null 2>&1 3<&- & w=$!; }; wait $p; s=$?; kill $w 2>/dev/null; exit $s`
 
 // quoted is for commands in commands. Every shell reads it the same, also fish,
 // for which a backslash means something between single quotes.
@@ -283,6 +421,9 @@ func (a *App) beside(tab, name, command string) (TabInfo, error) {
 		}
 		return nil
 	}
+	t.mu.Lock()
+	s.Username = or(s.Username, t.user) // one that the saved session does not have
+	t.mu.Unlock()
 	p := Passwords{Login: get(transport.PasswordKey(&s)), Proxy: get(transport.ProxyKey(&s)), Code: get(transport.CodeKey(&s))}
 	s.Name = name + " · " + s.Name
 	// Tunnels and the steps of the sign-in belong to the first terminal.
@@ -295,12 +436,27 @@ func (a *App) beside(tab, name, command string) (TabInfo, error) {
 		return out, err
 	}
 	made, err := a.tab(out.ID)
-	if err == nil {
-		made.mu.Lock()
-		made.alike = true
-		made.mu.Unlock()
+	if err != nil {
+		return out, err
 	}
-	return out, err
+	made.mu.Lock()
+	made.alike = true
+	made.mu.Unlock()
+	// What was typed for a jump host or for a key. Both are known by their
+	// address or file, and stay in memory as they do in the first terminal.
+	own := made.tabSecrets()
+	t.supplied.Range(func(k, v any) bool {
+		if x := k.(string); strings.HasPrefix(x, "session:jump:") || strings.HasPrefix(x, "key:") {
+			own.Remember(x, v.(string))
+		}
+		return true
+	})
+	// The very key that was accepted once for the connection on screen.
+	t.accepted.Range(func(k, v any) bool {
+		made.vouched.Store(k, v)
+		return true
+	})
+	return out, nil
 }
 
 // besideSecrets has the passwords of the jump hosts too. They are read when a

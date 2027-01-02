@@ -281,6 +281,20 @@ esac`})
 	if b, _ := os.ReadFile(log); len(b) != 0 {
 		t.Errorf("asked %s", b)
 	}
+	// Root needs a password here, and nobody can type it.
+	os.WriteFile(filepath.Join(bin, "sudo"), []byte("#!/bin/sh\necho 'sudo: a password is required' >&2\nexit 1\n"), 0o755)
+	alone, err := a.SaveSession(sshd(t, "SetEnv PATH="+bin+":"+os.Getenv("PATH")), Passwords{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := connect(t, a, w, alone)
+	if _, err := find(second, far.Username+"@"+here+":~$ sudo kubectl get pods", web); !automation.KubeClosed(err) {
+		t.Errorf("%v", err)
+	}
+	got, err = a.KubeTargets(second, KubeText{Command: "$ kubectl get pods", Things: []automation.KubeThing{db}, Set: true})
+	if err != nil || !strings.Contains(got.Doubt, "set by hand") {
+		t.Errorf("%+v, %v", got, err)
+	}
 	// From a line of a log to the pod that wrote it.
 	of, err := find(tab, "", automation.KubeThing{Kind: "deployment", Name: "web"})
 	if err != nil {

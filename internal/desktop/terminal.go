@@ -45,6 +45,10 @@ type tab struct {
 	submitted, sinceConnect         int // monotonically increasing command numbers
 	marks                           []commandMark
 	as                              []pointed.Turn // of the last mark
+	away                            int            // how many shells deep off the server
+	promptAt                        int            // its line
+	kubeSet                         bool           // the shell leads to another cluster
+	prompt                          string         // behind which something is being typed
 	named, told                     string         // the title and the folder that a shell has set since the last command
 	home                            shellPlace     // of the first command, which the connection leads to
 	settled                         bool
@@ -109,7 +113,7 @@ func (t *tab) reset(info app.TabInfo) {
 	t.firstText, t.shown, t.cursorSet = time.Time{}, false, false
 	t.blinkStart = time.Time{}
 	t.marks = nil
-	t.named, t.told, t.home, t.settled, t.as = "", "", shellPlace{}, false, nil
+	t.named, t.told, t.home, t.settled, t.as, t.away, t.prompt = "", "", shellPlace{}, false, nil, 0, ""
 	t.sinceConnect = t.submitted
 	v := newScreen(max(2, t.cols), max(2, t.rows), min(100000, info.Terminal.Scrollback))
 	t.vt = v
@@ -425,6 +429,7 @@ func (t *tab) keys(gtx layout.Context) {
 
 func (t *tab) typed() {
 	t.selected, t.silent = false, time.Time{}
+	t.begins()
 	t.vt.SetScrollOffset(0)
 	t.blinkStart = time.Time{}
 }

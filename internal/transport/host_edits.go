@@ -151,7 +151,10 @@ func (h *HostStore) ClearSSH(authorities bool) (int, error) {
 func reviewedKeys(keys []ssh.PublicKey) []string {
 	var ids []string
 	for _, k := range keys {
-		ids = append(ids, k.Type()+" "+fingerprintSHA256(k.Marshal()))
+		// The same key can stand in both files.
+		if id := k.Type() + " " + fingerprintSHA256(k.Marshal()); !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
 	}
 	return ids
 }
@@ -173,7 +176,8 @@ func (h *HostStore) recheck(addr string, key ssh.PublicKey, before []string) err
 }
 
 // Replace just one literal address and algorithm in one transaction. A second
-// key of the same type, patterns and external pins need an explicit review.
+// key of the same type and patterns need an explicit review. What stands in the
+// user's own ~/.ssh/known_hosts stays there, and the question says so.
 func (h *HostStore) remember(addr string, key ssh.PublicKey, before []string) error {
 	host := knownhosts.Normalize(addr)
 	if strings.ContainsAny(host, "*?!,|# \t\r\n") {
@@ -185,8 +189,12 @@ func (h *HostStore) remember(addr string, key ssh.PublicKey, before []string) er
 		if err := h.recheck(addr, key, before); err != nil {
 			return nil, err
 		}
+		_, own, _, err := (&HostStore{Profile: h.Profile, Path: h.Path}).inspectHost(addr, key)
+		if err != nil {
+			return nil, err
+		}
 		var previous string
-		for _, id := range before {
+		for _, id := range reviewedKeys(own) {
 			if strings.HasPrefix(id, key.Type()+" ") {
 				if previous != "" && id != previous {
 					return nil, errors.New("several keys match this address. Review them in Known hosts before replacing a key")

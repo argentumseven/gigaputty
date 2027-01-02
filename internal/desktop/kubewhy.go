@@ -153,5 +153,5 @@ func (u *UI) readKube(x *spot) []entry {
 	if len(text.Things) == 0 {
 		return nil
 	}
-	return u.kubeItems(x.t, text)
+	return u.kubeItems(x, text)
 }

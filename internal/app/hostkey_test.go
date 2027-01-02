@@ -36,6 +36,25 @@ func TestChangedKeyIsNamed(t *testing.T) {
 			t.Errorf("%s: %q, %v", c.name, d, err)
 		}
 	}
+	// A key that was accepted once counts for the first connection of a tab that
+	// was opened from there, and only this key at this address.
+	from, to := &Tab{app: a}, &Tab{app: a}
+	w.says("hostkey", KeyAnswer{transport.Once, sum})
+	if d, err := from.prompter().HostKey(t.Context(), q); d != transport.Once || err != nil {
+		t.Fatal(d, err)
+	}
+	from.accepted.Range(func(k, v any) bool { to.vouched.Store(k, v); return true })
+	w.says("hostkey", "")
+	elsewhere, another := q, q
+	elsewhere.Host, another.SHA256 = "sw2:22", former
+	for _, c := range []struct {
+		q    transport.HostKeyQuestion
+		want transport.Decision
+	}{{elsewhere, transport.Reject}, {another, transport.Reject}, {q, transport.Once}, {q, transport.Reject}} {
+		if d, err := to.prompter().HostKey(t.Context(), c.q); d != c.want || err != nil {
+			t.Errorf("%s %s: %q, %v", c.q.Host, c.q.SHA256, d, err)
+		}
+	}
 	// The first key of a server needs no more than before.
 	w.says("hostkey", "always")
 	if d, err := ask.HostKey(t.Context(), transport.HostKeyQuestion{Host: "sw2:22", SHA256: sum}); d != transport.Always || err != nil {

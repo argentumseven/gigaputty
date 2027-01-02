@@ -275,6 +275,9 @@ func (c canvas) sessions(ws *space) {
 		over := c.touch(id, x, 5, tw-22, 26, strings.TrimSpace(t.tip()+"\n"+tip), more)
 		fg := c.fg
 		switch {
+		case !there && t.calls():
+			c.box(x, 5, tw, 26, min(c.radius, 7), c.warn)
+			fg = inkOn(c.warn)
 		case on:
 			c.outline(x, 5, tw, 26, min(c.radius, 7), c.active, blend(c.active, c.fg, .12))
 		case over:
@@ -284,9 +287,13 @@ func (c canvas) sessions(ws *space) {
 		default:
 			fg = blend(c.panel, c.fg, .8)
 		}
-		c.led(x+14, 18, t)
+		if !there && t.calls() {
+			c.icon("bell", x+8, 12, 12, fg)
+		} else {
+			c.led(x+14, 18, t)
+		}
 		c.text(x+26, 5, tw-48, 26, fg, t.label())
-		c.toolOn(id+"x", x+tw-22, 9, 18, "x", "Close "+t.label(), c.fg, func() { c.closeTab(t) })
+		c.toolOn(id+"x", x+tw-22, 9, 18, "x", "Close "+t.label(), firstInk(!there && t.calls(), fg, c.fg), func() { c.closeTab(t) })
 		if in && (d.bar || ws.full || shown < 2) && c.mouse.X < c.ox+x+tw/2 && d.side == "" {
 			d.side, d.before = sideOrder, t
 			c.box(x-3, 6, 2, 24, 1, c.accent)
@@ -294,10 +301,11 @@ func (c canvas) sessions(ws *space) {
 		x += tw + 4
 	}
 	if to-from < len(list) {
-		c.toolOn("sessions-all", x, 6, 24, "chev", "All "+digits(len(list))+" sessions of the workspace", c.fg, func() {
+		hidden := slices.Concat(list[:from], list[to:])
+		c.rest("sessions-all", x, 6, 24, "All "+digits(len(list))+" sessions of the workspace", slices.ContainsFunc(hidden, (*tab).calls), func() {
 			var items []entry
 			for _, t := range list {
-				items = append(items, entry{name: t.label(), kind: 't', on: t == ws.focus, run: func() { c.selectTab(t) }})
+				items = append(items, entry{name: t.label(), kind: 't', on: t == ws.focus, note: callNote(t), run: func() { c.selectTab(t) }})
 			}
 			c.openMenu(items...)
 		})
@@ -621,7 +629,7 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 			part("cast", at, 6, tw+17, 20, "Keys typed into one of these tiles go to all of them", func() { c.share(t) })
 			if in {
 				c.box(at, 6, tw+17, 20, 4, c.castMarker)
-				c.label(at+8, 6, tw+8, 20, 12, rgb(0x14161a), name, font.Medium)
+				c.label(at+8, 6, tw+8, 20, 12, inkOn(c.castMarker), name, font.Medium)
 			} else {
 				c.outline(at, 6, tw+17, 20, 4, face.top, sub)
 				c.label(at+8, 6, tw+8, 20, 12, sub, name, font.Medium)
@@ -629,9 +637,9 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 			edge = at - 8
 		}
 	}
-	if !t.silent.IsZero() || t.quiet {
+	if t.calls() || t.quiet {
 		name, tip, fn := "Waits for silence", "You are called when nothing has come for 10 seconds. Click to stop that", t.tellWhenQuiet
-		if !t.silent.IsZero() {
+		if t.calls() {
 			name, tip, fn = "Output stopped "+t.silent.Format("15:04"), "Nothing came for 10 seconds", func() { c.selectTab(t) }
 		}
 		if edge < 300 {
@@ -645,7 +653,7 @@ func (c canvas) tileHead(ws *space, l *node, on bool, w int) {
 			c.label(at+8, 6, tw+8, 20, 12, sub, name, font.Medium)
 		} else {
 			c.box(at, 6, tw+17, 20, 4, c.warn)
-			c.label(at+8, 6, tw+8, 20, 12, rgb(0x14161a), name, font.Medium)
+			c.label(at+8, 6, tw+8, 20, 12, inkOn(c.warn), name, font.Medium)
 		}
 		edge = at - 8
 	}
@@ -823,17 +831,25 @@ func (c canvas) tabStrip(l *node, on bool, fg, bg ink, edge int) int {
 		t := l.tabs[i]
 		w := width
 		id := "tab" + l.id + "-" + digits(i)
+		fg := fg
 		over := c.touch(id, x, 0, w-22, headHigh, t.tip(), c.dragTab(t, touch{click: func() { c.selectTab(t) }, menu: func() { c.tileMenu(t) }, middle: func() { c.closeTab(t) }}))
 		if t == l.active {
 			c.box(x, 0, w, headHigh, 0, ink{R: fg.R, G: fg.G, B: fg.B, A: 34})
 			c.box(x, headHigh-2, w, 2, 0, c.accent)
+		} else if t.calls() {
+			c.box(x, 0, w, headHigh, 0, c.warn)
+			fg = inkOn(c.warn)
 		} else if over {
 			c.box(x, 0, w, headHigh, 0, ink{R: fg.R, G: fg.G, B: fg.B, A: 16})
 		}
 		if col := t.info.Session.Color; col != "" && !t.blank {
 			c.box(x, 0, 3, headHigh, 0, c.markerInk(col))
 		}
-		c.ledOn(x+14, 16, t, bg)
+		if t != l.active && t.calls() {
+			c.icon("bell", x+8, 10, 12, fg)
+		} else {
+			c.ledOn(x+14, 16, t, bg)
+		}
 		weight := font.Normal
 		if t == l.active {
 			weight = font.Medium
@@ -844,10 +860,11 @@ func (c canvas) tabStrip(l *node, on bool, fg, bg ink, edge int) int {
 		x += w
 	}
 	if n > most {
-		c.toolOn("tabs"+l.id, x+3, 5, 22, "chev", "All tabs of this tile", fg, func() {
+		hidden := slices.Concat(l.tabs[:from], l.tabs[min(n, from+most):])
+		c.rest("tabs"+l.id, x+3, 5, 22, "All tabs of this tile", slices.ContainsFunc(hidden, (*tab).calls), func() {
 			var items []entry
 			for _, t := range l.tabs {
-				items = append(items, entry{name: t.label(), kind: 't', on: t == l.active, run: func() { c.selectTab(t) }})
+				items = append(items, entry{name: t.label(), kind: 't', on: t == l.active, note: callNote(t), run: func() { c.selectTab(t) }})
 			}
 			c.openMenu(items...)
 		})
@@ -860,7 +877,27 @@ func (t *tab) tip() string {
 	if t.blank {
 		return ""
 	}
-	return t.title() + "\n" + t.address()
+	return t.title() + "\n" + t.address() + firstIf(t.calls(), "\nOutput stopped "+t.silent.Format("15:04"), "")
+}
+
+// calls reports whether the output that someone waits for has stopped, and
+// nobody has come back yet.
+func (t *tab) calls() bool { return !t.silent.IsZero() }
+
+// rest is the button for those that do not fit beside it. It tells when one of
+// them calls.
+func (c canvas) rest(id string, x, y, sz int, tip string, calls bool, fn func()) {
+	fg := c.fg
+	if calls {
+		c.box(x, y, sz, sz, min(c.radius, 5), c.warn)
+		fg, tip = inkOn(c.warn), "Output stopped in one of them. "+tip
+	}
+	c.toolOn(id, x, y, sz, "chev", tip, fg, fn)
+}
+
+// callNote marks those in a menu that call.
+func callNote(ts ...*tab) string {
+	return firstIf(slices.ContainsFunc(ts, (*tab).calls), "Output stopped", "")
 }
 
 // toolOn is a small button on the head of a tile.

@@ -21,7 +21,8 @@ func TestPlaceRow(t *testing.T) {
 	for _, tc := range []struct{ line, command, want string }{
 		{`LISTEN 0      4096       127.0.0.1:5432      0.0.0.0:*    users:(("postgres",pid=812,fd=6))`, "sudo ss -tlnp", "listener localhost [5432]"},
 		{`tcp   LISTEN 0      511              *:80               *:*`, "ss -tuln", "listener localhost [80]"},
-		{`LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*`, "ss -tln", "listener localhost [53]"},
+		{`postgres 812 postgres 6u IPv4 21 0t0 TCP localhost:5432 (LISTEN)`, "lsof -iP", "listener localhost [5432]"},
+		{`LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*`, "ss -tln", "listener 127.0.0.53 [53]"},
 		{`LISTEN 0 128 [::]:22 [::]:*`, "ss -tln", "listener localhost [22]"},
 		{`LISTEN 0 128 192.0.2.4:8443 0.0.0.0:*`, "ss -tln", "listener 192.0.2.4 [8443]"},
 		{`LISTEN 0 128 *:99999 0.0.0.0:*`, "ss -tln", ""},
@@ -87,6 +88,46 @@ func TestPlaceFile(t *testing.T) {
 		}
 		if s != tc.want {
 			t.Errorf("%s: %s\n is %q, not %q", tc.p.Command, tc.p.Line, s, tc.want)
+		}
+	}
+}
+
+// People choose the columns of a listing, so its heading tells which is which.
+func TestContainerColumns(t *testing.T) {
+	const id = "8f3b2c1d4e5f"
+	long := id + strings.Repeat("0", 52)
+	for _, tc := range []struct{ command, head, line, want string }{
+		{"docker ps", "CONTAINER ID   IMAGE     COMMAND       CREATED       STATUS                 PORTS                  NAMES", id + "   nginx     \"/docker…\"    2 hours ago   Up 2 hours (Paused)    0.0.0.0:80->80/tcp     web", "web false [80]"},
+		{"docker ps | grep web", "", id + "   nginx     \"/docker…\"   2 hours ago   Up 2 hours (Paused)    0.0.0.0:80->80/tcp     web", "web false [80]"},
+		{"docker ps --no-trunc", "", long + "   nginx     \"sh\"   2 hours ago   Up 2 hours              web", "web true []"},
+		{"docker ps -s", "CONTAINER ID   STATUS       NAMES     SIZE", id + "   Up 2 hours   web       0B (virtual 7.8MB)", "web true []"},
+		{"docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'", "NAMES     STATUS                  PORTS", "web       Up 2 hours              0.0.0.0:8080->80/tcp", "web true [8080]"},
+		{"dps", "NAMES     STATUS                  PORTS", "web       Exited (1) 2 days ago", "web false []"}, // an alias
+		{"docker ps --format 'table {{.Names}}\t{{.Image}}'", "NAMES     IMAGE", "web       nginx", "web true []"},
+		{"docker ps --format x", "CONTAINER ID   NAMES   STATUS       IMAGE", id + "   web     Up 2 hours   nginx", "web true []"},
+		{"docker ps --format x | grep web", "", id + "   web     Up 2 hours   nginx", ""}, // nothing tells what nginx is
+		{"podman ps --pod", "CONTAINER ID  IMAGE  STATUS      PORTS  NAMES  POD ID        PODNAME", id + "  nginx  Up 2 hours         web    0123456789ab  shop", "web true []"},
+		{"podman ps -ap | tail -1", "", id + "  nginx  \"sh\"  Up 2 hours         web    0123456789ab  shop", ""},
+		{"docker stats --no-stream", "CONTAINER ID   NAME      CPU %     MEM USAGE / LIMIT", id + "   web       0.00%     1MiB / 8GiB", "web true []"},
+		{"docker compose ps", "NAME    IMAGE   COMMAND   SERVICE   CREATED       STATUS                PORTS", "web-1   nginx   \"sh\"      web       2 hours ago   Up 2 hours (Paused)", "web-1 false []"},
+		{"docker ps", "CONTAINER ID   STATUS       NAMES", "CONTAINER ID   STATUS       NAMES", ""},
+		{"docker ps", "CONTAINER ID   STATUS       NAMES", id + "   Up 2 hours   a;reboot", ""},
+		{"docker ps", "CONTAINER ID   STATUS       NAMES", "Error response from daemon: something is not right", ""},
+		{"docker ps -a", "CONTAINER ID   STATUS       NAMES", id + "   Created      web", ""},
+		{"docker ps -a | tail -1", "", id + "   nginx     \"sh\"   2 hours ago   Created              web", ""},
+		{"podman ps -a", "CONTAINER ID  IMAGE                          COMMAND     CREATED                 STATUS      PORTS       NAMES", "30e7faeaebd3  docker.io/library/alpine:3.21  sleep 1000  Less than a second ago  Paused                  web", "web false []"},
+		// Cut commands and wide letters in a Japanese terminal.
+		{"docker ps", "CONTAINER ID   IMAGE         COMMAND                   CREATED       STATUS       PORTS     NAMES", id + `   alpine:3.21   "sh -c 'i=0; while :…"   2 hours ago   Up 2 hours             web`, "web true []"},
+		{"docker ps", "CONTAINER ID   COMMAND          STATUS       NAMES", id + `   "echo 日本語"    Up 2 hours   web`, "web true []"},
+		{"who", "NAMES     SINCE", "ops       today", ""},
+		{"kubectl get pods", "NAME    READY   STATUS    AGE", "web-1   1/1     Running   2d", ""},
+	} {
+		got := ""
+		if x, ok := (&Place{Line: tc.line, Command: tc.command, Shell: true, Above: slices.Values([]string{"", tc.head, "x y"})}).Row(); ok {
+			got = fmt.Sprint(x.Text, " ", x.On, " ", x.Ports)
+		}
+		if got != tc.want {
+			t.Errorf("%s\n%s\n%s\n is %q, not %q", tc.command, tc.head, tc.line, got, tc.want)
 		}
 	}
 }

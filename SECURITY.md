@@ -356,8 +356,9 @@ See the [SSH preference list](internal/xssh/algos_ext.go),
    lists the certificate fingerprint separately.
    A changed key is never accepted with one click. You state that the change
    is expected, and the answer has to name the key that was on screen. The
-   app cannot know whether you checked the device. STIG hardening refuses
-   changed keys.
+   app cannot know whether you checked the device. An old key in
+   `~/.ssh/known_hosts` stays trusted until you remove it there, and the dialog
+   says so. STIG hardening refuses changed keys.
 2. **Trust and connect** saves a key in this profile. **Just this once**,
    external OpenSSH trust and certificate validation show the device key
    while connected without creating a new trust entry. A deliberate
@@ -585,8 +586,12 @@ Treat remote output, imported profiles and automation inputs as untrusted.
   the sign-in to that user with `su`, `sudo` or `doas`. GigaPuTTY reads them from the
   prompts and commands on screen. Of each step it keeps only the program, the name of
   the user and whether it was a login shell, in the memory of the tab until it closes
-  or reconnects. It keeps neither the command nor a password. A server can show a
-  false prompt, and then a tile asks for a password on the same server that showed it.
+  or reconnects. It also keeps whether `KUBECONFIG` was set by hand, but not to what.
+  It keeps neither the command nor a password. A server can show a false prompt, and
+  then a tile asks for a password on the same server that showed it. A password or
+  passphrase that you typed for a jump host or a key in the first tab goes to the new
+  one in memory only. So does a server key that you accepted once, for its first
+  connection and only for the same key at the same address.
   The command of a tile is never saved with the workspace or the recent connections.
 - **Files from output.** The folder comes from the prompt and from the window
   title that the shell sets, so a server decides which of its own files an entry
@@ -602,6 +607,9 @@ Treat remote output, imported profiles and automation inputs as untrusted.
   as `127.83.12.9`. macOS has only `127.0.0.1`, where this protection is missing. Your
   own entries under **SSH tunneling** listen where you say.
 - **Vendors of MAC addresses** come from a list inside the program. Nothing is sent.
+- **Configuration of `kubectl`.** With the first lookup from a tab, GigaPuTTY starts
+  the account's own shell on the server once and asks for its `KUBECONFIG`. The start
+  file of that shell runs then, as in a new terminal. Only the path is kept, in memory.
 - **Secrets of a cluster.** **Show the values** reads them with the rights of the
   session. They are in the memory of that window only, in no terminal, log,
   history or file, and it drops them when it closes. **Copy** puts one on the

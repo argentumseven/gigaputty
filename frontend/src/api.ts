@@ -52,7 +52,7 @@ export interface Known { name: string; addr?: string; }
 export interface KnownHost { line: number; hosts: string; keyType: string; sha256: string; authority?: boolean; revoked?: boolean; note?: string; }
 export interface KubeOptions { on?: string; tool?: string; config?: string; context?: string; namespace: string; workload: string; selector?: string; show?: string; image?: string; port?: number; bind?: number; }
 export interface KubeTargets { sessions: Session[] | null; doubt?: string; }
-export interface KubeText { command: string; things: KubeThing[] | null; }
+export interface KubeText { command: string; things: KubeThing[] | null; set?: boolean; }
 export interface KubeThing { kind: string; name: string; end?: boolean; namespace?: string; state?: string; ready?: number; want?: number; restarts?: number; ports?: number[]; hosts?: string[]; }
 export interface Launch { template: string; hosts: string[] | null; all: boolean; dryRun: boolean; diff: boolean; answers: Record<string, string> | null; }
 export interface Library { name: string; version: string; was?: string; wanted: boolean; neededBy?: string[]; summary?: string; author?: string; page?: string; hash?: string; }

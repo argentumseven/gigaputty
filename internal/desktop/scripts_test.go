@@ -26,6 +26,7 @@ func TestFirstScriptOutput(t *testing.T) {
 			p.wait("first output", func() bool {
 				return p.sees("Lab switch software 1.0") && len(p.prints) > 0 && p.prints[0] == "Lab switch software 1.0" && p.lastScript.State == "done"
 			})
+			p.expect("Delete script…") // once the list knows the file
 			p.click("Delete script…")
 			p.click("Cancel")
 			files, err := p.a.Scripts()

@@ -276,8 +276,9 @@ func (c canvas) topbar() {
 	}
 	ws := c.ws()
 	if c.comparing() && w > 760 {
-		right -= 169
+		right -= 161
 		c.push("compare-return", btn{icon: "left", name: "Back to workspace", tip: joined("Restore the terminal layout", c.keysFor("compare"))}, right, 8, 161, 31, c.hideCompare, false)
+		right -= 8
 	} else if w > 760 {
 		now := ws.picture()
 		c.outline(right-161, 8, 161, 31, min(c.radius, 9), c.base, c.border)
@@ -420,10 +421,11 @@ func (c canvas) workspaces(x, right int) {
 			}
 			break
 		}
-		c.tool("spaces-all", right-plus-26, 11, 26, "chev", "All workspaces", false, func() {
+		hidden := slices.ContainsFunc(slices.Concat(c.spaces[:from], c.spaces[to:]), func(s *space) bool { return slices.ContainsFunc(s.all(), (*tab).calls) })
+		c.rest("spaces-all", right-plus-26, 11, 26, "All workspaces", hidden, func() {
 			var items []entry
 			for i, s := range c.spaces {
-				items = append(items, entry{name: s.name, kind: 't', on: i == c.space, keys: firstIf(i < 9, c.keysFor("space-"+digits(i+1)), ""), run: func() { c.showSpace(i) }})
+				items = append(items, entry{name: s.name, kind: 't', on: i == c.space, keys: firstIf(i < 9, c.keysFor("space-"+digits(i+1)), ""), note: callNote(s.all()...), run: func() { c.showSpace(i) }})
 			}
 			c.openMenu(items...)
 		})
@@ -446,18 +448,23 @@ func (c canvas) workspaces(x, right int) {
 		} else if over {
 			c.box(x, 9, w, 30, min(c.radius, 7), c.hover)
 		}
-		at := x + 14
-		if !on && slices.ContainsFunc(s.all(), func(t *tab) bool { return t.alert }) {
+		at, fg, calls := x+14, c.sub, false
+		if on {
+			fg = c.fg
+		} else if slices.ContainsFunc(s.all(), (*tab).calls) {
+			c.box(x, 9, w, 30, min(c.radius, 7), c.warn)
+			fg, calls = inkOn(c.warn), true
+		} else if slices.ContainsFunc(s.all(), func(t *tab) bool { return t.alert }) {
 			c.dot(at+2, 24, 4, c.warn)
 			at += 12
 		}
-		fg := c.sub
-		if on {
-			fg = c.fg
-		}
 		c.strong(at, 9, x+w-at-firstInt(closes, 24, 8), 30, fg, s.name)
 		if closes {
-			c.tool(id+"x", x+w-23, 15, 18, "x", "Close "+s.name, false, func() { c.closeSpace(s) })
+			if calls {
+				c.toolOn(id+"x", x+w-23, 15, 18, "x", "Close "+s.name, fg, func() { c.closeSpace(s) })
+			} else {
+				c.tool(id+"x", x+w-23, 15, 18, "x", "Close "+s.name, false, func() { c.closeSpace(s) })
+			}
 		}
 		x += w + 4
 	}
@@ -548,7 +555,7 @@ func (c canvas) footer() {
 		tw, _ := c.measureFont(name, 12, "", 0)
 		over := c.hit("foot-cast", x+4, 4, tw+22, h-8, "Escape stops it as well", func() { c.cast = nil })
 		c.box(x+4, 4, tw+22, h-8, 4, blend(c.castMarker, rgb(0xffffff), firstFloat(over, .12, 0)))
-		c.label(x+14, 0, tw+10, h, 12, rgb(0x14161a), name, font.Medium)
+		c.label(x+14, 0, tw+10, h, 12, inkOn(c.castMarker), name, font.Medium)
 		x += tw + 32
 	}
 	for _, t := range c.tabsInOrder() {

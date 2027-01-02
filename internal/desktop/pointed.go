@@ -30,6 +30,7 @@ type spot struct {
 	where   shellPlace     // and where that was
 	as      []pointed.Turn // how the shell came to its user
 	shell   bool           // of a Unix system
+	given   bool           // it has a prompt, and what was typed behind it
 }
 
 // reader has the entries for one kind of thing. The first one that has any
@@ -101,7 +102,9 @@ func (u *UI) readWord(x *spot) (items []entry) {
 			}
 			return []entry{{name: "No vendor has registered this address", note: "Vendor", icon: "copy", off: true}}
 		case pointed.File:
-			items = u.fileEntries(x, w.Text)
+			if x.picked != "" { // otherwise it was read with all of its line
+				items = u.fileEntries(x, w.Text)
+			}
 		}
 	}
 	// What someone has selected is meant, even if it does not look like a host.

@@ -331,12 +331,17 @@ Where a script or an alias made you root, the tile uses `sudo` if the server has
 and `su` if not. If it cannot tell how you became another user than root, it offers
 no shell and no logs.
 
+Listings of containers are read by their headings, so a `--format` of your own works
+if it is a table with the names. File names with blanks are offered only where the
+output shows where they end. In tmux, panes side by side get none of these entries.
+
 ### When a long command ends
 
 For an upgrade or a long copy, choose **More → Tell me when the output stops** in the
 right-click menu and go on with something else. When nothing has come for 10 seconds,
 you hear the sound of your system and the title bar of the tile shows **Output
-stopped** with the time, until you come back to it. If another program is in front,
+stopped** with the time, until you come back to it. If the tile is not on screen,
+its tab or workspace is highlighted instead. If another program is in front,
 the button in the Windows taskbar flashes, the icon in the macOS Dock jumps, or your
 Linux desktop shows a notification. It does not name the session. Set **Bell** to
 **Nothing** in the settings for no sound.
@@ -441,11 +446,15 @@ config map or secret is missing, which probe fails, how a container ended and
 the last lines it wrote. Pods with the same trouble are listed once. **Copy**
 takes the text for a ticket.
 
-This works in a saved SSH session, a local shell, WSL and a tab of a cluster. No
-setup under **Connection…** is needed. `kubectl` must work for the account of the
-session without a terminal. It looks up the name first, so a tile only opens for
-something that the cluster has. If you went on to another server with `ssh` in the
-terminal, GigaPuTTY asks before it opens a name that two clusters can have.
+This works in an SSH session, a local shell, WSL and a tab of a cluster. No setup
+under **Connection…** is needed. GigaPuTTY looks up the name first, so a tile only
+opens for something that the cluster has. If you went on to another server with
+`ssh` or set `KUBECONFIG` by hand in the terminal, it asks before it opens a name
+that two clusters can have.
+
+If `kubectl` needs the password of `sudo` or of `su`, a shell and the logs still
+open, and the tile asks for it. The other entries need a `kubectl` that works for
+the account without a password. The message says so and what is missing.
 
 `kubectl logs --follow` by itself stays with the pods that were there when it
 started. A log tab reads up to ten pods at once. Logs and ports take no input.
@@ -505,7 +514,7 @@ Uploads can reuse a partial file only when its source, destination and metadata
 match and the saved bytes match the source prefix. The client reads back the
 staged file to verify its contents before renaming it. This adds network traffic
 and requires read access on upload destinations. The folder copier skips
-symbolic links.
+symbolic links. If you pick a link to a file for a download, you get the file.
 
 If a server refuses to replace an existing file, the client keeps the original.
 Choose another name or use **Keep both**. FTP cannot reserve a name atomically.
@@ -1182,8 +1191,14 @@ where to find the fingerprint on the device. Nothing has to be copied or typed.
 The list of saved keys is encrypted with your profile. A replacement is written
 in one step, and only if the list did not change while the dialog was open.
 
-If the server hangs up while you check, GigaPuTTY connects once more without
-asking about the same key again. STIG hardening refuses changed keys.
+If the server hangs up while you check, GigaPuTTY connects again without asking
+about the same key twice. If several tabs ask about the same key, saving it in one of
+them answers all. A tile that you open from a session with **Connect once** does
+not ask again. STIG hardening refuses changed keys.
+
+The old key can also come from your `~/.ssh/known_hosts`, which GigaPuTTY reads but
+never changes. Then **Trust new key** saves the new one in your profile, and the old
+one stays trusted until you remove it from that file. The dialog shows the command.
 
 ## Reviewing and blocking SSH keys
 

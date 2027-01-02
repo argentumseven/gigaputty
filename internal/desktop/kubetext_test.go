@@ -137,7 +137,7 @@ esac
 	}
 
 	s.info.Session.Protocol, s.info.Session.ID = model.ProtoSSH, ""
-	if got := p.offers(s, p.where(s, "toobig")); got != "Open toobig in a new tile (off)" {
+	if got := p.offers(s, p.where(s, "toobig")); got != "Follow the logs of toobig" {
 		t.Errorf("without a saved session %q", got)
 	}
 	s.info.Session.Protocol = model.ProtoTelnet

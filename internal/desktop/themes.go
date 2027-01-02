@@ -163,6 +163,12 @@ func brightness(c ink) float64 {
 // legibleOn is col, or other where that would be hard to read on bg.
 func legibleOn(col, bg, other ink) ink { return firstInk(contrast(col, bg) < 3, other, col) }
 
+// inkOn is what reads best on a colored mark.
+func inkOn(bg ink) ink {
+	dark, light := rgb(0x14161a), rgb(0xffffff)
+	return firstInk(contrast(dark, bg) >= contrast(light, bg), dark, light)
+}
+
 // contrast of two colors, from 1 to 21, as the accessibility guidelines count it.
 func contrast(a, b ink) float64 {
 	light := func(c ink) float64 {

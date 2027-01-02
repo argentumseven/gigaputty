@@ -2,13 +2,18 @@ package desktop
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/transport"
+	"github.com/argentumseven/gigaputty/internal/xssh/knownhosts"
 )
+
+// plainHost is an address that means nothing to a shell.
+var plainHost = regexp.MustCompile(`^[\w.:\[\]-]+$`)
 
 func (f *form) shownCertificate(x *transport.ServerCertificate) {
 	if x == nil {
@@ -27,7 +32,10 @@ func (f *form) shownCertificate(x *transport.ServerCertificate) {
 // name the key on screen.
 func (u *UI) changedKey(d *dialog, v transport.HostKeyQuestion, whose func(*form), reply func(any) error) {
 	// A key of another type does not take the place of the old one.
-	replaces := slices.ContainsFunc(v.Known, func(k string) bool { return strings.HasPrefix(k, v.KeyType+" ") })
+	// One in the OpenSSH file of the user stays there.
+	same := func(k string) bool { return strings.HasPrefix(k, v.KeyType+" ") }
+	replaces := slices.ContainsFunc(v.Known, func(k string) bool { return same(k) && !slices.Contains(v.Outside, k) })
+	outside := slices.ContainsFunc(v.Outside, same)
 	d.title = "The key of " + v.Host + " has changed"
 	d.safe = true
 	expected, help := false, false
@@ -51,7 +59,7 @@ func (u *UI) changedKey(d *dialog, v transport.HostKeyQuestion, whose func(*form
 			f.gap = 6
 			for _, k := range v.Known {
 				kind, sum, _ := strings.Cut(k, " ")
-				f.tagged("OLD KEY", f.sub, "Trusted until now, "+kind)
+				f.tagged("OLD KEY", f.sub, "Trusted until now, "+kind+firstIf(slices.Contains(v.Outside, k), ", in ~/.ssh/known_hosts", ""))
 				f.codeIn(f.sub, sum)
 			}
 		})
@@ -67,6 +75,12 @@ func (u *UI) changedKey(d *dialog, v transport.HostKeyQuestion, whose func(*form
 		switch {
 		case !expected:
 			f.note("Leave this off if you are not sure, and ask whoever looks after the device.")
+		case outside:
+			f.note(firstIf(replaces, "Replace old key", "Trust new key") + " saves the new key in your profile. Connect once changes nothing.")
+			f.note("GigaPuTTY does not change your ~/.ssh/known_hosts. The old key stays trusted until you remove it there" + firstIf(plainHost.MatchString(v.Host), ":", "."))
+			if plainHost.MatchString(v.Host) {
+				f.code(`ssh-keygen -R "` + knownhosts.Normalize(v.Host) + `"`)
+			}
 		case replaces:
 			f.note("Replace old key saves the new key in your profile and deletes the old one. Connect once changes nothing.")
 		default:

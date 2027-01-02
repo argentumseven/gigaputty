@@ -84,6 +84,12 @@ func TestPodFiles(t *testing.T) {
 			if got, want := strings.Join(names, "|"), "-rf -rw-r-----|.hidden -rw-------|folder drwxr-xr-x|it's $(touch pwned) `x` \"q\" * -rw-------|to folder Lrwxrwxrwx|to nothing Lrwxrwxrwx"; got != want {
 				t.Errorf("%s\nnot %s", got, want)
 			}
+			os.Symlink("../"+filepath.Base(dir)+"/-rf", p("to file"))
+			for from, to := range map[string]string{"to file": "-rf", "to folder": "to folder", "to nothing": "to nothing", "-rf": "-rf", "none": "none"} {
+				if got := followed(s, p(from)); filepath.Base(got) != to {
+					t.Errorf("%s leads to %s", from, got)
+				}
+			}
 			if _, err := s.lstat(p("none")); !errors.Is(err, os.ErrNotExist) {
 				t.Error(err)
 			}

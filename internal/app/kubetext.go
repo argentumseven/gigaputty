@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -17,6 +18,8 @@ import (
 type KubeText struct {
 	Command string                 `json:"command"` // the line in which it was given, with its prompt
 	Things  []automation.KubeThing `json:"things"`
+	// Set tells that someone has typed KUBECONFIG= in the terminal before.
+	Set bool `json:"set,omitempty"`
 }
 
 // KubeTargets are the sessions that lead to what an output names.
@@ -55,6 +58,10 @@ func programName(s string) string {
 
 func isWSL(s *model.Session) bool { return programName(s.Local.Command) == onWSL }
 
+const kubePatience = 25 * time.Second
+
+var errKubeOther = errors.New("this command names an access of its own, such as another kubeconfig. Add that one under Automation, Connection, Kubernetes, and its workloads open from the sidebar")
+
 // KubeTargets looks up in the cluster what the output of a tab names. Nothing
 // of the text is taken for true but the names, and those only if they exist.
 func (a *App) KubeTargets(tab string, x KubeText) (out KubeTargets, err error) {
@@ -67,7 +74,8 @@ func (a *App) KubeTargets(tab string, x KubeText) (out KubeTargets, err error) {
 	if err := KubeFromText(&s, info.Temporary); err != nil {
 		return out, err
 	}
-	ctx, cancel := context.WithTimeout(a.ctx, time.Minute)
+	// kubectl tries again and again while a cluster does not answer.
+	ctx, cancel := context.WithTimeout(a.ctx, kubePatience)
 	defer cancel()
 	asked, k := automation.ReadKubeCommand(x.Command), model.KubeOptions{On: s.ID}
 	switch s.Protocol {
@@ -81,7 +89,7 @@ func (a *App) KubeTargets(tab string, x KubeText) (out KubeTargets, err error) {
 		}
 	}
 	if asked.Other {
-		return out, errors.New("this command names an access of its own, such as another kubeconfig. Add that one under Automation, Connection, Kubernetes, and its workloads open from the sidebar")
+		return out, errKubeOther
 	}
 	tries := []model.KubeOptions{k}
 	if s.Protocol != model.ProtoKube { // the way that was typed, then the usual one
@@ -95,7 +103,12 @@ func (a *App) KubeTargets(tab string, x KubeText) (out KubeTargets, err error) {
 	}
 	// Someone can have gone on to another computer or user in the terminal.
 	// kubectl runs where the connection of the tab leads to.
-	elsewhere := ""
+	elsewhere, asRoot := "", false
+	if x.Set {
+		elsewhere = "KUBECONFIG was set by hand in this terminal. A new tile does not know it, and can lead to another cluster."
+	}
+	own := make(chan string, 1)
+	go func() { own <- a.ownKubeconfig(ctx, t, k) }()
 	if user, host := history.Prompted(x.Command); host != "" {
 		me, here := "", ""
 		if k.On == "" {
@@ -107,13 +120,23 @@ func (a *App) KubeTargets(tab string, x KubeText) (out KubeTargets, err error) {
 			elsewhere = "The output comes from " + host + ", but this tab leads to " + here + ". kubectl runs there, and it can know another cluster."
 		} else if first := tries[0]; user == "root" && me != "" && me != "root" && !strings.HasPrefix(first.Tool, "sudo ") {
 			first.Tool = "sudo " + or(first.Tool, "kubectl")
-			tries = slices.Insert(tries, 0, first)
+			tries, asRoot = slices.Insert(tries, 0, first), true
 		}
 	}
+	config, doubt := <-own, elsewhere
 	for i, k := range tries {
+		if k.Config == "" && !strings.HasPrefix(k.Tool, "sudo ") {
+			k.Config = config
+		}
+		if i > 0 && asRoot && elsewhere == "" {
+			elsewhere = "kubectl does not run as root here without a password, but it does as the account that signed in. That one can know another cluster."
+		}
 		var e error
 		if out, e = a.kubeTargets(ctx, &s, k, asked, x.Things, elsewhere); e == nil {
 			return out, nil
+		}
+		if ctx.Err() != nil {
+			return KubeTargets{}, fmt.Errorf("kubectl got no answer from the cluster within %d seconds", kubePatience/time.Second)
 		}
 		if i == 0 {
 			err = e
@@ -123,10 +146,36 @@ func (a *App) KubeTargets(tab string, x KubeText) (out KubeTargets, err error) {
 			break
 		}
 	}
-	if elsewhere != "" {
+	if elsewhere != "" && !automation.KubeClosed(err) {
+		if _, missing := errors.AsType[automation.KubeMissing](err); missing {
+			return KubeTargets{}, automation.KubeMissing(elsewhere + " " + err.Error())
+		}
 		err = errors.New(elsewhere + " " + err.Error())
 	}
-	return KubeTargets{}, err
+	return KubeTargets{Doubt: doubt}, err
+}
+
+// ownKubeconfig asks once for each tab. On this computer the program has what
+// its user has set already.
+func (a *App) ownKubeconfig(ctx context.Context, t *Tab, k model.KubeOptions) string {
+	if k.On == "" || k.On == onWSL {
+		return ""
+	}
+	t.mu.Lock()
+	known := t.kubeconfig
+	t.mu.Unlock()
+	if known != nil {
+		return *known
+	}
+	run, err := a.kube(k, false)
+	if err != nil {
+		return ""
+	}
+	s := run.OwnConfig(ctx)
+	t.mu.Lock()
+	t.kubeconfig = &s
+	t.mu.Unlock()
+	return s
 }
 
 func (a *App) kubeTargets(ctx context.Context, s *model.Session, k model.KubeOptions, asked automation.KubeAsked, things []automation.KubeThing, elsewhere string) (out KubeTargets, err error) {

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/argentumseven/gigaputty/internal/app"
 	"github.com/argentumseven/gigaputty/internal/history"
@@ -67,11 +68,14 @@ func (t *tab) givenAt(row int) (line string, at int, mark *commandMark) {
 		if _, command, ok := strings.Cut(line, ": "); ok && strings.HasPrefix(line, "Every ") {
 			return command, 0, nil
 		}
-		if !t.inTmux() {
+		if !t.inTmux() || t.besidePane(row) {
 			return "", 0, nil
 		}
 		for y := row - 1; y >= 0; y-- {
 			line, from, _, _ := t.joined(y, t.wraps)
+			if strings.HasPrefix(line, "────") { // above is another pane
+				break
+			}
 			if history.HasPrompt(line) {
 				return strings.TrimRight(line, " "), from, nil
 			}
@@ -106,6 +110,21 @@ func (t *tab) inTmux() bool {
 	return t.vt.IsAltScreen() && tmuxBar.MatchString(t.rowsText(t.rows-1, t.rows))
 }
 
+// besidePane tells whether tmux shows two shells side by side in a row. The line
+// between them is in the same column of the rows next to it.
+func (t *tab) besidePane(row int) bool {
+	edge := func(x, y int) bool {
+		v := t.cell(x, y)
+		return v != nil && v.Content != "" && strings.Contains("│├┤┼┬┴─", v.Content)
+	}
+	for x := range t.cols {
+		if edge(x, row) && (row == 0 || edge(x, row-1)) && (row+1 >= t.rows-1 || edge(x, row+1)) {
+			return true
+		}
+	}
+	return false
+}
+
 // looksAt finds out which command printed the line, and where it was given.
 func (x *spot) looksAt() {
 	t := x.t
@@ -114,12 +133,19 @@ func (x *spot) looksAt() {
 	cursor, _, _, _ := t.joined(t.vt.CursorPosition().Y, t.wraps)
 	cursor = strings.TrimRight(cursor, " ")
 	now, waits := history.At(cursor)
+	_, top, _, _ := t.joined(x.at.Y, t.wraps)
+	_, waiting, _, _ := t.joined(t.vt.CursorPosition().Y, t.wraps)
+	x.given = line != "" && top <= row || top == waiting && !t.vt.IsAltScreen() || history.HasPrompt(x.line)
 	x.as = t.as
 	switch {
 	case mark != nil:
 		x.where, x.as = mark.at, mark.as
 	case line != "" && history.HasPrompt(line):
-		x.where = t.placeNow(line)
+		if x.where = t.placeNow(line); x.where.host == "" && (t.home.host != "" || t.away > 0) {
+			x.where.host = elsewhere
+		}
+	case line == "" && t.inTmux(): // any shell of any pane could have printed it
+		x.where.host = elsewhere
 	case len(t.marks) > 0:
 		x.where = t.marks[len(t.marks)-1].at
 	default:
@@ -147,7 +173,7 @@ func (x *spot) looksAt() {
 // home tells whether a command was given on the machine that the connection
 // leads to, and not behind it, as in a container or with another ssh.
 func (x *spot) home() bool {
-	return x.t.info.Session.SSH.Command == "" && sameHost(x.where.host, x.t.home.host)
+	return x.t.info.Session.SSH.Command == "" && (x.where.host == "" || sameHost(x.where.host, x.t.home.host))
 }
 
 // through tells whether the connection leads to more than its terminal.
@@ -158,7 +184,7 @@ func (u *UI) through(t *tab) bool {
 
 // place is the spot as package pointed wants it.
 func (x *spot) place() *pointed.Place {
-	return &pointed.Place{Line: x.line, At: x.byte, Command: x.command, Shell: x.shell, Above: func(yield func(string) bool) {
+	return &pointed.Place{Line: x.line, At: x.byte, Command: x.command, Shell: x.shell, Given: x.given, Above: func(yield func(string) bool) {
 		_, y, _, _ := x.t.joined(x.at.Y, x.t.wraps)
 		for y--; y > x.from && y > x.at.Y-kubeRows; {
 			line, from, _, _ := x.t.joined(y, x.t.wraps)
@@ -195,6 +221,9 @@ func local(link string) (host string, port int, ok bool) {
 	}
 	host = x.Hostname()
 	a, err := netip.ParseAddr(host)
+	if a = a.Unmap(); err == nil && a.IsLoopback() && a.Is4() && host != "127.0.0.1" { // localhost is not all of 127.0.0.0/8
+		return a.String(), port, true
+	}
 	if strings.EqualFold(host, "localhost") || err == nil && (a.IsLoopback() || a.IsUnspecified()) {
 		return "localhost", port, true
 	}
@@ -218,12 +247,39 @@ func (u *UI) openThrough(t *tab, link string) {
 		return
 	}
 	host, port, _ := local(link)
-	id := t.info.ID
-	fetch(u, func() (string, error) { return u.a.LeadTo(id, host, port) }, func(at string) {
+	u.leadTo(t, host, port, func(at string) {
 		x.Host = at
 		u.toast(at + " leads to " + hostPort(host, port) + " of " + t.title() + " until you disconnect.")
 		u.OpenURL(x.String())
 	})
+}
+
+// waiting says what an entry waits for, if the answer takes long. The message
+// goes when the answer is there, or it would lie over what that opens.
+func (u *UI) waiting(what string) (done func()) {
+	text, over := "Waiting for "+what+"…", false
+	timer := time.AfterFunc(2*time.Second, func() {
+		u.post(func() {
+			if !over {
+				u.toast(text)
+			}
+		})
+	})
+	return func() {
+		timer.Stop()
+		u.post(func() {
+			over = true
+			u.toasts = slices.DeleteFunc(u.toasts, func(n note) bool { return n.text == text })
+		})
+	}
+}
+
+func (u *UI) leadTo(t *tab, host string, port int, then func(at string)) {
+	id, done := t.info.ID, u.waiting(hostPort(host, port)+" of "+t.title())
+	fetch(u, func() (string, error) {
+		defer done()
+		return u.a.LeadTo(id, host, port)
+	}, then)
 }
 
 func (u *UI) readLink(x *spot) []entry {
@@ -258,8 +314,7 @@ func (u *UI) openPort(t *tab, host string, port int, name string) entry {
 		return entry{name: "Open " + what + " in the browser", note: "through SSH", icon: "tunnel", run: func() { u.openThrough(t, scheme+"://"+hostPort(host, port)) }}
 	}
 	return entry{name: "Tunnel to " + what + firstIf(name != "", " of "+name, ""), note: "through SSH", icon: "tunnel", run: func() {
-		id := t.info.ID
-		fetch(u, func() (string, error) { return u.a.LeadTo(id, host, port) }, func(at string) {
+		u.leadTo(t, host, port, func(at string) {
 			u.copy(at)
 			u.toast(at + " leads to " + hostPort(host, port) + " of " + t.title() + " until you disconnect.")
 		})
@@ -283,11 +338,11 @@ func (u *UI) readRow(x *spot) (items []entry) {
 		}
 		return []entry{u.openPort(x.t, c.Host, c.Ports[0], "")}
 	}
-	if as, ok := x.asThere(c); ok {
+	if as, maybe, ok := x.asThere(c); ok {
 		if c.On {
-			items = append(items, u.container(x.t, "Shell in ", c, as, false))
+			items = append(items, u.container(x.t, "Shell in ", c, as, maybe, false))
 		}
-		items = append(items, u.container(x.t, "Follow the logs of ", c, as, true))
+		items = append(items, u.container(x.t, "Follow the logs of ", c, as, maybe, true))
 	}
 	for _, n := range c.Ports[:min(3, len(c.Ports))] {
 		items = append(items, u.openPort(x.t, "localhost", n, c.Text))
@@ -295,36 +350,129 @@ func (u *UI) readRow(x *spot) (items []entry) {
 	return items
 }
 
-// turned tells how the shell at a place became that of its user, counted from
-// the user of the connection. The command behind the prompt before it tells
-// what was done, and is not kept.
-func (t *tab) turned(at shellPlace) []pointed.Turn {
-	switch {
-	case !sameHost(at.host, t.home.host): // in a container, or on another computer for now
-		return t.as
-	case at.user == t.home.user:
+// elsewhere is the host of a shell whose prompt has no name, and that is not on
+// the server any more.
+const elsewhere = "?"
+
+var (
+	// Ctrl+D shows this behind the prompt. Alone in a line it can come from a file.
+	cameBack = regexp.MustCompile(`(?:^Connection to \S+ closed\.?|[^\w\s."'] ?(?:exit|logout))\s*$`)
+	failed   = regexp.MustCompile(`(?i)fail(?:ed|ure)|incorrect|sorry|not allowed|may not|not in the sudoers|does not exist|not found|no such|denied|unknown user|password is required`)
+)
+
+// deed is what a command does to the shell behind it. Nothing else is kept of it.
+type deed struct {
+	way pointed.Way
+	to  pointed.Turn // whom it makes of who gave it
+	by  pointed.Turn // how, if the next prompt has another user
+	// It has the shell lead to another cluster, which nothing beside the
+	// terminal learns.
+	cluster bool
+}
+
+var otherCluster = regexp.MustCompile(`(?:^|[;&|\s])(?:KUBECONFIG=\S*\s*(?:$|[;&|])|set\s+-\w+\s+KUBECONFIG\s|kubie\s+ctx|kubeswitch\b)`)
+
+// did reads a line with a prompt and a command. It is nil if there is no command.
+func did(line, prompt string) *deed {
+	line, prompt = strings.TrimRight(line, " "), strings.TrimRight(prompt, " ")
+	command, ok := strings.CutPrefix(line, prompt)
+	if !ok || prompt == "" {
+		_, command, _ = history.Given(line)
+	}
+	if command = strings.TrimSpace(command); command == "" {
 		return nil
-	case at.user == "": // not told
-		return t.as
+	}
+	way, to := pointed.Leads(command)
+	return &deed{way, to, pointed.Became(command, ""), otherCluster.MatchString(command)}
+}
+
+// before is the last command that was given, and what came from there to a row.
+func (t *tab) before(row int) (m commandMark, out string) {
+	for i := len(t.marks) - 1; i >= 0; i-- {
+		m = t.marks[i]
+		y := t.rowOf(m.line)
+		there := y < row && y >= -t.vt.ScrollbackLen() // it is not after clear
+		if m.did == nil && there {                     // it came up later, as with buttons and Ctrl+R
+			line, _, _, _ := t.joined(y, t.wraps)
+			m.did = did(line, m.prompt)
+			t.kubeSet = t.kubeSet || m.did != nil && m.did.cluster
+		}
+		if m.did != nil {
+			if there {
+				_, _, end, _ := t.joined(y, t.wraps)
+				out = t.rowsText(end+1, row)
+			}
+			return m, out
+		}
+	}
+	return commandMark{did: &deed{}}, ""
+}
+
+// returned tells whether a shell ended between two commands.
+func returned(out string) bool {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	return slices.ContainsFunc(lines[max(0, len(lines)-3):], cameBack.MatchString) // a prompt can have some lines
+}
+
+// arrive is for a shell that gets a command: where it is, and how it came to its
+// user, counted from the one who signed in. The prompt tells it where it can. A
+// prompt that someone has made often does not, and then the command before it
+// does.
+func (t *tab) arrive(at shellPlace, row int) shellPlace {
+	if !t.settled { // the first prompt is that of the connection
+		t.home, t.settled = at, true
+		t.home.user = first(at.user, t.info.Session.Username)
+		return at
+	}
+	last, out := t.before(row)
+	way, by, back := last.did.way, last.did.by, returned(out)
+	same := way == pointed.Stays || way == pointed.Becomes
+	if back && (same || way == pointed.Leaves) { // there and back again
+		way, same, back = pointed.Nowhere, false, false
+	}
+	back = back || way == pointed.Returns
+	if t.home.host == "" && t.away == 0 && (same || sameHost(at.host, t.info.Session.Host)) {
+		t.home.host = at.host // the first prompts did not have it
+	}
+	switch {
+	case at.host != "":
+		t.away = firstInt(sameHost(at.host, t.home.host), 0, max(1, t.away))
+	case t.away > 0 && back:
+		t.away--
+	case way == pointed.Leaves || t.away > 0 && same:
+		t.away++
+	case t.away == 0 && !back && !same && last.at.host != "" && !slices.ContainsFunc(t.marks, func(m commandMark) bool {
+		return m.prompt == t.prompt && m.at.host == ""
+	}): // it had a name until now
+		t.away = 1
+	}
+	if t.away > 0 {
+		at.host = first(at.host, elsewhere)
+		return at
+	}
+	switch {
+	case at.user != "":
+		if last.at.host == elsewhere || !sameHost(first(last.at.host, t.home.host), t.home.host) {
+			by = pointed.Turn{} // given on another computer
+		}
+		by.User = at.user
+		t.as = t.turned(at.user, by)
+	case back:
+		t.as = t.as[:max(0, len(t.as)-1)]
+	case way == pointed.Becomes && !failed.MatchString(out):
+		t.as = t.turned(last.did.to.User, last.did.to)
+	}
+	return at
+}
+
+// turned adds a step to another user, or goes back to one.
+func (t *tab) turned(user string, how pointed.Turn) []pointed.Turn {
+	if user == t.home.user {
+		return nil
 	}
 	for i, x := range t.as {
-		if x.User == at.user { // went back with exit
+		if x.User == user { // went back with exit
 			return t.as[:i+1]
-		}
-	}
-	how := pointed.Turn{User: at.user}
-	for i := len(t.marks) - 1; i >= 0; i-- {
-		y := t.rowOf(t.marks[i].line)
-		if y < -t.vt.ScrollbackLen() {
-			break
-		}
-		line, _, _, _ := t.joined(y, t.wraps)
-		// The answers to sudo and su stand behind a question, not behind a prompt.
-		if w, command, ok := history.Given(strings.TrimRight(line, " ")); ok && command != "" {
-			if w.Host == "" || sameHost(w.Host, t.home.host) {
-				how = pointed.Became(command, at.user)
-			}
-			break
 		}
 	}
 	// Root becomes anyone without a password, whoever was in between.
@@ -338,15 +486,22 @@ func (t *tab) turned(at shellPlace) []pointed.Turn {
 }
 
 // asThere tells how to become the user who gave the command, and whether that
-// is known. Only the way to root can be left to the server.
-func (x *spot) asThere(c pointed.Thing) (as []pointed.Turn, ok bool) {
-	me, there := x.t.home.user, x.where.user
+// is known. Only the way to root can be left to the server. Where the prompt
+// does not tell the user, the steps are only for what the one who signed in
+// cannot do: that is maybe.
+func (x *spot) asThere(c pointed.Thing) (as []pointed.Turn, maybe, ok bool) {
+	me, there, login := x.t.home.user, x.where.user, x.t.info.Session.Username
 	as = x.as
 	switch {
-	case there == me || there == "":
+	case there == "":
+		maybe = c.As == nil && !strings.Contains(c.Tool, " ") && login != "root"
+		if maybe && len(as) == 0 {
+			as = []pointed.Turn{{User: "root"}}
+		}
+	case there == me:
 		as = nil
 		// Steps after the sign-in can have changed the user before the first prompt.
-		if login := x.t.info.Session.Username; there == "root" && login != "" && login != "root" {
+		if there == "root" && login != "" && login != "root" {
 			as = []pointed.Turn{{User: "root"}}
 		}
 	case len(as) == 0 || as[len(as)-1].User != there:
@@ -355,13 +510,13 @@ func (x *spot) asThere(c pointed.Thing) (as []pointed.Turn, ok bool) {
 	if c.As != nil {
 		as = append(slices.Clip(as), *c.As)
 	}
-	return as, !slices.ContainsFunc(as, func(t pointed.Turn) bool { return t.By == "" && t.User != "root" })
+	return as, maybe, !slices.ContainsFunc(as, func(t pointed.Turn) bool { return t.By == "" && t.User != "root" })
 }
 
-func (u *UI) container(t *tab, does string, c pointed.Thing, as []pointed.Turn, logs bool) entry {
+func (u *UI) container(t *tab, does string, c pointed.Thing, as []pointed.Turn, maybe, logs bool) entry {
 	return entry{name: does + c.Text, icon: firstIf(logs, "note", "server"), run: func() {
 		id := t.info.ID
-		fetch(u, func() (app.TabInfo, error) { return app.Container(u.a, id, c.Tool, as, c.Text, logs) }, func(i app.TabInfo) { u.add(i) })
+		fetch(u, func() (app.TabInfo, error) { return app.Container(u.a, id, c.Tool, as, maybe, c.Text, logs) }, func(i app.TabInfo) { u.add(i) })
 	}}
 }
 

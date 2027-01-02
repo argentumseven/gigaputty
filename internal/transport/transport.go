@@ -123,6 +123,9 @@ type HostKeyQuestion struct {
 	MD5     string   `json:"md5"`
 	Changed bool     `json:"changed"`
 	Known   []string `json:"known,omitempty"` // previously trusted fingerprints
+	// Outside are those of Known in the user's own ~/.ssh/known_hosts. Saving
+	// another key does not take them away.
+	Outside []string `json:"outside,omitempty"`
 	Weak    string   `json:"weak,omitempty"`
 	// Show is a command that shows the fingerprint on the server, if it runs OpenSSH.
 	Show string `json:"show,omitempty"`
